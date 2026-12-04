@@ -42,6 +42,7 @@ add_executable(TestMultiplayerUnit
     ArenaLadderTests.cpp
     ArenaLadderBakeTests.cpp
     ArenaCFormTests.cpp
+    ArenaCoverBakeTests.cpp
     ArenaWalkGridTests.cpp
     ArenaNativeGridWriterTests.cpp
     ArenaAnnotationTests.cpp
@@ -134,6 +135,8 @@ add_library(ArenaNavigationFormat STATIC
     ../../../xrGame/Multiplayer/ArenaNavigationPackage.cpp
     ../../../utils/ArenaNavPack/LadderBake.cpp
     ../../../utils/ArenaNavPack/CFormReader.cpp
+    ../../../utils/ArenaNavPack/GameMaterialReader.cpp
+    ../../../utils/ArenaNavPack/CoverBake.cpp
     ../../../utils/ArenaNavPack/WalkGrid.cpp
     ../../../utils/ArenaNavPack/NativeGridWriter.cpp
     ../../../utils/ArenaNavPack/Annotations.cpp
@@ -157,6 +160,9 @@ set_tests_properties(Multiplayer.ArenaMovement PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaLadderBake COMMAND TestMultiplayerUnit --arena-ladder-bake)
 set_tests_properties(Multiplayer.ArenaLadderBake PROPERTIES LABELS multiplayer)
+
+add_test(NAME Multiplayer.ArenaCoverBake COMMAND TestMultiplayerUnit --arena-cover-bake)
+set_tests_properties(Multiplayer.ArenaCoverBake PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaCForm COMMAND TestMultiplayerUnit --arena-cform)
 set_tests_properties(Multiplayer.ArenaCForm PROPERTIES LABELS multiplayer)

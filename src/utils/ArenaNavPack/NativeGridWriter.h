@@ -3,6 +3,8 @@
 #include "WalkGrid.h"
 #include "../../xrGame/Multiplayer/ArenaNavigationPackage.h"
 
+#include <functional>
+
 namespace Multiplayer::ArenaWalkGrid
 {
 // Plane and cover words are already encoded in native format. Links use source IDs.
@@ -14,6 +16,15 @@ struct BakedNode
 	u16 LowCover;
 	xr_array<u32, 4> Links{NoNode, NoNode, NoNode, NoNode};
 };
+
+struct CoverWords
+{
+	u16 High;
+	u16 Low;
+};
+
+// Samples from a finite, decoded native node center.
+using CoverSampler = std::function<CoverWords(Point)>;
 
 struct WriteOptions
 {
@@ -50,7 +61,7 @@ const char* Describe(WriteError Code);
 class SerializedGrid
 {
 public:
-	[[nodiscard]] static std::expected<SerializedGrid, WriteIssue> Write(xr_span<const BakedNode> Nodes, const WriteOptions& Options);
+	[[nodiscard]] static std::expected<SerializedGrid, WriteIssue> Write(xr_span<const BakedNode> Nodes, const WriteOptions& Options, const CoverSampler& SampleCover = {});
 	[[nodiscard]] Bytes GetBytes() const noexcept { return Data; }
 	[[nodiscard]] xr_span<const u32> GetOldToNew() const noexcept { return OldToNew; }
 	[[nodiscard]] const xr_array<u64, 2>& GetSourceGuid() const noexcept { return SourceGuid; }

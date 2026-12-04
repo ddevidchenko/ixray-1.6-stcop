@@ -239,6 +239,73 @@ arena_baked_nodes 1 42 27 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     Assert-Result ($LASTEXITCODE -eq 1 -and ($Bake -join " ") -cmatch ':4:' -and
         !(Test-Path -LiteralPath $RejectedCandidate)) 'The text format reserves a dash for a missing slot and rejects an out-of-range numeric ID.'
 
+    $CoverDir = Join-Path $Temp 'cover'
+    $null = New-Item -ItemType Directory -Path $CoverDir
+    $CoverForm = Join-Path $CoverDir 'level.cform'
+    $CoverMaterials = Join-Path $CoverDir 'gamemtl.xr'
+    $OpaqueGrid = Join-Path $CoverDir 'covered-level.ai'
+    $SplitGrid = Join-Path $CoverDir 'split-level.ai'
+    $MaterialMain = [BitConverter]::GetBytes([uint32] 205) + [Text.Encoding]::ASCII.GetBytes("wall`0")
+    $Material = (ConvertTo-Chunk 0x1000 $MaterialMain) + (ConvertTo-Chunk 0x1001 ([BitConverter]::GetBytes([uint32] 0x80))) +
+        (ConvertTo-Chunk 0x1002 ([byte[]]::new(20))) + (ConvertTo-Chunk 0x1003 ([byte[]]::new(16)))
+    $MaterialLibrary = (ConvertTo-Chunk 0x1000 ([BitConverter]::GetBytes([uint16] 1))) +
+        (ConvertTo-Chunk 0x1001 ([byte[]]::new(8))) + (ConvertTo-Chunk 0x1002 (ConvertTo-Chunk 0 $Material))
+    [IO.File]::WriteAllBytes($CoverMaterials, $MaterialLibrary)
+    $WallStream = [IO.MemoryStream]::new()
+    $WallWriter = [IO.BinaryWriter]::new($WallStream)
+    try {
+        $WallWriter.Write([uint32] 4)
+        $WallWriter.Write([uint32] 4)
+        $WallWriter.Write([uint32] 2)
+        $WallWriter.Write([byte[]]::new(24))
+        foreach ($Coordinate in 2,0,-40, 2,1,-40, 2,1,40, 2,0,40) { $WallWriter.Write([single] $Coordinate) }
+        foreach ($Field in 0,1,2,205, 0,2,3,205) { $WallWriter.Write([uint32] $Field) }
+        $Wall = $WallStream.ToArray()
+    }
+    finally { $WallWriter.Dispose() }
+    [IO.File]::WriteAllBytes($CoverForm, $Wall)
+    [IO.File]::WriteAllText($BakeSource, $BakedNodes)
+    $CoverOutput = & $NavigationPacker --write-walk-grid $BakeSource $OpaqueGrid 11 1 43 27 --bake-cover $CoverDir $CoverMaterials 2>&1
+    $WroteCover = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $OpaqueGrid)
+    Assert-Result $WroteCover "The packer bakes cover as it writes the native grid. Output: $($CoverOutput -join ', ')"
+    if ($WroteCover) {
+        $GridData = [IO.File]::ReadAllBytes($OpaqueGrid)
+        Assert-Result ([BitConverter]::ToUInt16($GridData, 93) -eq 0xffff -and [BitConverter]::ToUInt16($GridData, 95) -eq 0x808f -and
+            [BitConverter]::ToUInt16($GridData, 97) -eq 126 -and ($CoverOutput[1..3] -join ',') -ceq '0 2,1 0,2 1') 'Native high and low exposure land on the correct sorted node with its plane and remap.'
+        $Audit = & $NavigationPacker --check-walk-grid $OpaqueGrid 0.25 --seed 1 0 0 --require 2 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Audit -ccontains 'required[0] node=2 reachable') 'Baking cover leaves native walking links intact.'
+    }
+    [byte[]] $WallSplit = $Wall[0..35] + 2,0,0,0
+    $WallSplit[0] = 5
+    [byte[]] $WallPartHeader = $Wall[0..35]
+    $WallPartHeader[0] = 6
+    $WallPartHeader[4] = 2
+    $WallPartHeader[8] = 1
+    [IO.File]::WriteAllBytes($CoverForm, $WallSplit)
+    [IO.File]::WriteAllBytes((Join-Path $CoverDir 'level_0.cform'), ($WallPartHeader + $Wall[36..59] + $Wall[84..99]))
+    [IO.File]::WriteAllBytes((Join-Path $CoverDir 'level_1.cform'), ($WallPartHeader + $Wall[60..83] + $Wall[100..115]))
+    $null = & $NavigationPacker --write-walk-grid $BakeSource $SplitGrid 11 1 43 27 --bake-cover $CoverDir $CoverMaterials 2>&1
+    $WroteSplit = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $SplitGrid)
+    Assert-Result ($WroteCover -and $WroteSplit -and (Get-FileHash -LiteralPath $OpaqueGrid).Hash -ceq
+        (Get-FileHash -LiteralPath $SplitGrid).Hash) 'Regular and split collision produce identical baked native bytes.'
+    [byte[]] $TranslucentLibrary = $MaterialLibrary.Clone()
+    # Visual transparency is the third float in the final 16-byte factors chunk.
+    [BitConverter]::GetBytes([single] 0.5).CopyTo($TranslucentLibrary, $TranslucentLibrary.Length - 8)
+    [IO.File]::WriteAllBytes($CoverMaterials, $TranslucentLibrary)
+    $GlassGrid = Join-Path $CoverDir 'glass-level.ai'
+    $CoverOutput = & $NavigationPacker --write-walk-grid $BakeSource $GlassGrid 11 1 44 27 --bake-cover $CoverDir $CoverMaterials 2>&1
+    $WroteGlass = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $GlassGrid)
+    Assert-Result $WroteGlass "The material-aware bake accepts a translucent wall. Output: $($CoverOutput -join ', ')"
+    if ($WroteGlass) {
+        $GridData = [IO.File]::ReadAllBytes($GlassGrid)
+        Assert-Result ([BitConverter]::ToUInt16($GridData, 93) -eq 0xffff -and [BitConverter]::ToUInt16($GridData, 95) -eq 0xb8bf) 'The packer propagates the library visibility factor through to the native low cover word.'
+    }
+    [IO.File]::WriteAllBytes($CoverMaterials, $MaterialLibrary[0..8])
+    $BadCover = Join-Path $CoverDir 'rejected-level.ai'
+    $CoverOutput = & $NavigationPacker --write-walk-grid $BakeSource $BadCover 11 1 43 27 --bake-cover $CoverDir $CoverMaterials 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($CoverOutput -join " ").Contains($CoverMaterials) -and
+        !(Test-Path -LiteralPath $BadCover)) 'A corrupt material library identifies its input and creates no grid.'
+
     # Vanilla collision contains a floor triangle beneath each landing.
     $Stream = [IO.MemoryStream]::new()
     $Writer = [IO.BinaryWriter]::new($Stream)

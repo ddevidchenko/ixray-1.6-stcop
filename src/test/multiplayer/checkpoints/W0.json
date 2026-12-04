@@ -150,6 +150,11 @@
                 "step": "arena-walk-grid"
             },
             {
+                "name": "Multiplayer.ArenaCoverBake",
+                "successMessage": "Arena cover bake checks passed",
+                "step": "arena-cover-bake"
+            },
+            {
                 "name": "Multiplayer.ArenaNativeGridWriter",
                 "successMessage": "Arena native grid writer checks passed",
                 "step": "arena-native-grid-writer"

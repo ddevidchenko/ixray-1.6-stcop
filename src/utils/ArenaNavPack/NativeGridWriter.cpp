@@ -19,6 +19,11 @@ struct PackedPosition
 	u16 Height;
 };
 
+Point DecodePosition(PackedPosition Position, Point Minimum, u32 Rows, f32 CellSize, f32 HeightScale)
+{
+	return {Minimum.X + f32(Position.Cell / Rows) * CellSize, Minimum.Y + (f32(Position.Height) / MaxHeight) * HeightScale, Minimum.Z + f32(Position.Cell % Rows) * CellSize};
+}
+
 void AppendInteger(std::vector<u8>& Bytes, u64 Value, u32 Width)
 {
 	for (u32 Byte = 0; Byte < Width; ++Byte)
@@ -46,7 +51,7 @@ u32 MaxWritableNodes(u32 Version) noexcept
 	return Version != 8 && Layout.Size ? (1u << Layout.LinkBits) - 1 : 0;
 }
 
-std::expected<SerializedGrid, WriteIssue> SerializedGrid::Write(xr_span<const BakedNode> Nodes, const WriteOptions& Options)
+std::expected<SerializedGrid, WriteIssue> SerializedGrid::Write(xr_span<const BakedNode> Nodes, const WriteOptions& Options, const CoverSampler& SampleCover)
 {
 	using namespace ArenaNavigation;
 	using enum WriteError;
@@ -122,13 +127,12 @@ std::expected<SerializedGrid, WriteIssue> SerializedGrid::Write(xr_span<const Ba
 		{
 			return std::unexpected(WriteIssue{InvalidPosition, Index});
 		}
-		const auto Height = u16(std::clamp(Y, 0.f, f32(MaxHeight)));
-		const Point Decoded{Minimum.X + X * CellSize, Minimum.Y + (f32(Height) / MaxHeight) * HeightScale, Minimum.Z + Z * CellSize};
-		if (!ArenaLadders::Finite(Decoded))
+		const PackedPosition Packed{u32(X) * Rows + u32(Z), u16(std::clamp(Y, 0.f, f32(MaxHeight)))};
+		if (!ArenaLadders::Finite(DecodePosition(Packed, Minimum, Rows, CellSize, HeightScale)))
 		{
 			return std::unexpected(WriteIssue{InvalidPosition, Index});
 		}
-		Positions.push_back({u32(X) * Rows + u32(Z), Height});
+		Positions.push_back(Packed);
 	}
 
 	std::vector<u32> Order(Nodes.size());
@@ -180,8 +184,10 @@ std::expected<SerializedGrid, WriteIssue> SerializedGrid::Write(xr_span<const Ba
 			const u32 Target = Node.Links[Slot];
 			PackLink(Links, Slot, Layout.LinkBits, Target == NoNode ? LinkMask : Result.OldToNew[Target]);
 		}
-		AppendInteger(Data, Node.HighCover, 2);
-		AppendInteger(Data, Node.LowCover, 2);
+		const auto Cover = SampleCover ? SampleCover(DecodePosition(Position, Minimum, Rows, CellSize, HeightScale))
+									   : CoverWords{Node.HighCover, Node.LowCover};
+		AppendInteger(Data, Cover.High, 2);
+		AppendInteger(Data, Cover.Low, 2);
 		AppendInteger(Data, Node.Plane, 2);
 		AppendInteger(Data, Position.Cell, Layout.XzBytes);
 		AppendInteger(Data, Position.Height, 2);

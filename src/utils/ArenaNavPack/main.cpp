@@ -1,6 +1,7 @@
 #include "Annotations.h"
 #include "LadderBake.h"
 #include "CFormReader.h"
+#include "CoverBake.h"
 #include "NativeGridWriter.h"
 #include "WalkGrid.h"
 
@@ -26,6 +27,7 @@ using Multiplayer::ArenaLadders::Detail::Token;
 namespace LadderBake = Multiplayer::ArenaLadders::Bake;
 namespace CollisionReader = Multiplayer::ArenaCollision;
 namespace WalkGrid = Multiplayer::ArenaWalkGrid;
+namespace CoverBake = Multiplayer::ArenaCover;
 namespace Annotations = Multiplayer::ArenaAnnotations;
 using AssetMap = std::map<std::string, AssetDigest, std::less<>>;
 
@@ -270,7 +272,37 @@ bool ParseBakedNode(xr_string_view X, xr_string_view Row, WalkGrid::BakedNode& N
 	return Token(Row).empty();
 }
 
-void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options)
+struct CoverInputs
+{
+	fs::path Directory;
+	fs::path Materials;
+};
+
+WalkGrid::CoverSampler ReadCoverSampler(const CoverInputs& Inputs)
+{
+	const auto Materials = CollisionReader::ReadGameMaterials(ReadFile(Inputs.Materials));
+	if (!Materials)
+	{
+		throw std::runtime_error(Inputs.Materials.string() + ": " + CollisionReader::Describe(Materials.error()));
+	}
+	const auto Triangles = ReadCollision(Inputs.Directory, ReadFile(Inputs.Directory / "level.cform"));
+	auto Sampler = CoverBake::Build(Triangles, *Materials);
+	if (!Sampler)
+	{
+		const auto& Issue = Sampler.error();
+		std::string Message = (Inputs.Directory / "level.cform").string() + ": " + CoverBake::Describe(Issue.Code) +
+			" at triangle " + std::to_string(Issue.Index);
+		if (Issue.Code == CoverBake::Error::InvalidMaterial)
+		{
+			Message += " (ID " + std::to_string(Issue.MaterialId) + " in " + Inputs.Materials.string() + ')';
+		}
+		throw std::runtime_error(Message);
+	}
+	return std::move(*Sampler);
+}
+
+void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options,
+	const std::optional<CoverInputs>& Cover)
 {
 	const u32 Capacity = WalkGrid::MaxWritableNodes(Options.Version);
 	if (!Capacity)
@@ -325,7 +357,8 @@ void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid
 		throw std::runtime_error("could not read baked nodes: " + Source.string());
 	}
 
-	const auto Candidate = WalkGrid::SerializedGrid::Write(Nodes, Options);
+	const auto SampleCover = Cover ? ReadCoverSampler(*Cover) : WalkGrid::CoverSampler{};
+	const auto Candidate = WalkGrid::SerializedGrid::Write(Nodes, Options, SampleCover);
 	if (!Candidate)
 	{
 		const auto& Issue = Candidate.error();
@@ -489,14 +522,15 @@ int main(int ArgumentCount, char** Arguments)
 	const bool Audit = Command == "--check-walk-grid";
 	const bool ValidateAnnotations = Command == "--check-annotations";
 	const bool WriteNative = Command == "--write-walk-grid";
+	const bool BakeCover = WriteNative && ArgumentCount == 11 && xr_string_view(Arguments[8]) == "--bake-cover";
 	if ((Audit && ArgumentCount < 4) || (ValidateAnnotations && ArgumentCount != 6) ||
-		(WriteNative && ArgumentCount != 8) ||
+		(WriteNative && ArgumentCount != 8 && !BakeCover) ||
 		(!Audit && !WriteNative && ArgumentCount != 5 && ArgumentCount != 6))
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
 			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
 			"       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
-			"       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex>\n";
+			"       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n";
 		return 1;
 	}
 	try
@@ -512,8 +546,9 @@ int main(int ArgumentCount, char** Arguments)
 		}
 		if (WriteNative)
 		{
+			const auto Cover = BakeCover ? std::optional(CoverInputs{Arguments[9], Arguments[10]}) : std::nullopt;
 			WriteWalkGrid(Arguments[2], Arguments[3], {ReadNumber<u32>(Arguments[4]), ReadNumber<f32>(Arguments[5]), {},
-				{ReadNumber<u64>(Arguments[6], 16), ReadNumber<u64>(Arguments[7], 16)}});
+				{ReadNumber<u64>(Arguments[6], 16), ReadNumber<u64>(Arguments[7], 16)}}, Cover);
 			return 0;
 		}
 		const xr_string_view Option = ArgumentCount == 6 ? Arguments[5] : "";

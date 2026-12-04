@@ -350,6 +350,11 @@ function Invoke-W0Runtime {
                 if ($Outcome -ceq 'invalid' -or ($ServerReady -and $Outcome -cne 'ready')) {
                     throw 'Dedicated startup did not prove standalone map ticks before client admission.'
                 }
+                $Physics = Get-W0MapPhysicsOutcome $Output $Map $Port
+                $Report.runtime.mapPhysics = $Physics
+                if ($ServerReady -and $Physics -cne 'ready') {
+                    throw 'Dedicated startup did not prove pre-admission physics and internal client reuse.'
+                }
             }
             if ($Output -cmatch '(?m)^Failed to start server\.\r?$') { throw 'The server reported startup failure. See server.stdout.log.' }
             return $ServerReady

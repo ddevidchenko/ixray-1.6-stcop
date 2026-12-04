@@ -9,6 +9,7 @@
 #include "../xrEngine/device.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/XR_IOConsole.h"
+#include "../xrPhysics/IPHWorld.h"
 #include "MainMenu.h"
 #include "../xrEngine/string_table.h"
 #include "UIGameCustom.h"
@@ -197,6 +198,11 @@ bool CLevel::OpenServerAdmission()
 	if (g_dedicated_server && Server->game->Type() == eGameIDDeathmatch && MapProbeTicks < ProbeTicks &&
 		Multiplayer::MapLifecycleProbeRequested(m_caServerOptions.c_str()))
 	{
+		if (MapProbeTicks == 0)
+		{
+			Msg("COOP-003 map physics: map=%s phase=before_admission status=%s",
+				map_data.m_name.c_str(), physics_world() ? "ready" : "missing");
+		}
 		if (Server->GetClientsCount() != 0 || !Server->TickAuthoritativeMap() || Server->GetClientsCount() != 0)
 		{
 			Msg("! COOP-003 map tick failed: map=%s", map_data.m_name.c_str());

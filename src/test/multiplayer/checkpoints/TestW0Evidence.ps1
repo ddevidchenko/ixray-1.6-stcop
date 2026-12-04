@@ -38,6 +38,28 @@ Assert-Result ((Get-W0MapAuthorityOutcome "$MapTicks`n${MapListener}0" 'mp_atp' 
 Assert-Result ((Get-W0MapAuthorityOutcome ($MapTicks.Replace('mp_atp', 'different_map') + "`n$MapListener") 'mp_atp' 5446 3) -ceq 'invalid') 'Ticks from a different map do not establish readiness.'
 
 
+$PhysicsBefore = 'COOP-003 map physics: map=mp_atp phase=before_admission status=ready'
+$PhysicsMissing = $PhysicsBefore.Replace('status=ready', 'status=missing')
+$PhysicsReused = 'COOP-003 map physics: map=mp_atp phase=internal_client status=reused'
+$PhysicsCreated = $PhysicsReused.Replace('status=reused', 'status=created')
+$DmReady = 'DM ready: role=server peer=1 pid=21'
+$PhysicsTrace = "$PhysicsBefore`n$MapTicks`n$MapListener`n$InternalJoin`n$PhysicsReused`n$DmReady"
+Assert-Result ((Get-W0MapPhysicsOutcome '' 'mp_atp' 5446) -ceq 'pending') 'An empty log has no physics evidence.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsBefore`n$MapTick1" 'mp_atp' 5446) -ceq 'pending') 'Pre-admission physics alone cannot establish client reuse.'
+Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace 'mp_atp' 5446) -ceq 'ready') 'The requested map must have physics before its first tick and reuse it during client startup.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsMissing`n$MapTicks`n$MapListener`n$InternalJoin`n$PhysicsCreated`n$DmReady" 'mp_atp' 5446) -ceq 'late') 'Creating physics in the internal client is the baseline regression.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$MapTick1`n$PhysicsBefore`n$MapListener`n$PhysicsReused" 'mp_atp' 5446) -ceq 'invalid') 'Physics must be present before the first map tick.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$MapListener`n$PhysicsBefore`n$PhysicsReused" 'mp_atp' 5446) -ceq 'invalid') 'Late pre-admission evidence cannot pass.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsBefore`n$PhysicsReused`n$MapListener" 'mp_atp' 5446) -ceq 'invalid') 'Client reuse must follow the listener.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsBefore`n$MapListener`n$PhysicsReused`n$DmReady" 'mp_atp' 5446) -ceq 'invalid') 'Client physics evidence needs a preceding internal connection attempt.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsBefore`n$InternalJoin`n$MapListener`n$PhysicsReused" 'mp_atp' 5446) -ceq 'invalid') 'An early connection attempt invalidates pre-admission evidence.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsBefore`n$MapListener`n$DmReady" 'mp_atp' 5446) -ceq 'invalid') 'Legacy DM readiness alone cannot prove client reuse.'
+Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace.Replace('phase=internal_client status=reused', 'phase=internal_client status=created') 'mp_atp' 5446) -ceq 'invalid') 'Creating a second world contradicts pre-admission ownership.'
+Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace.Replace('before_admission status=ready', 'before_admission status=missing') 'mp_atp' 5446) -ceq 'invalid') 'A missing world cannot be reused.'
+Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace 'mp_other' 5446) -ceq 'invalid') 'Physics for another map cannot pass.'
+Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace 'mp_atp' 5447) -ceq 'invalid') 'Physics evidence must belong to the requested dedicated listener.'
+Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsTrace`n$PhysicsReused" 'mp_atp' 5446) -ceq 'invalid') 'Duplicate reuse evidence cannot pass.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

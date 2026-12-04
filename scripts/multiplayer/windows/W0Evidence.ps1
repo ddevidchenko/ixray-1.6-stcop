@@ -47,6 +47,48 @@ function Get-W0MapAuthorityOutcome {
     return 'pending'
 }
 
+function Get-W0MapPhysicsOutcome {
+    param([string] $Output, [string] $Map, [int] $Port)
+
+    $Prefix = 'COOP-003 map physics: '
+    $Before = "${Prefix}map=$Map phase=before_admission status="
+    $Client = "${Prefix}map=$Map phase=internal_client status="
+    $Startup = ''
+    $Attachment = ''
+    $Listening = $false
+    $Joining = $false
+    foreach ($Line in ($Output -split '\r?\n')) {
+        if ($Line.StartsWith($Prefix, [StringComparison]::Ordinal)) {
+            if (!$Startup -and !$Listening -and $Line -cin @("${Before}ready", "${Before}missing")) {
+                $Startup = $Line.Substring($Before.Length)
+            }
+            elseif ($Joining -and !$Attachment -and $Line -cin @("${Client}reused", "${Client}created")) {
+                $Attachment = $Line.Substring($Client.Length)
+            }
+            else { return 'invalid' }
+        }
+        elseif (!$Startup -and $Line.StartsWith('COOP-003 map tick: ', [StringComparison]::Ordinal)) {
+            return 'invalid'
+        }
+        elseif ($Line.StartsWith('[SteamNetServer] created on port ', [StringComparison]::Ordinal)) {
+            if (!$Startup -or $Listening -or $Line -cne "[SteamNetServer] created on port $Port") { return 'invalid' }
+            $Listening = $true
+        }
+        elseif ($Line.StartsWith('[SteamNetClient] Connecting to server at ', [StringComparison]::Ordinal)) {
+            if (!$Listening) { return 'invalid' }
+            $Joining = $true
+        }
+        elseif (!$Attachment -and $Line.StartsWith('DM ready: role=server ', [StringComparison]::Ordinal)) {
+            return 'invalid'
+        }
+    }
+
+    if (!$Attachment) { return 'pending' }
+    if ($Startup -ceq 'ready' -and $Attachment -ceq 'reused') { return 'ready' }
+    if ($Startup -ceq 'missing' -and $Attachment -ceq 'created') { return 'late' }
+    return 'invalid'
+}
+
 function Get-W1NavigationOutcome {
     param([string] $Output, [string] $Map, [bool] $ServerReady, [bool] $RequireBeforeListener)
 

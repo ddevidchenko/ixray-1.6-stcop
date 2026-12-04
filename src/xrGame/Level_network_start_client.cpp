@@ -173,6 +173,8 @@ bool CLevel::net_start_client4()
 		// Begin spawn
 		g_pGamePersistent->LoadTitle();
 
+		const auto* PreviousPhysics = MapProbeTicks != 0 ? physics_world() : nullptr;
+
 		// Send physics to single or multithreaded mode
 
 		create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
@@ -183,6 +185,12 @@ bool CLevel::net_start_client4()
 
 		physics_world()->set_default_contact_shotmark(ContactShotMark);
 		physics_world()->set_default_character_contact_shotmark(CharacterContactShotMark);
+
+		if (MapProbeTicks != 0)
+		{
+			Msg("COOP-003 map physics: map=%s phase=internal_client status=%s",
+				map_data.m_name.c_str(), PreviousPhysics == physics_world() ? "reused" : "created");
+		}
 
 		// Send network to single or multithreaded mode
 		// *note: release version always has "mt_*" enabled

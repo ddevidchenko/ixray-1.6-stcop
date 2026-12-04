@@ -1,12 +1,87 @@
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "Multiplayer/ArenaLadderNavigation.h"
 #include "Creature.h"
 #include "PHMovementControl.h"
+#include "ai_space.h"
 #include "detail_path_manager.h"
 #include "level_path_manager.h"
+#include "restricted_object.h"
 #include "../xrPhysics/IPHWorld.h"
 #include "../xrPhysics/PHCharacter.h"
 #include "../xrPhysics/PhysicsCommon.h"
+
+std::optional<Multiplayer::ArenaNavigation::RoutePose> CMovementManager::ArenaRoutePose() const
+{
+	return ArenaPose && UsesArenaMovement() && !object().animation_movement_controlled() ? ArenaPose : std::nullopt;
+}
+
+bool CMovementManager::MoveArenaStance(CPHMovementControl& Physics, Fvector& Position)
+{
+	using namespace Multiplayer::ArenaMovement;
+	const auto Action = ArenaStance.Action();
+	if (!Action)
+	{
+		return false;
+	}
+	const auto* Links = ai().ArenaLadderLinks();
+	if (!Links || Links->Generation() != ArenaLadder.MapGeneration || !enabled() || !actual() ||
+		m_path_type != ePathTypeLevelPath || m_path_state != ePathStatePathVerification ||
+		!level_path().actual() || !detail().actual() || !Physics.CanDriveArenaCharacter() ||
+		Physics.PhysicsOnlyMode() || object().animation_movement_controlled())
+	{
+		InvalidateArenaRoute();
+		return false;
+	}
+	if (!ArenaWalkFinished)
+	{
+		return false;
+	}
+
+	auto* Character = Physics.PHCharacter();
+	Fvector Feet, Velocity;
+	Character->GetPosition(Feet);
+	Character->GetVelocity(Velocity);
+	const BodySample Sample{physics_world()->StepsNum(), {Feet.x, Feet.y, Feet.z}, Character->HasGroundSupport()};
+	const bool AtNode = Links->AtLanding(Action->Vertex, Feet) && restrictions().accessible(Action->Vertex);
+	constexpr float SettledSpeed = .05f;
+	const bool Settled = _sqr(Velocity.x) + _sqr(Velocity.z) <= _sqr(SettledSpeed);
+	const auto State = ArenaStance.Observe(Device.dwTimeGlobal, Sample, AtNode, Settled, [&](RoutePose Target)
+	{
+		const auto Dimensions = Links->StanceTarget(Action->Vertex, Target, Physics.ArenaStanceBody());
+		return Dimensions ? TryChangeNPCStance(Character, *Dimensions) : NPCStance::Result::InvalidDimensions;
+	});
+	if (State == StanceProgress::Applied || State == StanceProgress::Failed)
+	{
+		if (Core.CheckParams("-mp_route_trace"))
+		{
+			Msg("MP102 stance: generation=%llu stalker=%u node=%u action=%s result=%s",
+				static_cast<unsigned long long>(Links->Generation()), u32(object().ID()), Action->Vertex,
+				Action->Pose == RoutePose::Crouching ? "crouch" : "stand",
+				State == StanceProgress::Applied ? "applied" : "failed");
+		}
+	}
+	if (State == StanceProgress::Applied)
+	{
+		ArenaPose = Action->Pose;
+		OnArenaStanceChanged();
+		InvalidateArenaRoute();
+	}
+	else if (State == StanceProgress::Failed)
+	{
+		ReplanArenaRoute(Segment::Stance(Action->Vertex, Action->Pose));
+	}
+	else if (State == StanceProgress::LostNode)
+	{
+		ReplanArenaRoute();
+	}
+
+	m_speed = 0.f;
+	Physics.DriveArenaCharacter(Fvector().set(0.f, 0.f, 0.f));
+	Physics.GetPosition(Position);
+	apply_collision_hit(&Physics);
+	return true;
+}
 
 void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Position)
 {
@@ -35,7 +110,11 @@ void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Posit
 	if (enabled() && actual() && m_path_type == ePathTypeLevelPath && m_path_state == ePathStatePathVerification &&
 		level_path().actual() && detail().actual() && !ArenaWalkFinished && ArenaNextWaypoint < Path.size())
 	{
-		const float Speed = std::abs(old_desirable_speed());
+		float Speed = std::abs(old_desirable_speed());
+		if (ArenaPose == RoutePose::Crouching)
+		{
+			Speed = std::min(Speed, ArenaCrouchSpeed());
+		}
 		const bool WantsMovement = Speed > EPS_L;
 		const bool DoorReady = !WantsMovement || ArenaDoorReady(Speed);
 		const auto& Target = Path[ArenaNextWaypoint].position;
@@ -67,9 +146,13 @@ void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Posit
 			}
 			ArenaWalker.BeginWaypoint(Step);
 			ArenaWalkFinished = ArenaNextWaypoint == Path.size();
-			if (ArenaWalkFinished && ArenaLadder.NextLink == Multiplayer::ArenaLadders::NoLink)
+			if (ArenaWalkFinished)
 			{
-				m_path_state = ePathStatePathCompleted;
+				ArenaStance.Arrive(Device.dwTimeGlobal, Step);
+				if (!ArenaStance.Action() && ArenaLadder.NextLink == Multiplayer::ArenaLadders::NoLink)
+				{
+					m_path_state = ePathStatePathCompleted;
+				}
 			}
 		}
 		const bool Continue = State == WalkState::Reached && !ArenaWalkFinished && WantsMovement &&

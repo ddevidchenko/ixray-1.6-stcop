@@ -5,6 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+
+namespace Multiplayer::ArenaNavigation
+{
+enum class RoutePose;
+}
 
 namespace Multiplayer::ArenaMovement
 {
@@ -96,9 +102,11 @@ struct Segment
 	u32 From = Invalid;
 	u32 To = Invalid;
 	u32 Link = Invalid;
+	std::optional<ArenaNavigation::RoutePose> Pose{};
 
 	static Segment Walk(u32 From, u32 To) { return From != To ? Segment{From, To} : Segment{}; }
 	static Segment Ladder(u32 Link) { return {Invalid, Invalid, Link}; }
+	static Segment Stance(u32 Node, ArenaNavigation::RoutePose Pose) { return {Node, Invalid, Invalid, Pose}; }
 	bool operator==(const Segment&) const = default;
 };
 
@@ -171,6 +179,14 @@ public:
 			}
 		}
 		return true;
+	}
+
+	bool AvoidsStance(u32 Now, u32 Node, ArenaNavigation::RoutePose Pose) const
+	{
+		return std::any_of(Exclusions.begin(), Exclusions.end(), [&](const Exclusion& Entry)
+		{
+			return Entry.Active(Now) && Entry.Blocked == Segment::Stance(Node, Pose);
+		});
 	}
 
 	bool AvoidsWalk(u32 Now, u32 From, u32 To) const

@@ -1,5 +1,7 @@
 #include "../../../xrGame/Multiplayer/ArenaMovement.h"
 #include "../../../xrGame/Multiplayer/ArenaLadderRoute.h"
+#include "../../../xrGame/Multiplayer/ArenaStanceMovement.h"
+#include "../../../xrGame/Multiplayer/ArenaStanceRoute.h"
 #include "../../../xrPhysics/PHNPCStance.h"
 
 #include <cstdio>
@@ -255,6 +257,190 @@ static bool NPCStanceTransitions()
 	return Ok;
 }
 
+static bool StanceLegs()
+{
+	using namespace Multiplayer::ArenaNavigation;
+	using enum RoutePose;
+	const std::vector<RouteStep> Mixed{
+		{0, Standing}, {1, Standing, RouteAction::Walk}, {1, Crouching, RouteAction::Crouch},
+		{2, Crouching, RouteAction::Walk}, {3, Crouching, RouteAction::Walk}, {3, Standing, RouteAction::Stand},
+		{4, Standing, RouteAction::Walk}, {8, Standing, RouteAction::Ladder, 7}
+	};
+	const xr_span<const RouteStep> Steps = Mixed;
+	const auto Crouch = FirstWalkLeg(Steps);
+	bool Ok = Expect(Crouch.Nodes == 2 && Crouch.Action == Mixed[2],
+		"Walking stops at the crouch node and does not include the duplicate node or the crouch-only edge.");
+	const RouteStep AfterCrouch{1, Crouching};
+	const RouteStep AfterStand{3, Standing};
+	const RouteStep Crawl[]{AfterCrouch, Mixed[3], Mixed[4], Mixed[5]};
+	const RouteStep Approach[]{AfterStand, Mixed[6], Mixed[7]};
+	const auto Stand = FirstWalkLeg(Crawl);
+	const auto Ladder = FirstWalkLeg(Approach);
+	Ok &= Expect(Stand.Nodes == 3 && Stand.Action == Mixed[5] && Ladder.Nodes == 2 && Ladder.Action == Mixed[7],
+		"Each rebuilt leg begins in its confirmed pose and stops before standing or starting a ladder.");
+	const RouteStep AtGoal[]{AfterCrouch, {1, Standing, RouteAction::Stand}};
+	const auto FinalStand = FirstWalkLeg(AtGoal);
+	const auto FinalCrouch = FirstWalkLeg(xr_span(AtGoal).first(1));
+	Ok &= Expect(FinalStand.Nodes == 1 && FinalStand.Action == AtGoal[1] && FinalCrouch.Nodes == 1 && !FinalCrouch.Action,
+		"A transition at the destination is still an action. A crouch-only arrival has no extra stand action.");
+	return Ok;
+}
+
+static bool StanceExecution()
+{
+	using namespace Multiplayer::ArenaNavigation;
+	using enum RoutePose;
+	using enum StanceProgress;
+	using NPCStance::Result;
+	const RouteStep Crouch{11, Crouching, RouteAction::Crouch};
+	const RouteStep Stand{14, Standing, RouteAction::Stand};
+	StanceTransition Motor;
+	RoutePose Physical = Standing;
+	u32 Probes = 0;
+	Result Response = Result::Deferred;
+	const auto Probe = [&](RoutePose Target)
+	{
+		++Probes;
+		if (Response == Result::Applied)
+		{
+			Physical = Target;
+		}
+		return Response;
+	};
+	const auto Observe = [&](u32 Now, u64 Step, bool Grounded = true, bool AtNode = true, bool Settled = true)
+	{
+		return Motor.Observe(Now, {Step, {}, Grounded}, AtNode, Settled, Probe);
+	};
+
+	Motor.Arm(Crouch);
+	bool Ok = Expect(Observe(100, 8) == Idle && Probes == 0 && Motor.Action() == Crouch,
+		"An armed action cannot resize the body while it is walking.");
+	Motor.Arrive(110, 9);
+	Ok &= Expect(Observe(111, 9) == Waiting && Observe(120, 10, false) == Waiting &&
+		Observe(130, 11, true, true, false) == Waiting && Probes == 0 && Physical == Standing,
+		"The motor waits with steering stopped for a new grounded and settled sample.");
+	Ok &= Expect(Observe(140, 12) == Waiting && Observe(141, 12) == Waiting && Observe(142, 11) == Waiting &&
+		Probes == 1 && Physical == Standing && Motor.Action() == Crouch,
+		"A deferred resize keeps the current stance and retries only on a fresh physics step.");
+	Response = Result::Applied;
+	Ok &= Expect(Observe(150, 13) == Applied && !Motor.Action() && Observe(151, 14) == Idle && Probes == 2 &&
+		Physical == Crouching, "A confirmed crouch advances once and becomes the physical starting pose of the next leg.");
+	Motor.Arm(Stand);
+	Motor.Arrive(160, 15);
+	Response = Result::Blocked;
+	Ok &= Expect(Observe(170, 16) == Failed && !Motor.Action() && Probes == 3 && Physical == Crouching,
+		"A blocked stand ends that attempt and leaves the body crouched.");
+	Motor.Arm(Stand);
+	Motor.Arrive(180, 17);
+	Response = Result::Applied;
+	Ok &= Expect(Observe(190, 18) == Applied && Probes == 4 && Physical == Standing,
+		"After reaching a safe standing point the body can stand before continuing.");
+	Motor.Arm(Crouch);
+	Motor.Arrive(200, 19);
+	Ok &= Expect(Observe(210, 20, true, false) == LostNode && !Motor.Action() && Probes == 4,
+		"Being pushed out of the transition cell requires fresh projection before probing.");
+	Motor.Arm(Crouch);
+	Motor.Arrive(220, 21);
+	Motor.Clear();
+	Ok &= Expect(Observe(230, 22) == Idle && Probes == 4 && Physical == Standing,
+		"Replacing the route discards a pending resize.");
+	Motor.Arm(Crouch);
+	Motor.Arrive(240, 23);
+	Response = Result::Deferred;
+	Ok &= Expect(Observe(1800, 23) == Waiting && Probes == 4,
+		"A frozen simulation alone cannot reject a transition.");
+	Motor.Arrive(1800, 23);
+	Ok &= Expect(Observe(1810, 24) == Failed && !Motor.Action() && Physical == Standing,
+		"A genuinely deferred transition times out without changing the body or resetting its original deadline.");
+	Motor.Arm(Crouch);
+	Motor.Arrive(1820, 25);
+	Response = Result::InvalidDimensions;
+	Ok &= Expect(Observe(1830, 26) == Failed && Physical == Standing,
+		"A configuration rejected by physics cannot advance the route.");
+	return Ok;
+}
+
+static bool LiveRoutePose()
+{
+	using namespace Multiplayer::ArenaNavigation;
+	using enum RoutePose;
+	const NPCStance::Dimensions Stand{.70f, 1.80f, .70f}, Crouch{.80f, 1.20f, .80f};
+	const NPCStance::BodyProfile Upright{Stand, Crouch, NPCStance::CharacterShape(Stand)};
+	const NPCStance::BodyProfile Bent{Stand, Crouch, NPCStance::CharacterShape(Crouch)};
+	const NPCStance::BodyProfile Unknown{Stand, Crouch, {0.4f, 0.6f}};
+	const NPCStance::BodyProfile Identical{Stand, Stand, NPCStance::CharacterShape(Stand)};
+	const auto Request = MakeStanceRouteRequest(1, 2, false, Upright, Crouching);
+	bool Ok = Expect(Request && Request->Start == 1 && Request->Goal == 2 && Request->StartPose == Standing &&
+		Request->CanCrouch && Request->GoalPose == Crouching, "Live geometry overrides stale pose and allows a crouch-only goal.");
+	const auto Crouched = MakeStanceRouteRequest(2, 1, true, Bent, Standing);
+	Ok &= Expect(Crouched && Crouched->StartPose == Crouching && Crouched->GoalPose == Standing,
+		"A new order while crouched starts from live geometry and requires standing at a standing-capable goal.");
+	const auto Legacy = MakeStanceRouteRequest(1, 2, true, {}, {});
+	Ok &= Expect(Legacy && Legacy->StartPose == Standing && Legacy->GoalPose == Standing && !Legacy->CanCrouch &&
+		!MakeStanceRouteRequest(1, 2, true, Unknown, {}),
+		"Missing legacy pose information permits standing, but a known mismatched body has no valid route.");
+	const auto Confirmed = MakeStanceRouteRequest(1, 2, true, Identical, Crouching);
+	Ok &= Expect(Confirmed && Confirmed->StartPose == Crouching,
+		"Physically identical configurations use the last confirmed logical pose.");
+	Recovery Policy;
+	Policy.SetRoute(9, 2);
+	Policy.Reject(100, Segment::Stance(1, Standing));
+	Ok &= Expect(!Policy.CanPlan(599) && Policy.CanPlan(600) && Policy.AvoidsStance(600, 1, Standing) &&
+		!Policy.AvoidsStance(600, 1, Crouching) && !Policy.AvoidsStance(600, 2, Standing) &&
+		!Policy.AvoidsWalk(600, 1, 2) && !Policy.AvoidsStance(2600, 1, Standing),
+		"Recovery temporarily excludes only the failed stationary action.");
+	return Ok;
+}
+
+static bool BoundResizeAtFixedStep()
+{
+	using namespace Multiplayer::ArenaNavigation;
+	using enum RoutePose;
+	using namespace NPCStance;
+	const Dimensions Stand{.70f, 1.80f, .70f}, Crouch{.80f, 1.20f, .80f};
+	const StanceProfile Baked{{.40f, 1.80f}, {.40f, 1.20f}};
+	BodyProfile Body{Stand, Crouch, CharacterShape(Stand)};
+	Transition Physics;
+	StanceTransition Motor;
+	u32 Probes = 0;
+	bool Obstructed = false;
+	const auto Execute = [&](u32 Now, u64 ActualStep, u64 CompletedStep)
+	{
+		return Motor.Observe(Now, {ActualStep, {}, true}, true, true, [&](RoutePose Target)
+		{
+			const auto Dimensions = BoundStanceTarget(Target, Baked, Body);
+			if (!Dimensions)
+			{
+				return NPCStance::Result::InvalidDimensions;
+			}
+			return Physics.TryChange({ActualStep, CompletedStep, 0, true, true}, *Dimensions, Body.Current,
+				[&](const Shape&) { ++Probes; return Obstructed; }, [&](Shape Proposed) { Body.Current = Proposed; });
+		});
+	};
+
+	Motor.Arm({2, Crouching, RouteAction::Crouch});
+	Motor.Arrive(100, 8);
+	bool Ok = Expect(Execute(110, 9, 8) == StanceProgress::Waiting && Probes == 0 &&
+		Body.Current == CharacterShape(Stand), "An uncompleted world step cannot apply the bound crouch shape.");
+	Ok &= Expect(Execute(120, 10, 10) == StanceProgress::Applied && Probes == 1 &&
+		Body.Current == CharacterShape(Crouch), "Crouch applies the same configured shape admitted by the planner.");
+	Motor.Arm({4, Standing, RouteAction::Stand});
+	Motor.Arrive(220, 20);
+	Obstructed = true;
+	Ok &= Expect(Execute(230, 21, 21) == StanceProgress::Failed && Probes == 2 &&
+		Body.Current == CharacterShape(Crouch), "A physical blocker prevents a bound stand while retaining crouch geometry.");
+	Body.Standing.Height = 1.9f;
+	Ok &= Expect(!BoundStanceTarget(Standing, Baked, Body) && !BoundStanceTarget(Standing, {}, Body),
+		"Changing the configured dimensions or losing the bake cannot authorize a stale pending resize.");
+	Body.Standing = Stand;
+	Obstructed = false;
+	Motor.Arm({5, Standing, RouteAction::Stand});
+	Motor.Arrive(330, 30);
+	Ok &= Expect(Execute(340, 31, 31) == StanceProgress::Applied && Probes == 3 &&
+		Body.Current == CharacterShape(Stand), "The unchanged configured stand shape can apply at another node.");
+	return Ok;
+}
+
 bool Run()
 {
 	bool Ok = ConfirmedWalking();
@@ -263,6 +449,10 @@ bool Run()
 	Ok &= BoundedSteering();
 	Ok &= NPCStanceGeometry();
 	Ok &= NPCStanceTransitions();
+	Ok &= StanceLegs();
+	Ok &= StanceExecution();
+	Ok &= LiveRoutePose();
+	Ok &= BoundResizeAtFixedStep();
 	if (Ok)
 	{
 		std::puts("Arena movement checks passed");

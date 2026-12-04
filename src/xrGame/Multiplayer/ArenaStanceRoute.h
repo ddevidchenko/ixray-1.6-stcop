@@ -2,34 +2,11 @@
 
 #include "ArenaLadderRoute.h"
 #include "ArenaNavigationPackage.h"
+#include "ArenaRouteTypes.h"
 #include "../../xrPhysics/PHNPCStance.h"
 
 namespace Multiplayer::ArenaNavigation
 {
-enum class RoutePose
-{
-	Standing,
-	Crouching
-};
-
-enum class RouteAction
-{
-	Start,
-	Walk,
-	Crouch,
-	Stand,
-	Ladder
-};
-
-struct RouteRequest
-{
-	u32 Start;
-	u32 Goal;
-	RoutePose StartPose = RoutePose::Standing;
-	std::optional<RoutePose> GoalPose{};
-	bool CanCrouch = false;
-};
-
 // Bind the admitted pose to the live body, then restrict crouch use to a baked
 // envelope that contains the configured NPC collision shape for that pose.
 inline std::optional<RouteRequest> BindStanceRequest(RouteRequest Request, const std::optional<StanceProfile>& Baked,
@@ -62,20 +39,23 @@ inline std::optional<RouteRequest> BindStanceRequest(RouteRequest Request, const
 	return NeedsCrouch && !Request.CanCrouch ? std::nullopt : std::optional{Request};
 }
 
-struct RouteStep
+inline std::optional<NPCStance::Dimensions> BoundStanceTarget(RoutePose Target, const std::optional<StanceProfile>& Baked,
+	const std::optional<NPCStance::BodyProfile>& Body)
 {
-	u32 Vertex;
-	RoutePose Pose = RoutePose::Standing;
-	RouteAction Action = RouteAction::Start;
-	u32 Link = ArenaLadders::NoLink;
-	bool operator==(const RouteStep&) const = default;
-};
+	const auto From = Target == RoutePose::Standing ? RoutePose::Crouching : RoutePose::Standing;
+	const auto Bound = BindStanceRequest({0, 0, From, Target, true}, Baked, Body);
+	if (!Bound || !Bound->CanCrouch || !Body)
+	{
+		return {};
+	}
+	return Target == RoutePose::Standing ? Body->Standing : Body->Crouching;
+}
 
 // Walk cost also admits or rejects each directed edge. Ladders are supplied by the
 // caller after obstacle, reservation and recovery checks. Costs are in distance units.
-template <class Path, class NativeLink, class WalkCost, class Ladders, class Estimate>
+template <class Path, class NativeLink, class WalkCost, class Ladders, class Estimate, class CanChange>
 ArenaLadders::RouteResult FindStanceRoute(const StanceTable* Stances, const RouteRequest& Request, u32 Budget, Path& Out,
-	f32 ChangeCost, NativeLink StandingLink, WalkCost Cost, Ladders LadderEdges, Estimate Heuristic)
+	f32 ChangeCost, NativeLink StandingLink, WalkCost Cost, Ladders LadderEdges, Estimate Heuristic, CanChange ChangeAllowed)
 {
 	using enum RoutePose;
 	const auto Allows = [&](u32 Node, RoutePose Pose)
@@ -116,7 +96,7 @@ ArenaLadders::RouteResult FindStanceRoute(const StanceTable* Stances, const Rout
 			}
 
 			const auto NextPose = From.Pose == Standing ? Crouching : Standing;
-			if (Allows(From.Vertex, NextPose))
+			if (Allows(From.Vertex, NextPose) && ChangeAllowed(From.Vertex, NextPose))
 			{
 				const auto Action = NextPose == Crouching ? RouteAction::Crouch : RouteAction::Stand;
 				Visit(RouteStep{From.Vertex, NextPose, Action}, ChangeCost);

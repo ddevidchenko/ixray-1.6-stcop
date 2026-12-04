@@ -1,4 +1,5 @@
 #include "../../../xrGame/Multiplayer/ArenaStanceRoute.h"
+#include "../../../xrGame/Multiplayer/ArenaMovement.h"
 
 #include <array>
 #include <cstdio>
@@ -431,6 +432,8 @@ static bool StanceRouting()
 	bool LadderAvailable = true;
 	f32 ChangeCost = 1.f;
 	u32 Blocked = None;
+	Multiplayer::ArenaMovement::Recovery Recovery;
+	Recovery.SetRoute(1, 7);
 	NPCStance::BodyProfile Body{{.70f, 1.80f, .70f}, {.80f, 1.20f, .80f}, {}};
 	const auto Find = [&](RouteRequest Request, u32 Budget = 32, bool Legacy = false)
 	{
@@ -460,7 +463,8 @@ static bool StanceRouting()
 						Visit(Link.Exit, 0, Link.Cost);
 					}
 				}
-			}, [](u32) { return 0.f; });
+			}, [](u32) { return 0.f; },
+			[&](u32 Node, RoutePose Target) { return !Recovery.AvoidsStance(600, Node, Target); });
 	};
 	using enum RoutePose;
 	using enum RouteAction;
@@ -472,6 +476,12 @@ static bool StanceRouting()
 	const std::vector<RouteStep> StandingPath{{0}, {6, Standing, Walk}, {7, Standing, Walk}};
 	Ok &= Expect("the cheaper route preserves both stationary transitions and the ladder action",
 		Find(Mixed) == RouteResult::Found && Path == MixedPath);
+	Recovery.Reject(100, Multiplayer::ArenaMovement::Segment::Stance(3, Standing));
+	Ok &= Expect("a blocked stand on the shortcut selects the standing detour",
+		Find(Mixed) == RouteResult::Found && Path == StandingPath);
+	Ok &= Expect("a blocked stand cannot implicitly stand a crouched body at its goal",
+		Find({2, 3, Crouching, Standing, true}) == RouteResult::Unreachable && Path.empty());
+	Recovery.SetRoute(1, 8);
 	ChangeCost = 9.f;
 	Ok &= Expect("a capable caller takes the standing detour when transitions cost more",
 		Find(Mixed) == RouteResult::Found && Path == StandingPath);

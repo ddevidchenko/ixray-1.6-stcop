@@ -96,6 +96,7 @@ public:
 	IC		void	danger_head_speed				(const float &speed);
 
 private:
+	void ApplyArenaStance(stalker_movement_params& Params) const;
 	IC		void	setup_head_speed				(stalker_movement_params& movement_params);
 	IC		void	add_velocity					(int mask, float linear, float compute_angular, float angular);
 	IC		void	add_velocity					(int mask, float linear, float compute_angular);
@@ -103,11 +104,13 @@ private:
 			void	init_velocity_masks				();
 			void	setup_movement_params			(stalker_movement_params& movement_params);
 			bool	script_control					();
-			void	setup_velocities				(stalker_movement_params& movement_params);
+			void	setup_velocities				(EBodyState BodyState, EMentalState MentalState, EMovementType MovementType);
 			void	parse_velocity_mask				(stalker_movement_params& movement_params);
 			void	check_for_bad_path				(stalker_movement_params& movement_params);
 
 protected:
+	void OnArenaStanceChanged() override;
+	float ArenaCrouchSpeed() const override;
 			void	update							(stalker_movement_params& movement_params);
 
 private:

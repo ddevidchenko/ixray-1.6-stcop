@@ -430,7 +430,7 @@ void CMovementManager::on_frame					(CPHMovementControl *movement_control, Fvect
 		{
 			update_path();
 		}
-		if (!MoveArenaLadder(*movement_control, dest_position))
+		if (!MoveArenaStance(*movement_control, dest_position) && !MoveArenaLadder(*movement_control, dest_position))
 		{
 			MoveArenaWalk(*movement_control, dest_position);
 		}

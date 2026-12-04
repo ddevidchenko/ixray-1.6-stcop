@@ -1,7 +1,6 @@
 #include "StdAfx.h"
 #include "movement_manager.h"
 #include "Multiplayer/ArenaLadderNavigation.h"
-#include "Multiplayer/ArenaStanceRoute.h"
 #include "CharacterPhysicsSupport.h"
 #include "ClimableObject.h"
 #include "Creature.h"
@@ -39,9 +38,16 @@ bool CMovementManager::UsesArenaMovement() const
 u32 CMovementManager::WalkDestinationVertex() const
 {
 	const auto* Links = ai().ArenaLadderLinks();
-	if (Links && Links->Generation() == ArenaLadder.MapGeneration && ArenaLadder.NextLink != NoLink)
+	if (Links && Links->Generation() == ArenaLadder.MapGeneration)
 	{
-		return Links->Link(ArenaLadder.NextLink).Entry;
+		if (const auto Action = ArenaStance.Action(); Action && level_path().actual())
+		{
+			return Action->Vertex;
+		}
+		if (ArenaLadder.NextLink != NoLink)
+		{
+			return Links->Link(ArenaLadder.NextLink).Entry;
+		}
 	}
 	return level_dest_vertex_id();
 }
@@ -87,7 +93,7 @@ void CMovementManager::ProcessArenaLevelPath()
 
 	auto* Support = object().character_physics_support();
 	auto* Physics = Support ? Support->movement() : nullptr;
-	if (!Physics || !Physics->CanDriveArenaCharacter() || object().animation_movement_controlled() ||
+	if (!Physics || !Physics->CanDriveArenaCharacter() || Physics->PhysicsOnlyMode() || object().animation_movement_controlled() ||
 		!Physics->PHCharacter()->HasGroundSupport())
 	{
 		return;
@@ -96,27 +102,37 @@ void CMovementManager::ProcessArenaLevelPath()
 	Physics->PHCharacter()->GetPosition(Feet);
 	const u32 Start = Links.ProjectWalkVertex(Feet);
 	using namespace Multiplayer::ArenaNavigation;
-	// This motor executes standing walking segments and ladders.
-	const RouteRequest Request{Start, Goal};
 	xr_vector<RouteStep> Route;
-	if (!Links.Plan(restrictions(), *Physics, object().ID(), Request, ArenaPathNodes, ArenaRecovery, Now, Route))
+	if (!Links.Plan(restrictions(), *Physics, object().ID(), Start, Goal, ArenaPose, ArenaPathNodes, ArenaRecovery, Now, Route))
 	{
 		ArenaRecovery.Reject(Now, {});
 		return;
 	}
 
+	if (Links.HasStanceProfile() && ArenaPose != Route.front().Pose)
+	{
+		ArenaPose = Route.front().Pose;
+		OnArenaStanceChanged();
+	}
+	const auto Leg = Multiplayer::ArenaMovement::FirstWalkLeg(Route);
 	auto& Walk = level_path_path();
 	Walk.clear();
-	for (const auto& Step : Route)
+	for (const auto& Step : xr_span<const RouteStep>(Route).first(Leg.Nodes))
 	{
-		if (Step.Action == RouteAction::Ladder)
-		{
-			ArenaLadder.NextLink = Step.Link;
-			break;
-		}
 		Walk.push_back(Step.Vertex);
 	}
-	const Fvector End = ArenaLadder.NextLink != NoLink ? ai().level_graph().vertex_position(Walk.back()) : detail().dest_position();
+	if (Leg.Action)
+	{
+		if (Leg.Action->Action == RouteAction::Ladder)
+		{
+			ArenaLadder.NextLink = Leg.Action->Link;
+		}
+		else
+		{
+			ArenaStance.Arm(*Leg.Action);
+		}
+	}
+	const Fvector End = Leg.Action ? ai().level_graph().vertex_position(Walk.back()) : detail().dest_position();
 	detail().set_start_direction(Fvector().setHP(-m_body.current.yaw, 0.f));
 	if (!detail().BuildArenaPath(Walk, Feet, End))
 	{
@@ -140,6 +156,7 @@ void CMovementManager::ProcessArenaLevelPath()
 void CMovementManager::InvalidateArenaRoute()
 {
 	ArenaLadder.NextLink = NoLink;
+	ArenaStance.Clear();
 	ArenaWalkFinished = false;
 	level_path().make_inactual();
 	detail().make_inactual();
@@ -171,6 +188,8 @@ void CMovementManager::CancelArenaLadder(CPHMovementControl* Physics)
 	}
 	ArenaLadder = {};
 	ArenaRecovery = {};
+	ArenaStance.Clear();
+	ArenaPose.reset();
 	ArenaWalkFinished = false;
 }
 

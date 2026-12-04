@@ -10,7 +10,7 @@
 
 #include "Multiplayer/ArenaLadderTraversal.h"
 #include "Multiplayer/ArenaStalkerPose.h"
-#include "Multiplayer/ArenaMovement.h"
+#include "Multiplayer/ArenaStanceMovement.h"
 
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
@@ -181,6 +181,8 @@ private:
 	ArenaLadderState ArenaLadder;
 
 	Multiplayer::ArenaMovement::WalkController ArenaWalker;
+	Multiplayer::ArenaMovement::StanceTransition ArenaStance;
+	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaPose;
 	Multiplayer::ArenaMovement::Recovery ArenaRecovery;
 	u32 ArenaNextWaypoint = 0;
 	bool ArenaWalkFinished = false;
@@ -191,6 +193,7 @@ private:
 
 	void TraceArenaWalk(bool DirectPlacement);
 	void ProcessArenaLevelPath();
+	bool MoveArenaStance(CPHMovementControl& Physics, Fvector& Position);
 	bool MoveArenaLadder(CPHMovementControl& Physics, Fvector& Position);
 	void MoveArenaWalk(CPHMovementControl& Physics, Fvector& Position);
 	void ReplanArenaRoute(Multiplayer::ArenaMovement::Segment Blocked = {});
@@ -206,6 +209,9 @@ private:
 
 protected:
 	bool UsesArenaMovement() const;
+	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;
+	virtual void OnArenaStanceChanged() {}
+	virtual float ArenaCrouchSpeed() const { return 0.f; }
 	virtual bool ArenaDoorReady(float) { return true; }
 	virtual void	teleport				(u32 game_vertex_id);
 

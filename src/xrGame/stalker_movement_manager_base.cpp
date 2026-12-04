@@ -307,7 +307,7 @@ void stalker_movement_manager_base::setup_movement_params	(stalker_movement_para
 		detail().set_use_dest_orientation	(false);
 }
 
-void stalker_movement_manager_base::setup_velocities		(stalker_movement_params& movement_params)
+void stalker_movement_manager_base::setup_velocities		(EBodyState BodyState, EMentalState MentalState, EMovementType MovementType)
 {
 	// setup desirable velocities mask
 	// if we want to stand, do not setup velocity to prevent path rebuilding
@@ -315,7 +315,7 @@ void stalker_movement_manager_base::setup_velocities		(stalker_movement_params& 
 	int						velocity_mask = eVelocityPositiveVelocity;
 
 	// setup body state
-	switch (movement_params.m_body_state) {
+	switch (BodyState) {
 		case eBodyStateCrouch : {
 			velocity_mask	|= eVelocityCrouch;
 			break;
@@ -328,7 +328,7 @@ void stalker_movement_manager_base::setup_velocities		(stalker_movement_params& 
 	}
 
 	// setup mental state
-	switch (movement_params.m_mental_state) {
+	switch (MentalState) {
 		case eMentalStateDanger : {
 			velocity_mask	|= eVelocityDanger;
 			break;
@@ -344,7 +344,7 @@ void stalker_movement_manager_base::setup_velocities		(stalker_movement_params& 
 	}
 
 	// setup_movement_type
-	switch (movement_params.m_movement_type) {
+	switch (MovementType) {
 		case eMovementTypeWalk : {
 			velocity_mask	|= eVelocityWalk;
 			break;
@@ -551,6 +551,41 @@ void stalker_movement_manager_base::set_nearest_accessible_position(Fvector desi
 	set_desired_position		(&desired_position);
 }
 
+void stalker_movement_manager_base::ApplyArenaStance(stalker_movement_params& Params) const
+{
+	using enum Multiplayer::ArenaNavigation::RoutePose;
+	const auto Pose = ArenaRoutePose();
+	if (!Pose)
+	{
+		return;
+	}
+	Params.m_body_state = *Pose == Crouching ? eBodyStateCrouch : eBodyStateStand;
+	if (*Pose == Crouching)
+	{
+		Params.m_mental_state = eMentalStateDanger;
+		if (Params.m_movement_type == eMovementTypeRun)
+		{
+			Params.m_movement_type = eMovementTypeWalk;
+		}
+	}
+}
+
+void stalker_movement_manager_base::OnArenaStanceChanged()
+{
+	m_current.m_mental_state = m_target.m_mental_state;
+	ApplyArenaStance(m_current);
+	if (m_target.m_movement_type != eMovementTypeStand)
+	{
+		const auto MovementType = m_current.m_body_state == eBodyStateCrouch ? eMovementTypeWalk : m_target.m_movement_type;
+		setup_velocities(m_current.m_body_state, m_current.m_mental_state, MovementType);
+	}
+}
+
+float stalker_movement_manager_base::ArenaCrouchSpeed() const
+{
+	return std::abs(m_velocities->velocity(eMentalStateDanger, eBodyStateCrouch, eMovementTypeWalk, eMovementDirectionForward));
+}
+
 void stalker_movement_manager_base::update	(u32 time_delta)
 {
 	VERIFY						((m_target.m_mental_state != eMentalStateFree) || (m_target.m_body_state != eBodyStateCrouch));
@@ -564,6 +599,7 @@ void stalker_movement_manager_base::update	(u32 time_delta)
 
 void stalker_movement_manager_base::update	(stalker_movement_params& movement_params)
 {
+	ApplyArenaStance(movement_params);
 	if (m_force_update || (movement_type() != eMovementTypeStand))
 		setup_movement_params	(movement_params);
 
@@ -571,12 +607,13 @@ void stalker_movement_manager_base::update	(stalker_movement_params& movement_pa
 		return;
 
 	if (m_force_update || (movement_type() != eMovementTypeStand))
-		setup_velocities		(movement_params);
+		setup_velocities(movement_params.m_body_state, movement_params.m_mental_state, movement_params.m_movement_type);
 
 	if (m_force_update || (movement_type() != eMovementTypeStand))
 		update_path				();
 
 	parse_velocity_mask			(movement_params);
+	ApplyArenaStance(movement_params);
 
 	check_for_bad_path			(movement_params);
 }

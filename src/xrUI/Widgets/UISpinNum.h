@@ -20,6 +20,7 @@ public:
 
 			void	SetMax				(int max)	{m_iMax=max;};
 			void	SetMin				(int min)	{m_iMin=min;};
+			void SetRange(int Min, int Max, int Value);
 			int		Value				() const {return m_iVal;}
 protected:
 			void	SetValue			(int v);

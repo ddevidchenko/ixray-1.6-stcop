@@ -1,4 +1,6 @@
 #pragma once
+
+#include "Multiplayer/LocalBotSpawns.h"
 #include "../xrNetServer/NET_Server.h"
 #include "game_sv_base.h"
 #include "id_generator.h"
@@ -79,6 +81,7 @@ class xrServer :
 private:
 	xrS_entities				entities;
 	xr_multiset<svs_respawn>	q_respawn;
+	xr_unique_ptr<Multiplayer::LocalBotMatch::Spawns> LocalBots;
 	xr_vector<u16>				conn_spawned_ids;
 	cheaters_t					m_cheaters;
 	
@@ -249,7 +252,8 @@ public:
 	void					entity_Destroy		(CSE_Abstract *&P);
 	u32						GetEntitiesNum		()			{ return (u32)entities.size(); };
 	CSE_Abstract*			GetEntity			(u32 Num);
-	bool HasLivingStalker() const;
+	u32 LivingStalkerCount() const;
+	u32 RequestedLocalBots() const { return LocalBots ? LocalBots->Count() : 0; }
 	u32 const				GetLastUpdatesSize	() const { return m_last_updates_size; };
 
 	xrClientData*			ID_to_client		(ClientID ID, bool ScanAll = false ) { return (xrClientData*)(IPureServer::ID_to_client( ID, ScanAll)); }
@@ -259,7 +263,7 @@ public:
 	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Disconnect			();
 	virtual void			Update				();
-	void					SLS_Default			();
+	bool					SLS_Default			();
 	void					SLS_Clear			();
 	void					SLS_Save			(IWriter&	fs);
 	void					SLS_Load			(IReader&	fs);	

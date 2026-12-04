@@ -167,7 +167,8 @@ bool CLevel::net_start2				()
 	if (net_start_result_total && m_caServerOptions.size())
 	{
 		GameDescriptionData game_descr;
-		if ((m_connect_server_err=Server->Connect(m_caServerOptions, game_descr))!=xrServer::ErrNoError)
+		m_connect_server_err = Server->Connect(m_caServerOptions, game_descr);
+		if (m_connect_server_err != xrServer::ErrNoError || !Server->SLS_Default())
 		{
 			net_start_result_total = false;
 			Server->Disconnect();
@@ -175,7 +176,6 @@ bool CLevel::net_start2				()
 			Msg				("! Failed to start server.");
 			return true;
 		}
-		Server->SLS_Default		();
 		map_data.m_name			= Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)
 			g_pGamePersistent->LoadTitle(true, map_data.m_name);

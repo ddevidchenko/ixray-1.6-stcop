@@ -7,6 +7,7 @@
 #include "../../xrUI/Widgets/UIFrameLineWnd.h"
 #include "../../xrUI/Widgets/UI3tButton.h"
 #include "../../xrUI/Widgets/UISpinText.h"
+#include "../../xrUI/Widgets/UISpinNum.h"
 #include "../../xrUI/UIXmlInit.h"
 #include "UIMapInfo.h"
 #include "../../xrUI/Widgets/UIComboBox.h"
@@ -127,7 +128,13 @@ void CUIMapList::SetBotMapsOnly(bool Enabled)
 	}
 }
 
-const char* CUIMapList::StartLocalBotMatch(const char* Player)
+void CUIMapList::ConfigureLocalBotCount(CUISpinNum* Count)
+{
+	using namespace Multiplayer::LocalBotMatch;
+	Count->SetRange(1, int(MaxBotCount), int(DefaultBotCount));
+}
+
+const char* CUIMapList::StartLocalBotMatch(const char* Player, u32 Count)
 {
 	if (!CanPlayWithBots() || !BotMapsOnly)
 	{
@@ -143,7 +150,7 @@ const char* CUIMapList::StartLocalBotMatch(const char* Player)
 	{
 		return "st_local_bots_map_missing";
 	}
-	return MainMenu()->StartLocalBotMatch(Map.map_name.c_str(), Map.map_ver.c_str(), Player);
+	return MainMenu()->StartLocalBotMatch(Map.map_name.c_str(), Map.map_ver.c_str(), Player, Count);
 }
 
 bool CUIMapList::LocalBotMatchStarting()
@@ -616,6 +623,7 @@ void CUIMapList::script_register(lua_State* L)
 		.def("StartDedicatedServer",	&CUIMapList::StartDedicatedServer)
 		.def("CanPlayWithBots", &CUIMapList::CanPlayWithBots)
 		.def("SetBotMapsOnly", &CUIMapList::SetBotMapsOnly)
+		.def("ConfigureLocalBotCount", &CUIMapList::ConfigureLocalBotCount)
 		.def("StartLocalBotMatch", &CUIMapList::StartLocalBotMatch)
 		.def("LocalBotMatchStarting", &CUIMapList::LocalBotMatchStarting)
 		.def("CancelLocalBotMatch", &CUIMapList::CancelLocalBotMatch)

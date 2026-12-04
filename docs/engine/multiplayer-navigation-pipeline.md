@@ -158,6 +158,8 @@ The loader resolves the map through `$level$` and the game materials through `$g
 4. When required navigation is missing or invalid, bot-enabled startup fails with a map and file diagnostic. Omit the bot option or set `bots=0` for the normal human DM startup.
 5. On unload, stop scheduling arena path work before destroying consumers. Keep graph data alive during object cleanup so stalkers can release ladder reservations. Deferred builders check their generation before reading path data. Discard queued builders before releasing the walk grid, links, caches, and readers.
 
+Play with Bots sends `bot_count=N` to loopback dedicated Deathmatch with `bots=1`. The server prepares a roster before opening the listener. It prefers authored living stalkers on standing nodes and fills remaining positions over reciprocal standing links from authored spawn nodes. Positions must be clear of the player respawn points and the other bots. The server rejects a count it cannot place and reuses the roster on each round restart. Dedicated DM with `bots=1` alone uses the authored spawns.
+
 ### How bots consume it
 
 Project the stalker's feet and a justified tactical destination onto a valid node on the correct floor with its stance/agent clearance. Reuse native graph search and stalker path following, extending them for permitted typed links and collision-checked local waypoints. Execute the next segment through NPC movement/sight/physics or an explicit climb/jump/interaction action. Do not place the body directly along graph coordinates. A future common-player-controller fallback would replace this execution adapter and validate its own capability profile.

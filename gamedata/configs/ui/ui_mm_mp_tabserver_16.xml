@@ -20,6 +20,9 @@
 		<cap_max_players x="17" y="115" width="96" height="25">
 			<text font="letterica16" complex_mode="0" vert_align="c" align="r">mm_mp_maxplayers</text>
 		</cap_max_players>
+		<cap_local_bot_count x="17" y="115" width="96" height="25">
+			<text font="letterica16" complex_mode="0" vert_align="c" align="r">st_local_bots_count</text>
+		</cap_local_bot_count>
 
 	    <edit_server_name x="120" y="38" width="220" height="25" max_symb_count="24">
 		    <text x="3" font="letterica16" complex_mode="0" vert_align="c"/>
@@ -39,6 +42,7 @@
 		<spin_max_players x="120" y="114" width="36" height="20">
 			<options_item entry="mm_net_srv_maxplayers" group="mm_mp_server"/>
 		</spin_max_players>
+		<spin_local_bot_count x="120" y="114" width="36" height="20"/>
 
 
 	    <check_dedicated x="254" y="110" width="35" height="29" stretch="1">

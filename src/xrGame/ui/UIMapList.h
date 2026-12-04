@@ -11,6 +11,7 @@ class CUIStatic;
 class CUIFrameWindow;
 class CUI3tButton;
 class CUISpinText;
+class CUISpinNum;
 class CUIMapInfo;
 class CUIComboBox;
 class CUIXml;
@@ -43,7 +44,8 @@ public:
 			void	StartDedicatedServer();
 	bool CanPlayWithBots();
 	void SetBotMapsOnly(bool Enabled);
-	const char* StartLocalBotMatch(const char* Player);
+	void ConfigureLocalBotCount(CUISpinNum* Count);
+	const char* StartLocalBotMatch(const char* Player, u32 Count);
 	bool LocalBotMatchStarting();
 	void CancelLocalBotMatch();
 			void	ClearList();

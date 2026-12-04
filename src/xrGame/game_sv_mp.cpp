@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+#include "../xrCore/EventManager.h"
 #include "game_sv_mp.h"
 #include "xrServer.h"
 #include "xrMessages.h"
@@ -172,7 +173,11 @@ void game_sv_mp::OnRoundStart()
 	m_server->SLS_Clear	();
 
 	// 3. We have to create them at respawn points and/or specified positions
-	m_server->SLS_Default	();
+	if (!m_server->SLS_Default())
+	{
+		g_pEventManager->Event.Defer("KERNEL:quit");
+		return;
+	}
 
 	//send "RoundStarted" Message To Allclients
 	NET_Packet			P;

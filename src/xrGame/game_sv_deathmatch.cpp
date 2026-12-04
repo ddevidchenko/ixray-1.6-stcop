@@ -1740,13 +1740,23 @@ void game_sv_Deathmatch::OnPlayerConnect(ClientID id_who)
 			if (xrCData == m_server->GetServerClient() && m_server->IsLoopbackOnly() && RequiresBotNavigation())
 			{
 				using namespace Multiplayer::LocalBotMatch;
-				if (m_server->HasLivingStalker())
+				const u32 Count = m_server->LivingStalkerCount();
+				const u32 Requested = m_server->RequestedLocalBots();
+				if (Requested && Count != Requested)
 				{
-					Msg("%s%u", ReadyRecord.data(), u32(m_server->GetPort()));
+					Msg("%s", IncompleteRosterRecord.data());
+				}
+				else if (!Count)
+				{
+					Msg("%s", MissingStalkerRecord.data());
+				}
+				else if (Requested)
+				{
+					Msg("%s%u bots=%u", ReadyRecord.data(), u32(m_server->GetPort()), Count);
 				}
 				else
 				{
-					Msg("%s", MissingStalkerRecord.data());
+					Msg("%s%u", ReadyRecord.data(), u32(m_server->GetPort()));
 				}
 			}
 		}

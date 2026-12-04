@@ -15,6 +15,8 @@ enum class Error
 	None,
 	Navigation,
 	NoStalker,
+	NoSpawnSpace,
+	RosterMismatch,
 	ServerStart,
 	Timeout,
 	JoinFailed,
@@ -33,8 +35,43 @@ struct Decision
 	Error Failure = Error::None;
 };
 
+inline constexpr u32 DefaultBotCount = 4;
+inline constexpr u32 MaxBotCount = 31;
+
+inline constexpr bool ValidBotCount(u32 Count) { return Count >= 1 && Count <= MaxBotCount; }
+
+inline std::optional<u32> ParseBotCount(xr_string_view Options, bool CountAllowed)
+{
+	u32 Count = 0;
+	auto Slash = Options.find('/');
+	while (Slash != xr_string_view::npos)
+	{
+		Options.remove_prefix(Slash + 1);
+		Slash = Options.find('/');
+		const auto Item = Options.substr(0, Slash);
+		const auto Equals = Item.find('=');
+		if (Item.substr(0, Equals) != "bot_count")
+		{
+			continue;
+		}
+		if (!CountAllowed || Count || Equals == xr_string_view::npos)
+		{
+			return {};
+		}
+		const auto Value = Item.substr(Equals + 1);
+		const auto Result = std::from_chars(Value.data(), Value.data() + Value.size(), Count);
+		if (Result.ec != std::errc{} || Result.ptr != Value.data() + Value.size() || !ValidBotCount(Count))
+		{
+			return {};
+		}
+	}
+	return Count;
+}
+
 inline constexpr xr_string_view ReadyRecord = "Local bot match ready: port=";
 inline constexpr xr_string_view MissingStalkerRecord = "Local bot match failed: no stalker spawn";
+inline constexpr xr_string_view NoSpawnSpaceRecord = "Local bot match failed: insufficient standing spawn positions";
+inline constexpr xr_string_view IncompleteRosterRecord = "Local bot match failed: incomplete bot roster";
 
 inline bool MapToken(xr_string_view Token, std::size_t Limit)
 {
@@ -47,15 +84,17 @@ inline bool MapToken(xr_string_view Token, std::size_t Limit)
 								Ch == '_' || Ch == '-' || Ch == '.'; });
 }
 
-inline std::optional<std::string> ServerCommand(xr_string_view Map, xr_string_view Version)
+inline std::optional<std::string> ServerCommand(xr_string_view Map, xr_string_view Version, u32 Count)
 {
-	if (!MapToken(Map, 63) || !MapToken(Version, 23))
+	if (!ValidBotCount(Count) || !MapToken(Map, 63) || !MapToken(Version, 23))
 	{
 		return {};
 	}
 	std::string Command = "server(";
 	Command.append(Map).append("/deathmatch/ver=").append(Version);
-	Command += "/maxplayers=32/public=0/bind=loopback/portsv=0/bots=1) client(127.0.0.1/name=LocalBotServer)";
+	Command += "/maxplayers=32/public=0/bind=loopback/portsv=0/bots=1/bot_count=";
+	Command += std::to_string(Count);
+	Command += ") client(127.0.0.1/name=LocalBotServer)";
 	return Command;
 }
 
@@ -88,6 +127,7 @@ class Output
 {
 	std::string Line;
 	u16 ReadyPort = 0;
+	u32 ReadyCount = 0;
 	Error Rejection = Error::None;
 	bool Discard = false;
 
@@ -105,6 +145,14 @@ class Output
 		{
 			Rejection = Error::NoStalker;
 		}
+		else if (Value == NoSpawnSpaceRecord)
+		{
+			Rejection = Error::NoSpawnSpace;
+		}
+		else if (Value == IncompleteRosterRecord)
+		{
+			Rejection = Error::RosterMismatch;
+		}
 		else if (Value == "Failed to start server." && Rejection == Error::None)
 		{
 			Rejection = Error::ServerStart;
@@ -112,12 +160,32 @@ class Output
 		else if (!ReadyPort && Value.starts_with(ReadyRecord))
 		{
 			Value.remove_prefix(ReadyRecord.size());
-			u16 Candidate = 0;
-			const auto Result = std::from_chars(Value.data(), Value.data() + Value.size(), Candidate);
-			if (Result.ec == std::errc{} && Result.ptr == Value.data() + Value.size())
+			const auto Space = Value.find(' ');
+			const auto PortText = Value.substr(0, Space);
+			u16 Port = 0;
+			const auto Result = std::from_chars(PortText.data(), PortText.data() + PortText.size(), Port);
+			if (Result.ec != std::errc{} || Result.ptr != PortText.data() + PortText.size() || !Port)
 			{
-				ReadyPort = Candidate;
+				return;
 			}
+			if (Space != xr_string_view::npos)
+			{
+				constexpr xr_string_view CountPrefix = " bots=";
+				Value.remove_prefix(Space);
+				if (!Value.starts_with(CountPrefix))
+				{
+					return;
+				}
+				Value.remove_prefix(CountPrefix.size());
+				u32 Count = 0;
+				const auto Parsed = std::from_chars(Value.data(), Value.data() + Value.size(), Count);
+				if (Parsed.ec != std::errc{} || Parsed.ptr != Value.data() + Value.size() || !ValidBotCount(Count))
+				{
+					return;
+				}
+				ReadyCount = Count;
+			}
+			ReadyPort = Port;
 		}
 	}
 
@@ -147,6 +215,7 @@ public:
 	}
 
 	u16 Port() const { return ReadyPort; }
+	u32 Count() const { return ReadyCount; }
 	Error Failure() const { return Rejection; }
 };
 
@@ -162,6 +231,7 @@ class Session
 	};
 	Phase State = Phase::Idle;
 	u64 Began = 0;
+	u32 RequestedCount = 0;
 	static constexpr u64 Timeout = 120000;
 
 	Decision End(Action Next, Error Failure = Error::None)
@@ -171,10 +241,11 @@ class Session
 	}
 
 public:
-	void Begin(u64 Now)
+	void Begin(u64 Now, u32 Count)
 	{
 		State = Phase::Preparing;
 		Began = Now;
+		RequestedCount = Count;
 	}
 
 	bool Preparing() const { return State == Phase::Preparing; }
@@ -212,6 +283,10 @@ public:
 		}
 		if (Preparing() && Log.Port())
 		{
+			if (Log.Count() != RequestedCount)
+			{
+				return End(Action::Fail, Error::RosterMismatch);
+			}
 			State = Phase::Joining;
 			Began = Now;
 			return {Action::Join};

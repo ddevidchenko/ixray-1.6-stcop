@@ -1,6 +1,5 @@
 #include "StdAfx.h"
 #include "MainMenu.h"
-#include "Multiplayer/LocalBotProcess.h"
 #include "../../xrUI/Widgets/UIDialogWnd.h"
 #include "ui/UIMessageBoxEx.h"
 #include "../xrEngine/XR_IOConsole.h"
@@ -511,14 +510,14 @@ void CMainMenu::StartStopMenu(CUIDialogWnd* pDialog, bool bDoHideIndicators)
 }*/
 
 //pureFrame
-const char* CMainMenu::StartLocalBotMatch(const char* Map, const char* Version, const char* Player)
+const char* CMainMenu::StartLocalBotMatch(const char* Map, const char* Version, const char* Player, u32 Count)
 {
 	if (LocalBotServer || g_pGameLevel || g_loading_events.size() || g_pEventManager->Event.Peek("KERNEL:start"))
 	{
 		return "st_local_bots_busy";
 	}
 	auto Server = xr_make_unique<Multiplayer::LocalBotMatch::Process>();
-	if (const auto* Error = Server->Start(Map, Version, Player ? Player : ""))
+	if (const auto* Error = Server->Start(Map, Version, Player ? Player : "", Count))
 	{
 		return Error;
 	}
@@ -589,6 +588,8 @@ void CMainMenu::UpdateLocalBotMatch()
 		{
 		case Error::Navigation: Message = "st_local_bots_navigation"; break;
 		case Error::NoStalker: Message = "st_local_bots_no_stalker"; break;
+		case Error::NoSpawnSpace: Message = "st_local_bots_no_spawn_space"; break;
+		case Error::RosterMismatch: Message = "st_local_bots_roster_mismatch"; break;
 		case Error::Timeout: Message = "st_local_bots_timeout"; break;
 		case Error::JoinFailed: Message = "st_local_bots_join_failed"; break;
 		case Error::ServerExited: Message = "st_local_bots_server_exited"; break;

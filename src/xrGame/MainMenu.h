@@ -16,6 +16,7 @@ class demo_info_loader;
 #include "../../xrUI/Widgets/UIWndCallback.h"
 #include "../xrUI/ui_base.h"
 #include "DemoInfo.h"
+#include "Multiplayer/LocalBotProcess.h"
 
 struct  Patch_Dawnload_Progress{
 	bool		IsInProgress;
@@ -28,11 +29,6 @@ struct  Patch_Dawnload_Progress{
 	const char*		GetStatus		(){return Status.c_str();};
 	const char*		GetFlieName		(){return FileName.c_str();};
 };
-
-namespace Multiplayer::LocalBotMatch
-{
-class Process;
-}
 
 class CMainMenu :
 	public IMainMenu,
@@ -163,7 +159,7 @@ public:
 
 	void			SetErrorDialog					(EErrorDlg ErrDlg);
 	EErrorDlg		GetErrorDialogType				() const { return m_NeedErrDialog; } ;
-	const char* StartLocalBotMatch(const char* Map, const char* Version, const char* Player);
+	const char* StartLocalBotMatch(const char* Map, const char* Version, const char* Player, u32 Count);
 	bool LocalBotMatchStarting() const;
 	void CancelLocalBotMatch();
 	void LocalBotMatchJoinFinished(const char* ClientOptions, bool Success);

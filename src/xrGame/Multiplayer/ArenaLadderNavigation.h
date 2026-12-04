@@ -58,6 +58,8 @@ public:
 	std::optional<NPCStance::Dimensions> StanceTarget(u32 Node, ArenaNavigation::RoutePose Target,
 		const std::optional<NPCStance::BodyProfile>& Body) const;
 	u32 ProjectWalkVertex(const Fvector& Feet) const;
+	bool AllowsStandingSpawn(u32 Node) const;
+	std::optional<ArenaNavigation::StanceClearance> BakedStandingClearance() const;
 	bool AtLanding(u32 Node, const Fvector& Position) const;
 
 private:

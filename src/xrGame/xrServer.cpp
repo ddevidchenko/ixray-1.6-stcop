@@ -28,6 +28,7 @@
 #include "FreeMP/game_sv_freemp.h"
 
 #include "../xrNetServer/NET_AuthCheck.h"
+#include "../xrNetServer/Multiplayer/LoopbackListener.h"
 
 #include "../xrEngine/XR_IOConsole.h"
 #include "../xrEngine/x_ray.h"
@@ -1149,13 +1150,13 @@ bool xrServer::OnCL_QueryHost()
 	return (GetClientsCount() != 0);
 }
 
-bool xrServer::HasLivingStalker() const
+u32 xrServer::LivingStalkerCount() const
 {
-	return std::any_of(entities.begin(), entities.end(), [](const auto& Entry)
+	return u32(std::count_if(entities.begin(), entities.end(), [](const auto& Entry)
 	{
 		auto* Stalker = smart_cast<CSE_ALifeHumanStalker*>(Entry.second);
-		return Stalker && Stalker->g_Alive();
-	});
+		return Stalker && Stalker->g_Alive() && !Stalker->s_flags.is(M_SPAWN_OBJECT_PHANTOM);
+	}));
 }
 
 CSE_Abstract* xrServer::GetEntity(u32 Num)
@@ -1826,6 +1827,7 @@ void xrServer::SLS_Clear()
 			entities.clear();
 		}
 	}
+	q_respawn.clear();
 }
 
 void xrServer::PerformSecretKeysSync(xrClientData* xrCL)
@@ -2294,6 +2296,13 @@ xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionDa
 	auto* ServerGame = game->cast_game_sv_mp();
 	const auto Navigation = ParseMode(g_dedicated_server && ServerGame && game->Type() == eGameIDDeathmatch,
 		*session_name);
+	using namespace Multiplayer::LocalBotMatch;
+	const auto BotCount = ParseBotCount(*session_name, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*session_name));
+	if (!BotCount)
+	{
+		Msg("! Invalid bot_count for this server. Use 1 through %u on loopback dedicated Deathmatch with bots=1.", MaxBotCount);
+		return ErrConnect;
+	}
 	if (ServerGame)
 	{
 		ServerGame->BotNavigationRequired = Navigation == Mode::Bots;
@@ -2316,6 +2325,19 @@ xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionDa
 		}
 
 		game->Create(session_name);
+		if (*BotCount)
+		{
+			auto Prepared = xr_make_unique<Spawns>();
+			const auto Failure = Prepared->Prepare(*this, *BotCount);
+			if (Failure != Error::None)
+			{
+				const auto Record = Failure == Error::NoStalker ? MissingStalkerRecord :
+					Failure == Error::NoSpawnSpace ? NoSpawnSpaceRecord : IncompleteRosterRecord;
+				Msg("%s", Record.data());
+				return false;
+			}
+			LocalBots = std::move(Prepared);
+		}
 		return IPureServer::Connect(*session_name, game_descr) == ErrNoError;
 	});
 
@@ -2435,14 +2457,15 @@ void xrServer::Disconnect()
 	IPureServer::Disconnect();
 	SLS_Clear();
 	xr_delete(game);
+	LocalBots.reset();
 }
 
-void xrServer::SLS_Default()
+bool xrServer::SLS_Default()
 {
 	if (game->custom_sls_default())
 	{
 		game->sls_default();
-		return;
+		return true;
 	}
 
 #ifdef USE_DESIGNER_KEY
@@ -2458,6 +2481,10 @@ void xrServer::SLS_Default()
 		u32 S_id;
 		for (IReader* S = SP->open_chunk_iterator(S_id); S; S = SP->open_chunk_iterator(S_id, S))
 		{
+			if (LocalBots && !LocalBots->IncludesLevelChunk(S_id))
+			{
+				continue;
+			}
 			P.B.count = S->length();
 			S->r(P.B.data, P.B.count);
 
@@ -2485,15 +2512,24 @@ void xrServer::SLS_Default()
 		FS.r_close(SP);
 	}
 
-#ifdef USE_DESIGNER_KEY
-	if (!_designer)
+	if (LocalBots)
 	{
-		return;
+		using namespace Multiplayer::LocalBotMatch;
+		const bool CopiesSpawned = LocalBots->SpawnCopies(*this);
+		const u32 Spawned = LivingStalkerCount();
+		if (!CopiesSpawned || Spawned != LocalBots->Count())
+		{
+			Msg("%s", IncompleteRosterRecord.data());
+			return false;
+		}
+		Msg("Local bot roster spawned: count=%u", Spawned);
+		return true;
 	}
 
-	if (_actor)
+#ifdef USE_DESIGNER_KEY
+	if (!_designer || _actor)
 	{
-		return;
+		return true;
 	}
 
 	_actor = smart_cast<CSE_ALifeCreatureActor*>(entity_Create("actor"));
@@ -2511,6 +2547,7 @@ void xrServer::SLS_Default()
 	clientID.set(0);
 	Process_spawn(packet, clientID);
 #endif
+	return true;
 }
 
 void xrServer::SLS_Load(IReader& fs)

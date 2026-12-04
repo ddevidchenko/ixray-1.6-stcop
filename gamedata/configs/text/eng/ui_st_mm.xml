@@ -90,6 +90,18 @@
 	<string id="mm_mp_client">
 		<text>Client</text>
 	</string>
+	<string id="st_local_bots_count">
+		<text>Bot count</text>
+	</string>
+	<string id="st_local_bots_invalid_count">
+		<text>Choose between 1 and 31 bots.</text>
+	</string>
+	<string id="st_local_bots_no_spawn_space">
+		<text>The map does not have enough standing spawn positions for this bot count.</text>
+	</string>
+	<string id="st_local_bots_roster_mismatch">
+		<text>The local server could not spawn the requested number of stalkers.</text>
+	</string>
 	<string id="st_local_bots_toggle">
 		<text>Play with Bots</text>
 	</string>

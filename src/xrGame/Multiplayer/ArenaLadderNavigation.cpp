@@ -206,6 +206,17 @@ bool ArenaLadderNavigation::SameLadder(u32 First, u32 Second) const
 	return Links[First].BindingId == Links[Second].BindingId;
 }
 
+bool ArenaLadderNavigation::AllowsStandingSpawn(u32 Node) const
+{
+	return Grid.valid_vertex_id(Node) && Grid.is_accessible(Node) && (!Stances || Stances->AllowsStanding(Node));
+}
+
+std::optional<ArenaNavigation::StanceClearance> ArenaLadderNavigation::BakedStandingClearance() const
+{
+	const auto Profile = Stances ? Stances->Profile() : std::nullopt;
+	return Profile ? std::optional{Profile->Standing} : std::nullopt;
+}
+
 bool ArenaLadderNavigation::AtLanding(u32 Node, const Fvector& Position) const
 {
 	return Grid.inside(Node, Position) && Grid.vertex_position(Node).distance_to_xz_sqr(Position) <= _sqr(0.24f) &&

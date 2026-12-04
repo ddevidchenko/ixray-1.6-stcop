@@ -8,6 +8,8 @@
 #include "UISpinNum.h"
 #include "UILines.h"
 
+#include <algorithm>
+
 CUISpinNum::CUISpinNum()
 :	m_iVal(0),
 	m_iMin(0),
@@ -78,6 +80,18 @@ void CUISpinNum::OnBtnDownClick()
 {
 	DecVal						();
 	CUICustomSpin::OnBtnDownClick();
+}
+
+void CUISpinNum::SetRange(int Min, int Max, int Value)
+{
+	if (Min > Max)
+	{
+		return;
+	}
+	m_iMin = Min;
+	m_iMax = Max;
+	m_iVal = std::clamp(Value, Min, Max);
+	SetValue(m_iVal);
 }
 
 void CUISpinNum::SetValue(int v)

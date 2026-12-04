@@ -22,7 +22,7 @@ public:
 	Process(const Process&) = delete;
 	Process& operator=(const Process&) = delete;
 
-	const char* Start(xr_string_view Map, xr_string_view Version, xr_string_view PlayerName);
+	const char* Start(xr_string_view Map, xr_string_view Version, xr_string_view PlayerName, u32 Count);
 	void Stop();
 	bool ReapStopped();
 	bool Preparing() const { return !StoppingSince && Match.Preparing(); }

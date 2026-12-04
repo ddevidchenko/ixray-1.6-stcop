@@ -22,7 +22,8 @@ private:
 	IReader* m_reader;
 	explicit CLevelGraph(xr_unique_ptr<IReader> Reader);
 public:
-	[[nodiscard]] static xr_unique_ptr<CLevelGraph> OpenArena();
+	// The default xr_unique_ptr deleter requires a complete type.
+	[[nodiscard]] static std::unique_ptr<CLevelGraph, xr_special_free<true, CLevelGraph>> OpenArena();
 	[[nodiscard]] xr_span<const u8> ArenaBytes() const;
 					CLevelGraph					();
 	virtual			~CLevelGraph				();

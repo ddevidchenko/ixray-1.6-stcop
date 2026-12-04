@@ -90,6 +90,18 @@
 	<string id="mm_mp_client">
 		<text>Клиент</text>
 	</string>
+	<string id="st_local_bots_count">
+		<text>Число ботов</text>
+	</string>
+	<string id="st_local_bots_invalid_count">
+		<text>Выберите от 1 до 31 бота.</text>
+	</string>
+	<string id="st_local_bots_no_spawn_space">
+		<text>На карте недостаточно мест появления для выбранного числа ботов.</text>
+	</string>
+	<string id="st_local_bots_roster_mismatch">
+		<text>Локальный сервер не смог создать нужное число сталкеров.</text>
+	</string>
 	<string id="st_local_bots_toggle">
 		<text>Игра с ботами</text>
 	</string>

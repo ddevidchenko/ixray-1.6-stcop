@@ -1,15 +1,24 @@
+$CoopTravelConfig = 'configs/sr_teleport_sections.ltx'
+. (Join-Path $PSScriptRoot 'CoopImportReferences.ps1')
+
 function Read-CoopChunkIndex {
-    param([IO.BinaryReader] $Reader, [string] $File)
+    param([IO.BinaryReader] $Reader, [string] $File, $Parent)
 
     $Stream = $Reader.BaseStream
+    $End = $Stream.Length
+    if ($Parent) {
+        if ($Parent.compressed) { throw "$File uses unsupported chunk compression." }
+        $Stream.Position = $Parent.start
+        $End = $Parent.start + $Parent.size
+    }
     $Chunks = @{}
-    while ($Stream.Position -lt $Stream.Length) {
-        if ($Stream.Length - $Stream.Position -lt 8) { throw "$File has a truncated chunk boundary." }
+    while ($Stream.Position -lt $End) {
+        if ($End - $Stream.Position -lt 8) { throw "$File has a truncated chunk boundary." }
         $Tag = $Reader.ReadUInt32()
         $Size = $Reader.ReadUInt32()
         $Id = $Tag -band 0x7fffffff
         $Start = $Stream.Position
-        if ($Size -gt $Stream.Length - $Start) { throw "$File chunk $Id crosses the file boundary." }
+        if ($Size -gt $End - $Start) { throw "$File chunk $Id crosses the file boundary." }
         if ($Chunks.ContainsKey($Id)) { throw "$File has a duplicate chunk $Id." }
         $Chunks[$Id] = @{ start = $Start; size = $Size; compressed = ($Tag -ne $Id) }
         $Stream.Position += $Size
@@ -17,16 +26,16 @@ function Read-CoopChunkIndex {
     return $Chunks
 }
 
-function Read-CoopGraphString {
-    param([IO.BinaryReader] $Reader, [long] $End)
+function Read-CoopStringZ {
+    param([IO.BinaryReader] $Reader, [long] $End, [string] $Field = 'spawn graph level name or section', [int] $Limit = 256)
 
     $Value = [Text.StringBuilder]::new()
-    while ($Reader.BaseStream.Position -lt $End -and $Value.Length -lt 256) {
+    while ($Reader.BaseStream.Position -lt $End -and $Value.Length -le $Limit) {
         $Byte = $Reader.ReadByte()
         if ($Byte -eq 0) { return $Value.ToString() }
         $null = $Value.Append([char] $Byte)
     }
-    throw 'The spawn graph has an unterminated or oversized level name or section.'
+    throw "The $Field is unterminated or oversized."
 }
 
 function Get-CoopSpawnGraph {
@@ -65,21 +74,44 @@ function Get-CoopSpawnGraph {
             throw 'The spawn graph has empty counts.'
         }
         $Levels = @{}
-        $Ids = [Collections.Generic.HashSet[byte]]::new()
+        $Ids = @{}
         for ($Index = 0; $Index -lt $LevelCount; ++$Index) {
-            $Name = Read-CoopGraphString $Reader $End
+            $Name = Read-CoopStringZ $Reader $End
             if ($End - $Stream.Position -lt 30) { throw 'Truncated spawn graph level record.' }
             $Stream.Position += 12
             $Id = $Reader.ReadByte()
-            $null = Read-CoopGraphString $Reader $End
-            if ($End - $Stream.Position -lt 16 -or !$Name -or $Levels.ContainsKey($Name) -or !$Ids.Add($Id)) {
+            $null = Read-CoopStringZ $Reader $End
+            if ($End - $Stream.Position -lt 16 -or !$Name -or $Levels.ContainsKey($Name) -or $Ids.ContainsKey($Id)) {
                 throw 'Invalid or duplicate spawn graph level record.'
             }
-            $Levels[$Name] = @{ id = $Id; guid = [Convert]::ToHexString($Reader.ReadBytes(16)); table = $null }
+            $Level = @{ id = $Id; guid = [Convert]::ToHexString($Reader.ReadBytes(16)); table = $null; anchors = [Collections.Generic.List[int]]::new() }
+            $Levels[$Name] = $Level
+            $Ids[$Id] = $Level
         }
         # Packed graph vertex, edge and death-point records precede the per-level tables in level-ID order.
-        $TableOffset = $Stream.Position + 42L * $VertexCount + 6L * $EdgeCount + 20L * $DeathPointCount
+        $VertexStart = $Stream.Position
+        $EdgeStart = 42L * $VertexCount
+        $EdgeEnd = $EdgeStart + 6L * $EdgeCount
+        $TableOffset = $VertexStart + $EdgeEnd + 20L * $DeathPointCount
         if ($TableOffset -gt $End) { throw 'The spawn graph records exceed its chunk boundary.' }
+        $VertexLevels = [byte[]]::new($VertexCount)
+        $VertexNodes = [uint32[]]::new($VertexCount)
+        $VertexEdgeOffsets = [uint32[]]::new($VertexCount)
+        $VertexEdgeCounts = [byte[]]::new($VertexCount)
+        for ($Index = 0; $Index -lt $VertexCount; ++$Index) {
+            $Stream.Position += 24
+            $Packed = $Reader.ReadUInt32()
+            $LevelId = [byte] ($Packed -band 0xff)
+            if (!$Ids.ContainsKey($LevelId)) { throw "Game graph vertex $Index references unknown map ID $LevelId." }
+            $VertexLevels[$Index] = $LevelId
+            $VertexNodes[$Index] = $Packed -shr 8
+            $Ids[$LevelId].anchors.Add($Index)
+            $Stream.Position += 4 # location types
+            $VertexEdgeOffsets[$Index] = $Reader.ReadUInt32()
+            $Stream.Position += 4 # death-point offset
+            $VertexEdgeCounts[$Index] = $Reader.ReadByte()
+            ++$Stream.Position # death-point count
+        }
         $Stream.Position = $TableOffset
         foreach ($Level in $Levels.Values | Sort-Object -Property { $_.id }) {
             if ($End - $Stream.Position -lt 48) { throw 'Truncated embedded cross-table header.' }
@@ -90,9 +122,16 @@ function Get-CoopSpawnGraph {
                 size = $Size; version = $Reader.ReadUInt32(); nodes = $Reader.ReadUInt32(); vertices = $Reader.ReadUInt32()
                 levelGuid = [Convert]::ToHexString($Reader.ReadBytes(16)); graphGuid = [Convert]::ToHexString($Reader.ReadBytes(16))
             }
-            $Stream.Position = $Start + $Size
+            $Level.table.cellsStart = $Stream.Position
+            $Level.table.end = $Start + $Size
+            $Stream.Position = $Level.table.end
         }
-        return @{ guid = $GraphGuid; levels = $Levels; version = $GraphVersion; vertices = $VertexCount; spawnLevelCount = $SpawnLevelCount }
+        return @{
+            guid = $GraphGuid; levels = $Levels; version = $GraphVersion; vertices = $VertexCount; spawnLevelCount = $SpawnLevelCount
+            vertexLevels = $VertexLevels; vertexNodes = $VertexNodes; vertexStart = $VertexStart
+            edgeStart = $EdgeStart; edgeEnd = $EdgeEnd; vertexEdgeOffsets = $VertexEdgeOffsets; vertexEdgeCounts = $VertexEdgeCounts
+            patrolChunk = $Chunks[[uint32] 3]; entityChunk = $Chunks[[uint32] 1]
+        }
     }
     finally { $Reader.Dispose() }
 }
@@ -108,7 +147,7 @@ function Get-CoopImportFile {
 }
 
 function Get-CoopLevelEvidence {
-    param([string] $Root, [string] $Map, $Graph)
+    param([string] $Root, [string] $Map, $Graph, [IO.BinaryReader] $SpawnReader)
 
     $Level = $Graph.levels[$Map]
     if (!$Level) { throw "The spawn graph does not contain $Map." }
@@ -147,9 +186,10 @@ function Get-CoopLevelEvidence {
         $Version = $Reader.ReadUInt32()
         $Count = $Reader.ReadUInt32()
         if ($Version -ne 10) { throw "level.ai version $Version is outside the stock Anomaly v10 probe." }
-        if (!$Count -or $Reader.BaseStream.Length -ne 56L + 23L * $Count) { throw 'level.ai node count does not match the file size.' }
+        if (!$Count -or $Count -gt 0x7fffff -or $Reader.BaseStream.Length -ne 56L + 23L * $Count) { throw 'level.ai node count does not match the file size.' }
         $Reader.BaseStream.Position = 40
         $Guid = [Convert]::ToHexString($Reader.ReadBytes(16))
+        Test-CoopWalkLinks ($Reader.ReadBytes(23 * $Count)) $Count
     }
     finally { $Reader.Dispose() }
 
@@ -160,19 +200,43 @@ function Get-CoopLevelEvidence {
     if ($Table.version -ne 10 -or $Table.nodes -ne $Count -or $Table.vertices -ne $Graph.vertices -or $Table.size -ne 48L + 6L * $Count) {
         throw 'The embedded cross-table version, counts or payload size do not match the graph and level.ai.'
     }
-    [ordered] @{ map = $Map; status = 'compatible'; error = $null; levelId = $Level.id; aiVersion = $Version; aiNodes = $Count; files = $Files }
+    Test-CoopCrossTable $SpawnReader $Graph $Level
+    $Edges = Test-CoopGameEdges $SpawnReader $Graph $Level
+    [ordered] @{
+        map = $Map; status = 'compatible'; error = $null; levelId = $Level.id; aiVersion = $Version; aiNodes = $Count; files = $Files
+        navigation = [ordered] @{ crossTableCells = $Count; graphAnchors = $Level.anchors.Count; graphEdges = $Edges }
+    }
 }
 
 function Get-CoopAnomalyImportEvidence {
-    param([string] $InputRoot, [string[]] $MapNames)
+    param([string] $InputRoot, [string[]] $MapNames, $Routes)
 
-    $Files = @(Get-CoopImportFile $InputRoot 'spawns/all.spawn'; Get-CoopImportFile $InputRoot 'gamemtl.xr')
-    $Graph = Get-CoopSpawnGraph (Join-Path $InputRoot 'spawns/all.spawn')
-    $Maps = @(foreach ($Map in $MapNames) {
-        try { Get-CoopLevelEvidence $InputRoot $Map $Graph }
-        catch { [ordered] @{ map = $Map; status = 'incompatible'; error = $_.Exception.Message } }
-    })
-    [ordered] @{ graphVersion = $Graph.version; graphGuid = $Graph.guid; spawnLevelCount = $Graph.spawnLevelCount; files = $Files; maps = $Maps }
+    $Files = @(foreach ($Path in 'spawns/all.spawn', 'gamemtl.xr', $CoopTravelConfig) { Get-CoopImportFile $InputRoot $Path })
+    $SpawnPath = Join-Path $InputRoot 'spawns/all.spawn'
+    $Graph = Get-CoopSpawnGraph $SpawnPath
+    $Reader = [IO.BinaryReader]::new([IO.File]::OpenRead($SpawnPath))
+    try {
+        $Patrols = Read-CoopPatrols $Reader $Graph
+        $Objects = Read-CoopRouteObjects $Reader $Graph.entityChunk $Routes
+        $Travel = Read-CoopTravelConfig (Join-Path $InputRoot $CoopTravelConfig) $Routes
+        $Maps = @(foreach ($Map in $MapNames) {
+            try {
+                $Evidence = Get-CoopLevelEvidence $InputRoot $Map $Graph $Reader
+                $Evidence.patrols = Get-CoopMapPatrolEvidence $Reader $Graph.levels[$Map] $Patrols.paths
+                $Evidence.arrivals = @(foreach ($Route in $Routes) {
+                    if ($Route.source -ceq $Map) { Get-CoopArrivalEvidence $Reader $Graph $Route $Patrols.paths $Objects $Travel }
+                })
+                if (!$Evidence.arrivals.Count) { throw "Map $Map has no configured arrival route." }
+                $Evidence
+            }
+            catch { [ordered] @{ map = $Map; status = 'incompatible'; error = $_.Exception.Message } }
+        })
+    }
+    finally { $Reader.Dispose() }
+    [ordered] @{
+        graphVersion = $Graph.version; graphGuid = $Graph.guid; spawnLevelCount = $Graph.spawnLevelCount
+        files = $Files; maps = $Maps; patrols = [ordered] @{ paths = $Patrols.paths.Count; unassignedPoints = $Patrols.unassignedPoints }
+    }
 }
 
 function Get-CoopAnomalyArchives {
@@ -222,7 +286,7 @@ $level$ = false | false | $game_levels$
     $null = [IO.Directory]::CreateDirectory((Join-Path $Scratch 'gamedata'))
     $null = [IO.Directory]::CreateDirectory((Join-Path $Scratch 'archive_logs'))
     $Payload = Join-Path $Scratch 'native-inputs'
-    $Select = @($Config.maps | ForEach-Object { "levels/$_/" }) + @('spawns/all.spawn', 'gamemtl.xr')
+    $Select = @($Config.maps | ForEach-Object { "levels/$_/" }) + @('spawns/all.spawn', 'gamemtl.xr', $CoopTravelConfig)
     if ($IncludeRenderTextures) { $Select += 'textures/' }
     $Tool = Join-Path $BinaryDirectory 'xrCompress.exe'
     $Arguments = @('-unpack-selected', 'archive-layout.ltx', $Payload) + $Select + '--' + $Archives.FullName
@@ -231,7 +295,7 @@ $level$ = false | false | $game_levels$
     $null = Invoke-CheckpointStep 'extract-anomaly-maps' $Tool $Arguments $Scratch $Config.extractTimeoutSeconds
     $Report.import.payloadDirectory = $Payload
     $Report.import.stage = 'binary preflight'
-    $Report.import.evidence = Get-CoopAnomalyImportEvidence $Payload $Config.maps
+    $Report.import.evidence = Get-CoopAnomalyImportEvidence $Payload $Config.maps $Config.routes
     if ($Report.import.evidence.maps.status -contains 'incompatible') {
         throw 'Anomaly binary preflight rejected at least one map. See import.evidence.maps in report.json.'
     }

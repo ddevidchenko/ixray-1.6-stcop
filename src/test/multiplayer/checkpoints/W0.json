@@ -366,7 +366,13 @@
         "configureTimeoutSeconds": 1200,
         "buildTimeoutSeconds": 3600,
         "extractTimeoutSeconds": 900,
-        "maps": ["l01_escape", "k00_marsh"]
+        "maps": ["l01_escape", "k00_marsh"],
+        "routes": [
+            {"source": "l01_escape", "destination": "k00_marsh", "changer": "esc_level_changer_to_marsh_1", "restrictor": "esc_space_restrictor_to_marsh_1"},
+            {"source": "l01_escape", "destination": "k00_marsh", "changer": "esc_level_changer_to_marsh_2", "restrictor": "esc_space_restrictor_to_marsh_2"},
+            {"source": "k00_marsh", "destination": "l01_escape", "changer": "mar_level_changer_to_escape_1", "restrictor": "mar_space_restrictor_to_escape_1"},
+            {"source": "k00_marsh", "destination": "l01_escape", "changer": "mar_level_changer_to_escape_2", "restrictor": "mar_space_restrictor_to_escape_2"}
+        ]
     },
     "CoopRenderImport": {
         "workItems": ["COOP-002"],

@@ -105,7 +105,7 @@ Run AlifePlus world reactions and economy once under host authority, with explic
 
 ## Work items
 
-The [first Windows checkpoints](multiplayer-checkpoints/coop-001-002.md) contain the two-machine DM LAN probe for COOP-001 and the Anomaly binary preflight and isolated R4 preview for COOP-002. Synthetic runner, launch and capture checks pass on macOS. Windows execution and visual review, NPC navigation, arrival points and the CoC comparison remain open.
+The [first Windows checkpoints](multiplayer-checkpoints/coop-001-002.md) contain the two-machine DM LAN probe for COOP-001 and the Anomaly binary preflight and isolated R4 preview for COOP-002. The preflight checks v10 navigation links, embedded graph and cross-table references, compiled patrol paths, and both stock exits in each direction. Synthetic checks pass on macOS. Windows extraction and rendering, live NPC navigation and arrival behavior, and the CoC comparison remain open.
 
 `P` covers portable tests, `N` real GNS peers, `W` Windows engine integration, and `H` hands-on playtesting. Use the existing [test-first workflow](multiplayer-tdd-work-items.md#how-to-use-this-backlog) and [Windows checkpoint handoff](multiplayer-development-workflow.md#required-deliverables-for-every-checkpoint). Each Windows checkpoint needs a verified runner invocation, staged fixtures, expected observations and automatic result collection before handoff.
 

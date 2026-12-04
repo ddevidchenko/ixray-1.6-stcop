@@ -8,6 +8,7 @@
 
 #include "StdAfx.h"
 #include "stalker_animation_manager.h"
+#include "Multiplayer/ArenaStalkerPose.h"
 #include "ai/stalker/ai_stalker.h"
 #include "sight_manager.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -229,6 +230,70 @@ MotionID CStalkerAnimationManager::legs_move_animation		()
 			0
 		]
 	);
+}
+
+MotionID CStalkerAnimationManager::ArenaGroundFallback(IKinematicsAnimated& Animated, u16 Part, EBodyState BodyState) const
+{
+	if (&Animated != m_skeleton_animated)
+	{
+		// The native animation table belongs to the visual loaded at spawn.
+		return {};
+	}
+	const auto& Poses = data_storage().m_part_animations.A;
+	if (BodyState >= Poses.size())
+	{
+		return {};
+	}
+	const auto Opposite = BodyState == eBodyStateCrouch ? eBodyStateStand : eBodyStateCrouch;
+	if (Opposite >= Poses.size())
+	{
+		return {};
+	}
+	const auto& Incompatible = Poses[Opposite];
+	const auto Contains = [](const auto& Motions, MotionID Motion)
+	{
+		return std::find(Motions.begin(), Motions.end(), Motion) != Motions.end();
+	};
+	const auto Opposes = [&](MotionID Motion)
+	{
+		if (Contains(Incompatible.m_in_place.A, Motion))
+		{
+			return true;
+		}
+		for (const auto& Movement : Incompatible.m_movement.A)
+		{
+			for (const auto& Direction : Movement.A)
+			{
+				if (Contains(Direction.A, Motion))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+
+	// Keep authored clips and the normal animation stream. Cover a missing base cycle
+	// or a stock opposite-stance cycle still fading out on the base channel.
+	using namespace Multiplayer::ArenaStalkerPose;
+	const bool NeedsIdle = NeedsGroundIdle(Animated.LL_PartBlendsCount(Part), [&](u32 Index)
+	{
+		const auto* Blend = Animated.LL_PartBlend(Part, Index);
+		if (!Blend || Blend->channel != 0 || !Blend->motionID.valid() || Blend->blendAmount <= 0.f)
+		{
+			return GroundLegTrack::Ignored;
+		}
+		return Opposes(Blend->motionID) ? GroundLegTrack::Conflicting : GroundLegTrack::Available;
+	});
+	if (!NeedsIdle)
+	{
+		return {};
+	}
+
+	const auto& InPlace = Poses[BodyState].m_in_place.A;
+	const auto Idle = xr_span<const MotionID>(InPlace).first(std::min<std::size_t>(2, InPlace.size()));
+	const auto Available = std::find_if(Idle.begin(), Idle.end(), [](const MotionID& Motion) { return Motion.valid(); });
+	return Available == Idle.end() ? MotionID{} : *Available;
 }
 
 MotionID CStalkerAnimationManager::legs_no_move_animation	()

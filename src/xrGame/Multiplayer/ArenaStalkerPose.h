@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ArenaLadderTraversal.h"
+#include "ArenaRouteTypes.h"
 
 #include <algorithm>
 #include <bit>
@@ -19,6 +19,13 @@ struct Pose
 	bool operator==(const Pose&) const = default;
 };
 
+enum class GroundStance : u8
+{
+	Unspecified,
+	Standing,
+	Crouching
+};
+
 struct Snapshot
 {
 	u32 Life = 0;
@@ -26,7 +33,50 @@ struct Snapshot
 	f32 X = 0, Y = 0, Z = 0;
 	f32 Yaw = 0;
 	Pose Ladder;
+	GroundStance Stance = GroundStance::Unspecified;
+
+	void ClearPresentation()
+	{
+		Ladder = {};
+		Stance = GroundStance::Unspecified;
+	}
 };
+
+inline GroundStance ConfirmedGroundStance(std::optional<ArenaNavigation::RoutePose> Pose)
+{
+	if (!Pose)
+	{
+		return GroundStance::Unspecified;
+	}
+	return *Pose == ArenaNavigation::RoutePose::Crouching ? GroundStance::Crouching : GroundStance::Standing;
+}
+
+inline GroundStance GroundPresentation(const std::optional<Snapshot>& State)
+{
+	return State && State->Ladder.Action == Stage::Ground ? State->Stance : GroundStance::Unspecified;
+}
+
+enum class GroundLegTrack
+{
+	Ignored,
+	Available,
+	Conflicting
+};
+
+inline bool NeedsGroundIdle(u32 Count, const auto& TrackAt)
+{
+	bool Available = false;
+	for (u32 Index = 0; Index < Count; ++Index)
+	{
+		const auto Track = TrackAt(Index);
+		if (Track == GroundLegTrack::Conflicting)
+		{
+			return true;
+		}
+		Available |= Track == GroundLegTrack::Available;
+	}
+	return !Available;
+}
 
 struct Clip
 {
@@ -97,13 +147,19 @@ inline f32 SampleTime(Pose State, Clip Selected, f32 Length, f32 KeyInterval)
 }
 
 constexpr std::size_t WireSize = 28;
-constexpr u8 WireVersion = 1;
+constexpr u8 LegacyWireVersion = 1;
+constexpr u8 WireVersion = 2;
+constexpr u8 StageMask = 0x0f;
+constexpr u8 StanceShift = 4;
+static_assert(u8(Stage::SettleDown) <= StageMask);
+static_assert(u8(GroundStance::Crouching) <= StageMask);
 using Wire = xr_array<u8, WireSize>;
 
 inline bool Valid(const Snapshot& State)
 {
 	const auto Action = State.Ladder.Action;
-	return State.Life != 0 && Action <= Stage::SettleDown && std::isfinite(State.X) &&
+	return State.Life != 0 && Action <= Stage::SettleDown && State.Stance <= GroundStance::Crouching &&
+		(Action == Stage::Ground || State.Stance != GroundStance::Crouching) && std::isfinite(State.X) &&
 		std::isfinite(State.Y) && std::isfinite(State.Z) && std::abs(State.Yaw) <= std::numbers::pi_v<f32> &&
 		(Action != Stage::Ground || State.Ladder.Progress == 0) &&
 		((Action != Stage::SettleUp && Action != Stage::SettleDown) || State.Ladder.Progress == 65535);
@@ -119,8 +175,11 @@ inline Wire Encode(const Snapshot& State)
 			Data[Offset + Byte] = u8(Value >> (8 * Byte));
 		}
 	};
-	Data[0] = WireVersion;
-	Data[1] = u8(State.Ladder.Action);
+	Data[0] = State.Stance == GroundStance::Unspecified ? LegacyWireVersion : WireVersion;
+	// Version 1 used the whole byte for the ladder stage. Version 2 uses the low nibble
+	// for the stage and the high nibble for the confirmed ground stance.
+	Data[1] = State.Ladder.Action <= Stage::SettleDown && State.Stance <= GroundStance::Crouching ?
+		u8(u8(State.Ladder.Action) | (u8(State.Stance) << StanceShift)) : u8(0xff);
 	Put(State.Ladder.Progress, 2, 2);
 	Put(State.Life, 4, 4);
 	Put(State.Tick, 8, 4);
@@ -133,7 +192,7 @@ inline Wire Encode(const Snapshot& State)
 
 inline std::optional<Snapshot> Decode(xr_span<const u8> Data)
 {
-	if (Data.size() != WireSize || Data[0] != WireVersion)
+	if (Data.size() != WireSize || (Data[0] != WireVersion && Data[0] != LegacyWireVersion))
 	{
 		return {};
 	}
@@ -147,7 +206,10 @@ inline std::optional<Snapshot> Decode(xr_span<const u8> Data)
 		return Value;
 	};
 	const auto Float = [&](std::size_t Offset) { return std::bit_cast<f32>(Get(Offset, 4)); };
-	Snapshot State{Get(4, 4), Get(8, 4), Float(12), Float(16), Float(20), Float(24), {Stage(Data[1]), u16(Get(2, 2))}};
+	const bool Legacy = Data[0] == LegacyWireVersion;
+	const Stage Action = Stage(Legacy ? Data[1] : Data[1] & StageMask);
+	const GroundStance Stance = Legacy ? GroundStance::Unspecified : GroundStance(Data[1] >> StanceShift);
+	const Snapshot State{Get(4, 4), Get(8, 4), Float(12), Float(16), Float(20), Float(24), {Action, u16(Get(2, 2))}, Stance};
 	return Valid(State) ? std::optional{State} : std::nullopt;
 }
 
@@ -171,6 +233,7 @@ class Replica
 	static Snapshot Interpolate(const Snapshot& Older, const Snapshot& New, u32 Tick)
 	{
 		const f32 T = f32(Tick - Older.Tick) / f32(New.Tick - Older.Tick);
+		// Discrete presentation stays at the older sample until the new tick is reached.
 		Snapshot State = Older;
 		State.Tick = Tick;
 		State.X = std::lerp(Older.X, New.X, T);

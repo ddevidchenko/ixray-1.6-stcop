@@ -358,10 +358,14 @@ private:
 	IRenderVisual* ArenaClimbVisual = nullptr;
 	Multiplayer::ArenaStalkerPose::Stage ArenaClimbStage = Multiplayer::ArenaStalkerPose::Stage::Ground;
 	MotionID ArenaClimbMotion{};
+	IRenderVisual* ArenaGroundVisual = nullptr;
+	Multiplayer::ArenaStalkerPose::GroundStance ArenaReplicaStance = Multiplayer::ArenaStalkerPose::GroundStance::Unspecified;
 	void UpdateArenaReplica();
 	void SetArenaFacing(float Yaw);
 	void ApplyArenaClimbPose(Multiplayer::ArenaStalkerPose::Pose Pose);
 	void ClearArenaClimbPose();
+	void ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance Stance);
+	void ClearArenaGroundCycle();
 
 	void PublishArenaPose();
 

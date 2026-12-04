@@ -189,6 +189,7 @@ public:
 	virtual	void					reinit					();
 	virtual	void					reload					();
 	virtual void					update					();
+	MotionID ArenaGroundFallback(IKinematicsAnimated& Animated, u16 Part, EBodyState BodyState) const;
 			void					play_fx					(float power_factor, int fx_index);
 			void 					play_delayed_callbacks	();
 

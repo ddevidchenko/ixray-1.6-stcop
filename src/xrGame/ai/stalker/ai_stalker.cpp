@@ -494,7 +494,12 @@ void CAI_Stalker::Die				(CObject* who)
 	SpatialComponent->type |= ESPATIAL_TYPE::STALKER_DEAD;
 
 	movement().CancelArenaLadder(character_physics_support()->movement());
+	{
+		const xrSRWLockGuard Guard(ArenaPoseLock);
+		ArenaPublishedPose.ClearPresentation();
+	}
 	ArenaReplica.Clear();
+	ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance::Unspecified);
 	ClearArenaClimbPose();
 	movement().on_death				( );
 
@@ -796,6 +801,7 @@ void CAI_Stalker::net_Destroy()
 		ArenaPublishedPose = {};
 	}
 	ArenaReplica.Clear();
+	ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance::Unspecified);
 	ClearArenaClimbPose();
 	inherited::net_Destroy();
 	CInventoryOwner::net_Destroy();

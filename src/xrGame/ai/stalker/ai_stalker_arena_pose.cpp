@@ -3,6 +3,7 @@
 #include "../../CharacterPhysicsSupport.h"
 #include "../../Level.h"
 #include "../../PHMovementControl.h"
+#include "../../stalker_animation_manager.h"
 #include "../../stalker_movement_manager_smart_cover.h"
 #include "../../../Include/xrRender/Kinematics.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
@@ -10,13 +11,37 @@
 
 namespace
 {
-constexpr u8 ArenaClimbChannel = 1;
-constexpr u8 ArenaClimbChannelMask = 1 << ArenaClimbChannel;
+constexpr u8 ArenaPoseChannel = 1;
+constexpr u8 ArenaPoseChannelMask = 1 << ArenaPoseChannel;
+constexpr u16 ArenaLegPart = 0;
 constexpr u32 ArenaPoseInterpolationDelay = 100;
 constexpr xr_array<const char*, 9> ArenaClimbStageNames{
 	"ground", "mount_up", "up", "exit_up", "settle_up",
 	"mount_down", "down", "exit_down", "settle_down"
 };
+
+CBlend* ArenaPoseCycle(IKinematicsAnimated& Animated, u16 Part, MotionID Motion)
+{
+	for (u32 Index = 0; Index < Animated.LL_PartBlendsCount(Part); ++Index)
+	{
+		auto* Blend = Animated.LL_PartBlend(Part, Index);
+		if (Blend && Blend->channel == ArenaPoseChannel && Blend->motionID == Motion)
+		{
+			return Blend;
+		}
+	}
+	return nullptr;
+}
+
+CBlend* StartArenaPoseCycle(IKinematicsAnimated& Animated, u16 Part, MotionID Motion)
+{
+	auto* Cycle = Animated.LL_PlayCycle(Part, Motion, false, 0.f, 0.f, 0.f, false, nullptr, nullptr, ArenaPoseChannel);
+	if (Cycle)
+	{
+		Cycle->notifies.clear();
+	}
+	return Cycle;
+}
 }
 
 void CAI_Stalker::PublishArenaPose()
@@ -26,7 +51,8 @@ void CAI_Stalker::PublishArenaPose()
 	{
 		using namespace Multiplayer::ArenaStalkerPose;
 		const Snapshot State{ArenaPublishedPose.Life, Level().timeServer(), Position().x, Position().y, Position().z,
-			angle_normalize_signed(movement().m_body.current.yaw), movement().ArenaClimbPose()};
+			angle_normalize_signed(movement().m_body.current.yaw), movement().ArenaClimbPose(),
+			ConfirmedGroundStance(movement().ArenaRoutePose())};
 		if (Valid(State))
 		{
 			ArenaPublishedPose = State;
@@ -50,7 +76,13 @@ void CAI_Stalker::UpdateArenaReplica()
 	{
 		destroy_anim_mov_ctrl();
 	}
+	using namespace Multiplayer::ArenaStalkerPose;
 	const auto State = ArenaReplica.Sample(Level().timeServer() - ArenaPoseInterpolationDelay);
+	const auto Ground = GroundPresentation(State);
+	if (Ground == GroundStance::Unspecified)
+	{
+		ApplyArenaGroundStance(Ground);
+	}
 	if (!State)
 	{
 		ClearArenaClimbPose();
@@ -66,6 +98,56 @@ void CAI_Stalker::UpdateArenaReplica()
 		Physics->SetPosition(Position());
 	}
 	ApplyArenaClimbPose(State->Ladder);
+	if (Ground != GroundStance::Unspecified)
+	{
+		ApplyArenaGroundStance(Ground);
+	}
+}
+
+void CAI_Stalker::ClearArenaGroundCycle()
+{
+	auto* CurrentVisual = Visual();
+	if (CurrentVisual && CurrentVisual == ArenaGroundVisual)
+	{
+		if (auto* Animated = CurrentVisual->dcast_PKinematicsAnimated())
+		{
+			Animated->LL_CloseCycle(ArenaLegPart, ArenaPoseChannelMask);
+			Animated->dcast_PKinematics()->CalculateBones_Invalidate();
+		}
+	}
+	ArenaGroundVisual = nullptr;
+}
+
+void CAI_Stalker::ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance Stance)
+{
+	using enum Multiplayer::ArenaStalkerPose::GroundStance;
+	if (ArenaReplicaStance != Stance && Core.CheckParams("-mp_route_trace"))
+	{
+		Msg("Arena stalker stance: stalker=%u replica stance=%s", u32(ID()),
+			Stance == Crouching ? "crouch" : Stance == Standing ? "stand" : "none");
+	}
+	ArenaReplicaStance = Stance;
+
+	auto* CurrentVisual = Visual();
+	auto* Animated = CurrentVisual && Stance != Unspecified ? CurrentVisual->dcast_PKinematicsAnimated() : nullptr;
+	if (!Animated || !Animated->partitions().part(ArenaLegPart).Name.size())
+	{
+		ClearArenaGroundCycle();
+		return;
+	}
+
+	const auto BodyState = Stance == Crouching ? MonsterSpace::eBodyStateCrouch : MonsterSpace::eBodyStateStand;
+	const MotionID Motion = animation().ArenaGroundFallback(*Animated, ArenaLegPart, BodyState);
+	if (Motion.valid() && ArenaGroundVisual == CurrentVisual && ArenaPoseCycle(*Animated, ArenaLegPart, Motion))
+	{
+		return;
+	}
+	ClearArenaGroundCycle();
+	if (Motion.valid() && StartArenaPoseCycle(*Animated, ArenaLegPart, Motion))
+	{
+		ArenaGroundVisual = CurrentVisual;
+		Animated->dcast_PKinematics()->CalculateBones_Invalidate();
+	}
 }
 
 void CAI_Stalker::ClearArenaClimbPose()
@@ -76,7 +158,7 @@ void CAI_Stalker::ClearArenaClimbPose()
 	{
 		for (u16 Part = 0; Part < MAX_PARTS; ++Part)
 		{
-			Animated->LL_CloseCycle(Part, ArenaClimbChannelMask);
+			Animated->LL_CloseCycle(Part, ArenaPoseChannelMask);
 		}
 		Animated->dcast_PKinematics()->CalculateBones_Invalidate();
 	}
@@ -135,31 +217,21 @@ void CAI_Stalker::ApplyArenaClimbPose(Multiplayer::ArenaStalkerPose::Pose Pose)
 		}
 		if (Motion != ArenaClimbMotion)
 		{
-			Animated->LL_CloseCycle(Part, ArenaClimbChannelMask);
+			Animated->LL_CloseCycle(Part, ArenaPoseChannelMask);
 			Changed = true;
 		}
 		if (!Motion.valid())
 		{
 			continue;
 		}
-		CBlend* Cycle = nullptr;
-		for (u32 Index = 0; Index < Animated->LL_PartBlendsCount(Part); ++Index)
-		{
-			auto* Blend = Animated->LL_PartBlend(Part, Index);
-			if (Blend && Blend->channel == ArenaClimbChannel && Blend->motionID == Motion)
-			{
-				Cycle = Blend;
-				break;
-			}
-		}
+		auto* Cycle = ArenaPoseCycle(*Animated, Part, Motion);
 		if (!Cycle)
 		{
-			Cycle = Animated->LL_PlayCycle(Part, Motion, false, 0.f, 0.f, 0.f, false, nullptr, nullptr, ArenaClimbChannel);
+			Cycle = StartArenaPoseCycle(*Animated, Part, Motion);
 			if (!Cycle)
 			{
 				continue;
 			}
-			Cycle->notifies.clear();
 			Changed = true;
 		}
 

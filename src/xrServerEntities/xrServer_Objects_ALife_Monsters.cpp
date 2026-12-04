@@ -2348,7 +2348,7 @@ void CSE_ALifeHumanStalker::UPDATE_Write(NET_Packet& tNetPacket)
 		auto State = ArenaSpawnPose;
 		if (!g_Alive())
 		{
-			State.Ladder = {};
+			State.ClearPresentation();
 		}
 		const auto Bytes = Multiplayer::ArenaStalkerPose::Encode(State);
 		tNetPacket.w(Bytes.data(), u32(Bytes.size()));

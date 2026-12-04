@@ -209,7 +209,6 @@ private:
 
 protected:
 	bool UsesArenaMovement() const;
-	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;
 	virtual void OnArenaStanceChanged() {}
 	virtual float ArenaCrouchSpeed() const { return 0.f; }
 	virtual bool ArenaDoorReady(float) { return true; }
@@ -225,6 +224,7 @@ public:
 	virtual bool	net_Spawn				(CSE_Abstract* data);
 	virtual void	net_Destroy				();
 	void CancelArenaLadder(CPHMovementControl* Physics);
+	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;
 	Multiplayer::ArenaStalkerPose::Pose ArenaClimbPose() const { return ArenaLadder.Presentation; }
 	virtual	void	on_frame				(CPHMovementControl *movement_control, Fvector &dest_position);
 	IC		bool	actual					() const;

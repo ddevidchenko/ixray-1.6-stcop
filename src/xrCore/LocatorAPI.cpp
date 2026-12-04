@@ -225,7 +225,7 @@ IReader* open_chunk(FileHandle ptr, u32 ID, const char* archiveName, u32 archive
 	return nullptr;
 };
 
-void CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
+bool CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 {
 	// Create base path
 	string_path fs_entry_point;
@@ -291,7 +291,11 @@ void CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 	// Read FileSystem
 	A.open				();
 	IReader* hdr		= open_chunk(A.hSrcFile,1, A.path.c_str(), A.size, shouldDecrypt); 
-	R_ASSERT			(hdr);
+	if (!hdr)
+	{
+		Msg("! Missing file index in archive %s", A.path.c_str());
+		return false;
+	}
 
 	while (!hdr->eof())
 	{
@@ -301,7 +305,7 @@ void CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 		{
 			Msg("! Invalid archive header in %s: truncated record size", A.path.c_str());
 			hdr->close();
-			return;
+			return false;
 		}
 		const u16 buffer_size = hdr->r_u16();
 		constexpr size_t metadata_size = 4 * sizeof(u32);
@@ -310,7 +314,7 @@ void CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 		{
 			Msg("! Invalid archive header in %s: invalid record size %u", A.path.c_str(), buffer_size);
 			hdr->close();
-			return;
+			return false;
 		}
 		u8* buffer = reinterpret_cast<u8*>(buffer_start);
 		hdr->r			(buffer,buffer_size);
@@ -332,20 +336,21 @@ void CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 		{
 			Msg("! Invalid archive header in %s: file data is outside the archive", A.path.c_str());
 			hdr->close();
-			return;
+			return false;
 		}
 
 		if (strlen(fs_entry_point) + name_length >= sizeof(full))
 		{
 			Msg("! Invalid archive header in %s: file path is too long", A.path.c_str());
 			hdr->close();
-			return;
+			return false;
 		}
 		xr_strconcat(full, fs_entry_point, name);
 
 		Register		(full,A.vfs_idx,crc,ptr,size_real,size_compr,0);
 	}
 	hdr->close			();
+	return true;
 }
 
 void CLocatorAPI::archive::open()
@@ -380,14 +385,23 @@ void CLocatorAPI::archive::close()
 	hSrcFile = 0;
 }
 
-void CLocatorAPI::ProcessArchive(const char* _path, const char* base_path)
+bool CLocatorAPI::MountArchive(const char* Path)
+{
+	return ProcessArchive(Path, nullptr, true);
+}
+
+bool CLocatorAPI::ProcessArchive(const char* _path, const char* base_path, bool ForceLoad)
 {
 	// find existing archive
 	shared_str path = Platform::ANSI_TO_UTF8(_path).c_str();
 
 	for (archives_it it=m_archives.begin(); it!=m_archives.end(); ++it)
-		if (it->path==path)	
-				return;
+	{
+		if (it->path == path)
+		{
+			return !ForceLoad || it->hSrcFile || LoadArchive(*it, base_path);
+		}
+	}
 
 	archive& A					= m_archives.emplace_back();
 	A.vfs_idx					= (u32)m_archives.size()-1;
@@ -406,10 +420,12 @@ void CLocatorAPI::ProcessArchive(const char* _path, const char* base_path)
 		bProcessArchiveLoading	= A.header->r_bool("header","auto_load");
 	}
 	
-	if(bProcessArchiveLoading || Core.ParamsData.test(ECoreParams::auto_load_arch))
-		LoadArchive				(A, base_path);
-	else
-		A.close					();
+	if (ForceLoad || bProcessArchiveLoading || Core.ParamsData.test(ECoreParams::auto_load_arch))
+	{
+		return LoadArchive(A, base_path);
+	}
+	A.close();
+	return true;
 }
 
 void CLocatorAPI::unload_archive(CLocatorAPI::archive& A)

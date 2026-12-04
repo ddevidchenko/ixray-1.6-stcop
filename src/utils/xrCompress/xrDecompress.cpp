@@ -1,7 +1,119 @@
 #include "StdAfx.h"
 #include "xrDecompress.h"
+#include "ArchiveSelection.h"
 
+#include <fstream>
 #include <iostream>
+#include <stdexcept>
+#include <vector>
+
+int UnpackSelected(int ArgumentCount, char* Arguments[])
+{
+	if (ArgumentCount < 7)
+	{
+		std::cerr << "Usage: xrCompress -unpack-selected <fsgame.ltx> <new-output-dir> <file-or-directory/> [...] -- <archive> [...]\n";
+		return 1;
+	}
+
+	std::vector<std::string> Selectors;
+	int Index = 4;
+	for (; Index < ArgumentCount && std::string_view(Arguments[Index]) != "--"; ++Index)
+	{
+		auto Path = ArchiveSelection::ParseSelector(Arguments[Index]);
+		if (!Path)
+		{
+			std::cerr << "Invalid archive asset selector: " << Arguments[Index] << '\n';
+			return 1;
+		}
+		Selectors.push_back(std::move(*Path));
+	}
+	if (Selectors.empty() || Index >= ArgumentCount - 1)
+	{
+		std::cerr << "Provide at least one selector and an archive list following --.\n";
+		return 1;
+	}
+
+	try
+	{
+		namespace fs = std::filesystem;
+		const auto Output = fs::absolute(Arguments[3]);
+		std::vector<std::string> Archives;
+		for (int Archive = Index + 1; Archive < ArgumentCount; ++Archive)
+		{
+			const auto Path = fs::absolute(Arguments[Archive]);
+			if (!fs::is_regular_file(Path) || !fs::file_size(Path))
+			{
+				throw std::runtime_error("Missing or empty archive: " + Path.string());
+			}
+			Archives.push_back(Path.string());
+		}
+		if (!fs::create_directory(Output))
+		{
+			throw std::runtime_error("Extraction requires a new output directory: " + Output.string());
+		}
+
+		xr_scope_exit Cleanup([&]
+		{
+			std::error_code Ignore;
+			fs::remove_all(Output, Ignore);
+		});
+		Core._initialize("xrCompress", nullptr, false);
+		const xr_scope_exit Shutdown([] { Core._destroy(); });
+		FS._initialize(0, nullptr, Arguments[2]);
+		for (const auto& Archive : Archives)
+		{
+			if (!FS.MountArchive(Archive.c_str()))
+			{
+				throw std::runtime_error("Cannot mount archive: " + Archive);
+			}
+		}
+
+		auto* Files = FS.file_list_open(_game_data_);
+		if (!Files)
+		{
+			throw std::runtime_error("Cannot list the mounted archive files.");
+		}
+		const xr_scope_exit CloseFiles([&] { FS.file_list_close(Files); });
+		std::size_t Saved = 0;
+		for (const char* File : *Files)
+		{
+			const auto RelativePath = ArchiveSelection::SelectPath(File, Selectors);
+			if (!RelativePath)
+			{
+				continue;
+			}
+			const auto Reader = FS.rg_open(_game_data_, File);
+			if (!Reader)
+			{
+				throw std::runtime_error("Cannot read archive asset: " + *RelativePath);
+			}
+			const auto Path = Output / *RelativePath;
+			fs::create_directories(Path.parent_path());
+			std::ofstream Destination(Path, std::ios::binary);
+			if (const auto Size = Reader->length(); Size > 0)
+			{
+				Destination.write(reinterpret_cast<const char*>(Reader->pointer()), static_cast<std::streamsize>(Size));
+			}
+			Destination.close();
+			if (!Destination)
+			{
+				throw std::runtime_error("Cannot write archive asset: " + *RelativePath);
+			}
+			++Saved;
+		}
+		if (!Saved)
+		{
+			throw std::runtime_error("No archive asset matched the requested selection.");
+		}
+		Cleanup.release();
+		return 0;
+	}
+	catch (const std::exception& Error)
+	{
+		std::cerr << Error.what() << '\n';
+		return 1;
+	}
+}
 
 const char xrDecompressor::s_Separators[4] = "\\/";
 

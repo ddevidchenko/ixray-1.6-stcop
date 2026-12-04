@@ -14,6 +14,7 @@ The tool packs game resources into archives, unpacks mounted archives, and copie
 xrCompress.exe <data_dir> [-ltx <config.ltx>] [-fast] [-store]
 xrCompress.exe <data_dir> -header <header.ltx>
 xrCompress.exe -unpack <fsgame.ltx> <output_dir>
+xrCompress.exe -unpack-selected <fsgame.ltx> <new_output_dir> <file-or-directory/> [...] -- <archive> [...]
 xrCompress.exe -diff <new_data> <old_data> -out <output_dir> [options]
 ```
 
@@ -27,6 +28,8 @@ xrCompress.exe -diff <new_data> <old_data> -out <output_dir> [options]
 | `-nocrc` | In diff mode, skips CRC32 comparison. |
 | `-nobinary` | In diff mode, skips byte-for-byte comparison. |
 | `-nosize` | In diff mode, skips file size comparison. |
+
+In `-unpack-selected` mode, list the desired paths relative to `gamedata`. A trailing slash selects a directory and its descendants. Use a filesystem layout with the game data aliases defined and pass the source archives after `--` in mounting order. Later archives override earlier entries with the same path. The destination directory must be new.
 
 ## Examples
 

@@ -2,6 +2,8 @@
 #include "xrCompress.h"
 #include "xrDecompress.h"
 
+#include <string_view>
+
 
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
@@ -129,6 +131,11 @@ int main(int argc, char* argv[])
 	SDL_Application();
 	return 0;
 #endif
+
+	if (argc > 1 && std::string_view(argv[1]) == "-unpack-selected")
+	{
+		return UnpackSelected(argc, argv);
+	}
 
 	if (strstr(params, "-unpack"))
 	{

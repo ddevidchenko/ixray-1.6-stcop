@@ -629,6 +629,131 @@ arena_baked_nodes 2 42 ab $GridHash
     Assert-Result ($Overrides -like '*preset without manual*') 'The stock preset cannot silently be overridden by manual staging options.'
     Set-RespawnPoints 0 2 12
 
+    # Substitute a ZIP-backed extractor for the Windows xrCompress process. The real packer
+    # consumes its output, including the material bytes and all archive-stage validation.
+    $ArchiveTool = Join-Path $Temp 'archive extractor.ps1'
+    @'
+$ErrorActionPreference = 'Stop'
+Add-Content -LiteralPath (Join-Path $PSScriptRoot 'archive-extractor-trace.txt') -Value (Get-Location).Path
+if ($args[0] -cne '-unpack-selected' -or !(Test-Path -LiteralPath $args[1])) { exit 3 }
+$Delimiter = [array]::IndexOf($args, '--')
+if ($Delimiter -lt 4 -or $Delimiter -eq $args.Count - 1) { exit 4 }
+$Selectors = $args[3..($Delimiter - 1)]
+if (($Selectors -join ',') -cne 'levels/mp_atp/,gamemtl.xr' -and ($Selectors -join ',') -cne 'gamemtl.xr') { exit 5 }
+$Found = $false
+foreach ($Archive in $args[($Delimiter + 1)..($args.Count - 1)]) {
+    $Zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        foreach ($Entry in $Zip.Entries) {
+            $Selected = $false
+            foreach ($Selector in $Selectors) {
+                if ($Entry.FullName -ceq $Selector -or ($Selector.EndsWith('/') -and $Entry.FullName.StartsWith($Selector))) {
+                    $Selected = $true
+                }
+            }
+            if ($Selected) {
+                $Output = Join-Path $args[2] $Entry.FullName
+                $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $Output))
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Output, $true)
+                $Found = $true
+            }
+        }
+    }
+    finally { $Zip.Dispose() }
+}
+if (!$Found) { exit 6 }
+exit 0
+'@ | Set-Content -LiteralPath $ArchiveTool -Encoding utf8NoBOM
+
+    function New-MockArchive([string] $Path, [hashtable] $Entries) {
+        $Zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($Entry in $Entries.GetEnumerator()) {
+                $Content = $Zip.CreateEntry($Entry.Key).Open()
+                try { $Content.Write($Entry.Value, 0, $Entry.Value.Length) }
+                finally { $Content.Dispose() }
+            }
+        }
+        finally { $Zip.Dispose() }
+    }
+
+    $Original = Join-Path $Temp 'original game'
+    $ArchiveGame = Join-Path $Temp 'archive runtime'
+    $ArchiveTarget = Join-Path $ArchiveGame 'gamedata/levels/mp_atp'
+    $ArchiveMaterials = Join-Path $ArchiveGame 'gamedata/gamemtl.xr'
+    $MapArchive = Join-Path $Original 'mp/mp_atp.xdb0'
+    $SecondArchive = Join-Path $Original 'mp/mp_atp.xdb1'
+    $MapWithMaterial = Join-Path $Temp 'map with materials.xdb'
+    foreach ($Dir in 'mp', 'resources', 'patches', 'gamedata') {
+        $null = New-Item -ItemType Directory -Path (Join-Path $Original $Dir) -Force
+    }
+    $null = New-Item -ItemType Directory -Path $ArchiveGame
+    Set-RespawnPoints 0 2 2
+    Copy-Item -LiteralPath (Join-Path $Source 'level.game') -Destination $StockMap -Force
+    $MapEntries = @{ 'textures/unrelated.dds' = [byte[]](9) }
+    foreach ($Name in 'level', 'level.ltx', 'level.geom', 'level.cform', 'level.game') {
+        $MapEntries["levels/mp_atp/$Name"] = [IO.File]::ReadAllBytes((Join-Path $StockMap $Name))
+    }
+    New-MockArchive $MapArchive $MapEntries
+    New-MockArchive $SecondArchive @{ 'levels/mp_atp/level.spawn' = [IO.File]::ReadAllBytes($StockSpawn) }
+    New-MockArchive (Join-Path $Original 'resources/gamedata.db0') @{ 'gamemtl.xr' = [byte[]](5,6,7) }
+    New-MockArchive (Join-Path $Original 'patches/patch.xdb0') @{ 'gamemtl.xr' = $BakeMaterials }
+    [IO.File]::WriteAllBytes((Join-Path $Original 'gamedata/gamemtl.xr'), [byte[]](99))
+    $MapEntries['gamemtl.xr'] = $BakeMaterials
+    New-MockArchive $MapWithMaterial $MapEntries
+    $OriginalHash = (Get-FileHash -LiteralPath $MapArchive).Hash
+    $ArchiveInputs = @{ MapArchive = @($MapArchive, $SecondArchive); ArchiveTool = $ArchiveTool; GameDataRoot = $ArchiveGame; NavigationPacker = $NavigationPacker }
+    $BeforeDirectory = (Get-Location).Path
+    try { $ManifestPath = & $Prepare @ArchiveInputs }
+    catch { Assert-Result $false "Direct stock archive preparation failed: $($_.Exception.Message)" }
+    Assert-Result ((Get-Location).Path -ceq $BeforeDirectory -and (Get-FileHash -LiteralPath $MapArchive).Hash -ceq $OriginalHash) 'Archive preparation preserves the source archives and restores the working directory.'
+    if (Test-Path -LiteralPath $ArchiveTarget) {
+        $Manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
+        $FileHash = (Get-FileHash -LiteralPath $ArchiveMaterials).Hash
+        Assert-Result ($Manifest.map -ceq 'mp_atp' -and $Manifest.materials.sha256 -ceq $FileHash -and
+            [Convert]::ToHexString([IO.File]::ReadAllBytes($ArchiveMaterials)) -ceq [Convert]::ToHexString($BakeMaterials) -and
+            (Test-Path -LiteralPath (Join-Path $ArchiveTarget 'level.spawn')) -and
+            !(Test-Path -LiteralPath (Join-Path $ArchiveGame 'gamedata/textures'))) 'The patch material library is bound and installed with the map, including the explicitly supplied second archive part.'
+        Remove-Item -LiteralPath $ArchiveTarget -Recurse
+        $ArchiveInputs.MapArchive = $MapWithMaterial
+        try { $null = & $Prepare @ArchiveInputs }
+        catch { Assert-Result $false "An archive with its own materials did not prepare: $($_.Exception.Message)" }
+        Assert-Result ((Test-Path -LiteralPath $ArchiveTarget) -and (Get-FileHash -LiteralPath $ArchiveMaterials).Hash -ceq $FileHash) 'An embedded library needs no original installation and reuses an identical runtime library.'
+        if (Test-Path -LiteralPath $ArchiveTarget) { Remove-Item -LiteralPath $ArchiveTarget -Recurse }
+        $RelocatedArchive = Join-Path $Temp 'relocated archive.xdb'
+        Copy-Item -LiteralPath $MapArchive -Destination $RelocatedArchive
+        $RelocatedInputs = $ArchiveInputs.Clone()
+        $RelocatedInputs.MapArchive = $RelocatedArchive
+        $RelocatedInputs.OriginalGameRoot = $Original
+        try { $null = & $Prepare @RelocatedInputs }
+        catch { Assert-Result $false "A relocated archive did not resolve its original resource directory: $($_.Exception.Message)" }
+        Assert-Result (Test-Path -LiteralPath $ArchiveTarget) 'Explicit original installation resolution works for a relocated map archive.'
+        if (Test-Path -LiteralPath $ArchiveTarget) { Remove-Item -LiteralPath $ArchiveTarget -Recurse }
+        [IO.File]::WriteAllBytes($ArchiveMaterials, [byte[]](99))
+        $Conflict = ''
+        try { $null = & $Prepare @ArchiveInputs } catch { $Conflict = $_.Exception.Message }
+        Assert-Result ($Conflict -like '*gamemtl.xr*differs*' -and !(Test-Path -LiteralPath $ArchiveTarget) -and
+            [IO.File]::ReadAllBytes($ArchiveMaterials)[0] -eq 99) 'An existing different runtime library is preserved and prevents publishing a stale map.'
+        Remove-Item -LiteralPath $ArchiveMaterials
+    }
+    $WrongMapArchive = Join-Path $Temp 'another map.xdb'
+    New-MockArchive $WrongMapArchive @{ 'levels/mp_atp2/level' = [byte[]](9); 'gamemtl.xr' = $BakeMaterials }
+    $ArchiveInputs.MapArchive = $WrongMapArchive
+    $WrongMap = ''
+    try { $null = & $Prepare @ArchiveInputs } catch { $WrongMap = $_.Exception.Message }
+    Assert-Result ($WrongMap -like '*do not contain a cooked mp_atp*' -and !(Test-Path -LiteralPath $ArchiveTarget) -and
+        !(Test-Path -LiteralPath $ArchiveMaterials)) 'Archive preparation requires the exact selected map and does not publish materials by themselves.'
+    $ArchiveInputs.MapArchive = $MapArchive
+    $ArchiveInputs.OriginalGameRoot = Join-Path $Temp 'material archives missing'
+    $null = New-Item -ItemType Directory -Path $ArchiveInputs.OriginalGameRoot
+    $MissingArchiveMaterials = ''
+    try { $null = & $Prepare @ArchiveInputs } catch { $MissingArchiveMaterials = $_.Exception.Message }
+    Assert-Result ($MissingArchiveMaterials -like '*gamemtl.xr*' -and !(Test-Path -LiteralPath $ArchiveTarget) -and
+        !(Test-Path -LiteralPath $ArchiveMaterials)) 'Missing archived materials leave no staged map or material file.'
+    $ExtractionRoots = @(Get-Content -LiteralPath (Join-Path $Temp 'archive-extractor-trace.txt'))
+    Assert-Result ($ExtractionRoots.Count -ge 5 -and @($ExtractionRoots | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'Each archive attempt cleans its scratch directory.'
+    Set-RespawnPoints 0 2 12
+
     $StepDirectory = Join-Path $Temp 'steps'
     $null = New-Item -ItemType Directory -Path $StepDirectory
     $StepCform = Join-Path $StepDirectory 'level.cform'

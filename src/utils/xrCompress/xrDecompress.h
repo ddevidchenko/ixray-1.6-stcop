@@ -1,5 +1,7 @@
 #pragma once
 
+int UnpackSelected(int ArgumentCount, char* Arguments[]);
+
 class xrDecompressor
 {
     static const char s_Separators[4];

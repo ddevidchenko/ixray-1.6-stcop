@@ -1,12 +1,15 @@
 #Requires -Version 7.4
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Cooked')]
 param(
-    [Parameter(Mandatory)][Alias('CookedRoot')][string] $EditorRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Cooked')][Alias('CookedRoot')][string] $EditorRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Archive')][string[]] $MapArchive,
+    [Parameter(Mandatory, ParameterSetName = 'Archive')][string] $ArchiveTool,
+    [Parameter(ParameterSetName = 'Archive')][string] $OriginalGameRoot,
     [Parameter(Mandatory)][string] $GameDataRoot,
     [Parameter(Mandatory)][string] $NavigationPacker,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')][string] $Map = 'w1_arena',
     [ValidatePattern('^[a-zA-Z0-9._-]{1,31}$')][string] $MapVersion = '1.0',
-    [string] $MaterialFile,
+    [Parameter(ParameterSetName = 'Cooked')][string] $MaterialFile,
     [string] $LadderSource,
     [switch] $AutoLadders,
     [switch] $StalkerGameplay,
@@ -144,6 +147,85 @@ function New-StockWalkRecipe {
     return $Recipe
 }
 
+function Invoke-StockArchiveExtractor {
+    param([string] $Tool, [string] $Scratch, [string] $Output, [string[]] $Selectors, [string[]] $Archives)
+
+    $PSNativeCommandUseErrorActionPreference = $false
+    $Arguments = @('-unpack-selected', 'archive-layout.ltx', $Output) + $Selectors + '--' + $Archives
+    Push-Location -LiteralPath $Scratch
+    try {
+        $Report = & $Tool @Arguments 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $Details = @($Report | Select-Object -Last 12) -join [Environment]::NewLine
+            throw "Archive extraction failed for $($Selectors -join ', '). $Details"
+        }
+    }
+    finally { Pop-Location }
+}
+
+function Read-StockArchives {
+    param([string[]] $Paths, [string] $ToolPath, [string] $OriginalRoot, [string] $Scratch, [string] $Map)
+
+    $Tool = (Get-Item -LiteralPath $ToolPath).FullName
+    $MapFiles = @(foreach ($Path in $Paths) {
+        $File = Get-Item -LiteralPath $Path
+        if ($File -isnot [IO.FileInfo] -or !$File.Length -or $File.Name -notmatch '\.x?db[0-9a-z_]*$') {
+            throw "Provide a nonempty original .xdb or .db archive file at $Path."
+        }
+        $File
+    })
+    $Layout = @'
+$app_data_root$ = false | false | $fs_root$ | archive_logs\
+$logs$ = false | false | $app_data_root$
+$game_data$ = false | false | $fs_root$ | gamedata\
+$game_levels$ = false | false | $game_data$ | levels\
+$level$ = false | false | $game_levels$
+'@
+    [IO.File]::WriteAllText((Join-Path $Scratch 'archive-layout.ltx'), $Layout, [Text.Encoding]::ASCII)
+    $null = [IO.Directory]::CreateDirectory((Join-Path $Scratch 'gamedata/levels'))
+    $null = [IO.Directory]::CreateDirectory((Join-Path $Scratch 'archive_logs'))
+
+    $MapData = Join-Path $Scratch 'map'
+    Invoke-StockArchiveExtractor $Tool $Scratch $MapData @("levels/$Map/", 'gamemtl.xr') $MapFiles.FullName
+    $Source = Join-Path $MapData "levels/$Map"
+    if (!(Test-Path -LiteralPath (Join-Path $Source 'level') -PathType Leaf)) {
+        throw "The selected archive files do not contain a cooked $Map map under levels/$Map."
+    }
+    $Library = Join-Path $MapData 'gamemtl.xr'
+    if (!(Test-Path -LiteralPath $Library -PathType Leaf)) {
+        if (!$OriginalRoot) {
+            $Folder = $MapFiles[0].Directory
+            $OriginalRoot = if ($Folder.Name -ieq 'mp') { $Folder.Parent.FullName } else { $Folder.FullName }
+        }
+        $OriginalRoot = (Resolve-Path -LiteralPath $OriginalRoot).Path
+        $Resources = @(foreach ($Directory in $OriginalRoot, (Join-Path $OriginalRoot 'resources'), (Join-Path $OriginalRoot 'patches')) {
+            if (Test-Path -LiteralPath $Directory -PathType Container) {
+                Get-ChildItem -LiteralPath $Directory -File |
+                    Where-Object { $_.Length -gt 0 -and $_.Name -match '\.x?db[0-9a-z_]*$' } |
+                    Sort-Object Name | ForEach-Object FullName
+            }
+        })
+        if (!$Resources.Count) { throw "No original resource archives for gamemtl.xr were found at $OriginalRoot." }
+        $ResourceData = Join-Path $Scratch 'resources'
+        Invoke-StockArchiveExtractor $Tool $Scratch $ResourceData @('gamemtl.xr') $Resources
+        $Library = Join-Path $ResourceData 'gamemtl.xr'
+    }
+    [pscustomobject] @{ Source = $Source; MaterialFile = $Library }
+}
+
+function Confirm-ArchiveMaterial {
+    param([string] $Destination, [string] $Hash)
+
+    if (Test-Path -LiteralPath $Destination) {
+        if (!(Test-Path -LiteralPath $Destination -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -cne $Hash) {
+            throw "The runtime gamemtl.xr at $Destination differs from the original archive. Use a matching runtime copy."
+        }
+    }
+}
+
+$ArchiveMode = $PSCmdlet.ParameterSetName -eq 'Archive'
+if ($ArchiveMode) { $StockBotMap = $true }
 $StockPreset = $null
 if ($StockBotMap) {
     if (!$PSBoundParameters.ContainsKey('Map')) { $Map = 'mp_atp' }
@@ -160,7 +242,6 @@ if ($StockBotMap) {
     }
 }
 
-$Source = Join-Path (Resolve-Path -LiteralPath $EditorRoot).Path "gamedata/levels/$Map"
 $Parent = Join-Path (Resolve-Path -LiteralPath $GameDataRoot).Path 'gamedata/levels'
 $Target = Join-Path $Parent $Map
 if (Test-Path -LiteralPath $Target) { throw "The staged map already exists at $Target. Use a fresh runtime copy for a new bake." }
@@ -177,29 +258,45 @@ elseif ($AnnotationSource -or $PSBoundParameters.ContainsKey('BakeCellSize') -or
     throw 'Use -BakedNodes with -BakeCellSize, -BakeGridVersion or -AnnotationSource.'
 }
 
-$RequiredFiles = @('level', 'level.ltx', 'level.geom', 'level.cform', 'level.game')
-if ((!$BakedNodes -and !$StockBotMap) -or $AnnotationSource) { $RequiredFiles += 'level.ai' }
-if ($StalkerGameplay) { $RequiredFiles += 'level.spawn' }
-foreach ($Name in $RequiredFiles) {
-    $File = Get-Item -LiteralPath (Join-Path $Source $Name) -ErrorAction SilentlyContinue
-    if ($File -isnot [IO.FileInfo] -or $File.Length -eq 0) { throw "Missing or empty $Name in $Source. Finish the editor/compiler steps first." }
-}
-$Packer = (Get-Item -LiteralPath $NavigationPacker).FullName
-if (!$MaterialFile) {
-    $MaterialFile = Join-Path $GameDataRoot 'gamedata/gamemtl.xr'
-}
-$Materials = Get-Item -LiteralPath $MaterialFile -ErrorAction SilentlyContinue
-if ($Materials -isnot [IO.FileInfo] -or !$Materials.Length) {
-    throw "Provide the matching gamemtl.xr used by the game and SDK. Missing or empty file at $MaterialFile."
-}
-if ($LadderSource) {
-    $LadderSource = (Get-Item -LiteralPath $LadderSource).FullName
-}
-
-$null = New-Item -ItemType Directory -Path $Parent -Force
-$Pending = Join-Path $Parent ('.w1-' + [guid]::NewGuid().ToString('N'))
-$null = New-Item -ItemType Directory -Path $Pending
+$ArchiveScratch = $null
+$Pending = $null
 try {
+    if ($ArchiveMode) {
+        $ArchiveScratch = [IO.Directory]::CreateTempSubdirectory('ixr-bot-archives-').FullName
+        $Extracted = Read-StockArchives $MapArchive $ArchiveTool $OriginalGameRoot $ArchiveScratch $Map
+        $Source = $Extracted.Source
+        $MaterialFile = $Extracted.MaterialFile
+    }
+    else {
+        $Source = Join-Path (Resolve-Path -LiteralPath $EditorRoot).Path "gamedata/levels/$Map"
+    }
+    $RequiredFiles = @('level', 'level.ltx', 'level.geom', 'level.cform', 'level.game')
+    if ((!$BakedNodes -and !$StockBotMap) -or $AnnotationSource) { $RequiredFiles += 'level.ai' }
+    if ($StalkerGameplay) { $RequiredFiles += 'level.spawn' }
+    foreach ($Name in $RequiredFiles) {
+        $File = Get-Item -LiteralPath (Join-Path $Source $Name) -ErrorAction SilentlyContinue
+        if ($File -isnot [IO.FileInfo] -or $File.Length -eq 0) { throw "Missing or empty $Name in $Source. Finish the editor/compiler steps first." }
+    }
+    $Packer = (Get-Item -LiteralPath $NavigationPacker).FullName
+    if (!$MaterialFile) {
+        $MaterialFile = Join-Path $GameDataRoot 'gamedata/gamemtl.xr'
+    }
+    $Materials = Get-Item -LiteralPath $MaterialFile -ErrorAction SilentlyContinue
+    if ($Materials -isnot [IO.FileInfo] -or !$Materials.Length) {
+        throw "Provide the matching gamemtl.xr used by the game and SDK. Missing or empty file at $MaterialFile."
+    }
+    if ($LadderSource) {
+        $LadderSource = (Get-Item -LiteralPath $LadderSource).FullName
+    }
+
+    $RuntimeMaterials = Join-Path (Split-Path -Parent $Parent) 'gamemtl.xr'
+    if ($ArchiveMode) {
+        Confirm-ArchiveMaterial $RuntimeMaterials (Get-FileHash -LiteralPath $Materials.FullName -Algorithm SHA256).Hash
+    }
+
+    $null = New-Item -ItemType Directory -Path $Parent -Force
+    $Pending = Join-Path $Parent ('.w1-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $Pending
     Get-ChildItem -LiteralPath $Source -File | Where-Object {
         if (($BakedNodes -or $StockBotMap) -and $_.Name -eq 'level.ai') { return $false }
         $_.Name -eq 'level' -or $_.Name -like 'lmap#*.dds' -or $_.Name -match '^level_\d+\.cform$' -or
@@ -252,9 +349,24 @@ try {
         files = $Files
     } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Pending 'w1-fixture.json') -Encoding utf8
+    if ($ArchiveMode) {
+        # Publish matching material bytes before making the map visible to the runtime.
+        Confirm-ArchiveMaterial $RuntimeMaterials $MaterialHash
+        if (!(Test-Path -LiteralPath $RuntimeMaterials)) {
+            $MaterialStage = Join-Path $Pending '.extracted-gamemtl.xr'
+            [IO.File]::Copy($Materials.FullName, $MaterialStage)
+            try { [IO.File]::Move($MaterialStage, $RuntimeMaterials) }
+            catch [IO.IOException] {
+                if (!(Test-Path -LiteralPath $RuntimeMaterials)) { throw }
+                Confirm-ArchiveMaterial $RuntimeMaterials $MaterialHash
+                Remove-Item -LiteralPath $MaterialStage -Force
+            }
+        }
+    }
     [IO.Directory]::Move($Pending, $Target)
 }
 finally {
-    if (Test-Path -LiteralPath $Pending) { Remove-Item -LiteralPath $Pending -Force -Recurse }
+    if ($Pending -and (Test-Path -LiteralPath $Pending)) { Remove-Item -LiteralPath $Pending -Force -Recurse }
+    if ($ArchiveScratch) { [IO.Directory]::Delete($ArchiveScratch, $true) }
 }
 Write-Output (Join-Path $Target 'w1-fixture.json')

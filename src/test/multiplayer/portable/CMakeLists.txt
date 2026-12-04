@@ -42,6 +42,7 @@ add_executable(TestMultiplayerUnit
     ArenaLadderTests.cpp
     ArenaLadderBakeTests.cpp
     ArenaCFormTests.cpp
+    ArchiveSelectionTests.cpp
     ArenaCoverBakeTests.cpp
     ArenaWalkGridTests.cpp
     ArenaWalkGridGeneratorTests.cpp
@@ -169,6 +170,8 @@ set_tests_properties(Multiplayer.ArenaCoverBake PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaCForm COMMAND TestMultiplayerUnit --arena-cform)
 set_tests_properties(Multiplayer.ArenaCForm PROPERTIES LABELS multiplayer)
+add_test(NAME Multiplayer.ArchiveSelection COMMAND TestMultiplayerUnit --archive-selection)
+set_tests_properties(Multiplayer.ArchiveSelection PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaWalkGrid COMMAND TestMultiplayerUnit --arena-walk-grid)
 set_tests_properties(Multiplayer.ArenaWalkGrid PROPERTIES LABELS multiplayer)

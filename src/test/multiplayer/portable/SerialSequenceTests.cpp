@@ -144,6 +144,7 @@ namespace ArenaStalkerPoseTests { bool Run(); }
 namespace LocalBotMatchTests { bool Run(); }
 namespace ArenaLadderBakeTests { bool Run(); }
 namespace ArenaCFormTests { bool Run(); }
+namespace ArchiveSelectionTests { bool Run(); }
 namespace ArenaCoverBakeTests { bool Run(); }
 namespace ArenaWalkGridTests { bool Run(); }
 namespace ArenaWalkGridGeneratorTests { bool Run(); }
@@ -447,6 +448,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-cover-bake") == 0)
 	{
 		return ArenaCoverBakeTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--archive-selection") == 0)
+	{
+		return ArchiveSelectionTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-cform") == 0)
 	{

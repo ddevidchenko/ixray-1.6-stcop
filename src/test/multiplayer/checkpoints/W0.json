@@ -145,6 +145,11 @@
                 "step": "arena-cform"
             },
             {
+                "name": "Multiplayer.ArenaWalkGridGenerator",
+                "successMessage": "Arena walk grid generator checks passed",
+                "step": "arena-walk-grid-generator"
+            },
+            {
                 "name": "Multiplayer.ArenaWalkGrid",
                 "successMessage": "Arena walk grid checks passed",
                 "step": "arena-walk-grid"

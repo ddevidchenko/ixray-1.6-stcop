@@ -4,6 +4,7 @@
 #include "CoverBake.h"
 #include "NativeGridWriter.h"
 #include "WalkGrid.h"
+#include "WalkGridGenerator.h"
 
 #include <cmath>
 #include <filesystem>
@@ -506,6 +507,102 @@ void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid
 	}
 }
 
+WalkGrid::Point ReadPoint(xr_span<char* const> Fields)
+{
+	return {ReadNumber<f32>(Fields[0]), ReadNumber<f32>(Fields[1]), ReadNumber<f32>(Fields[2])};
+}
+
+void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, const fs::path& Destination, f32 CellSize, f32 HeightTolerance, xr_span<char* const> Options)
+{
+	RequireNewOutput(Destination);
+	std::optional<WalkGrid::WorldBox> Bounds;
+	std::optional<WalkGrid::StandingProfile> Standing;
+	std::vector<WalkGrid::Point> Seeds, Required;
+	std::vector<WalkGrid::WorldBox> Excluded;
+	while (!Options.empty())
+	{
+		const xr_string_view Flag = Options.front();
+		Options = Options.subspan(1);
+		if ((Flag == "--bounds" || Flag == "--exclude-box") && Options.size() >= 6)
+		{
+			const WalkGrid::WorldBox Box{ReadPoint(Options), ReadPoint(Options.subspan(3))};
+			Options = Options.subspan(6);
+			if (Flag == "--exclude-box")
+			{
+				Excluded.push_back(Box);
+			}
+			else
+			{
+				if (Bounds)
+				{
+					throw std::runtime_error("--bounds may only be specified once");
+				}
+				Bounds = Box;
+			}
+			continue;
+		}
+		if (Flag == "--standing" && !Standing && Options.size() >= 3)
+		{
+			Standing = {ReadNumber<f32>(Options[0]), ReadNumber<f32>(Options[1]), ReadNumber<f32>(Options[2])};
+			Options = Options.subspan(3);
+			continue;
+		}
+		if ((Flag == "--seed" || Flag == "--require") && Options.size() >= 3)
+		{
+			(Flag == "--seed" ? Seeds : Required).push_back(ReadPoint(Options));
+			Options = Options.subspan(3);
+			continue;
+		}
+		throw std::runtime_error("invalid walk-grid generation option: " + std::string(Flag));
+	}
+	if (!Bounds || !Standing)
+	{
+		throw std::runtime_error("walk-grid generation requires --bounds and --standing");
+	}
+	const auto Materials = CollisionReader::ReadGameMaterials(ReadFile(MaterialsPath));
+	if (!Materials)
+	{
+		throw std::runtime_error(MaterialsPath.string() + ": " + CollisionReader::Describe(Materials.error()));
+	}
+	const auto CollisionPath = Directory / "level.cform";
+	const auto Triangles = ReadCollision(Directory, ReadFile(CollisionPath));
+	const auto Nodes = WalkGrid::Generate(Triangles, *Materials, {*Bounds, *Standing, CellSize, HeightTolerance}, Seeds, Required, Excluded);
+	if (!Nodes)
+	{
+		const auto& Issue = Nodes.error();
+		std::string Label;
+		using enum WalkGrid::GenerateError;
+		switch (Issue.Code)
+		{
+			case InvalidSeed:
+			case AmbiguousSeed:
+				Label = "seed " + std::to_string(Issue.Index) + ": ";
+				break;
+			case UnreachableRequired:
+				Label = "required point " + std::to_string(Issue.Index) + ": ";
+				break;
+			case InvalidExclusion:
+				Label = "excluded box " + std::to_string(Issue.Index) + ": ";
+				break;
+			case InvalidTriangle:
+			case InvalidMaterial:
+				Label = CollisionPath.string() + " triangle " + std::to_string(Issue.Index) + ": ";
+				break;
+			default:
+				break;
+		}
+		std::string Message = Label + WalkGrid::Describe(Issue.Code);
+		if (Issue.Code == InvalidMaterial)
+		{
+			Message += " ID " + std::to_string(Issue.MaterialId);
+		}
+		throw std::runtime_error(Message);
+	}
+	const auto Recipe = WalkGrid::SerializeGeneratedNodes(*Nodes);
+	WriteNewFile(Destination, AsBytes(Recipe));
+	std::cout << "generated nodes=" << Nodes->size() << '\n';
+}
+
 std::string DescribeWalkIssue(WalkGrid::ReachabilityIssue Problem)
 {
 	using enum WalkGrid::ReachabilityError;
@@ -543,7 +640,7 @@ bool CheckWalkGrid(const fs::path& Path, f32 HeightTolerance, xr_span<char* cons
 		{
 			throw std::runtime_error("expected --seed x y z, --require x y z, or --exclude node");
 		}
-		const WalkGrid::Point Position{ReadNumber<f32>(Options[0]), ReadNumber<f32>(Options[1]), ReadNumber<f32>(Options[2])};
+		const auto Position = ReadPoint(Options);
 		Options = Options.subspan(3);
 		const auto Node = Grid.Project(Position, HeightTolerance);
 		if (Flag == "--require")
@@ -731,17 +828,19 @@ int main(int ArgumentCount, char** Arguments)
 {
 	const xr_string_view Command = ArgumentCount >= 2 ? Arguments[1] : "";
 	const bool Audit = Command == "--check-walk-grid";
+	const bool Generate = Command == "--generate-walk-grid";
 	const bool ValidateAnnotations = Command == "--check-annotations";
 	const bool BuildNavigation = Command == "--bake-package";
 	const bool WriteNative = Command == "--write-walk-grid";
 	const bool BakeCover = WriteNative && ArgumentCount == 11 && xr_string_view(Arguments[8]) == "--bake-cover";
 	if ((Audit && ArgumentCount < 4) || (ValidateAnnotations && ArgumentCount != 6) ||
 		(WriteNative && ArgumentCount != 8 && !BakeCover) ||
-		(BuildNavigation && ArgumentCount != 11 && ArgumentCount != 13) ||
-		(!Audit && !WriteNative && !BuildNavigation && ArgumentCount != 5 && ArgumentCount != 6))
+		(BuildNavigation && ArgumentCount != 11 && ArgumentCount != 13) || (Generate && ArgumentCount < 7) ||
+		(!Audit && !WriteNative && !BuildNavigation && !Generate && ArgumentCount != 5 && ArgumentCount != 6))
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
 					 "       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
+					 "       ArenaNavPack --generate-walk-grid <map-directory> <gamemtl.xr> <baked-nodes> <cell-size> <height-tolerance> --bounds minX minY minZ maxX maxY maxZ --standing half-width height max-slope-degrees --seed x y z [--require x y z] [--exclude-box minX minY minZ maxX maxY maxZ]\n"
 					 "       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
 					 "       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n"
 					 "       ArenaNavPack --bake-package <staged-map-directory> <gamemtl.xr> <map> <version> <baked-nodes> <native-version> <cell-size> <guid-low-hex> <guid-high-hex> [<original-level.ai> <annotation-file>]\n";
@@ -749,6 +848,11 @@ int main(int ArgumentCount, char** Arguments)
 	}
 	try
 	{
+		if (Generate)
+		{
+			GenerateWalkGrid(Arguments[2], Arguments[3], Arguments[4], ReadNumber<f32>(Arguments[5]), ReadNumber<f32>(Arguments[6]), {Arguments + 7, std::size_t(ArgumentCount - 7)});
+			return 0;
+		}
 		if (Audit)
 		{
 			return CheckWalkGrid(Arguments[2], ReadNumber<f32>(Arguments[3]), {Arguments + 4, std::size_t(ArgumentCount - 4)}) ? 0 : 1;

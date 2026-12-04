@@ -44,6 +44,7 @@ add_executable(TestMultiplayerUnit
     ArenaCFormTests.cpp
     ArenaCoverBakeTests.cpp
     ArenaWalkGridTests.cpp
+    ArenaWalkGridGeneratorTests.cpp
     ArenaNativeGridWriterTests.cpp
     ArenaAnnotationTests.cpp
     ArenaStalkerPoseTests.cpp
@@ -138,6 +139,7 @@ add_library(ArenaNavigationFormat STATIC
     ../../../utils/ArenaNavPack/GameMaterialReader.cpp
     ../../../utils/ArenaNavPack/CoverBake.cpp
     ../../../utils/ArenaNavPack/WalkGrid.cpp
+    ../../../utils/ArenaNavPack/WalkGridGenerator.cpp
     ../../../utils/ArenaNavPack/NativeGridWriter.cpp
     ../../../utils/ArenaNavPack/Annotations.cpp
     ${ArenaCryptoRoot}/src/sha256.c
@@ -169,6 +171,9 @@ set_tests_properties(Multiplayer.ArenaCForm PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaWalkGrid COMMAND TestMultiplayerUnit --arena-walk-grid)
 set_tests_properties(Multiplayer.ArenaWalkGrid PROPERTIES LABELS multiplayer)
+
+add_test(NAME Multiplayer.ArenaWalkGridGenerator COMMAND TestMultiplayerUnit --arena-walk-grid-generator)
+set_tests_properties(Multiplayer.ArenaWalkGridGenerator PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaNativeGridWriter COMMAND TestMultiplayerUnit --arena-native-grid-writer)
 set_tests_properties(Multiplayer.ArenaNativeGridWriter PROPERTIES LABELS multiplayer)

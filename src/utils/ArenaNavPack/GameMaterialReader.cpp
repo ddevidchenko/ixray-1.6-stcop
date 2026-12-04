@@ -13,7 +13,9 @@ constexpr u32 MaterialMain = 0x1000;
 constexpr u32 MaterialFlags = 0x1001;
 constexpr u32 MaterialFactors = 0x1003;
 constexpr u32 CompressionBit = 1u << 31;
+constexpr u32 PassableFlag = 1u << 7;
 constexpr u32 DynamicFlag = 1u << 8;
+constexpr u32 ActorObstacleFlag = 1u << 12;
 
 u32 ReadInteger(Bytes Data)
 {
@@ -132,7 +134,8 @@ std::expected<MaterialTable, MaterialError> ReadGameMaterials(Bytes Data)
 			return std::unexpected(MaterialError::InvalidRecord);
 		}
 		const u32 Id = ReadInteger(Main.first(4));
-		if (!Result.emplace(Id, Material{Visibility, (ReadInteger(Flags) & DynamicFlag) != 0}).second)
+		const u32 Bits = ReadInteger(Flags);
+		if (!Result.emplace(Id, Material{Visibility, (Bits & DynamicFlag) != 0, (Bits & PassableFlag) != 0, (Bits & ActorObstacleFlag) != 0}).second)
 		{
 			return std::unexpected(MaterialError::DuplicateId);
 		}

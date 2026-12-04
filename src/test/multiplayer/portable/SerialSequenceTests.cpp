@@ -145,6 +145,7 @@ namespace ArenaLadderBakeTests { bool Run(); }
 namespace ArenaCFormTests { bool Run(); }
 namespace ArenaCoverBakeTests { bool Run(); }
 namespace ArenaWalkGridTests { bool Run(); }
+namespace ArenaWalkGridGeneratorTests { bool Run(); }
 namespace ArenaAnnotationTests { bool Run(); }
 namespace ArenaNativeGridWriterTests { bool Run(); }
 namespace ArenaLadderTests
@@ -429,6 +430,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-native-grid-writer") == 0)
 	{
 		return ArenaNativeGridWriterTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-walk-grid-generator") == 0)
+	{
+		return ArenaWalkGridGeneratorTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-walk-grid") == 0)
 	{

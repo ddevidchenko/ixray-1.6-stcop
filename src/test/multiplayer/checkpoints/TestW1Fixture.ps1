@@ -497,8 +497,42 @@ arena_baked_nodes 1 42 ab $GridHash
         }
         Remove-Item -LiteralPath $Target -Recurse
     }
-    [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
+    $GeneratedSplit = Join-Path $Temp 'generated-split.txt'
+    $GeneratedRegular = Join-Path $Temp 'generated-regular.txt'
+    $GeneratedGrid = Join-Path $Temp 'generated-level.ai'
+    $GenerationOptions = @(1, 0.25, '--bounds', -1,-1,-1, 3,3,1, '--standing', 0.2,1.8,30, '--seed', 0,0,0)
+    $Generated = & $NavigationPacker --generate-walk-grid $Source $Materials $GeneratedSplit @GenerationOptions --require 2 0 0 2>&1
+    $SplitReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $GeneratedSplit)
+    Assert-Result $SplitReady "The real packer generates seeded rows from split CForm. Output: $($Generated -join ', ')"
     [IO.File]::WriteAllBytes($MainForm, $Regular)
+    $Generated = & $NavigationPacker --generate-walk-grid $Source $Materials $GeneratedRegular @GenerationOptions --require 2 0 0 2>&1
+    $RegularReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $GeneratedRegular)
+    Assert-Result ($SplitReady -and $RegularReady -and
+        (Get-FileHash -LiteralPath $GeneratedSplit).Hash -ceq (Get-FileHash -LiteralPath $GeneratedRegular).Hash) 'Regular and split collision yield identical generated source rows.'
+    if ($RegularReady) {
+        $null = & $NavigationPacker --write-walk-grid $GeneratedRegular $GeneratedGrid 11 1 43 ab --bake-cover $Source $Materials 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0) 'Normal native writing and cover baking consume the generated recipe.'
+        $Walk = & $NavigationPacker --check-walk-grid $GeneratedGrid 0.25 --seed 0 0 0 --require 2 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=2 reachable') 'The generated floor route survives the native round trip.'
+        $GeneratedStage = $Inputs.Clone()
+        $GeneratedStage.Remove('AutoLadders')
+        $GeneratedStage.BakedNodes = $GeneratedRegular
+        $GeneratedStage.BakeCellSize = 1
+        try { $null = & $Prepare @GeneratedStage }
+        catch { Assert-Result $false "Generated rows did not stage as a walk-only map: $($_.Exception.Message)" }
+        if (Test-Path -LiteralPath $Target) {
+            $StagedPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+            $StagedHash = (Get-FileHash -LiteralPath (Join-Path $Target 'level.ai')).Hash.ToLowerInvariant()
+            Assert-Result ($StagedPackage.Contains("level.ai $StagedHash`n") -and !$StagedPackage.Contains('clmbl#0')) 'W1 installs the generated grid with its matching walk-only package.'
+            Remove-Item -LiteralPath $Target -Recurse
+        }
+    }
+    $RejectedNodes = Join-Path $Temp 'unreachable-nodes.txt'
+    $Generated = & $NavigationPacker --generate-walk-grid $Source $Materials $RejectedNodes @GenerationOptions --require 2 4 0 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Generated -join " ") -cmatch 'required point 0' -and
+        !(Test-Path -LiteralPath $RejectedNodes)) 'An unreachable required layer emits a diagnostic and no recipe.'
+
+    [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))
     $null = & $Prepare @Inputs

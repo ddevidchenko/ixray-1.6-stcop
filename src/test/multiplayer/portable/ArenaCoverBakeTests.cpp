@@ -70,9 +70,9 @@ bool CheckMaterials()
 	Buffer Entries;
 	Chunk(Entries, 0, Record(205, 0x80, .5f));
 	Chunk(Entries, 1, Record(15, 0x100, .75f));
-	Chunk(Entries, 2, Record(9, 0, 0.f));
+	Chunk(Entries, 2, Record(9, 0x1000, 0.f));
 	const auto Read = ReadGameMaterials(Library(Entries));
-	bool Passed = Expect(Read && Read->size() == 3 && Read->contains(205) && Read->contains(15) && Read->contains(9) && Read->at(205).Visibility == .5f && !Read->at(205).Dynamic && Read->at(15).Dynamic && Read->at(9).Visibility == 0.f, "Visibility comes from the native factor field and uses persisted IDs, including passable static materials.");
+	bool Passed = Expect(Read && Read->size() == 3 && Read->contains(205) && Read->contains(15) && Read->contains(9) && Read->at(205).Visibility == .5f && !Read->at(205).Dynamic && Read->at(15).Dynamic && Read->at(9).Visibility == 0.f && Read->at(205).Passable && !Read->at(205).ActorObstacle && Read->at(9).ActorObstacle && !Read->at(9).Passable, "Visibility comes from the native factor field and uses persisted IDs, including passable static materials.");
 	const auto WrongVersion = ReadGameMaterials(Library(Entries, 2));
 	Passed &= Expect(!WrongVersion && WrongVersion.error() == MaterialError::UnsupportedVersion, "Unknown material formats fail.");
 	auto Truncated = Library(Entries);

@@ -10,6 +10,8 @@ struct Material
 {
 	f32 Visibility;
 	bool Dynamic;
+	bool Passable = false;
+	bool ActorObstacle = false;
 };
 
 using MaterialTable = std::map<u32, Material>;

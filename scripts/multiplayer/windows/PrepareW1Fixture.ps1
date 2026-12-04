@@ -3,8 +3,10 @@
 param(
     [Parameter(Mandatory, ParameterSetName = 'Cooked')][Alias('CookedRoot')][string] $EditorRoot,
     [Parameter(Mandatory, ParameterSetName = 'Archive')][string[]] $MapArchive,
-    [Parameter(Mandatory, ParameterSetName = 'Archive')][string] $ArchiveTool,
-    [Parameter(ParameterSetName = 'Archive')][string] $OriginalGameRoot,
+    [Parameter(Mandatory, ParameterSetName = 'Archive')]
+    [Parameter(Mandatory, ParameterSetName = 'GameFolder')][string] $ArchiveTool,
+    [Parameter(ParameterSetName = 'Archive')]
+    [Parameter(Mandatory, ParameterSetName = 'GameFolder')][string] $OriginalGameRoot,
     [Parameter(Mandatory)][string] $GameDataRoot,
     [Parameter(Mandatory)][string] $NavigationPacker,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')][string] $Map = 'w1_arena',
@@ -163,6 +165,55 @@ function Invoke-StockArchiveExtractor {
     finally { Pop-Location }
 }
 
+function Find-StockMapArchives {
+    param([string] $OriginalRoot, [string] $Map)
+
+    $Root = Get-Item -LiteralPath $OriginalRoot
+    if ($Root -isnot [IO.DirectoryInfo]) {
+        throw "Provide the original game folder with -OriginalGameRoot. Received $OriginalRoot."
+    }
+    $Pattern = [regex]::new(('^{0}\.(?<format>xdb|db)(?<part>[0-9]*)$' -f [regex]::Escape($Map)), 'IgnoreCase, CultureInvariant')
+    $Candidates = @(foreach ($Directory in (Join-Path $Root.FullName 'mp'), $Root.FullName) {
+        if (!(Test-Path -LiteralPath $Directory -PathType Container)) { continue }
+        foreach ($File in Get-ChildItem -LiteralPath $Directory -File) {
+            $Name = $Pattern.Match($File.Name)
+            if (!$Name.Success) { continue }
+            $Part = 0
+            $Suffix = $Name.Groups['part'].Value
+            if ($Suffix -and ![int]::TryParse($Suffix, [ref] $Part)) {
+                throw "Invalid archive part number in $($File.FullName)."
+            }
+            [pscustomobject] @{
+                Path = $File.FullName
+                Directory = $Directory
+                Format = $Name.Groups['format'].Value.ToLowerInvariant()
+                Numbered = [bool] $Suffix
+                Part = $Part
+            }
+        }
+    })
+    if (!$Candidates.Count) {
+        throw "No archive for $Map was found in $($Root.FullName) or its mp folder. Use -MapArchive for other archive layouts."
+    }
+    $Sets = @($Candidates | Group-Object -Property Directory, Format, Numbered)
+    if ($Sets.Count -gt 1) {
+        $Locations = ($Sets | ForEach-Object { $_.Group[0].Path }) -join ', '
+        throw "Multiple archive sets for function Map() { [native code] }: $Locations. Use -MapArchive to choose one."
+    }
+
+    $Ordered = @($Candidates | Sort-Object Part)
+    for ($Index = 0; $Index -lt $Ordered.Count; ++$Index) {
+        $Part = $Ordered[$Index].Part
+        if ($Part -lt $Index) {
+            throw "Duplicate archive part $Part for function Map() { [native code] }: $($Ordered[$Index - 1].Path), $($Ordered[$Index].Path)."
+        }
+        if ($Part -gt $Index) {
+            throw "The $Map archive is missing part $Index before $($Ordered[$Index].Path)."
+        }
+    }
+    return $Ordered.Path
+}
+
 function Read-StockArchives {
     param([string[]] $Paths, [string] $ToolPath, [string] $OriginalRoot, [string] $Scratch, [string] $Map)
 
@@ -224,7 +275,7 @@ function Confirm-ArchiveMaterial {
     }
 }
 
-$ArchiveMode = $PSCmdlet.ParameterSetName -eq 'Archive'
+$ArchiveMode = $PSCmdlet.ParameterSetName -ne 'Cooked'
 if ($ArchiveMode) { $StockBotMap = $true }
 $StockPreset = $null
 if ($StockBotMap) {
@@ -258,6 +309,9 @@ elseif ($AnnotationSource -or $PSBoundParameters.ContainsKey('BakeCellSize') -or
     throw 'Use -BakedNodes with -BakeCellSize, -BakeGridVersion or -AnnotationSource.'
 }
 
+if ($PSCmdlet.ParameterSetName -eq 'GameFolder') {
+    $MapArchive = @(Find-StockMapArchives $OriginalGameRoot $Map)
+}
 $ArchiveScratch = $null
 $Pending = $null
 try {

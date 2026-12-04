@@ -640,8 +640,12 @@ $Delimiter = [array]::IndexOf($args, '--')
 if ($Delimiter -lt 4 -or $Delimiter -eq $args.Count - 1) { exit 4 }
 $Selectors = $args[3..($Delimiter - 1)]
 if (($Selectors -join ',') -cne 'levels/mp_atp/,gamemtl.xr' -and ($Selectors -join ',') -cne 'gamemtl.xr') { exit 5 }
+$ArchivePaths = $args[($Delimiter + 1)..($args.Count - 1)]
+if ($Selectors[0] -eq 'levels/mp_atp/') {
+    Add-Content -LiteralPath (Join-Path $PSScriptRoot 'archive-selection-trace.txt') -Value (($ArchivePaths | ForEach-Object { Split-Path -Leaf $_ }) -join ',')
+}
 $Found = $false
-foreach ($Archive in $args[($Delimiter + 1)..($args.Count - 1)]) {
+foreach ($Archive in $ArchivePaths) {
     $Zip = [IO.Compression.ZipFile]::OpenRead($Archive)
     try {
         foreach ($Entry in $Zip.Entries) {
@@ -750,6 +754,71 @@ exit 0
     try { $null = & $Prepare @ArchiveInputs } catch { $MissingArchiveMaterials = $_.Exception.Message }
     Assert-Result ($MissingArchiveMaterials -like '*gamemtl.xr*' -and !(Test-Path -LiteralPath $ArchiveTarget) -and
         !(Test-Path -LiteralPath $ArchiveMaterials)) 'Missing archived materials leave no staged map or material file.'
+    $DiscoveryGame = Join-Path $Temp 'discovery runtime'
+    $null = New-Item -ItemType Directory -Path $DiscoveryGame
+    $DiscoveryTarget = Join-Path $DiscoveryGame 'gamedata/levels/mp_atp'
+    $DiscoveryInputs = @{ OriginalGameRoot = $Original; ArchiveTool = $ArchiveTool; GameDataRoot = $DiscoveryGame; NavigationPacker = $NavigationPacker }
+    $SelectionTrace = Join-Path $Temp 'archive-selection-trace.txt'
+    $ExpectedParts = @(0..10 | ForEach-Object { "mp_atp.xdb$_" })
+    $ExpectedParts[10] = 'MP_ATP.XDB10'
+    foreach ($Part in 2..10) {
+        New-MockArchive (Join-Path $Original "mp/$($ExpectedParts[$Part])") @{ 'textures/unrelated.dds' = [byte[]]($Part) }
+    }
+    foreach ($Other in 'mp_atp2.xdb0', 'mp_atp.xdb0.bak', 'mp_atp_custom.xdb') {
+        [IO.File]::WriteAllText((Join-Path $Original "mp/$Other"), 'Not a valid archive')
+    }
+    $null = New-Item -ItemType Directory -Path (Join-Path $Original 'mp/backup')
+    Copy-Item -LiteralPath $MapWithMaterial -Destination (Join-Path $Original 'mp/backup/mp_atp.db')
+
+    try { $DiscoveredReport = & $Prepare @DiscoveryInputs }
+    catch { Assert-Result $false "Folder-based archive preparation failed: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $DiscoveryTarget) {
+        $Report = Get-Content -Raw -LiteralPath $DiscoveredReport | ConvertFrom-Json
+        $ExtractedMaterialsHash = (Get-FileHash -LiteralPath (Join-Path $DiscoveryGame 'gamedata/gamemtl.xr')).Hash
+        Assert-Result ($Report.map -ceq 'mp_atp' -and $Report.materials.sha256 -ceq $ExtractedMaterialsHash -and
+            (Test-Path -LiteralPath (Join-Path $DiscoveryTarget 'level.spawn'))) 'The original folder supplies both the multipart map and the matching resource library.'
+        Assert-Result ((Get-Content -LiteralPath $SelectionTrace -Tail 1) -ceq ($ExpectedParts -join ',')) 'Exact stock archive parts mount in numeric order and nearby names or nested backups are ignored.'
+        Remove-Item -LiteralPath $DiscoveryTarget -Recurse
+    }
+
+    $FlatOriginal = Join-Path $Temp 'flat game install'
+    $null = New-Item -ItemType Directory -Path $FlatOriginal
+    Copy-Item -LiteralPath $MapWithMaterial -Destination (Join-Path $FlatOriginal 'mp_atp.db')
+    $FlatInputs = $DiscoveryInputs.Clone()
+    $FlatInputs.OriginalGameRoot = $FlatOriginal
+    try { $null = & $Prepare @FlatInputs }
+    catch { Assert-Result $false "A flat installation with a single unnumbered archive failed: $($_.Exception.Message)" }
+    Assert-Result (Test-Path -LiteralPath $DiscoveryTarget) 'An exact unnumbered .db archive in the installation root is supported.'
+    if (Test-Path -LiteralPath $DiscoveryTarget) { Remove-Item -LiteralPath $DiscoveryTarget -Recurse }
+
+    $Attempts = @(Get-Content -LiteralPath $SelectionTrace).Count
+    $DiscoveryFailure = ''
+    $MissingInputs = $DiscoveryInputs.Clone()
+    $MissingInputs.OriginalGameRoot = $ArchiveInputs.OriginalGameRoot
+    try { $null = & $Prepare @MissingInputs }
+    catch { $DiscoveryFailure = $_.Exception.Message }
+    Assert-Result ($DiscoveryFailure -like '*No archive*mp_atp*') 'An original folder without the selected map reports what was missing.'
+
+    $DuplicateFamily = Join-Path $Original 'mp_atp.db'
+    Copy-Item -LiteralPath $MapWithMaterial -Destination $DuplicateFamily
+    $DiscoveryFailure = ''
+    try { $null = & $Prepare @DiscoveryInputs } catch { $DiscoveryFailure = $_.Exception.Message }
+    Assert-Result ($DiscoveryFailure -like '*Multiple archive sets*mp_atp*-MapArchive*') 'Competing archive sets require the existing explicit archive input.'
+    Remove-Item -LiteralPath $DuplicateFamily
+
+    $DuplicatePart = Join-Path $Original 'mp/mp_atp.xdb02'
+    Copy-Item -LiteralPath $MapWithMaterial -Destination $DuplicatePart
+    $DiscoveryFailure = ''
+    try { $null = & $Prepare @DiscoveryInputs } catch { $DiscoveryFailure = $_.Exception.Message }
+    Assert-Result ($DiscoveryFailure -like '*Duplicate archive part 2*') 'Alternate spellings of the same volume fail before extraction.'
+    Remove-Item -LiteralPath $DuplicatePart
+
+    Remove-Item -LiteralPath (Join-Path $Original 'mp/mp_atp.xdb2')
+    $DiscoveryFailure = ''
+    try { $null = & $Prepare @DiscoveryInputs } catch { $DiscoveryFailure = $_.Exception.Message }
+    Assert-Result ($DiscoveryFailure -like '*missing part 2*' -and @(Get-Content -LiteralPath $SelectionTrace).Count -eq $Attempts -and
+        !(Test-Path -LiteralPath $DiscoveryTarget)) 'Missing parts and ambiguous installations are rejected before invoking the extractor or staging anything.'
+
     $ExtractionRoots = @(Get-Content -LiteralPath (Join-Path $Temp 'archive-extractor-trace.txt'))
     Assert-Result ($ExtractionRoots.Count -ge 5 -and @($ExtractionRoots | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 0) 'Each archive attempt cleans its scratch directory.'
     Set-RespawnPoints 0 2 12

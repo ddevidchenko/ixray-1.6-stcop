@@ -270,7 +270,9 @@ bool CLocatorAPI::LoadArchive(archive& A, const char* entrypoint)
 	{
 		Msg("~ Found archive without ini header: %s", A.path.c_str());
 
-		if (!strstr(A.path.c_str(), ".xdb"))
+		auto Extension = std::filesystem::path(A.path.c_str()).extension().string();
+		xr_strlwr(Extension.data());
+		if (!Extension.starts_with(".xdb"))
 		{
 			Msg("Assuming that [%s] is encrypted SoC archive", A.path.c_str());
 			shouldDecrypt = true;

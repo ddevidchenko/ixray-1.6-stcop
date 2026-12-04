@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "MainMenu.h"
+#include "Multiplayer/LocalBotProcess.h"
 #include "../../xrUI/Widgets/UIDialogWnd.h"
 #include "ui/UIMessageBoxEx.h"
 #include "../xrEngine/XR_IOConsole.h"
@@ -16,6 +17,7 @@
 #include "gamespy/CdkeyDecode/cdkeydecode.h"
 #include "../xrEngine/string_table.h"
 #include "../xrCore/os_clipboard.h"
+#include "../xrCore/EventManager.h"
 
 #include "DemoInfo.h"
 #include "DemoInfo_Loader.h"
@@ -509,8 +511,96 @@ void CMainMenu::StartStopMenu(CUIDialogWnd* pDialog, bool bDoHideIndicators)
 }*/
 
 //pureFrame
+const char* CMainMenu::StartLocalBotMatch(const char* Map, const char* Version, const char* Player)
+{
+	if (LocalBotServer || g_pGameLevel || g_loading_events.size() || g_pEventManager->Event.Peek("KERNEL:start"))
+	{
+		return "st_local_bots_busy";
+	}
+	auto Server = xr_make_unique<Multiplayer::LocalBotMatch::Process>();
+	if (const auto* Error = Server->Start(Map, Version, Player ? Player : ""))
+	{
+		return Error;
+	}
+	LocalBotServer = std::move(Server);
+	return nullptr;
+}
+
+bool CMainMenu::LocalBotMatchStarting() const
+{
+	return LocalBotServer && LocalBotServer->Starting();
+}
+
+void CMainMenu::CancelLocalBotMatch()
+{
+	if (LocalBotServer && LocalBotServer->Preparing())
+	{
+		LocalBotServer->Stop();
+	}
+}
+
+void CMainMenu::LocalBotMatchJoinFinished(const char* ClientOptions, bool Success)
+{
+	if (LocalBotServer && Multiplayer::LocalBotMatch::MatchesClient(ClientOptions ? ClientOptions : "", LocalBotServer->Port()))
+	{
+		LocalBotServer->JoinFinished(Success);
+	}
+}
+
+void CMainMenu::UpdateLocalBotMatch()
+{
+	using namespace Multiplayer::LocalBotMatch;
+	if (!LocalBotServer)
+	{
+		return;
+	}
+	if (LocalBotServer->ReapStopped())
+	{
+		LocalBotServer.reset();
+		return;
+	}
+	if (LocalBotServer->Preparing() && (!IsActive() || g_pGameLevel || g_pEventManager->Event.Peek("KERNEL:start")))
+	{
+		LocalBotServer->Stop();
+		return;
+	}
+
+	const bool OwnsLevel = g_pGameLevel && Level().m_caServerOptions.size() == 0 && Level().m_caClientOptions.size() &&
+		MatchesClient(Level().m_caClientOptions.c_str(), LocalBotServer->Port());
+	const auto Result = LocalBotServer->Poll(OwnsLevel);
+	if (Result.Next == Action::Join)
+	{
+		const auto Options = LocalBotServer->JoinOptions();
+		g_pEventManager->Event.Defer("KERNEL:start", 0, u64(xr_strdup(Options.c_str())));
+	}
+	else if (Result.Next == Action::Stop || Result.Next == Action::Fail)
+	{
+		LocalBotServer->Stop();
+		if (Result.Next == Action::Stop)
+		{
+			return;
+		}
+		if (OwnsLevel)
+		{
+			Console->Execute("disconnect");
+		}
+		const char* Message = "st_local_bots_server_failed";
+		switch (Result.Failure)
+		{
+		case Error::Navigation: Message = "st_local_bots_navigation"; break;
+		case Error::NoStalker: Message = "st_local_bots_no_stalker"; break;
+		case Error::Timeout: Message = "st_local_bots_timeout"; break;
+		case Error::JoinFailed: Message = "st_local_bots_join_failed"; break;
+		case Error::ServerExited: Message = "st_local_bots_server_exited"; break;
+		default: break;
+		}
+		OnLoadError(g_pStringTable->translate(Message).c_str());
+	}
+}
+
 void CMainMenu::OnFrame()
 {
+	UpdateLocalBotMatch();
 	if (m_Flags.test(flNeedChangeCapture))
 	{
 		m_Flags.set					(flNeedChangeCapture,false);

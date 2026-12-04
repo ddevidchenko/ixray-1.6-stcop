@@ -93,6 +93,7 @@ protected:
 	xr_deque<ServerMessage>			m_messagesQueue;
 
 	int								psNET_Port;
+	bool LoopbackOnly = false;
 	bool							m_bDedicated;
 
 	shared_str						connect_options;
@@ -134,6 +135,7 @@ protected:
 public:
 	IC int					GetPort() const { return psNET_Port; };
 	IC u32					GetMaxPlayers() const { return 32; }
+	bool IsLoopbackOnly() const { return LoopbackOnly; }
 
 	EConnect				Connect(const char* options, GameDescriptionData & game_descr);
 	void					Disconnect();

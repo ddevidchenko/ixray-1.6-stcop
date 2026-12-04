@@ -48,6 +48,7 @@ add_executable(TestMultiplayerUnit
     ArenaNativeGridWriterTests.cpp
     ArenaAnnotationTests.cpp
     ArenaStalkerPoseTests.cpp
+    LocalBotMatchTests.cpp
     ArenaMovementTests.cpp
     ArenaNavigationPackageTests.cpp
     DedicatedArenaNavigationTests.cpp
@@ -183,3 +184,6 @@ set_tests_properties(Multiplayer.ArenaAnnotations PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaStalkerPose COMMAND TestMultiplayerUnit --arena-stalker-pose)
 set_tests_properties(Multiplayer.ArenaStalkerPose PROPERTIES LABELS multiplayer)
+
+add_test(NAME Multiplayer.LocalBotMatch COMMAND TestMultiplayerUnit --local-bot-match)
+set_tests_properties(Multiplayer.LocalBotMatch PROPERTIES LABELS multiplayer)

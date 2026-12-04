@@ -90,6 +90,48 @@
 	<string id="mm_mp_client">
 		<text>Client</text>
 	</string>
+	<string id="st_local_bots_toggle">
+		<text>Play with Bots</text>
+	</string>
+	<string id="st_local_bots_play">
+		<text>Play</text>
+	</string>
+	<string id="st_local_bots_starting">
+		<text>Starting...</text>
+	</string>
+	<string id="st_local_bots_map_missing">
+		<text>Select a Deathmatch map prepared for bots.</text>
+	</string>
+	<string id="st_local_bots_no_exe">
+		<text>xrServerCLI.exe is missing from the game binary folder.</text>
+	</string>
+	<string id="st_local_bots_overlay">
+		<text>Could not create a local server data folder.</text>
+	</string>
+	<string id="st_local_bots_launch">
+		<text>Could not launch the local dedicated server.</text>
+	</string>
+	<string id="st_local_bots_busy">
+		<text>A match is already running or starting.</text>
+	</string>
+	<string id="st_local_bots_navigation">
+		<text>The local server rejected the map navigation package.</text>
+	</string>
+	<string id="st_local_bots_no_stalker">
+		<text>The map has no live Deathmatch stalker spawn.</text>
+	</string>
+	<string id="st_local_bots_timeout">
+		<text>The local server did not become ready in time.</text>
+	</string>
+	<string id="st_local_bots_join_failed">
+		<text>Could not join the local bot match.</text>
+	</string>
+	<string id="st_local_bots_server_exited">
+		<text>The local server stopped unexpectedly.</text>
+	</string>
+	<string id="st_local_bots_server_failed">
+		<text>The local dedicated server could not start.</text>
+	</string>
 	<string id="mm_mp_create">
 		<text>Create</text>
 	</string>

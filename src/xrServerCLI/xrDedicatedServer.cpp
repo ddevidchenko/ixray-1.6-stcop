@@ -3,7 +3,9 @@
 #include "../xrEngine/XR_IOConsole.h"
 #include "DedicatedConsoleInput.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -145,7 +147,11 @@ int main(int argc, char** argv)
 	Console->Execute("renderer renderer_ds0");
 	Engine.External.Initialize();
 
-	DedicatedConsoleInput::Start();
+	const bool OwnedLocalMatch = std::any_of(argv + 1, argv + argc, [](const char* Argument)
+	{
+		return std::strcmp(Argument, "-local_bot_child") == 0;
+	});
+	DedicatedConsoleInput::Start(OwnedLocalMatch);
 
 	EngineLoadStage4();
 	Console->Execute("rs_fullscreen 0");

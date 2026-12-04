@@ -785,7 +785,7 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 	else
 		SpatialComponent->type |= ESPATIAL_TYPE::STALKER_DEAD;
 
-	W1GameplayTrace = g_Alive() && !IsGameTypeSingle() && Core.CheckParams("-w1_stalker_trace");
+	W1GameplayTrace = g_Alive() && !IsGameTypeSingle() && strstr(Core.Params, "-w1_stalker_trace");
 	W1PlannerTraced = false;
 	if (W1GameplayTrace)
 	{

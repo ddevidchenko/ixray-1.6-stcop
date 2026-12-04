@@ -267,6 +267,10 @@ bool CLevel::net_start5				()
 bool CLevel::net_start6				()
 {
 	PROF_EVENT("CLevel::net_start6");
+	if (!g_dedicated_server && MainMenu() && !m_caServerOptions.size())
+	{
+		MainMenu()->LocalBotMatchJoinFinished(m_caClientOptions.c_str(), net_start_result_total);
+	}
 	BulletManager().Clear();
 	if (net_start_result_total)
 	{

@@ -90,6 +90,48 @@
 	<string id="mm_mp_client">
 		<text>Клиент</text>
 	</string>
+	<string id="st_local_bots_toggle">
+		<text>Игра с ботами</text>
+	</string>
+	<string id="st_local_bots_play">
+		<text>Играть</text>
+	</string>
+	<string id="st_local_bots_starting">
+		<text>Запуск...</text>
+	</string>
+	<string id="st_local_bots_map_missing">
+		<text>Выберите карту режима «Каждый за себя», подготовленную для ботов.</text>
+	</string>
+	<string id="st_local_bots_no_exe">
+		<text>Файл xrServerCLI.exe отсутствует в папке с исполняемыми файлами игры.</text>
+	</string>
+	<string id="st_local_bots_overlay">
+		<text>Не удалось создать папку данных локального сервера.</text>
+	</string>
+	<string id="st_local_bots_launch">
+		<text>Не удалось запустить локальный выделенный сервер.</text>
+	</string>
+	<string id="st_local_bots_busy">
+		<text>Матч уже запущен или запускается.</text>
+	</string>
+	<string id="st_local_bots_navigation">
+		<text>Локальный сервер отклонил пакет навигации карты.</text>
+	</string>
+	<string id="st_local_bots_no_stalker">
+		<text>На карте нет живого сталкера для режима «Каждый за себя».</text>
+	</string>
+	<string id="st_local_bots_timeout">
+		<text>Локальный сервер не успел подготовиться.</text>
+	</string>
+	<string id="st_local_bots_join_failed">
+		<text>Не удалось подключиться к локальному матчу с ботами.</text>
+	</string>
+	<string id="st_local_bots_server_exited">
+		<text>Локальный сервер неожиданно завершил работу.</text>
+	</string>
+	<string id="st_local_bots_server_failed">
+		<text>Локальный выделенный сервер не запустился.</text>
+	</string>
 	<string id="mm_mp_create">
 		<text>Создать</text>
 	</string>

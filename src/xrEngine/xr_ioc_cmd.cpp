@@ -352,8 +352,12 @@ class CCC_Start : public IConsole_Command
 	void	parse		(string4096& dest, const char* args, const char* name)
 	{
 		dest[0]	= 0;
-		if (strstr(args,name))
-			sscanf(strstr(args,name)+xr_strlen(name),"(%4095[^)])",dest);
+		string32 Prefix;
+		xr_strconcat(Prefix, name, "(");
+		if (const auto* Start = strstr(args, Prefix))
+		{
+			sscanf(Start + xr_strlen(Prefix), "%4095[^)])", dest);
+		}
 	}
 
 	void	protect_Name_strlwr( LPSTR str )

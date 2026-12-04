@@ -53,7 +53,7 @@ bool CMovementManager::MoveArenaStance(CPHMovementControl& Physics, Fvector& Pos
 	});
 	if (State == StanceProgress::Applied || State == StanceProgress::Failed)
 	{
-		if (Core.CheckParams("-mp_route_trace"))
+		if (strstr(Core.Params, "-mp_route_trace"))
 		{
 			Msg("MP102 stance: generation=%llu stalker=%u node=%u action=%s result=%s",
 				static_cast<unsigned long long>(Links->Generation()), u32(object().ID()), Action->Vertex,

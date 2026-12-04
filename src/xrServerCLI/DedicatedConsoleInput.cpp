@@ -233,6 +233,7 @@ namespace DedicatedConsoleInput
 		};
 
 		DedicatedConsoleInputProcessor g_consoleInputProcessor;
+		bool QuitOnInputClose = false;
 
 		void DedicatedConsoleInputLoop()
 		{
@@ -351,7 +352,14 @@ namespace DedicatedConsoleInput
 						break;
 
 					if (std::cin.eof())
+					{
+						if (QuitOnInputClose)
+						{
+							xrCriticalSectionGuard Lock(&g_consoleInputMutex);
+							g_consoleInputQueue.emplace_back("quit");
+						}
 						break;
+					}
 
 					std::cin.clear();
 					std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -379,11 +387,12 @@ namespace DedicatedConsoleInput
 	}
 #endif
 
-	void Start()
+	void Start(bool QuitOnClose)
 	{
 		if (g_consoleInputThreadRunning.exchange(true))
 			return;
 
+		QuitOnInputClose = QuitOnClose;
 		Device.seqFrame.Add(&g_consoleInputProcessor, REG_PRIORITY_LOW);
 
 #if defined(IXR_WINDOWS)

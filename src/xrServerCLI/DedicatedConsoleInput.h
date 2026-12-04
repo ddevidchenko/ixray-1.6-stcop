@@ -2,7 +2,7 @@
 
 namespace DedicatedConsoleInput
 {
-	void Start();
+	void Start(bool QuitOnInputClose = false);
 	void Stop();
 	void HandleLogLine(const xr_string& utf8Text, u32 originalLength);
 }

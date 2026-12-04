@@ -1149,6 +1149,15 @@ bool xrServer::OnCL_QueryHost()
 	return (GetClientsCount() != 0);
 }
 
+bool xrServer::HasLivingStalker() const
+{
+	return std::any_of(entities.begin(), entities.end(), [](const auto& Entry)
+	{
+		auto* Stalker = smart_cast<CSE_ALifeHumanStalker*>(Entry.second);
+		return Stalker && Stalker->g_Alive();
+	});
+}
+
 CSE_Abstract* xrServer::GetEntity(u32 Num)
 {
 	if (Num >= entities.size())

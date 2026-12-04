@@ -121,7 +121,7 @@ void CAI_Stalker::ClearArenaGroundCycle()
 void CAI_Stalker::ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance Stance)
 {
 	using enum Multiplayer::ArenaStalkerPose::GroundStance;
-	if (ArenaReplicaStance != Stance && Core.CheckParams("-mp_route_trace"))
+	if (ArenaReplicaStance != Stance && strstr(Core.Params, "-mp_route_trace"))
 	{
 		Msg("Arena stalker stance: stalker=%u replica stance=%s", u32(ID()),
 			Stance == Crouching ? "crouch" : Stance == Standing ? "stand" : "none");
@@ -162,7 +162,7 @@ void CAI_Stalker::ClearArenaClimbPose()
 		}
 		Animated->dcast_PKinematics()->CalculateBones_Invalidate();
 	}
-	if (ArenaClimbStage != Multiplayer::ArenaStalkerPose::Stage::Ground && Core.CheckParams("-mp_route_trace"))
+	if (ArenaClimbStage != Multiplayer::ArenaStalkerPose::Stage::Ground && strstr(Core.Params, "-mp_route_trace"))
 	{
 		Msg("Arena stalker pose: stalker=%u %s stage=ground", u32(ID()), OnServer() ? "authority" : "replica");
 	}
@@ -196,7 +196,7 @@ void CAI_Stalker::ApplyArenaClimbPose(Multiplayer::ArenaStalkerPose::Pose Pose)
 		return Animated && Animated->ID_Cycle_Safe(Name.data()).valid();
 	});
 	const MotionID Motion = Selected.Name.empty() ? MotionID{} : Animated->ID_Cycle_Safe(Selected.Name.data());
-	if ((ArenaClimbStage != Pose.Action || Motion != ArenaClimbMotion) && Core.CheckParams("-mp_route_trace"))
+	if ((ArenaClimbStage != Pose.Action || Motion != ArenaClimbMotion) && strstr(Core.Params, "-mp_route_trace"))
 	{
 		Msg("Arena stalker pose: stalker=%u %s stage=%s clip=%s", u32(ID()), OnServer() ? "authority" : "replica",
 			ArenaClimbStageNames[u32(Pose.Action)], Selected.Name.empty() ? "missing" : Selected.Name.data());

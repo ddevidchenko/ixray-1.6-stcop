@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+#include "Multiplayer/LocalBotMatch.h"
 #include "game_sv_deathmatch.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "Level.h"
@@ -1736,6 +1737,18 @@ void game_sv_Deathmatch::OnPlayerConnect(ClientID id_who)
 		{
 			const char* Role = xrCData == m_server->GetServerClient() ? "server" : "remote";
 			Msg("DM ready: role=%s peer=%u pid=%u", Role, id_who.value(), xrCData->process_id);
+			if (xrCData == m_server->GetServerClient() && m_server->IsLoopbackOnly() && RequiresBotNavigation())
+			{
+				using namespace Multiplayer::LocalBotMatch;
+				if (m_server->HasLivingStalker())
+				{
+					Msg("%s%u", ReadyRecord.data(), u32(m_server->GetPort()));
+				}
+				else
+				{
+					Msg("%s", MissingStalkerRecord.data());
+				}
+			}
 		}
 	};
 	Send_Anomaly_States				(id_who);

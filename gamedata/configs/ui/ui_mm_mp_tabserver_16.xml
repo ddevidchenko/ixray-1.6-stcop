@@ -45,6 +45,10 @@
 	        <texture>ui_inGame2_checkbox</texture>
 	        <text x="-13" font="letterica16" complex_mode="0" vert_align="c">mm_mp_dedicated</text>
 	    </check_dedicated>
+	    <check_local_bots x="164" y="110" width="35" height="29" stretch="1">
+	        <texture>ui_inGame2_checkbox</texture>
+	        <text x="0" font="letterica16" complex_mode="0" vert_align="c">st_local_bots_toggle</text>
+	    </check_local_bots>
 
 		<static_map_pic x="372" y="6" width="164" height="132" stretch="1">
 			<texture width="204" height="175">ui\ui_noise</texture>

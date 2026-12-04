@@ -6,4 +6,5 @@ struct ServerConnectionOptions
 	u32 dwMaxPlayers = 0;
 	u32 dwServerPort;
 	bool bPortWasSet = false;
+	bool LoopbackOnly = false;
 };

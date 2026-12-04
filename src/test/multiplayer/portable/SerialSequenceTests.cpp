@@ -141,6 +141,7 @@ bool Run();
 
 namespace ArenaMovementTests { bool Run(); }
 namespace ArenaStalkerPoseTests { bool Run(); }
+namespace LocalBotMatchTests { bool Run(); }
 namespace ArenaLadderBakeTests { bool Run(); }
 namespace ArenaCFormTests { bool Run(); }
 namespace ArenaCoverBakeTests { bool Run(); }
@@ -422,6 +423,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-stalker-pose") == 0)
 	{
 		return ArenaStalkerPoseTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--local-bot-match") == 0)
+	{
+		return LocalBotMatchTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-annotations") == 0)
 	{

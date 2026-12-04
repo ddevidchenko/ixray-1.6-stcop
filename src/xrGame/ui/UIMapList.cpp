@@ -1,5 +1,7 @@
 #include "StdAfx.h"
 #include "UIMapList.h"
+#include "../MainMenu.h"
+#include "../Multiplayer/LocalBotMatch.h"
 #include "../../xrUI/Widgets/UIListBox.h"
 #include "../../xrUI/Widgets/UIFrameWindow.h"
 #include "../../xrUI/Widgets/UIFrameLineWnd.h"
@@ -88,6 +90,72 @@ void CUIMapList::StartDedicatedServer()
 }
 
 
+namespace
+{
+bool IsLocalBotMap(const SGameTypeMaps::SMapItm& Map)
+{
+	using namespace Multiplayer::LocalBotMatch;
+	if (!Map.map_name.size() || !Map.map_ver.size() ||
+		!MapToken(Map.map_name.c_str(), 63) || !MapToken(Map.map_ver.c_str(), 23))
+	{
+		return false;
+	}
+	const xr_string Folder = xr_string(Map.map_name.c_str()) + "\\";
+	return FS.exist("$game_levels$", (Folder + "level.navlinks").c_str()) &&
+		FS.exist("$game_levels$", (Folder + "level.spawn").c_str()) &&
+		FS.exist("$game_levels$", (Folder + "level.ai").c_str()) &&
+		FS.exist("$game_levels$", (Folder + "level.cform").c_str());
+}
+}
+
+bool CUIMapList::CanPlayWithBots()
+{
+#if defined(XR_MP_BUILD) && defined(IXR_WINDOWS)
+	return GetCurGameType() == eGameIDDeathmatch;
+#else
+	return false;
+#endif
+}
+
+void CUIMapList::SetBotMapsOnly(bool Enabled)
+{
+	Enabled = Enabled && CanPlayWithBots();
+	if (BotMapsOnly != Enabled)
+	{
+		BotMapsOnly = Enabled;
+		OnModeChange();
+	}
+}
+
+const char* CUIMapList::StartLocalBotMatch(const char* Player)
+{
+	if (!CanPlayWithBots() || !BotMapsOnly)
+	{
+		return "st_local_bots_map_missing";
+	}
+	auto* Item = m_pList2->GetItemByIDX(0);
+	if (!Item)
+	{
+		return "st_local_bots_map_missing";
+	}
+	const auto& Map = GetMapNameInt(eGameIDDeathmatch, u32(reinterpret_cast<std::uintptr_t>(Item->GetData())));
+	if (!IsLocalBotMap(Map))
+	{
+		return "st_local_bots_map_missing";
+	}
+	return MainMenu()->StartLocalBotMatch(Map.map_name.c_str(), Map.map_ver.c_str(), Player);
+}
+
+bool CUIMapList::LocalBotMatchStarting()
+{
+	return MainMenu()->LocalBotMatchStarting();
+}
+
+void CUIMapList::CancelLocalBotMatch()
+{
+	MainMenu()->CancelLocalBotMatch();
+}
+
 void CUIMapList::SendMessage(CUIWindow* pWnd, s16 msg, void* pData ){
 	if (BUTTON_CLICKED == msg)
 	{
@@ -150,7 +218,17 @@ extern xr_token g_GameModes[];
 
 void CUIMapList::OnModeChange()
 {
-	UpdateMapList(GetCurGameType());
+	const auto GameType = GetCurGameType();
+	BotMapsOnly = BotMapsOnly && GameType == eGameIDDeathmatch;
+	UpdateMapList(GameType);
+	if (BotMapsOnly && m_pList2->GetSize() == 0)
+	{
+		if (auto* First = m_pList1->GetItemByIDX(0))
+		{
+			auto* Selected = m_pList2->AddTextItem(m_pList1->GetText(0));
+			Selected->SetData(First->GetData());
+		}
+	}
 }
 
 EGameIDs CUIMapList::GetCurGameType()
@@ -382,6 +460,10 @@ void CUIMapList::UpdateMapList(EGameIDs GameType)
 	u32 cnt						= (u32)M.m_map_names.size();
 	for (u32 i=0; i<cnt; ++i)
 	{
+		if (BotMapsOnly && !IsLocalBotMap(M.m_map_names[i]))
+		{
+			continue;
+		}
 		CUIListBoxItem* itm		= m_pList1->AddTextItem( g_pStringTable->translate(M.m_map_names[i].map_name).c_str() );
 		itm->SetData			( (void*)(__int64)i );
 		itm->Enable				(true);
@@ -532,6 +614,11 @@ void CUIMapList::script_register(lua_State* L)
 		.def("SetServerParams",			&CUIMapList::SetServerParams)
 		.def("GetCurGameType",			&CUIMapList::GetCurGameType)
 		.def("StartDedicatedServer",	&CUIMapList::StartDedicatedServer)
+		.def("CanPlayWithBots", &CUIMapList::CanPlayWithBots)
+		.def("SetBotMapsOnly", &CUIMapList::SetBotMapsOnly)
+		.def("StartLocalBotMatch", &CUIMapList::StartLocalBotMatch)
+		.def("LocalBotMatchStarting", &CUIMapList::LocalBotMatchStarting)
+		.def("CancelLocalBotMatch", &CUIMapList::CancelLocalBotMatch)
 		.def("SetMapPic",				&CUIMapList::SetMapPic)
 		.def("SetMapInfo",				&CUIMapList::SetMapInfo)
 		.def("ClearList",				&CUIMapList::ClearList)

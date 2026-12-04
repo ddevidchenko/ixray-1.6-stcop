@@ -29,6 +29,11 @@ struct  Patch_Dawnload_Progress{
 	const char*		GetFlieName		(){return FileName.c_str();};
 };
 
+namespace Multiplayer::LocalBotMatch
+{
+class Process;
+}
+
 class CMainMenu :
 	public IMainMenu,
 	public IInputReceiver,
@@ -39,6 +44,8 @@ class CMainMenu :
 
 {
 	CUIDialogWnd*		m_startDialog;
+	xr_unique_ptr<Multiplayer::LocalBotMatch::Process> LocalBotServer;
+	void UpdateLocalBotMatch();
 	
 
 	enum{
@@ -156,6 +163,10 @@ public:
 
 	void			SetErrorDialog					(EErrorDlg ErrDlg);
 	EErrorDlg		GetErrorDialogType				() const { return m_NeedErrDialog; } ;
+	const char* StartLocalBotMatch(const char* Map, const char* Version, const char* Player);
+	bool LocalBotMatchStarting() const;
+	void CancelLocalBotMatch();
+	void LocalBotMatchJoinFinished(const char* ClientOptions, bool Success);
 	void			CheckForErrorDlg				();
 	void			SwitchToMultiplayerMenu			();
 	void			OnNewPatchFound					(const char* VersionName, const char* URL);

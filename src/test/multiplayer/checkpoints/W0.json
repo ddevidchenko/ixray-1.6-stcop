@@ -170,6 +170,11 @@
                 "step": "arena-annotations"
             },
             {
+                "name": "Multiplayer.LocalBotMatch",
+                "successMessage": "Local bot match checks passed",
+                "step": "local-bot-match"
+            },
+            {
                 "name": "Multiplayer.ArenaStalkerPose",
                 "successMessage": "Arena stalker pose checks passed",
                 "step": "arena-stalker-pose"

@@ -48,6 +48,8 @@ function mp_server:InitControls(x, y, xml, handler)
 	xml:InitStatic				("tab_server:btn_down_static", self)
 	-- CHECK BOXES
 	handler.check_dedicated		= xml:InitCheck("tab_server:check_dedicated", self);
+	handler.check_local_bots = xml:InitCheck("tab_server:check_local_bots", self)
+	handler:Register(handler.check_local_bots, "check_local_bots")
 
 	-- EDIT BOXES
 	handler.edit_server_name	= xml:InitEditBox("tab_server:edit_server_name", self)

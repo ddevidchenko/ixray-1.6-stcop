@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "Multiplayer/LoopbackListener.h"
 #include "BaseServer.h"
 #include "IBannedClient.h"
 #include "IClient.h"
@@ -97,6 +98,7 @@ void BaseServer::ParseConnectionOptions(const char* options, ServerConnectionOpt
 	}
 
 	// SERVER PORT
+	out.LoopbackOnly = Multiplayer::UsesLoopbackListener(options);
 	out.bPortWasSet = false;
 	out.dwServerPort = START_PORT_LAN_SV;
 	if (strstr(options, "portsv="))
@@ -134,6 +136,7 @@ BaseServer::EConnect BaseServer::Connect(const char* options, GameDescriptionDat
 	// Parse options
 	ServerConnectionOptions connectOpt;
 	ParseConnectionOptions(options, connectOpt);
+	LoopbackOnly = connectOpt.LoopbackOnly;
 
 	if (!psNET_direct_connect)
 	{

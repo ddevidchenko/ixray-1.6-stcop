@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "SteamNetServer.h"
 #include "Multiplayer/GnsCallbackDispatch.h"
+#include "Multiplayer/LoopbackListener.h"
+#include <chrono>
 #include "Multiplayer/LegacyAdmission.h"
 #include <steam/isteamnetworkingutils.h>
 
@@ -39,25 +41,56 @@ void SteamNetServer::_SendTo_LL(ClientID ID, void * data, u32 size, u32 dwFlags,
 
 bool SteamNetServer::CreateConnection(GameDescriptionData & game_descr, ServerConnectionOptions & connectOpt)
 {
-	SteamNetworkingErrMsg Error{};
-	auto Lease = Multiplayer::GetGnsProcessRuntime().AcquireServer(Error);
-	if (!Lease.Get())
+	const auto TryOpen = [&](u16 Port)
 	{
-		Msg("! [SteamNetServer] Could not acquire the GNS runtime. %s", Error);
+		SteamNetworkingErrMsg Error{};
+		auto Lease = Multiplayer::GetGnsProcessRuntime().AcquireServer(Error);
+		if (!Lease.Get())
+		{
+			Msg("! [SteamNetServer] Could not acquire the GNS runtime. %s", Error);
+			return false;
+		}
+		SteamNetworkingIPAddr Address{};
+		Address.m_port = Port;
+		if (connectOpt.LoopbackOnly)
+		{
+			Address.SetIPv4(Multiplayer::LoopbackIPv4, Port);
+		}
+		SteamNetworkingUtils()->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, 1024 * 1024);
+		const auto Callback = Multiplayer::GnsCallbackDispatch::CallbackOption();
+		const auto Opened = Endpoint.OpenServer(std::move(Lease), Address, xr_span(&Callback, 1));
+		if (!Opened)
+		{
+			Msg("! [SteamNetServer] Failed to open listener on port %u (%d)", u32(Port), static_cast<int>(Opened.error()));
+			return false;
+		}
+		return true;
+	};
+
+	if (connectOpt.LoopbackOnly && !connectOpt.dwServerPort)
+	{
+		const auto Seed = u32(std::chrono::steady_clock::now().time_since_epoch().count());
+		connectOpt.dwServerPort = Multiplayer::FindLoopbackPort(Seed, TryOpen);
+		if (!connectOpt.dwServerPort)
+		{
+			return false;
+		}
+	}
+	else if (!TryOpen(u16(connectOpt.dwServerPort)))
+	{
 		return false;
 	}
-
-	SteamNetworkingIPAddr bindServerAddress{};
-	bindServerAddress.m_port = static_cast<u16>(connectOpt.dwServerPort);
-
-	SteamNetworkingUtils()->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_SendBufferSize, 1024 * 1024);
-	const auto Callback = Multiplayer::GnsCallbackDispatch::CallbackOption();
-	const auto Opened = Endpoint.OpenServer(std::move(Lease), bindServerAddress, xr_span(&Callback, 1));
-	if (!Opened)
+	if (connectOpt.LoopbackOnly)
 	{
-		Msg("! [SteamNetServer] Failed to open listener on port %u (%d)", static_cast<unsigned>(bindServerAddress.m_port),
-			static_cast<int>(Opened.error()));
-		return false;
+		const auto View = Endpoint.Get();
+		SteamNetworkingIPAddr Bound{};
+		if (!View.Sockets->GetListenSocketAddress(View.Listener, &Bound) ||
+			!Bound.IsIPv4() || Bound.GetIPv4() != Multiplayer::LoopbackIPv4 || Bound.m_port != connectOpt.dwServerPort)
+		{
+			Endpoint.Close();
+			Msg("! [SteamNetServer] Could not verify the private loopback listener.");
+			return false;
+		}
 	}
 
 	// set m_game_description
@@ -67,7 +100,7 @@ bool SteamNetServer::CreateConnection(GameDescriptionData & game_descr, ServerCo
 	m_max_players = (m_bDedicated) ? (connectOpt.dwMaxPlayers + 1) : (connectOpt.dwMaxPlayers);
 	psNET_Port = connectOpt.dwServerPort;
 
-	Msg("- [SteamNetServer] created on port %d", bindServerAddress.m_port);
+	Msg("- [SteamNetServer] created on port %d", psNET_Port);
 
 	return true;
 }

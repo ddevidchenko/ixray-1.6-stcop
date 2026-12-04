@@ -41,6 +41,11 @@ public:
 	const char*     GetPlayerName(const char* player_name);
 			EGameIDs	GetCurGameType();
 			void	StartDedicatedServer();
+	bool CanPlayWithBots();
+	void SetBotMapsOnly(bool Enabled);
+	const char* StartLocalBotMatch(const char* Player);
+	bool LocalBotMatchStarting();
+	void CancelLocalBotMatch();
 			void	ClearList();
 			bool	IsEmpty();
 			const	SGameTypeMaps::SMapItm&	GetMapNameInt(EGameIDs _type, u32 idx);
@@ -82,5 +87,6 @@ private:
 	xr_vector<Sw>		m_mapWeather;
 	xr_string			m_command;
 	xr_string			m_srv_params;
+	bool BotMapsOnly = false;
 
 };

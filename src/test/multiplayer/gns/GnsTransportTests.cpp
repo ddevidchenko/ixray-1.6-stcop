@@ -4,6 +4,7 @@
 
 #include "../../../xrNetServer/Multiplayer/GnsCallbackPump.h"
 #include "../../../xrNetServer/Multiplayer/GnsEndpoint.h"
+#include "../../../xrNetServer/Multiplayer/LoopbackListener.h"
 #include "../../../xrNetServer/Multiplayer/GnsRuntime.h"
 #include "../../../xrNetServer/Multiplayer/GnsReceive.h"
 #include "../../../xrNetServer/Multiplayer/GnsReliableSend.h"
@@ -669,17 +670,12 @@ static bool CheckRealEndpoints(CloseOrder Order)
 	GnsEndpoint<ProcessRuntime::Lease> Client;
 	SteamNetworkingIPAddr Address{};
 	const auto Callback = CallbackPump::CallbackOption();
-	// GNS requires a nonzero direct-IP listen port.
-	for (u16 Port = 48700; Port < 48732; ++Port)
+	const auto Port = Multiplayer::FindLoopbackPort(500, [&](u16 Candidate)
 	{
-		Address.SetIPv4(0x7f000001u, Port);
-		const auto Opened = Server.OpenServer(Runtime.AcquireServer(Error), Address, xr_span(&Callback, 1), RunReceive, &ServerReceive);
-		if (Opened || Opened.error() != GnsEndpointError::ListenerFailed)
-		{
-			break;
-		}
-	}
-	if (!Server.Get().Sockets)
+		Address.SetIPv4(Multiplayer::LoopbackIPv4, Candidate);
+		return Server.OpenServer(Runtime.AcquireServer(Error), Address, xr_span(&Callback, 1), RunReceive, &ServerReceive).has_value();
+	});
+	if (!Port || !Server.Get().Sockets)
 	{
 		std::fputs("could not start an owned GNS listener and poll group\n", stderr);
 		return false;
@@ -687,9 +683,10 @@ static bool CheckRealEndpoints(CloseOrder Order)
 
 	const auto Listen = Server.Get();
 	const auto Options = Pump.PrepareClient();
-	if (!Options || !Listen.Sockets->GetListenSocketAddress(Listen.Listener, &Address))
+	if (!Options || !Listen.Sockets->GetListenSocketAddress(Listen.Listener, &Address) || !Address.IsIPv4() ||
+		Address.GetIPv4() != Multiplayer::LoopbackIPv4 || Address.m_port != Port)
 	{
-		std::fputs("could not prepare the hosted GNS client route\n", stderr);
+		std::fputs("could not verify the private GNS client route\n", stderr);
 		return false;
 	}
 	if (!Client.OpenClient(Runtime.AcquireClient("loopback", Error), Address, Options->Native, RunReceive, &ClientReceive))

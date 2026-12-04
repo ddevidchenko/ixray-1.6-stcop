@@ -131,6 +131,7 @@ function mp_main:InitCallBacks()
 	self:AddCallback("btn_cancel",	ui_events.BUTTON_CLICKED,	self.OnBtn_Calncel,	self)
 	self:AddCallback("btn_create",	ui_events.BUTTON_CLICKED,	self.OnBtn_Create,	self)
 	self:AddCallback("btn_join",	ui_events.BUTTON_CLICKED,	self.OnBtn_Join,	self)
+	self:AddCallback("check_local_bots", ui_events.BUTTON_CLICKED, self.UpdateBotMode, self)
 
 	self:AddCallback("check_empty",			ui_events.BUTTON_CLICKED,	self.OnFilterChange,self)
 	self:AddCallback("check_full",			ui_events.BUTTON_CLICKED,	self.OnFilterChange,self)
@@ -218,6 +219,22 @@ end
 function mp_main:OnGameModeChange()
 	self.map_list:OnModeChange()
 	self.dlg_options:SetGameMode(self.map_list:GetCurGameType(), self)
+	self:UpdateBotMode()
+end
+
+function mp_main:UpdateBotMode()
+	local available = self.map_list:CanPlayWithBots()
+	self.check_local_bots:Show(available)
+	if not available then
+		self.check_local_bots:SetCheck(false)
+	end
+	local bots = available and self.check_local_bots:GetCheck()
+	self.check_dedicated:Enable(not bots)
+	self.edit_server_name:Enable(not bots)
+	self.edit_password:Enable(not bots)
+	self.spin_max_players:Enable(not bots)
+	self.map_list:SetBotMapsOnly(bots)
+	self.btn_create:SetTextST(bots and "st_local_bots_play" or "mm_mp_create")
 end
 
 function mp_main:OnFilterChange()
@@ -258,11 +275,12 @@ function mp_main:OnTabChange()
 		self.btn_join:Show(true)
 	elseif i == "options" then
 		self.dlg_options:Show(true)
-		self.btn_create:Show(true)
+		self.btn_create:Show(not self.check_local_bots:GetCheck())
 	elseif i == "server" then
 		self.map_list:LoadMapList()
 		self.map_list:OnModeChange()
 		self.dlg_server:Show(true)
+		self:UpdateBotMode()
 		self.btn_create:Show(true)
 	elseif i == "demo" then
 		self.dlg_demo:FillList()
@@ -299,6 +317,7 @@ function mp_main:OnBtn_RefreshQuick()
 end
 
 function mp_main:OnBtn_Calncel()
+	self.map_list:CancelLocalBotMatch()
 	local opt = COptionsManager()
 	opt:UndoGroup("mm_mp_client")
 	opt:UndoGroup("mm_mp_server")
@@ -310,6 +329,15 @@ function mp_main:OnBtn_Calncel()
 end
 
 function mp_main:OnBtn_Create()
+	if self.check_local_bots:GetCheck() and self.map_list:CanPlayWithBots() then
+		local reason = self.map_list:StartLocalBotMatch(self.player_name:GetText())
+		if reason then
+			self.message_box:InitMessageBox("message_box_error")
+			self.message_box:SetText(game.translate_string(reason))
+			self.message_box:ShowDialog(true)
+		end
+		return
+	end
 	if self.map_list:IsEmpty() then
 		self.message_box:InitMessageBox("select_map")
 		self.message_box:ShowDialog(true)
@@ -588,6 +616,7 @@ function mp_main:OnKeyboard(dik, keyboard_action)
 
 	if keyboard_action == ui_events.WINDOW_KEY_PRESSED then
 		if dik == DIK_keys.DIK_ESCAPE then
+			self.map_list:CancelLocalBotMatch()
 			self.owner:ShowDialog(true) --new(show main window)
 			self:HideDialog()
 			self.owner:Show(true)
@@ -599,6 +628,21 @@ end
 
 function mp_main:Update()
 	CUIScriptWnd.Update(self)
+
+	local starting = self.map_list:LocalBotMatchStarting()
+	if starting ~= self.local_bot_starting then
+		self.local_bot_starting = starting
+		if not level.present() then
+			self.btn_create:Enable(not starting)
+			self.tab:Enable(not starting)
+			self.dlg_server:Enable(not starting)
+		end
+		if starting then
+			self.btn_create:SetTextST("st_local_bots_starting")
+		else
+			self:UpdateBotMode()
+		end
+	end
 
 	local mm = main_menu.get_main_menu()
 	local sss = mm:GetPatchProgress()

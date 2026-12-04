@@ -66,7 +66,9 @@ static bool CheckValid()
 	{
 		return false;
 	}
-	bool Passed = Expect(Result->Links[0].Kind == LinkKind::Ladder && Result->Links[0].Travel == Direction::Up && Result->Links[1].Travel == Direction::Down && Result->Links[1].Entry == 1 && Result->Links[1].Exit == 0 && Result->Links[0].Cost == 4.5f, "The two directions retain their kind, authored node IDs and cost.");
+	const auto Identity = ExpectedIdentity();
+	bool Passed = Expect(Result->GridGuid == Identity.GridGuid && Result->GridHash == Identity.GridHash, "Verified annotations retain the exact source identity for subsequent remapping.");
+	Passed &= Expect(Result->Links[0].Kind == LinkKind::Ladder && Result->Links[0].Travel == Direction::Up && Result->Links[1].Travel == Direction::Down && Result->Links[1].Entry == 1 && Result->Links[1].Exit == 0 && Result->Links[0].Cost == 4.5f, "The two directions retain their kind, authored node IDs and cost.");
 	Passed &= Expect(Result->Areas[0].Kind == AreaKind::Cover && Result->Areas[0].Nodes == std::vector<u32>{0, 2} && Result->Areas[1].Kind == AreaKind::Avoid && Result->Areas[2].Kind == AreaKind::Arena && Result->Areas[2].Nodes.empty(), "Cover anchors and typed avoid and arena regions are preserved independently.");
 	return Passed;
 }

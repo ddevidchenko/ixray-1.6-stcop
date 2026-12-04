@@ -5,6 +5,11 @@
 #include <expected>
 #include <functional>
 
+namespace Multiplayer::ArenaWalkGrid
+{
+class SerializedGrid;
+}
+
 namespace Multiplayer::ArenaAnnotations
 {
 using ArenaLadders::Point;
@@ -72,6 +77,8 @@ struct Source
 	Bounds ArenaBounds;
 	std::vector<Link> Links;
 	std::vector<Area> Areas;
+	xr_array<u64, 2> GridGuid{};
+	ArenaNavigation::Digest GridHash{};
 };
 
 enum class Error
@@ -106,6 +113,14 @@ using CheckLadder = std::function<ArenaLadders::Bake::CandidateStatus(xr_string_
 
 // Names in a successful result borrow the source bytes. The callback verifies the exact authored pair.
 [[nodiscard]] std::expected<Source, Issue> Validate(xr_string_view Text, const Identity& Expected, xr_span<const WalkNode> Nodes, const CheckLadder& VerifyLadder = {});
+struct RemapIssue
+{
+	Error Code;
+	u32 Node = ArenaWalkGrid::NoNode;
+};
+
+// Remap verified source IDs and bind them to the new bytes. Revalidate geometry before packaging.
+[[nodiscard]] std::expected<Source, RemapIssue> RemapNodes(Source Annotations, const ArenaWalkGrid::SerializedGrid& Grid);
 const char* Describe(Error Code);
 } // namespace Multiplayer::ArenaAnnotations
 

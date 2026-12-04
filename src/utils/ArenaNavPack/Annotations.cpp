@@ -1,4 +1,5 @@
 #include "Annotations.h"
+#include "NativeGridWriter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -199,6 +200,8 @@ std::expected<Source, Issue> Validate(xr_string_view Text, const Identity& Expec
 		return std::unexpected(Issue{Error::WrongGrid, 3});
 	}
 	Source Result{};
+	Result.GridGuid = Expected.GridGuid;
+	Result.GridHash = Expected.GridHash;
 	auto BoundsLine = NextLine(Text);
 	if (Token(BoundsLine) != "bounds" || !ReadBounds(BoundsLine, Result.ArenaBounds) || !Token(BoundsLine).empty())
 	{
@@ -266,6 +269,42 @@ std::expected<Source, Issue> Validate(xr_string_view Text, const Identity& Expec
 		}
 	}
 	return Result;
+}
+
+std::expected<Source, RemapIssue> RemapNodes(Source Annotations, const ArenaWalkGrid::SerializedGrid& Grid)
+{
+	if (Annotations.GridGuid == xr_array<u64, 2>{} || Annotations.GridGuid != Grid.GetSourceGuid() ||
+		Annotations.GridHash != Grid.GetSourceHash())
+	{
+		return std::unexpected(RemapIssue{Error::WrongGrid});
+	}
+	for (auto& Link : Annotations.Links)
+	{
+		for (u32* Endpoint : {&Link.Entry, &Link.Exit})
+		{
+			const auto Mapped = Grid.MapNode(*Endpoint);
+			if (!Mapped)
+			{
+				return std::unexpected(RemapIssue{Error::InvalidEndpoint, *Endpoint});
+			}
+			*Endpoint = *Mapped;
+		}
+	}
+	for (auto& Area : Annotations.Areas)
+	{
+		for (u32& Node : Area.Nodes)
+		{
+			const auto Mapped = Grid.MapNode(Node);
+			if (!Mapped)
+			{
+				return std::unexpected(RemapIssue{Error::InvalidAreaNode, Node});
+			}
+			Node = *Mapped;
+		}
+	}
+	Annotations.GridGuid = Grid.GetGuid();
+	Annotations.GridHash = ArenaNavigation::Sha256(Grid.GetBytes());
+	return Annotations;
 }
 
 const char* Describe(Error Code)

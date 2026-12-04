@@ -205,6 +205,40 @@ exit 7
     Assert-Result ($LASTEXITCODE -eq 1 -and ($Audit -join "`n") -cmatch 'at least one --seed') 'An audit with no seed fails explicitly.'
     Assert-Result ((Get-FileHash -LiteralPath $GridPath).Hash -ceq $BeforeAudit) 'The walk-grid audit preserves the original compiled grid.'
 
+    $BakeSource = Join-Path $Temp 'baked-nodes.txt'
+    $Candidate = Join-Path $Temp 'candidate-level.ai'
+    $BakedNodes = @'
+arena_baked_nodes 1 42 27 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2 0 0 126 4660 22136 - - - -
+1 4 0 126 0 0 - - - -
+1 0 0 126 0 0 - - 0 -
+'@
+    [IO.File]::WriteAllText($BakeSource, $BakedNodes)
+    $Bake = & $NavigationPacker --write-walk-grid $BakeSource $Candidate 11 1 43 27 2>&1
+    $WroteGrid = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $Candidate)
+    Assert-Result $WroteGrid "The native writer publishes a candidate grid. Output: $($Bake -join ', ')"
+    if ($WroteGrid) {
+        $CandidateHash = (Get-FileHash -LiteralPath $Candidate).Hash.ToLowerInvariant()
+        Assert-Result ($Bake[0] -ceq "grid 43 27 $CandidateHash" -and
+            ($Bake[1..3] -join ',') -ceq '0 2,1 0,2 1') 'The writer reports the new GUID, exact hash and each source-to-output node ID.'
+        $Audit = & $NavigationPacker --check-walk-grid $Candidate 0.25 --seed 1 0 0 --require 2 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Audit -ccontains 'required[0] node=2 reachable') 'The regular audit reads the new native grid and follows a remapped walking link.'
+        $null = & $NavigationPacker --write-walk-grid $BakeSource $Candidate 11 1 44 27 2>&1
+        Assert-Result ($LASTEXITCODE -eq 1 -and (Get-FileHash -LiteralPath $Candidate).Hash.ToLowerInvariant() -ceq $CandidateHash) 'The writer preserves an existing candidate.'
+    }
+    $RejectedCandidate = Join-Path $Temp 'rejected-level.ai'
+    $Bake = & $NavigationPacker --write-walk-grid $BakeSource $RejectedCandidate 11 1 42 27 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Bake -join " ") -cmatch 'fresh' -and
+        !(Test-Path -LiteralPath $RejectedCandidate)) 'A stale GUID publishes no candidate.'
+    [IO.File]::WriteAllText($BakeSource, $BakedNodes.Replace('126 0 0 - - 0 -', '126 0 0 - - 0oops -'))
+    $Bake = & $NavigationPacker --write-walk-grid $BakeSource $RejectedCandidate 11 1 43 27 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Bake -join " ") -cmatch ':4:' -and
+        !(Test-Path -LiteralPath $RejectedCandidate)) 'Malformed node fields identify the source line and publish no candidate.'
+    [IO.File]::WriteAllText($BakeSource, $BakedNodes.Replace('126 0 0 - - 0 -', '126 0 0 - - 4294967295 -'))
+    $Bake = & $NavigationPacker --write-walk-grid $BakeSource $RejectedCandidate 11 1 43 27 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Bake -join " ") -cmatch ':4:' -and
+        !(Test-Path -LiteralPath $RejectedCandidate)) 'The text format reserves a dash for a missing slot and rejects an out-of-range numeric ID.'
+
     # Vanilla collision contains a floor triangle beneath each landing.
     $Stream = [IO.MemoryStream]::new()
     $Writer = [IO.BinaryWriter]::new($Stream)

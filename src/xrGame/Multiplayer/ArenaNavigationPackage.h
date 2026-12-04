@@ -79,6 +79,7 @@ struct GridNodeLayout
 	return {};
 }
 
+[[nodiscard]] bool GridExtentsFit(f32 WidthInCells, f32 DepthInCells) noexcept;
 std::optional<GridIdentity> ReadGridIdentity(Bytes Data);
 const char* Describe(Status Code);
 

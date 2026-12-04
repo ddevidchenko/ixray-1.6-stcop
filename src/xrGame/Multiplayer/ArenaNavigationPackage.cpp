@@ -64,6 +64,12 @@ std::optional<u32> ReadCollisionParts(Bytes Data)
 	return Count;
 }
 
+bool GridExtentsFit(f32 WidthInCells, f32 DepthInCells) noexcept
+{
+	return std::isfinite(WidthInCells) && std::isfinite(DepthInCells) &&
+		(f64{WidthInCells} + 2.0) * (f64{DepthInCells} + 2.0) < (1u << 24);
+}
+
 std::optional<GridIdentity> ReadGridIdentity(Bytes Data)
 {
 	if (Data.size() < GridHeaderSize)
@@ -90,7 +96,7 @@ std::optional<GridIdentity> ReadGridIdentity(Bytes Data)
 	// The native constructor performs the extent subtraction in single precision.
 	const f32 Rows = (ReadFloat(36) - ReadFloat(24)) / CellSize;
 	const f32 Columns = (ReadFloat(28) - ReadFloat(16)) / CellSize;
-	if (!std::isfinite(Rows) || !std::isfinite(Columns) || (f64{Rows} + 2.0) * (f64{Columns} + 2.0) >= (1u << 24))
+	if (!GridExtentsFit(Columns, Rows))
 	{
 		return {};
 	}

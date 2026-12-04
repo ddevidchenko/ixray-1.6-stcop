@@ -1,9 +1,9 @@
 #include "Annotations.h"
 #include "LadderBake.h"
 #include "CFormReader.h"
+#include "NativeGridWriter.h"
 #include "WalkGrid.h"
 
-#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +21,8 @@ namespace fs = std::filesystem;
 
 using namespace Multiplayer::ArenaNavigation;
 using Multiplayer::ArenaLadders::Record;
+using Multiplayer::ArenaLadders::Detail::Number;
+using Multiplayer::ArenaLadders::Detail::Token;
 namespace LadderBake = Multiplayer::ArenaLadders::Bake;
 namespace CollisionReader = Multiplayer::ArenaCollision;
 namespace WalkGrid = Multiplayer::ArenaWalkGrid;
@@ -239,17 +241,125 @@ void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_strin
 	std::cout << '\n';
 }
 
-template <class Value>
-Value ReadNumber(xr_string_view Text)
+template <class Value, class... Format>
+Value ReadNumber(xr_string_view Text, Format... Options)
 {
-	Value Number{};
-	const char* End = Text.data() + Text.size();
-	const auto Parsed = std::from_chars(Text.data(), End, Number);
-	if (Parsed.ec != std::errc{} || Parsed.ptr != End)
+	Value Result{};
+	if (!Number(Text, Result, Options...))
 	{
 		throw std::runtime_error("invalid walk-grid number: " + std::string(Text));
 	}
-	return Number;
+	return Result;
+}
+
+bool ParseBakedNode(xr_string_view X, xr_string_view Row, WalkGrid::BakedNode& Node)
+{
+	if (!Number(X, Node.Position.X) || !Number(Token(Row), Node.Position.Y) || !Number(Token(Row), Node.Position.Z) ||
+		!Number(Token(Row), Node.Plane) || !Number(Token(Row), Node.HighCover) || !Number(Token(Row), Node.LowCover))
+	{
+		return false;
+	}
+	for (u32& Link : Node.Links)
+	{
+		const auto Field = Token(Row);
+		if (Field != "-" && (!Number(Field, Link) || Link == WalkGrid::NoNode))
+		{
+			return false;
+		}
+	}
+	return Token(Row).empty();
+}
+
+void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options)
+{
+	const u32 Capacity = WalkGrid::MaxWritableNodes(Options.Version);
+	if (!Capacity)
+	{
+		throw std::runtime_error(WalkGrid::Describe(WalkGrid::WriteError::UnsupportedVersion));
+	}
+	std::ifstream Input(Source);
+	std::string Line;
+	if (!std::getline(Input, Line))
+	{
+		throw std::runtime_error("missing or empty baked nodes: " + Source.string());
+	}
+	xr_string_view Header = Line;
+	if (Token(Header) != "arena_baked_nodes" || Token(Header) != "1" ||
+		!Number(Token(Header), Options.SourceGuid[0], 16) || !Number(Token(Header), Options.SourceGuid[1], 16))
+	{
+		throw std::runtime_error(Source.string() + ":1: invalid baked node header");
+	}
+	const auto Hash = Token(Header);
+	if (!Token(Header).empty() || (Hash != "-" && !IsDigest(Hash)))
+	{
+		throw std::runtime_error(Source.string() + ":1: invalid baked node source hash");
+	}
+	if (Hash != "-")
+	{
+		std::ranges::copy(Hash, Options.SourceHash.begin());
+	}
+	std::vector<WalkGrid::BakedNode> Nodes;
+	std::size_t LineNumber = 1;
+	while (std::getline(Input, Line))
+	{
+		++LineNumber;
+		xr_string_view Row = Line;
+		const auto X = Token(Row);
+		if (X.empty())
+		{
+			continue;
+		}
+		if (Nodes.size() == Capacity)
+		{
+			throw std::runtime_error(WalkGrid::Describe(WalkGrid::WriteError::InvalidNodeCount));
+		}
+		WalkGrid::BakedNode Node{};
+		if (!ParseBakedNode(X, Row, Node))
+		{
+			throw std::runtime_error(Source.string() + ':' + std::to_string(LineNumber) + ": invalid baked node");
+		}
+		Nodes.push_back(Node);
+	}
+	if (!Input.eof() || Input.bad())
+	{
+		throw std::runtime_error("could not read baked nodes: " + Source.string());
+	}
+
+	const auto Candidate = WalkGrid::SerializedGrid::Write(Nodes, Options);
+	if (!Candidate)
+	{
+		const auto& Issue = Candidate.error();
+		std::string Message = Source.string() + ": " + WalkGrid::Describe(Issue.Code);
+		if (Issue.Node != WalkGrid::NoNode)
+		{
+			Message += " at source node " + std::to_string(Issue.Node);
+		}
+		throw std::runtime_error(Message);
+	}
+	const auto Data = Candidate->GetBytes();
+	std::ofstream Output(Destination, std::ios::binary | std::ios::noreplace);
+	if (!Output)
+	{
+		throw std::runtime_error("could not create candidate grid: " + Destination.string());
+	}
+	Output.write(reinterpret_cast<const char*>(Data.data()), std::streamsize(Data.size()));
+	Output.close();
+	if (!Output)
+	{
+		std::error_code CleanupIssue;
+		fs::remove(Destination, CleanupIssue);
+		throw std::runtime_error("could not write candidate grid: " + Destination.string());
+	}
+
+	const auto Digest = Sha256(Data);
+	std::cout << "grid " << std::hex << Candidate->GetGuid()[0] << ' ' << Candidate->GetGuid()[1] << std::dec << ' ';
+	std::cout.write(Digest.data(), Digest.size());
+	std::cout << '\n';
+	const auto OldToNew = Candidate->GetOldToNew();
+	for (u32 SourceNode = 0; SourceNode < OldToNew.size(); ++SourceNode)
+	{
+		std::cout << SourceNode << ' ' << OldToNew[SourceNode] << '\n';
+	}
 }
 
 std::string DescribeWalkIssue(WalkGrid::ReachabilityIssue Problem)
@@ -378,12 +488,15 @@ int main(int ArgumentCount, char** Arguments)
 	const xr_string_view Command = ArgumentCount >= 2 ? Arguments[1] : "";
 	const bool Audit = Command == "--check-walk-grid";
 	const bool ValidateAnnotations = Command == "--check-annotations";
-	if ((!Audit && ArgumentCount != 5 && ArgumentCount != 6) || (Audit && ArgumentCount < 4) ||
-		(ValidateAnnotations && ArgumentCount != 6))
+	const bool WriteNative = Command == "--write-walk-grid";
+	if ((Audit && ArgumentCount < 4) || (ValidateAnnotations && ArgumentCount != 6) ||
+		(WriteNative && ArgumentCount != 8) ||
+		(!Audit && !WriteNative && ArgumentCount != 5 && ArgumentCount != 6))
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
 			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
-			"       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n";
+			"       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
+			"       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex>\n";
 		return 1;
 	}
 	try
@@ -395,6 +508,12 @@ int main(int ArgumentCount, char** Arguments)
 		if (ValidateAnnotations)
 		{
 			CheckAnnotations(Arguments[2], Arguments[3], Arguments[4], Arguments[5]);
+			return 0;
+		}
+		if (WriteNative)
+		{
+			WriteWalkGrid(Arguments[2], Arguments[3], {ReadNumber<u32>(Arguments[4]), ReadNumber<f32>(Arguments[5]), {},
+				{ReadNumber<u64>(Arguments[6], 16), ReadNumber<u64>(Arguments[7], 16)}});
 			return 0;
 		}
 		const xr_string_view Option = ArgumentCount == 6 ? Arguments[5] : "";

@@ -8,7 +8,8 @@ param(
     [ValidatePattern('^[a-zA-Z0-9._-]{1,31}$')][string] $MapVersion = '1.0',
     [string] $MaterialFile,
     [string] $LadderSource,
-    [switch] $AutoLadders
+    [switch] $AutoLadders,
+    [switch] $StalkerGameplay
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -82,7 +83,9 @@ $Parent = Join-Path (Resolve-Path -LiteralPath $GameDataRoot).Path 'gamedata/lev
 $Target = Join-Path $Parent $Map
 if (Test-Path -LiteralPath $Target) { throw "The staged map already exists at $Target. Use a fresh runtime copy for a new bake." }
 
-foreach ($Name in 'level', 'level.ltx', 'level.geom', 'level.cform', 'level.game', 'level.ai') {
+$RequiredFiles = @('level', 'level.ltx', 'level.geom', 'level.cform', 'level.game', 'level.ai')
+if ($StalkerGameplay) { $RequiredFiles += 'level.spawn' }
+foreach ($Name in $RequiredFiles) {
     $File = Get-Item -LiteralPath (Join-Path $Source $Name) -ErrorAction SilentlyContinue
     if ($File -isnot [IO.FileInfo] -or $File.Length -eq 0) { throw "Missing or empty $Name in $Source. Finish the editor/compiler steps first." }
 }
@@ -105,7 +108,7 @@ $null = New-Item -ItemType Directory -Path $Pending
 try {
     Get-ChildItem -LiteralPath $Source -File | Where-Object {
         $_.Name -eq 'level' -or $_.Name -like 'lmap#*.dds' -or $_.Name -match '^level_\d+\.cform$' -or
-        ($_.Name -like 'level.*' -and $_.Name -ne 'level.navlinks' -and ($_.Name -ne 'level.spawn' -or $LadderSource -or $AutoLadders))
+        ($_.Name -like 'level.*' -and $_.Name -ne 'level.navlinks' -and ($_.Name -ne 'level.spawn' -or $LadderSource -or $AutoLadders -or $StalkerGameplay))
     } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Pending }
 
     $SpawnCount = Get-W1RespawnCount (Join-Path $Pending 'level.game')

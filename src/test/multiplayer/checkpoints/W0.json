@@ -337,6 +337,23 @@
             "serverOption": "bots=1",
             "preListener": true
         },
+        "stalkerGameplay": {
+            "workItems": ["MP-005", "MP-013"],
+            "files": ["level.spawn", "w1-fixture.json"],
+            "startupTimeoutSeconds": 30,
+            "respawnTimeoutSeconds": 15,
+            "observation": {
+                "durationSeconds": 900,
+                "checklist": [
+                    {"id": "move-and-turn", "instruction": "On W0Client1 and W0Client2 press Space to enter play. Bring a player into the armed stalker's view, then move sideways or behind cover. Confirm in both windows that the same stalker moves on the ground and turns to follow a player."},
+                    {"id": "fire-and-reload", "instruction": "Keep the stalker engaged from cover. Confirm in both windows that it fires and reloads. Confirm that a shot from the stalker damages a player's health."},
+                    {"id": "stalker-frag", "instruction": "With W0Client2 observing, allow the stalker to kill W0Client1. Confirm the victim and attacker on the kill feed and that the stalker gains one frag in the DM scoreboard. Respawn W0Client1 with Space."},
+                    {"id": "stalker-damage", "instruction": "Have W0Client1 land a nonlethal hit on the stalker. Confirm that it reacts or becomes wounded and remains alive in both windows."},
+                    {"id": "stalker-death-and-player-frag", "instruction": "Have W0Client1 finish the stalker. Confirm both windows show its death and record the stalker as the victim. Check that W0Client1 gains one frag in the DM scoreboard."},
+                    {"id": "stalker-respawn", "instruction": "Wait for the stalker to return during the same match. Confirm both clients see the replacement alive and responding to a player's presence. Keep all three processes running for the final evidence check."}
+                ]
+            }
+        },
         "observation": {
             "durationSeconds": 600,
             "checklist": [

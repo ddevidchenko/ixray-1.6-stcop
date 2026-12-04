@@ -2,7 +2,10 @@ function Initialize-W0Runtime {
     param([string] $GameDataRoot, [string] $Map, $Config, [string] $Workspace)
 
     if (!$IsWindows -or ![Environment]::UserInteractive) { throw 'W0 runtime requires an interactive Windows desktop.' }
-    if ($RuntimeCase -eq 'Observe' -and [Console]::IsInputRedirected) { throw 'Run W0 Observe from a PowerShell terminal with keyboard input.' }
+    $StalkerGameplay = $RuntimeCase -eq 'StalkerGameplay'
+    if (($RuntimeCase -eq 'Observe' -or $StalkerGameplay) -and [Console]::IsInputRedirected) {
+        throw "Run $RuntimeCase from a PowerShell terminal with keyboard input."
+    }
     if (!$GameDataRoot -or !$Map) { throw 'Specify -GameDataRoot and -Map for W0 runtime.' }
     $InstallItem = Get-Item -LiteralPath $GameDataRoot
     if (!$InstallItem.PSIsContainer -or ($InstallItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -18,25 +21,36 @@ function Initialize-W0Runtime {
     }
     $Report.runtime = [ordered] @{ case = $RuntimeCase; map = $Map; inputFiles = @(); port = $null; processes = @(); readyPeers = @(); startupPassed = $false; stage = 'asset preflight'; timedOut = $false }
 
+    if ($StalkerGameplay) {
+        $Report.workItems = $Config.stalkerGameplay.workItems
+        $Report.runtime.fixtureStatus = 'pending'
+    }
     $MapDirectory = Join-Path $Install "gamedata/levels/$Map"
     $MapFiles = @('level', 'level.ltx', 'level.geom', 'level.cform') | ForEach-Object { Join-Path $MapDirectory $_ }
     if (@($MapFiles | Where-Object { !(Test-Path -LiteralPath $_ -PathType Leaf) }).Count -ne 0) {
         $MapFiles = @(Get-ChildItem -LiteralPath (Join-Path $Install 'mp') -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -like "$Map.db*" -or $_.Name -like "$Map.xdb*" } | ForEach-Object FullName)
-        if (!$MapFiles.Count) { throw "Missing fixture for $Map. Supply a loose level or a map-named archive in mp/." }
+        if (!$MapFiles.Count) {
+            if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'missing' }
+            throw "Missing fixture for $Map. Supply a loose level or a map-named archive in mp/."
+        }
     }
 
-    if ($RuntimeCase -eq 'StalkerNavigation') {
-        $Report.workItems = $Config.stalkerNavigation.workItems
+    if ($RuntimeCase -in @('StalkerNavigation', 'StalkerGameplay')) {
+        if (!$StalkerGameplay) { $Report.workItems = $Config.stalkerNavigation.workItems }
         $Report.runtime.navigationStatus = 'pending'
         if (Test-Path -LiteralPath (Join-Path $MapDirectory 'alife.spawn')) {
+            if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'invalid' }
             throw 'Use the W1 staging script to prepare a map with level.ai and no alife.spawn.'
         }
-        foreach ($Name in $Config.stalkerNavigation.files) {
+        $RequiredFiles = @($Config.stalkerNavigation.files)
+        if ($StalkerGameplay) { $RequiredFiles += $Config.stalkerGameplay.files }
+        foreach ($Name in $RequiredFiles) {
             $Path = Join-Path $MapDirectory $Name
             $Asset = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
             if (!$Asset -or $Asset.PSIsContainer -or ($Asset.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$Asset.Length) {
-                throw "W1 navigation fixture requires a nonempty loose file at $Path."
+                if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'missing' }
+                throw "W1 $RuntimeCase fixture requires a nonempty loose file at $Path."
             }
             $MapFiles += $Asset.FullName
         }
@@ -66,11 +80,16 @@ function Initialize-W0Runtime {
     $null = Invoke-CheckpointStep 'stage-root-archives' $Robocopy (@($Install, $Runtime, '*.db*', '*.xdb*') + $CopyFlags) $Bundle $Config.assetCopyTimeoutSeconds (0..7)
     Copy-Item -LiteralPath (Join-Path $Source 'fsgame.ltx'), (Join-Path $Source '.xrignore') -Destination $Runtime
 
-    $Report.runtime.inputFiles = @($MapFiles | ForEach-Object {
+    $Report.runtime.inputFiles = @($MapFiles | Select-Object -Unique | ForEach-Object {
         $RelativePath = [IO.Path]::GetRelativePath($Install, $_)
         $Hash = (Get-FileHash -LiteralPath (Join-Path $Runtime $RelativePath) -Algorithm SHA256).Hash
         [ordered] @{ path = $RelativePath; sha256 = $Hash }
     })
+    if ($StalkerGameplay) {
+        $Report.runtime.fixtureStatus = 'staged'
+        $Report.runtime.fixtureManifest = 'w1-fixture.json'
+        Copy-Item -LiteralPath (Join-Path $Runtime "gamedata/levels/$Map/w1-fixture.json") -Destination $Bundle
+    }
     return $Runtime
 }
 
@@ -233,7 +252,9 @@ function Invoke-W0Runtime {
     $ServerExecutable = Join-Path $BinaryDirectory 'xrServerCLI.exe'
     $ClientExecutable = Join-Path $BinaryDirectory 'xrEngine.exe'
     $Children = @()
-    $PreListenerCheck = $Case -eq 'StalkerNavigation' -and $Config.stalkerNavigation.PSObject.Properties['preListener'] -and
+    $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay')
+    $TraceArguments = @(if ($Case -eq 'StalkerGameplay') { '-w1_stalker_trace' })
+    $PreListenerCheck = $UsesStalkerNavigation -and $Config.stalkerNavigation.PSObject.Properties['preListener'] -and
         $Config.stalkerNavigation.preListener
     if ($NavigationFault -ne 'None') {
         if (!$PreListenerCheck) { throw 'This candidate does not support the dedicated navigation rejection check.' }
@@ -250,10 +271,10 @@ function Invoke-W0Runtime {
         if ($Case -ne 'ListenerFailure') { $Reservation.Dispose() }
 
         $ServerOptions = "$Map/deathmatch/maxplayers=32/portsv=$Port/public=0"
-        if ($Case -eq 'StalkerNavigation') {
+        if ($UsesStalkerNavigation) {
             $ServerOptions += '/' + $Config.stalkerNavigation.serverOption
         }
-        $Server = Start-W0Process 'server' $ServerExecutable @('-start', "server($ServerOptions)", "client(localhost/port=$Port/name=W0Server)") $Runtime
+        $Server = Start-W0Process 'server' $ServerExecutable ($TraceArguments + @('-start', "server($ServerOptions)", "client(localhost/port=$Port/name=W0Server)")) $Runtime
         $Children += $Server
         $ServerOutput = Join-Path $Bundle $Server.entry.stdout
 
@@ -280,7 +301,7 @@ function Invoke-W0Runtime {
         Wait-W0Evidence 'dedicated DM server readiness' $Config.serverTimeoutSeconds {
             $Output = Get-W0Log $ServerOutput
             $ServerReady = @(Get-W0ReadyPeers $Output | Where-Object { $_.role -ceq 'server' -and $_.pid -eq $Server.process.Id }).Count -eq 1
-            if ($Case -eq 'StalkerNavigation') {
+            if ($UsesStalkerNavigation) {
                 $Navigation = Get-W1NavigationOutcome $Output $Map $ServerReady $PreListenerCheck
                 $Report.runtime.navigationStatus = $Navigation
                 if ($Navigation -ceq 'failed') { throw 'The dedicated server rejected the W1 navigation fixture. See server.stdout.log.' }
@@ -293,7 +314,8 @@ function Invoke-W0Runtime {
         } $Children
 
         foreach ($Index in 1..2) {
-            $Children += Start-W0Process "client-$Index" $ClientExecutable @('-r2', '-start', "client(127.0.0.1/port=$Port/name=W0Client$Index)") $Runtime @('rs_fullscreen 0')
+            $Arguments = $TraceArguments + @('-r2', '-start', "client(127.0.0.1/port=$Port/name=W0Client$Index)")
+            $Children += Start-W0Process "client-$Index" $ClientExecutable $Arguments $Runtime @('rs_fullscreen 0')
         }
         $Clients = $Children[1..2]
         Wait-W0Evidence 'two distinct remote DM peers' $Config.clientTimeoutSeconds {
@@ -310,6 +332,7 @@ function Invoke-W0Runtime {
         }
         $Report.runtime.startupPassed = $true
         if ($Case -eq 'StalkerNavigation') { return 'w1_navigation_passed' }
+        if ($Case -eq 'StalkerGameplay') { return Invoke-W1StalkerGameplay $Runtime $Config.stalkerGameplay $Port $Children }
         if ($Case -eq 'Observe') {
             $Report.runtime.observationNotes = 'observation-notes.txt'
             $NotesPath = Join-Path $Bundle $Report.runtime.observationNotes
@@ -332,6 +355,9 @@ function Invoke-W0Runtime {
                 }
                 if (!$Child.process.WaitForExit(5000)) { throw "Timed out stopping $($Child.entry.name)." }
                 $Child.entry.exitCode = $Child.process.ExitCode
+                if ($Case -eq 'StalkerGameplay' -and $Child.entry.name -ne 'server') {
+                    $Child.entry.screenshots = @(Copy-W1Screenshots $Runtime $Child.root $Child.entry.name $Bundle)
+                }
                 $EngineLog = Get-W0EngineLog $Runtime $Child.root
                 if ($EngineLog) {
                     $Child.entry.engineLog = "logs/$($Child.entry.name).engine.log"
@@ -343,4 +369,62 @@ function Invoke-W0Runtime {
         }
         if (@($Children | Where-Object { $_.entry.Contains('cleanupError') }).Count) { throw 'Process cleanup or engine log collection failed. See the process records.' }
     }
+}
+
+function Copy-W1Screenshots {
+    param([string] $Runtime, [string] $Root, [string] $Client, [string] $Bundle)
+
+    $SourcePath = Join-Path $Runtime "$Root/screenshots"
+    if (!(Test-Path -LiteralPath $SourcePath -PathType Container)) { return }
+    $Files = @(Get-ChildItem -LiteralPath $SourcePath -File)
+    if (!$Files.Count) { return }
+    $RelativePath = "screenshots/$Client"
+    $Destination = (New-Item -ItemType Directory -Path (Join-Path $Bundle $RelativePath) -Force).FullName
+    foreach ($File in $Files) {
+        Copy-Item -LiteralPath $File.FullName -Destination $Destination
+        "$RelativePath/$($File.Name)"
+    }
+}
+
+function Read-W1GameplayEvidence {
+    param([string] $Runtime, [object[]] $Children, [switch] $RequireRespawn, [int] $StartupBody = -1)
+
+    $Server = Get-W0Log (Join-Path $Bundle $Children[0].entry.stdout)
+    $ClientLogs = @(foreach ($Client in $Children[1..2]) {
+        $Path = Get-W0EngineLog $Runtime $Client.root
+        if ($Path) { Get-W0Log $Path } else { '' }
+    })
+    return Get-W1GameplayEvidence $Server $ClientLogs[0] $ClientLogs[1] -RequireRespawn:$RequireRespawn -StartupBody $StartupBody
+}
+
+function Invoke-W1StalkerGameplay {
+    param([string] $Runtime, $Config, [int] $Port, [object[]] $Children)
+
+    $Gameplay = [ordered] @{ startup = $null; respawn = $null }
+    $Report.runtime.stalkerGameplay = $Gameplay
+    Wait-W0Evidence 'live stalker authority and both replicas' $Config.startupTimeoutSeconds {
+        $Gameplay.startup = Read-W1GameplayEvidence $Runtime $Children
+        if ($Gameplay.startup.status -ceq 'failed') { throw $Gameplay.startup.reason }
+        return $Gameplay.startup.status -ceq 'ready'
+    } $Children
+
+    $Report.runtime.observationNotes = 'observation-notes.txt'
+    $NotesPath = Join-Path $Bundle $Report.runtime.observationNotes
+    Set-Content -LiteralPath $NotesPath -Encoding utf8 -Value @(
+        'Record the stalker profile, selected loadout, and default or modified DM rules.',
+        'Describe failed/skipped steps, missing animations, frag and respawn behavior, and what each client saw.'
+    )
+    $StartupBody = $Gameplay.startup.peers[0].lives[0].body
+    Write-Host "W1 stalker object ID $StartupBody. Capture either client's view with F12."
+    Write-Host "W1 notes $NotesPath"
+    $Status = Invoke-W0Observation $Config.observation $Port $Children
+    $Gameplay.respawn = Read-W1GameplayEvidence $Runtime $Children -RequireRespawn -StartupBody $StartupBody
+    if ($Status -cne 'runtime_observation_passed') { return $Status }
+
+    Wait-W0Evidence 'stalker death and respawn on server and clients' $Config.respawnTimeoutSeconds {
+        $Gameplay.respawn = Read-W1GameplayEvidence $Runtime $Children -RequireRespawn -StartupBody $StartupBody
+        if ($Gameplay.respawn.status -ceq 'failed') { throw $Gameplay.respawn.reason }
+        return $Gameplay.respawn.status -ceq 'ready'
+    } $Children
+    return 'w1_stalker_gameplay_passed'
 }

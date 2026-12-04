@@ -478,6 +478,15 @@ void CAI_Stalker::reload			(const char* section)
 	m_power_fx_factor				= pSettings->r_float(section,"power_fx_factor");
 }
 
+void CAI_Stalker::TraceW1GameplayEvent(LPCSTR Event)
+{
+	const auto Role = Multiplayer::ResolveStalkerRole(OnServer(), Local());
+	const auto RoleName = Role == Multiplayer::StalkerRole::Authority ? "authority" :
+		(Role == Multiplayer::StalkerRole::Replica ? "replica" : "inactive");
+	Msg("W1 stalker: role=%s event=%s body=%u", RoleName, Event, u32(ID()));
+	xrLogger::FlushLog();
+}
+
 void CAI_Stalker::Die				(CObject* who)
 {
 	SpatialComponent->type &= ~ESPATIAL_TYPE::STALKER_WOUNDED;
@@ -507,6 +516,10 @@ void CAI_Stalker::Die				(CObject* who)
 	m_hammer_is_clutched			= m_clutched_hammer_enabled && m_planner->bStrapped && !::Random.randI(0,2);
 #endif
 	inherited::Die					(who);
+	if (W1GameplayTrace)
+	{
+		TraceW1GameplayEvent("death");
+	}
 
 	//запретить использование слотов в инвенторе
 	inventory().SetSlotsUseful		(false);
@@ -767,6 +780,12 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 	else
 		SpatialComponent->type |= ESPATIAL_TYPE::STALKER_DEAD;
 
+	W1GameplayTrace = g_Alive() && !IsGameTypeSingle() && Core.CheckParams("-w1_stalker_trace");
+	W1PlannerTraced = false;
+	if (W1GameplayTrace)
+	{
+		TraceW1GameplayEvent("spawn");
+	}
 	return							(true);
 }
 
@@ -1119,6 +1138,11 @@ void CAI_Stalker::Think()
 	{
 		PROF_EVENT("think/brain");
 		brain().update(update_delta);
+		if (W1GameplayTrace && !W1PlannerTraced && g_Alive())
+		{
+			TraceW1GameplayEvent("think");
+			W1PlannerTraced = true;
+		}
 	}
 	catch (...) {}
 

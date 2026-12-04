@@ -348,6 +348,10 @@ public:
 	aistalker_state_net state_manager;
 
 private:
+	bool W1GameplayTrace = false;
+	bool W1PlannerTraced = false;
+	void TraceW1GameplayEvent(LPCSTR Event);
+
 	Multiplayer::ArenaStalkerPose::Replica ArenaReplica;
 	xrSRWLock ArenaPoseLock;
 	Multiplayer::ArenaStalkerPose::Snapshot ArenaPublishedPose;

@@ -1,3 +1,9 @@
+function Write-W0CheckpointReport {
+    param($Report, [string] $Path)
+
+    $Report | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding utf8
+}
+
 function Get-W0ListenerOutcome {
     param([string] $Output, [int] $Port)
 
@@ -113,4 +119,85 @@ function Test-W0RemotePair {
 
     $Remote = @($Peers | Where-Object { $_.role -ceq 'remote' -and $_.pid -in $ProcessIds })
     return $Remote.Count -eq 2 -and $Remote[0].pid -ne $Remote[1].pid -and $Remote[0].peer -ne $Remote[1].peer
+}
+
+function Get-W1StalkerTrace {
+    param([string] $Output, [string] $Process, [string] $Role)
+
+    $Lives = [System.Collections.Generic.List[object]]::new()
+    $Trace = [ordered] @{ process = $Process; role = $Role; lives = $Lives; error = $null }
+    $LastNewline = $Output.LastIndexOf("`n", [StringComparison]::Ordinal)
+    if ($LastNewline -lt 0) { return $Trace }
+    foreach ($Line in ($Output.Substring(0, $LastNewline + 1) -split '\r?\n')) {
+        if ($Line -cnotmatch '^W1 stalker: role=(authority|replica|inactive) event=(spawn|think|death) body=([0-9]{1,5})$') { continue }
+        $Event = $Matches[2]
+        $Body = [int] $Matches[3]
+        if ($Matches[1] -cne $Role -or $Body -ge 65535) {
+            $Trace.error = "$Process reported an invalid body or role: $Line"
+            break
+        }
+        $Current = if ($Lives.Count) { $Lives[$Lives.Count - 1] }
+        if ($Event -ceq 'spawn') {
+            if ($Current -and !$Current.died) {
+                $Trace.error = "$Process reported a second live stalker. Use a fixture with one bot."
+                break
+            }
+            $Lives.Add([ordered] @{ body = $Body; thought = $false; died = $false })
+        }
+        elseif (!$Current -or $Current.body -ne $Body -or $Current.died) {
+            $Trace.error = "$Process reported $Event outside the active stalker life: $Line"
+            break
+        }
+        elseif ($Event -ceq 'death') { $Current.died = $true }
+        elseif ($Role -ceq 'authority') { $Current.thought = $true }
+        else {
+            $Trace.error = "$Process ran the stalker planner on a replica."
+            break
+        }
+    }
+    return $Trace
+}
+
+function Get-W1GameplayEvidence {
+    param([string] $ServerOutput, [string] $FirstClientOutput, [string] $SecondClientOutput, [switch] $RequireRespawn, [int] $StartupBody = -1)
+
+    $Peers = @(
+        Get-W1StalkerTrace $ServerOutput 'server' 'authority'
+        Get-W1StalkerTrace $FirstClientOutput 'client-1' 'replica'
+        Get-W1StalkerTrace $SecondClientOutput 'client-2' 'replica'
+    )
+    $Result = [ordered] @{ status = 'pending'; reason = $null; peers = $Peers }
+    $RequiredLives = if ($RequireRespawn) { 2 } else { 1 }
+    $Authority = $Peers[0].lives
+    if ($StartupBody -ge 0 -and $Authority.Count -gt 0 -and $Authority[0].body -ne $StartupBody) {
+        $Result.status = 'failed'
+        $Result.reason = "Final logs do not contain the startup stalker body $StartupBody as their first life."
+        return $Result
+    }
+    foreach ($Peer in $Peers) {
+        if ($Peer.error) {
+            $Result.status = 'failed'
+            $Result.reason = $Peer.error
+            return $Result
+        }
+        $PeerLives = $Peer.lives
+        if ($PeerLives.Count -gt $RequiredLives -or ($PeerLives.Count -eq $RequiredLives -and $PeerLives[$RequiredLives - 1].died)) {
+            $Result.status = 'failed'
+            $Result.reason = "$($Peer.process) reported an unexpected stalker lifecycle."
+            return $Result
+        }
+        $ComparableLives = [Math]::Min($Authority.Count, $PeerLives.Count)
+        for ($Index = 0; $Index -lt $ComparableLives; ++$Index) {
+            if ($Authority[$Index].body -ne $PeerLives[$Index].body) {
+                $Result.status = 'failed'
+                $Result.reason = "$($Peer.process) disagreed with the server on the stalker body for life $($Index + 1)."
+                return $Result
+            }
+        }
+    }
+    if (!@($Peers | Where-Object { $_.lives.Count -lt $RequiredLives }).Count -and
+        !@($Authority | Where-Object { !$_.thought }).Count) {
+        $Result.status = 'ready'
+    }
+    return $Result
 }

@@ -136,6 +136,23 @@ exit 7
     }
 
     Remove-Item -LiteralPath $Target -Recurse
+    $Inputs.StalkerGameplay = $true
+    $Cooked = Join-Path $Source 'level.spawn'
+    [IO.File]::WriteAllBytes($Cooked, [byte[]]::new(0))
+    Assert-Rejected 'Missing or empty level.spawn'
+    [IO.File]::WriteAllBytes($Cooked, [byte[]] (1, 2, 3))
+    try { $null = & $Prepare @Inputs }
+    catch { Assert-Result $false "Gameplay staging must publish the cooked spawn: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $CookedHash = (Get-FileHash -LiteralPath $Cooked).Hash
+        $GameplayManifest = Get-Content -Raw -LiteralPath (Join-Path $Target 'w1-fixture.json') | ConvertFrom-Json
+        $StagedSpawn = @($GameplayManifest.files | Where-Object name -ceq 'level.spawn')
+        Assert-Result ($StagedSpawn.Count -eq 1 -and $StagedSpawn[0].sha256 -ceq $CookedHash) 'The gameplay manifest names and hashes the exact spawn bytes.'
+        $GameplayPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        Assert-Result ($GameplayPackage.Contains("level.spawn $($CookedHash.ToLowerInvariant())")) 'The navigation package binds the gameplay spawn bytes.'
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    $Inputs.Remove('StalkerGameplay')
     $Inputs.LadderSource = $LinkSource
     Set-Content -LiteralPath $LinkSource -Encoding ascii -Value 'arena_ladders 1 43 ab', 'clmbl#0 up 0 1 2'
     Assert-Rejected 'GUID'

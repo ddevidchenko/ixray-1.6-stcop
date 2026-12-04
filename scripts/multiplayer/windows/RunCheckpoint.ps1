@@ -13,7 +13,7 @@ param(
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'StalkerNavigation')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'StalkerNavigation', 'StalkerGameplay')]
     [string] $RuntimeCase = 'Join',
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',
@@ -23,9 +23,13 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($RuntimeCase -eq 'StalkerGameplay' -and $Mode -ne 'BaselineRuntime') {
+    throw '-RuntimeCase StalkerGameplay requires -Mode BaselineRuntime.'
+}
 if (($NavigationFault -ne 'None' -or $Shipping) -and ($Mode -ne 'BaselineRuntime' -or $RuntimeCase -ne 'StalkerNavigation')) {
     throw '-NavigationFault and -Shipping require -Mode BaselineRuntime -RuntimeCase StalkerNavigation.'
 }
+. (Join-Path $PSScriptRoot 'W0Evidence.ps1')
 
 function Invoke-CheckpointStep {
     param(
@@ -198,7 +202,9 @@ try {
         $EngineConfiguration = if ($Shipping) { 'Shipping' } else { $EngineBuild.configuration }
         $Report.configuration = $EngineConfiguration
         if ($Mode -eq 'BaselineRuntime') {
-            . (Join-Path $PSScriptRoot 'W0Evidence.ps1')
+            if ($RuntimeCase -eq 'StalkerGameplay' -and !$Config.PSObject.Properties['stalkerGameplay']) {
+                throw 'The requested revision has no W1 stalker gameplay scenario definition.'
+            }
             . (Join-Path $PSScriptRoot 'W0Runtime.ps1')
             $RuntimeRoot = Initialize-W0Runtime $GameDataRoot $Map $Config $Workspace
         }
@@ -268,7 +274,7 @@ catch {
     [Console]::Error.WriteLine($Report.error)
 }
 finally {
-    $Report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $ReportPath -Encoding utf8
+    Write-W0CheckpointReport $Report $ReportPath
     Write-Host "W0 result $($Report.status)"
     Write-Host "W0 report $ReportPath"
 }

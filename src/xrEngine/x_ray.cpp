@@ -21,6 +21,7 @@
 #include "../xrCore/discord/discord.h"
 #include "std_classes.h"
 #include "IGame_Persistent.h"
+#include "CompiledMapProbe.h"
 #include "FPSCounter.h"
 #include "GamepadService.h"
 
@@ -215,12 +216,12 @@ ENGINE_API void EngineLoadStage4()
 	InitSound2();
 
 	// ...command line for auto start
+	if (!CompiledMapProbe::RequestedMap(Core.Params))
 	{
 		const char*	pStartup = strstr(Core.Params, "-start ");
 		if (pStartup)				Console->Execute(pStartup + 1);
-	}
-	{
-		const char*	pStartup = strstr(Core.Params, "-load ");
+
+		pStartup = strstr(Core.Params, "-load ");
 		if (pStartup)				Console->Execute(pStartup + 1);
 	}
 
@@ -237,12 +238,22 @@ ENGINE_API void EngineLoadStage4()
 	}
 }
 
+static xr_unique_ptr<IGame_Persistent> g_CompiledMapSession;
+
 ENGINE_API void EngineLoadStage5()
 {
 	PROF_EVENT("EngineLoadStage5");
 	LALib.OnCreate();
 	pApp = new CEngineApp();
-	g_pGamePersistent = (IGame_Persistent*)NEW_INSTANCE(CLSID_GAME_PERSISTANT);
+	if (const auto Map = CompiledMapProbe::RequestedMap(Core.Params))
+	{
+		g_CompiledMapSession.reset(CompiledMapProbe::CreateSession(*Map));
+		g_pGamePersistent = g_CompiledMapSession.get();
+	}
+	else
+	{
+		g_pGamePersistent = (IGame_Persistent*)NEW_INSTANCE(CLSID_GAME_PERSISTANT);
+	}
 	g_SpatialSpace = new ISpatial_DB();
 	g_SpatialSpacePhysic = new ISpatial_DB();
 
@@ -261,7 +272,15 @@ ENGINE_API void EngineLoopAndDestroy()
 	// Destroy APP
 	xr_delete(g_SpatialSpacePhysic);
 	xr_delete(g_SpatialSpace);
-	DEL_INSTANCE(g_pGamePersistent);
+	if (g_CompiledMapSession)
+	{
+		g_CompiledMapSession.reset();
+		g_pGamePersistent = nullptr;
+	}
+	else
+	{
+		DEL_INSTANCE(g_pGamePersistent);
+	}
 
 	xr_delete(pApp);
 	g_pEventManager->Event.Dump();
@@ -459,3 +478,4 @@ ENGINE_API void EngineLoadStage3()
 		xr_strcpy(Console->ConfigFile, c_name);
 	}
 }
+

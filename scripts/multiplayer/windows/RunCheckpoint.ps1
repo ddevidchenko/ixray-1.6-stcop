@@ -6,7 +6,7 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
     [string] $Revision,
 
-    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime', 'CoopImport')]
+    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime', 'CoopImport', 'CoopRenderImport')]
     [string] $Mode = 'Portable',
 
     [string] $ResultsRoot,
@@ -35,8 +35,12 @@ if ($LanCase -and ($Mode -ne 'BaselineRuntime' -or !$LanHostAddress -or !$LanGue
 if (!$LanCase -and ($LanHostAddress -or $LanGuestAddress -or $WanIsolated -or $PSBoundParameters.ContainsKey('LanPort'))) {
     throw 'LAN options require -RuntimeCase CoopLanHost or CoopLanGuests.'
 }
-if (($Mode -eq 'CoopImport') -ne [bool] $AnomalyRoot) {
-    throw '-Mode CoopImport requires -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
+$ImportMode = $Mode -in @('CoopImport', 'CoopRenderImport')
+if ($ImportMode -ne [bool] $AnomalyRoot) {
+    throw 'CoopImport and CoopRenderImport require -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
+}
+if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
+    throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
 }
 if ($RuntimeCase -eq 'StalkerGameplay' -and $Mode -ne 'BaselineRuntime') {
     throw '-RuntimeCase StalkerGameplay requires -Mode BaselineRuntime.'
@@ -254,16 +258,29 @@ try {
             $Report.status = 'build_passed'
         }
     }
-    elseif ($Mode -eq 'CoopImport') {
-        if (!$IsWindows) { throw 'CoopImport builds and runs the Windows archive extractor.' }
-        . (Join-Path $Source 'scripts/multiplayer/windows/CoopImport.ps1')
+    elseif ($ImportMode) {
+        if (!$IsWindows) { throw 'The Anomaly import checkpoints require Windows.' }
+        $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
+        . (Join-Path $RuntimeScripts 'CoopImport.ps1')
         $Donor = (Get-Item -LiteralPath $AnomalyRoot).FullName
         $null = Get-CoopAnomalyArchives $Donor
-        $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_COMPRESSOR_ONLY=ON', '-DIXRAY_USE_COMPRESSOR=ON')
+        $Render = $Mode -eq 'CoopRenderImport'
+        $CompressorOnly = if ($Render) { 'OFF' } else { 'ON' }
+        $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', "-DIXRAY_COMPRESSOR_ONLY=$CompressorOnly", '-DIXRAY_USE_COMPRESSOR=ON', '-DIXRAY_MP=OFF')
         $null = Invoke-CheckpointStep 'configure' $CMake $Configure $Source $Config.configureTimeoutSeconds
         $BuildArguments = @('--build', $Build, '--config', $Config.configuration, '--parallel', '--target') + $Config.targets
         $null = Invoke-CheckpointStep 'build' $CMake $BuildArguments $Source $Config.buildTimeoutSeconds
-        $Report.status = Invoke-CoopAnomalyImport $Donor $Config $Workspace (Join-Path $Build "bin/$($Config.configuration)")
+        $BinaryDirectory = Join-Path $Build "bin/$($Config.configuration)"
+        $Preflight = Invoke-CoopAnomalyImport $Donor $Definition.CoopImport $Workspace $BinaryDirectory -IncludeRenderTextures:$Render
+        if ($Render) {
+            . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
+            . (Join-Path $RuntimeScripts 'CoopRenderImport.ps1')
+            $Runtime = Initialize-CoopPreviewRuntime $GameDataRoot $Report.import.payloadDirectory $Workspace $Config
+            $Report.status = Invoke-CoopRenderedImport $Runtime $Config $BinaryDirectory $Definition.CoopImport.maps
+        }
+        else {
+            $Report.status = $Preflight
+        }
     }
     else {
         $Configure = @('-S', $Config.sourceDirectory, '-B', $Build, '-DIXRAY_MULTIPLAYER_VERIFY_TEST_FAILURE=ON', "-DCMAKE_BUILD_TYPE=$($Config.configuration)")

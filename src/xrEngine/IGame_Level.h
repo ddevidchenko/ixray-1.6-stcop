@@ -63,6 +63,9 @@ protected:
 
 	// A dedicated arena can prepare collision before binding its listener.
 	[[nodiscard]] bool PrepareLevelCollision(u32 LevelId);
+	// Own the returned stream with CReaderGuarded while loading the compiled render data.
+	[[nodiscard]] IReader* OpenCompiledMap(u32 LevelId);
+	void LoadCompiledMapRender(IReader& Stream);
 
 private:
 	u32 PreparedCollisionLevel = u32(-1);
@@ -168,3 +171,4 @@ public:
 };
 
 extern ENGINE_API IGame_Level* g_pGameLevel;
+

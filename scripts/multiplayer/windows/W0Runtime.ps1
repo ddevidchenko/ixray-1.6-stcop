@@ -1,3 +1,21 @@
+function Copy-W0RuntimeAssets {
+    param([string] $Install, [string] $Runtime, $Config)
+
+    $Robocopy = (Get-Command robocopy -CommandType Application | Select-Object -First 1).Source
+    $CopyFlags = @('/XJ', '/R:0', '/W:0', '/NFL', '/NDL', '/NP')
+    foreach ($Directory in $Config.assetDirectories) {
+        $InputPath = Join-Path $Install $Directory
+        if (!(Test-Path -LiteralPath $InputPath -PathType Container)) { continue }
+        if ((Get-Item -LiteralPath $InputPath).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Use a physical asset directory for $InputPath."
+        }
+        $OutputPath = Join-Path $Runtime $Directory
+        $null = Invoke-CheckpointStep "stage-$Directory" $Robocopy (@($InputPath, $OutputPath, '/E') + $CopyFlags) $Bundle $Config.assetCopyTimeoutSeconds (0..7)
+    }
+    $null = Invoke-CheckpointStep 'stage-root-archives' $Robocopy (@($Install, $Runtime, '*.db*', '*.xdb*') + $CopyFlags) $Bundle $Config.assetCopyTimeoutSeconds (0..7)
+    Copy-Item -LiteralPath (Join-Path $Source 'fsgame.ltx'), (Join-Path $Source '.xrignore') -Destination $Runtime
+}
+
 function Initialize-W0Runtime {
     param([string] $GameDataRoot, [string] $Map, $Config, [string] $Workspace)
 
@@ -66,19 +84,7 @@ function Initialize-W0Runtime {
     }
 
     $Runtime = (New-Item -ItemType Directory -Path (Join-Path $Workspace 'runtime')).FullName
-    $Robocopy = (Get-Command robocopy -CommandType Application | Select-Object -First 1).Source
-    $CopyFlags = @('/XJ', '/R:0', '/W:0', '/NFL', '/NDL', '/NP')
-    foreach ($Directory in $Config.assetDirectories) {
-        $InputPath = Join-Path $Install $Directory
-        if (!(Test-Path -LiteralPath $InputPath -PathType Container)) { continue }
-        if ((Get-Item -LiteralPath $InputPath).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Use a physical asset directory for $InputPath."
-        }
-        $OutputPath = Join-Path $Runtime $Directory
-        $null = Invoke-CheckpointStep "stage-$Directory" $Robocopy (@($InputPath, $OutputPath, '/E') + $CopyFlags) $Bundle $Config.assetCopyTimeoutSeconds (0..7)
-    }
-    $null = Invoke-CheckpointStep 'stage-root-archives' $Robocopy (@($Install, $Runtime, '*.db*', '*.xdb*') + $CopyFlags) $Bundle $Config.assetCopyTimeoutSeconds (0..7)
-    Copy-Item -LiteralPath (Join-Path $Source 'fsgame.ltx'), (Join-Path $Source '.xrignore') -Destination $Runtime
+    Copy-W0RuntimeAssets $Install $Runtime $Config
 
     $Report.runtime.inputFiles = @($MapFiles | Select-Object -Unique | ForEach-Object {
         $RelativePath = [IO.Path]::GetRelativePath($Install, $_)
@@ -434,3 +440,4 @@ function Invoke-W1StalkerGameplay {
     } $Children
     return 'w1_stalker_gameplay_passed'
 }
+

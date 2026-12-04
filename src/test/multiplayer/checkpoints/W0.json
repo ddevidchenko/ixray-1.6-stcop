@@ -368,6 +368,19 @@
         "extractTimeoutSeconds": 900,
         "maps": ["l01_escape", "k00_marsh"]
     },
+    "CoopRenderImport": {
+        "workItems": ["COOP-002"],
+        "configuration": "RelWithDebInfo",
+        "targets": ["xrEngine", "xrCompress"],
+        "configureTimeoutSeconds": 1200,
+        "buildTimeoutSeconds": 3600,
+        "assetDirectories": ["gamedata", "levels", "resources", "localization", "patches", "mp"],
+        "assetCopyTimeoutSeconds": 1800,
+        "frames": 6,
+        "warmupFrames": 30,
+        "captureEvery": 5,
+        "renderTimeoutSeconds": 180
+    },
     "BaselineRuntime": {
         "workItems": ["MP-001", "MP-002", "MP-005a", "MP-021a", "MP-025b", "MP-025d", "MP-025e"],
         "configuration": "RelWithDebInfo",

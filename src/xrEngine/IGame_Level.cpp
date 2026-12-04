@@ -197,61 +197,88 @@ bool IGame_Level::PrepareLevelCollision(u32 LevelId)
 	return true;
 }
 
-bool IGame_Level::Load			(u32 dwNum) 
+IReader* IGame_Level::OpenCompiledMap(u32 LevelId)
 {
-	PROF_EVENT("IGame_Level::Load");
-	// Initialize level data
-	pApp->Level_Set				( dwNum );
-	string_path					temp;
-	if (!FS.exist(temp, "$level$", "level.ltx"))
-		Debug.fatal	(DEBUG_INFO,"Can't find level configuration file '%s'.",temp);
-	pLevel						= new CInifile	( temp );
-	
+	if (LevelId >= pApp->Levels.size())
+	{
+		return nullptr;
+	}
+
+	pApp->Level_Set(LevelId);
+	string_path ConfigPath{};
+	if (!FS.exist(ConfigPath, "$level$", "level.ltx"))
+	{
+		Debug.fatal(DEBUG_INFO, "Can't find level configuration file '%s'.", ConfigPath);
+		return nullptr;
+	}
+
+	pLevel = new CInifile(ConfigPath);
 	UseSnowmask = true;
 	if (pLevel->section_exist("weather") && pLevel->line_exist("weather", "snowmask"))
 	{
-		UseSnowmask = !!pLevel->r_bool("weather", "snowmask");
+		UseSnowmask = pLevel->r_bool("weather", "snowmask");
 	}
 
-	// Open
-	g_pGamePersistent->SetLoadStageTitle	("st_opening_stream");
-	g_pGamePersistent->LoadTitle	();
-	auto LevelStream = FS.rg_open("$level$", "level");
+	g_pGamePersistent->SetLoadStageTitle("st_opening_stream");
+	g_pGamePersistent->LoadTitle();
+	auto* Stream = FS.r_open("$level$", "level");
+	if (!Stream)
+	{
+		return nullptr;
+	}
+	xr_scope_exit CloseOnFailure([&] { FS.r_close(Stream); });
+
+	hdrLEVEL Header{};
+	if (Stream->find_chunk(fsL_HEADER) != sizeof(Header))
+	{
+		Msg("! Missing or invalid compiled level header: %s", ConfigPath);
+		return nullptr;
+	}
+	Stream->r(&Header, sizeof(Header));
+	if (Header.XRLC_version != XRCL_PRODUCTION_VERSION)
+	{
+		Msg("! Incompatible compiled level version: %s (%u)", ConfigPath, u32(Header.XRLC_version));
+		return nullptr;
+	}
+
+	if (!PrepareLevelCollision(LevelId))
+	{
+		return nullptr;
+	}
+
+	Sound->set_geometry_occ(ObjectSpace.GetStaticModel());
+	Sound->set_handler(_sound_event);
+	pApp->LoadSwitch();
+	CloseOnFailure.release();
+	return Stream;
+}
+
+void IGame_Level::LoadCompiledMapRender(IReader& Stream)
+{
+	try
+	{
+		Render->level_Unload();
+	}
+	catch (...)
+	{
+		Msg("Level data empty: %s", name().c_str());
+	}
+	Render->level_Load(&Stream);
+}
+
+bool IGame_Level::Load(u32 LevelId)
+{
+	PROF_EVENT("IGame_Level::Load");
+	CReaderGuarded LevelStream(OpenCompiledMap(LevelId));
 	if (!LevelStream)
 	{
 		return false;
 	}
-	IReader& fs = *LevelStream;
-
-	// Header
-	hdrLEVEL					H;
-	fs.r_chunk_safe				(fsL_HEADER,&H,sizeof(H));
-	R_ASSERT2					(XRCL_PRODUCTION_VERSION==H.XRLC_version,"Incompatible level version.");
-
-	if (!PrepareLevelCollision(dwNum))
+	if (!g_hud)
 	{
-		return false;
+		g_hud = (CCustomHUD*)NEW_INSTANCE(CLSID_HUDMANAGER);
 	}
-
-	//Sound->set_geometry_occ		( &Static );
-	Sound->set_geometry_occ		(ObjectSpace.GetStaticModel	());
-	Sound->set_handler			( _sound_event );
-
-	pApp->LoadSwitch			();
-
-
-	// HUD + Environment
-	if(!g_hud)
-		g_hud					= (CCustomHUD*)NEW_INSTANCE	(CLSID_HUDMANAGER);
-
-	// Render-level Load
-	try {
-		Render->level_Unload(); // try to unload old data
-	}
-	catch (...) {
-		Msg("Level data empty: %s", temp);
-	}
-	Render->level_Load(&fs);
+	LoadCompiledMapRender(*LevelStream);
 
 	// Objects
 	g_pGamePersistent->Environment().mods_load	();
@@ -464,5 +491,4 @@ void   IGame_Level::SoundEvent_net_Relcase(CObject* obj)
 	if (!snd_Events.empty())
 		snd_Events.erase(std::remove_if(snd_Events.begin(), snd_Events.end(), [obj](const _esound_delegate& d) {return d.source->g_object == obj; }), snd_Events.end());
 }
-
 

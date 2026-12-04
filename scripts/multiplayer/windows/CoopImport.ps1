@@ -196,7 +196,7 @@ function Get-CoopAnomalyArchives {
 }
 
 function Invoke-CoopAnomalyImport {
-    param([string] $AnomalyRoot, $Config, [string] $Workspace, [string] $BinaryDirectory)
+    param([string] $AnomalyRoot, $Config, [string] $Workspace, [string] $BinaryDirectory, [switch] $IncludeRenderTextures)
 
     $Report.import = [ordered] @{ donor = $Config.donor; stage = 'archive discovery'; archives = @(); evidence = $null }
     $Root = Get-Item -LiteralPath $AnomalyRoot
@@ -223,6 +223,7 @@ $level$ = false | false | $game_levels$
     $null = [IO.Directory]::CreateDirectory((Join-Path $Scratch 'archive_logs'))
     $Payload = Join-Path $Scratch 'native-inputs'
     $Select = @($Config.maps | ForEach-Object { "levels/$_/" }) + @('spawns/all.spawn', 'gamemtl.xr')
+    if ($IncludeRenderTextures) { $Select += 'textures/' }
     $Tool = Join-Path $BinaryDirectory 'xrCompress.exe'
     $Arguments = @('-unpack-selected', 'archive-layout.ltx', $Payload) + $Select + '--' + $Archives.FullName
 

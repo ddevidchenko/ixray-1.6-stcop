@@ -422,6 +422,33 @@ arena_baked_nodes 1 42 ab $GridHash
             $BakedHash) 'A repeated bake preserves the installed pair.'
         Remove-Item -LiteralPath $Target -Recurse
     }
+    $TypedStanceBake = @"
+arena_baked_nodes 2 42 ab $GridHash
+1 0 0 126 0 0 2 - - - both 2 - - -
+1 4 0 126 0 0 3 - - - standing - - - -
+0 0 0 126 0 0 - - 0 - both - - 0 -
+0 4 0 126 0 0 1 - - - standing - - - -
+"@
+    $InvalidLanding = $TypedStanceBake.Replace('2 - - - both 2 - - -', '- - - - crouching 2 - - -').Replace(
+        '- - 0 - both - - 0 -', '- - - - both - - 0 -')
+    [IO.File]::WriteAllText($BakeSource, $InvalidLanding)
+    Assert-Rejected 'no connected lower walk node'
+    [IO.File]::WriteAllText($BakeSource, $TypedStanceBake)
+    try { $null = & $Prepare @Inputs }
+    catch { Assert-Result $false "Baked stance and ladder data did not stage together: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $TypedPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        $StanceFile = Join-Path $Target 'level.navstance'
+        Assert-Result ($TypedPackage.StartsWith("arena_navlinks 3`n") -and (Test-Path -LiteralPath $StanceFile) -and
+            $TypedPackage.Contains("clmbl#0 up 2 3 4.5`n") -and $TypedPackage.Contains("clmbl#0 down 3 2 4.5`n")) 'A v3 manifest keeps the remapped authored ladder payload.'
+        if (Test-Path -LiteralPath $StanceFile) {
+            $Stances = [IO.File]::ReadAllBytes($StanceFile)
+            Assert-Result ($Stances.Length -eq 96 -and $Stances[45] -eq 0 -and $Stances[62] -eq 2 -and
+                [BitConverter]::ToUInt32($Stances, 63) -eq 0) 'The same native node IDs address the stance records and the ladder endpoints.'
+        }
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    [IO.File]::WriteAllText($BakeSource, $TypedBake)
     # Exercise refusal before the standalone packer can write any part of the output set.
     $ConflictingStage = Join-Path $Temp 'existing-nav'
     $null = New-Item -ItemType Directory -Path $ConflictingStage
@@ -638,7 +665,7 @@ arena_baked_nodes 1 42 ab $GridHash
         $Writer.Write([uint32] 8)
         $Writer.Write([uint32] 4)
         $Writer.Write([byte[]]::new(24))
-        foreach ($Coordinate in -1,0,-1, -1,0,1, 4,0,1, 4,0,-1, 0.6,1.3,-1, 0.6,1.3,1, 2.4,1.3,1, 2.4,1.3,-1) {
+        foreach ($Coordinate in -1,0,-1, -1,0,1, 5,0,1, 5,0,-1, 0.6,1.3,-1, 0.6,1.3,1, 2.4,1.3,1, 2.4,1.3,-1) {
             $Writer.Write([single] $Coordinate)
         }
         foreach ($Field in 0,1,2,0, 0,2,3,0, 4,5,6,0, 4,6,7,0) { $Writer.Write([uint32] $Field) }
@@ -647,21 +674,99 @@ arena_baked_nodes 1 42 ab $GridHash
     finally { $Writer.Dispose() }
     $CrouchNodes = Join-Path $Temp 'crouch-nodes.txt'
     $CrouchGrid = Join-Path $CrouchDirectory 'level.ai'
-    $CrouchOptions = @(1, 0.125, '--bounds', -1,-1,-1, 4,4,1, '--standing', 0.25,1.8,30)
-    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --seed 0 0 0 --require 3 0 0 2>&1
+    $CrouchOptions = @(1, 0.125, '--bounds', -1,-1,-1, 5,4,1, '--standing', 0.25,1.8,30)
+    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --seed 4 0 0 --require 0 0 0 2>&1
     Assert-Result ($LASTEXITCODE -eq 1 -and !(Test-Path -LiteralPath $CrouchNodes)) 'The low corridor is unreachable in standing-only generation.'
-    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --crouch 0.15 1.1 --seed 0 0 0 --require 3 0 0 2>&1
+    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --crouch 0.15 1.1 --seed 4 0 0 --require 0 0 0 2>&1
     $CrouchReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $CrouchNodes)
     Assert-Result $CrouchReady "The real packer finds the opted-in crouch route. Output: $($Generated -join ', ')"
     if ($CrouchReady) {
         $Recipe = Get-Content -Raw -LiteralPath $CrouchNodes
-        Assert-Result ($Recipe.StartsWith("arena_baked_nodes 2 0 0 -`n") -and $Recipe.Contains("1 0 0 126 0 0 - - - - crouching 0 - 2 -`n")) 'The portable recipe records crouch links without a standing route.'
+        Assert-Result ($Recipe.StartsWith("arena_baked_nodes 2 0 0 -`n") -and $Recipe.Contains("1 0 0 126 0 0 - - - - crouching 4 - 2 -`n")) 'The portable recipe records crouch links without a standing route.'
         $Rejected = & $NavigationPacker --write-walk-grid $CrouchNodes $CrouchGrid 11 1 46 ab 2>&1
         Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'native level[.]ai.*crouch stance' -and
             !(Test-Path -LiteralPath $CrouchGrid)) 'Native writing refuses stance recipes without creating level.ai.'
+        $StanceName = 'level.navstance'
+        $StancePath = Join-Path $CrouchDirectory $StanceName
+        $CrouchPackage = Join-Path $CrouchDirectory 'level.navlinks'
+        Copy-Item -LiteralPath (Join-Path $Source 'level.game') -Destination $CrouchDirectory
+        $InvalidNodes = Join-Path $Temp 'invalid-crouch.txt'
+        $InvalidRecipes = @(
+            @{ Recipe = $Recipe.Replace('crouching 4 - 2 -', 'crouching 4 - 5 -'); Diagnostic = 'invalid crouch link' }
+            @{ Recipe = $Recipe.Replace('crouching 4 - 2 -', 'crouching 4 - 3 -'); Diagnostic = 'invalid crouch link' }
+            @{ Recipe = $Recipe.Replace('crouching 4 - 2 -', 'standing 4 - 2 -'); Diagnostic = 'invalid baked node' }
+            @{ Recipe = $Recipe.Replace('crouching 4 - 2 -', 'crouching 4 - 2'); Diagnostic = 'invalid baked node' }
+            @{ Recipe = $Recipe.Replace('crouching 4 - 2 -', 'crouching 4 - 2 - extra'); Diagnostic = 'invalid baked node' }
+            @{ Recipe = $Recipe.Replace('2 0 0 126 0 0 - - - - crouching', '2 0 0 126 0 0 - - 1 - crouching'); Diagnostic = 'standing link.*crouch-only' }
+            @{ Recipe = $Recipe.Replace('3 0 0 126 0 0 - - 0 - both', '3 0 0 126 0 0 2 - 0 - both'); Diagnostic = 'standing link.*crouch-only' }
+        )
+        foreach ($InvalidRecipe in $InvalidRecipes) {
+            Assert-Result ($InvalidRecipe.Recipe -cne $Recipe) 'The invalid-recipe mutation must change the source.'
+            [IO.File]::WriteAllText($InvalidNodes, $InvalidRecipe.Recipe)
+            $Rejected = & $NavigationPacker --bake-package $CrouchDirectory $Materials w1_arena 1.0 $InvalidNodes 11 1 47 ab 2>&1
+            Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch $InvalidRecipe.Diagnostic -and
+                @(Test-Path -LiteralPath $CrouchGrid, $StancePath, $CrouchPackage | Where-Object { $_ }).Count -eq 0) "Malformed recipe should report $($InvalidRecipe.Diagnostic) and leave no outputs. Received: $($Rejected -join ' ')."
+        }
+        [IO.File]::WriteAllText($StancePath, 'existing stance')
         $Rejected = & $NavigationPacker --bake-package $CrouchDirectory $Materials w1_arena 1.0 $CrouchNodes 11 1 47 ab 2>&1
-        Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'native level[.]ai.*crouch stance' -and
-            !(Test-Path -LiteralPath $CrouchGrid) -and !(Test-Path -LiteralPath (Join-Path $CrouchDirectory 'level.navlinks'))) 'Staging refuses stance recipes before publishing a grid or package.'
+        Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'already exists.*level.navstance' -and
+            [IO.File]::ReadAllText($StancePath) -ceq 'existing stance' -and !(Test-Path -LiteralPath $CrouchGrid)) 'An existing stance file blocks publication.'
+        Remove-Item -LiteralPath $StancePath
+
+        $Packed = & $NavigationPacker --bake-package $CrouchDirectory $Materials w1_arena 1.0 $CrouchNodes 11 1 47 ab 2>&1
+        $PackReady = $LASTEXITCODE -eq 0 -and @($CrouchGrid, $StancePath, $CrouchPackage | Where-Object { Test-Path -LiteralPath $_ }).Count -eq 3
+        Assert-Result $PackReady "The packer publishes native standing links and the stance companion together. Output: $($Packed -join ', ')"
+        if ($PackReady) {
+            $Native = [IO.File]::ReadAllBytes($CrouchGrid)
+            $Stance = [IO.File]::ReadAllBytes($StancePath)
+            $Package = Get-Content -Raw -LiteralPath $CrouchPackage
+            $GridHash = (Get-FileHash -LiteralPath $CrouchGrid).Hash.ToLowerInvariant()
+            $StanceHash = (Get-FileHash -LiteralPath $StancePath).Hash.ToLowerInvariant()
+            Assert-Result ($Package.StartsWith("arena_navlinks 3`n") -and $Package.Contains("level.ai $GridHash`n") -and
+                $Package.Contains("level.navstance $StanceHash`n")) 'The manifest binds the exact native grid and stance bytes.'
+            $HasStanceRows = $Stance.Length -eq 113 -and [Text.Encoding]::ASCII.GetString($Stance, 0, 4) -ceq 'ANST' -and
+                [BitConverter]::ToUInt32($Stance, 4) -eq 1 -and [BitConverter]::ToUInt32($Stance, 24) -eq 5
+            Assert-Result ($HasStanceRows -and [BitConverter]::ToUInt64($Stance, 8) -eq [BitConverter]::ToUInt64($Native, 40) -and
+                [BitConverter]::ToUInt64($Stance, 16) -eq [BitConverter]::ToUInt64($Native, 48)) 'The companion names the generated native grid.'
+            if ($HasStanceRows) {
+                for ($Node = 0; $Node -lt 5; $Node++) {
+                    $Offset = 28 + 17 * $Node
+                    $Left = if ($Node -eq 0) { [uint32]::MaxValue } else { $Node - 1 }
+                    $Right = if ($Node -eq 4) { [uint32]::MaxValue } else { $Node + 1 }
+                    $Pose = if ($Node -in 1, 2) { 1 } else { 2 }
+                    Assert-Result ($Stance[$Offset] -eq $Pose -and [BitConverter]::ToUInt32($Stance, $Offset + 1) -eq $Left -and
+                        [BitConverter]::ToUInt32($Stance, $Offset + 9) -eq $Right) "Native node $Node keeps its posture and both remapped crouch destinations."
+                }
+            }
+            $Walk = & $NavigationPacker --check-walk-grid $CrouchGrid 0.125 --seed 4 0 0 --require 3 0 0 --require 0 0 0 2>&1
+            Assert-Result ($LASTEXITCODE -eq 1 -and $Walk -ccontains 'required[0] node=3 reachable' -and
+                $Walk -ccontains 'required[1] node=0 unreachable') 'Native adjacency retains standing links and cannot cross the crouch-only corridor.'
+            Remove-Item -LiteralPath $CrouchPackage
+            $Rejected = & $NavigationPacker $CrouchDirectory $Materials w1_arena 1.0 2>&1
+            Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'level.navstance' -and
+                !(Test-Path -LiteralPath $CrouchPackage)) 'Standing-only repackaging cannot orphan a stance file.'
+        }
+
+        $CrouchStage = $Inputs.Clone()
+        $CrouchStage.Remove('AutoLadders')
+        $CrouchStage.BakedNodes = $CrouchNodes
+        $CrouchStage.BakeCellSize = 1
+        [IO.File]::WriteAllText((Join-Path $Source $StanceName), 'stale editor copy')
+        Copy-Item -LiteralPath $CrouchCform -Destination $MainForm -Force
+        try { $null = & $Prepare @CrouchStage }
+        catch { Assert-Result $false "Crouch routes did not stage through W1: $($_.Exception.Message)" }
+        finally {
+            Remove-Item -LiteralPath (Join-Path $Source $StanceName)
+            [IO.File]::WriteAllBytes($MainForm, $Regular)
+        }
+        if (Test-Path -LiteralPath $Target) {
+            $Report = Get-Content -Raw -LiteralPath (Join-Path $Target 'w1-fixture.json') | ConvertFrom-Json
+            $Stamp = @($Report.files | Where-Object name -ceq $StanceName)
+            $Published = Join-Path $Target $StanceName
+            Assert-Result ($Stamp.Count -eq 1 -and (Test-Path -LiteralPath $Published) -and
+                $Stamp[0].sha256 -ceq (Get-FileHash -LiteralPath $Published).Hash -and (Get-Item -LiteralPath $Published).Length -eq 113) 'W1 installs and records the freshly generated companion.'
+            Remove-Item -LiteralPath $Target -Recurse
+        }
     }
 
     [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))

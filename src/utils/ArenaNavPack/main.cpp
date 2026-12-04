@@ -265,7 +265,7 @@ void ExtractLadders(std::ostream& Output, MapAssets& Assets, Bytes GridBytes)
 	std::cerr << "ladder candidates=" << Candidates.size() << " directed links=" << Links << '\n';
 }
 
-std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string_view Map, xr_string_view Version, const GridIdentity& Grid, xr_string_view Payload)
+std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string_view Map, xr_string_view Version, const GridIdentity& Grid, xr_string_view Payload, Bytes Stances = {})
 {
 	const auto Parts = ReadCollisionParts(Assets.Collision());
 	if (!Parts)
@@ -274,7 +274,7 @@ std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string
 	}
 	std::ostringstream Package;
 	Package.imbue(std::locale::classic());
-	Package << SchemaTag << ' ' << SchemaVersion << '\n';
+	Package << SchemaTag << ' ' << (Stances.empty() ? SchemaVersion : StanceSchemaVersion) << '\n';
 	Package << "map " << Map << ' ' << Version << ' ' << AgentProfile << '\n';
 	Package << "parts " << *Parts << '\n';
 	ForEachAsset(*Parts, [&](xr_string_view Name)
@@ -291,6 +291,13 @@ std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string
 		}
 		Package << '\n';
 		return true; });
+	if (!Stances.empty())
+	{
+		const auto Hash = Sha256(Stances);
+		Package << StanceName << ' ';
+		Package.write(Hash.data(), Hash.size());
+		Package << '\n';
+	}
 	const auto Hash = Sha256(AsBytes(Payload));
 	Package << "links " << Payload.size() << ' ';
 	Package.write(Hash.data(), Hash.size());
@@ -299,7 +306,8 @@ std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string
 	auto Text = std::move(Package).str();
 	std::vector<Record> Records;
 	const auto Checked = Validate(Text, {Map, Version, AgentProfile, Grid, *Parts}, Records, [&](xr_string_view Name)
-								  { return Assets.GetDigest(Name, Materials); });
+								  { return Assets.GetDigest(Name, Materials); },
+		Stances.empty() ? std::nullopt : std::optional{Stances});
 	if (Checked.Code != Status::Ready)
 	{
 		throw std::runtime_error(std::string(Checked.File.data()) + ": " + Describe(Checked.Code));
@@ -319,6 +327,7 @@ void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_strin
 	ValidateMapName(Map, Version);
 	const auto Destination = Directory / PackageName;
 	RequireNewOutput(Destination);
+	RequireNewOutput(Directory / StanceName);
 
 	MapAssets Assets(Directory);
 	const auto GridBytes = ReadFile(Directory / "level.ai");
@@ -357,17 +366,44 @@ Value ReadNumber(xr_string_view Text, Format... Options)
 	return Result;
 }
 
-bool ParseBakedNode(xr_string_view X, xr_string_view Row, WalkGrid::BakedNode& Node)
+bool ReadNodeLinks(xr_string_view& Row, xr_array<u32, 4>& Links)
 {
-	if (!Number(X, Node.Position.X) || !Number(Token(Row), Node.Position.Y) || !Number(Token(Row), Node.Position.Z) ||
-		!Number(Token(Row), Node.Plane) || !Number(Token(Row), Node.HighCover) || !Number(Token(Row), Node.LowCover))
-	{
-		return false;
-	}
-	for (u32& Link : Node.Links)
+	for (u32& Link : Links)
 	{
 		const auto Field = Token(Row);
 		if (Field != "-" && (!Number(Field, Link) || Link == WalkGrid::NoNode))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ParseBakedNode(xr_string_view X, xr_string_view Row, bool HasStances, WalkGrid::BakedNode& Node)
+{
+	if (!Number(X, Node.Position.X) || !Number(Token(Row), Node.Position.Y) || !Number(Token(Row), Node.Position.Z) ||
+		!Number(Token(Row), Node.Plane) || !Number(Token(Row), Node.HighCover) || !Number(Token(Row), Node.LowCover) ||
+		!ReadNodeLinks(Row, Node.Links))
+	{
+		return false;
+	}
+	if (HasStances)
+	{
+		const auto Pose = Token(Row);
+		if (Pose != "standing" && Pose != "crouching" && Pose != "both")
+		{
+			return false;
+		}
+		WalkGrid::CrouchTraversal Stance{Pose == "crouching"};
+		if (!ReadNodeLinks(Row, Stance.Links))
+		{
+			return false;
+		}
+		if (Pose != "standing")
+		{
+			Node.Crouch = Stance;
+		}
+		else if (Stance.Links != WalkGrid::CrouchTraversal{}.Links)
 		{
 			return false;
 		}
@@ -404,7 +440,15 @@ WalkGrid::CoverSampler ReadCoverSampler(MapAssets& Assets, const CoverInputs& In
 	return std::move(*Sampler);
 }
 
-std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Options)
+enum class BakeDestination { NativeGrid, NavigationPackage };
+
+struct BakedRecipe
+{
+	std::vector<WalkGrid::BakedNode> Nodes;
+	bool HasStances;
+};
+
+BakedRecipe ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Options, BakeDestination Destination)
 {
 	const u32 Capacity = WalkGrid::MaxWritableNodes(Options.Version);
 	if (!Capacity)
@@ -420,11 +464,12 @@ std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid
 	xr_string_view Header = Line;
 	const auto Format = Token(Header);
 	const auto Version = Token(Header);
-	if (Format == "arena_baked_nodes" && Version == "2")
+	const bool HasStances = Version == "2";
+	if (Format == "arena_baked_nodes" && HasStances && Destination == BakeDestination::NativeGrid)
 	{
 		throw std::runtime_error(Source.string() + ":1: " + WalkGrid::Describe(WalkGrid::WriteError::UnsupportedStance));
 	}
-	if (Format != "arena_baked_nodes" || Version != "1" ||
+	if (Format != "arena_baked_nodes" || (!HasStances && Version != "1") ||
 		!Number(Token(Header), Options.SourceGuid[0], 16) || !Number(Token(Header), Options.SourceGuid[1], 16))
 	{
 		throw std::runtime_error(Source.string() + ":1: invalid baked node header");
@@ -454,7 +499,7 @@ std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid
 			throw std::runtime_error(WalkGrid::Describe(WalkGrid::WriteError::InvalidNodeCount));
 		}
 		WalkGrid::BakedNode Node{};
-		if (!ParseBakedNode(X, Row, Node))
+		if (!ParseBakedNode(X, Row, HasStances, Node))
 		{
 			throw std::runtime_error(Source.string() + ':' + std::to_string(LineNumber) + ": invalid baked node");
 		}
@@ -465,7 +510,70 @@ std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid
 		throw std::runtime_error("could not read baked nodes: " + Source.string());
 	}
 
-	return Nodes;
+	return {std::move(Nodes), HasStances};
+}
+
+std::vector<StanceNode> TakeStances(const fs::path& Source, xr_span<WalkGrid::BakedNode> Nodes)
+{
+	static_assert(NoCrouchLink == WalkGrid::NoNode);
+	std::vector<StanceNode> Stances(Nodes.size());
+	for (u32 Index = 0; Index < Nodes.size(); ++Index)
+	{
+		const auto& Node = Nodes[Index];
+		const bool RequiresCrouch = Node.Crouch && Node.Crouch->Required;
+		const auto Fail = [&](const char* Issue)
+		{
+			throw std::runtime_error(Source.string() + ": " + Issue + " at source node " + std::to_string(Index));
+		};
+		for (u32 Target : Node.Links)
+		{
+			if (Target != WalkGrid::NoNode && (RequiresCrouch ||
+				(Target < Nodes.size() && Nodes[Target].Crouch && Nodes[Target].Crouch->Required)))
+			{
+				Fail("standing link connects a crouch-only node");
+			}
+		}
+		if (Node.Crouch)
+		{
+			for (u32 Target : Node.Crouch->Links)
+			{
+				if (Target != NoCrouchLink && (Target >= Nodes.size() || Target == Index || !Nodes[Target].Crouch))
+				{
+					Fail("invalid crouch link");
+				}
+			}
+			Stances[Index] = {RequiresCrouch ? Stance::Crouching : Stance::Both, Node.Crouch->Links};
+		}
+	}
+	// The native writer receives only the standing projection of the validated recipe.
+	for (auto& Node : Nodes)
+	{
+		Node.Crouch.reset();
+	}
+	return Stances;
+}
+
+std::vector<u8> RemapStances(xr_span<const StanceNode> Stances, const WalkGrid::SerializedGrid& Grid)
+{
+	if (Stances.empty())
+	{
+		return {};
+	}
+	const auto OldToNew = Grid.GetOldToNew();
+	std::vector<StanceNode> Remapped(Stances.size());
+	for (u32 Index = 0; Index < Stances.size(); ++Index)
+	{
+		auto& Node = Remapped[OldToNew[Index]];
+		Node = Stances[Index];
+		for (u32& Link : Node.Links)
+		{
+			if (Link != NoCrouchLink)
+			{
+				Link = OldToNew[Link];
+			}
+		}
+	}
+	return SerializeStances(Grid.GetGuid(), Remapped);
 }
 
 WalkGrid::SerializedGrid BakeGrid(const fs::path& Source, xr_span<const WalkGrid::BakedNode> Nodes, const WalkGrid::WriteOptions& Options, const WalkGrid::CoverSampler& SampleCover)
@@ -491,14 +599,14 @@ WalkGrid::WriteOptions GridWriteOptions(const char* Version, const char* CellSiz
 
 void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options, const std::optional<CoverInputs>& Cover)
 {
-	const auto Nodes = ReadBakedNodes(Source, Options);
+	const auto Recipe = ReadBakedNodes(Source, Options, BakeDestination::NativeGrid);
 	WalkGrid::CoverSampler SampleCover;
 	if (Cover)
 	{
 		MapAssets Assets(Cover->Directory);
 		SampleCover = ReadCoverSampler(Assets, *Cover);
 	}
-	const auto Candidate = BakeGrid(Source, Nodes, Options, SampleCover);
+	const auto Candidate = BakeGrid(Source, Recipe.Nodes, Options, SampleCover);
 	const auto Data = Candidate.GetBytes();
 	WriteNewFile(Destination, Data);
 
@@ -808,17 +916,21 @@ void BakePackage(const CoverInputs& Cover, xr_string_view Map, xr_string_view Ve
 	ValidateMapName(Map, Version);
 	const auto GridPath = Cover.Directory / "level.ai";
 	const auto PackagePath = Cover.Directory / PackageName;
+	const auto StancePath = Cover.Directory / StanceName;
 	const auto SidecarPath = Cover.Directory / "w1-annotations.txt";
 	RequireNewOutput(PackagePath);
 	RequireNewOutput(GridPath);
+	RequireNewOutput(StancePath);
 	if (AnnotationSource)
 	{
 		RequireNewOutput(SidecarPath);
 	}
 
-	const auto Nodes = ReadBakedNodes(BakedSource, Options);
+	auto Recipe = ReadBakedNodes(BakedSource, Options, BakeDestination::NavigationPackage);
+	const auto Stances = Recipe.HasStances ? TakeStances(BakedSource, Recipe.Nodes) : std::vector<StanceNode>{};
 	MapAssets Assets(Cover.Directory);
-	const auto Candidate = BakeGrid(BakedSource, Nodes, Options, ReadCoverSampler(Assets, Cover));
+	const auto Candidate = BakeGrid(BakedSource, Recipe.Nodes, Options, ReadCoverSampler(Assets, Cover));
+	const auto StanceData = RemapStances(Stances, Candidate);
 	const auto [Grid, GridHash] = Assets.BindGrid(Candidate.GetBytes());
 	std::ostringstream Payload;
 	Payload.imbue(std::locale::classic());
@@ -836,9 +948,9 @@ void BakePackage(const CoverInputs& Cover, xr_string_view Map, xr_string_view Ve
 					<< Link.Entry << ' ' << Link.Exit << ' ' << Link.Cost << '\n';
 		}
 	}
-	const auto Package = BuildPackage(Assets, Cover.Materials, Map, Version, Grid, Payload.view());
-	// Stage the package after the grid and optional authoring sidecar.
-	const OutputFile Outputs[]{{GridPath, Candidate.GetBytes()}, {SidecarPath, AsBytes(Remapped)}, {PackagePath, AsBytes(Package)}};
+	const auto Package = BuildPackage(Assets, Cover.Materials, Map, Version, Grid, Payload.view(), StanceData);
+	// Publish the manifest after the files it binds.
+	const OutputFile Outputs[]{{GridPath, Candidate.GetBytes()}, {SidecarPath, AsBytes(Remapped)}, {StancePath, StanceData}, {PackagePath, AsBytes(Package)}};
 	WritePackageFiles(Outputs);
 	ReportMaterialHash(Assets, Cover.Materials);
 }

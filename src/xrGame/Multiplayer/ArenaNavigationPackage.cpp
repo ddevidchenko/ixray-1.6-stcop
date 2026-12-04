@@ -29,6 +29,12 @@ Digest Sha256(Bytes Data)
 
 namespace
 {
+constexpr xr_array<u8, 4> StanceMagic{'A', 'N', 'S', 'T'};
+constexpr u32 StanceVersion = 1;
+constexpr std::size_t StanceHeaderSize = 28;
+constexpr std::size_t StanceLinkCount = StanceNode{}.Links.size();
+constexpr std::size_t StanceRecordSize = 1 + StanceLinkCount * sizeof(u32);
+
 template <class Integer>
 Integer ReadLittleEndian(Bytes Data, std::size_t Offset)
 {
@@ -39,6 +45,77 @@ Integer ReadLittleEndian(Bytes Data, std::size_t Offset)
 	}
 	return Value;
 }
+
+template <class Integer>
+void AppendLittleEndian(std::vector<u8>& Data, Integer Value)
+{
+	for (std::size_t Index = 0; Index < sizeof(Integer); ++Index)
+	{
+		Data.push_back(u8(Value >> (Index * 8)));
+	}
+}
+
+Stance PoseAt(Bytes Records, u32 Node)
+{
+	return static_cast<Stance>(Records[StanceRecordSize * Node]);
+}
+}
+
+std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes)
+{
+	std::vector<u8> Data;
+	Data.reserve(StanceHeaderSize + StanceRecordSize * Nodes.size());
+	Data.insert(Data.end(), StanceMagic.begin(), StanceMagic.end());
+	AppendLittleEndian(Data, StanceVersion);
+	AppendLittleEndian(Data, Guid[0]);
+	AppendLittleEndian(Data, Guid[1]);
+	AppendLittleEndian(Data, u32(Nodes.size()));
+	for (const auto& Node : Nodes)
+	{
+		Data.push_back(static_cast<u8>(Node.Pose));
+		for (u32 Link : Node.Links)
+		{
+			AppendLittleEndian(Data, Link);
+		}
+	}
+	return Data;
+}
+
+std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Grid)
+{
+	if (!Grid.Nodes || Data.size() != StanceHeaderSize + u64(StanceRecordSize) * Grid.Nodes ||
+		!std::ranges::equal(Data.first(StanceMagic.size()), StanceMagic) ||
+		ReadLittleEndian<u32>(Data, 4) != StanceVersion ||
+		ReadLittleEndian<u64>(Data, 8) != Grid.Guid[0] || ReadLittleEndian<u64>(Data, 16) != Grid.Guid[1] ||
+		ReadLittleEndian<u32>(Data, 24) != Grid.Nodes)
+	{
+		return {};
+	}
+	const Bytes Records = Data.subspan(StanceHeaderSize);
+	for (u32 Node = 0; Node < Grid.Nodes; ++Node)
+	{
+		const auto Pose = PoseAt(Records, Node);
+		if (Pose != Stance::Standing && Pose != Stance::Crouching && Pose != Stance::Both)
+		{
+			return {};
+		}
+		for (std::size_t Slot = 0; Slot < StanceLinkCount; ++Slot)
+		{
+			const auto Offset = StanceRecordSize * Node + 1 + Slot * sizeof(u32);
+			const u32 Target = ReadLittleEndian<u32>(Records, Offset);
+			if (Target != NoCrouchLink &&
+				(Pose == Stance::Standing || Target >= Grid.Nodes || Target == Node || PoseAt(Records, Target) == Stance::Standing))
+			{
+				return {};
+			}
+		}
+	}
+	return StanceTable(Records);
+}
+
+bool StanceTable::AllowsStanding(u32 Node) const
+{
+	return Node < Records.size() / StanceRecordSize && PoseAt(Records, Node) != Stance::Crouching;
 }
 
 std::optional<u32> ReadCollisionParts(Bytes Data)
@@ -121,6 +198,9 @@ const char* Describe(Status Code)
 	case Status::StaleAsset: return "navigation input SHA-256 mismatch";
 	case Status::InvalidPayload: return "traversal size or SHA-256 mismatch";
 	case Status::InvalidLinks: return "invalid traversal records or level.ai GUID mismatch";
+	case Status::UnsupportedStance: return "stance-aware navigation is required for this package";
+	case Status::InvalidStance: return "invalid crouch stance records or level.ai identity mismatch";
+	case Status::InvalidStanceLanding: return "ladder endpoint requires crouching";
 	}
 	return "unknown navigation validation status";
 }

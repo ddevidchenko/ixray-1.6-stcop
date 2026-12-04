@@ -125,7 +125,7 @@ try {
     Get-ChildItem -LiteralPath $Source -File | Where-Object {
         if ($BakedNodes -and $_.Name -eq 'level.ai') { return $false }
         $_.Name -eq 'level' -or $_.Name -like 'lmap#*.dds' -or $_.Name -match '^level_\d+\.cform$' -or
-        ($_.Name -like 'level.*' -and $_.Name -ne 'level.navlinks' -and
+        ($_.Name -like 'level.*' -and $_.Name -notin 'level.navlinks', 'level.navstance' -and
             ($_.Name -ne 'level.spawn' -or $LadderSource -or $AutoLadders -or $StalkerGameplay -or $AnnotationSource))
     } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Pending }
 

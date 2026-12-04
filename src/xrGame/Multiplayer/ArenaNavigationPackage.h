@@ -2,13 +2,17 @@
 
 #include "ArenaLadderAttachment.h"
 
+#include <limits>
 #include <optional>
+#include <vector>
 
 namespace Multiplayer::ArenaNavigation
 {
 constexpr auto PackageName = "level.navlinks";
+constexpr auto StanceName = "level.navstance";
 constexpr xr_string_view SchemaTag = "arena_navlinks";
 constexpr xr_string_view SchemaVersion = "2";
+constexpr xr_string_view StanceSchemaVersion = "3";
 constexpr xr_string_view AgentProfile = "stalker-v1";
 constexpr u32 MaxPackageBytes = 64 * 1024;
 constexpr u32 MaxCollisionParts = 512;
@@ -27,6 +31,29 @@ struct GridIdentity
 {
 	xr_array<u64, 2> Guid;
 	u32 Nodes;
+};
+
+enum class Stance : u8 { Standing, Crouching, Both };
+constexpr u32 NoCrouchLink = std::numeric_limits<u32>::max();
+
+struct StanceNode
+{
+	Stance Pose = Stance::Standing;
+	xr_array<u32, 4> Links{NoCrouchLink, NoCrouchLink, NoCrouchLink, NoCrouchLink};
+};
+
+[[nodiscard]] std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes);
+
+// A validated view borrowing the stance attachment for the supplied native grid.
+class StanceTable
+{
+public:
+	[[nodiscard]] static std::optional<StanceTable> Read(Bytes Data, const GridIdentity& Grid);
+	[[nodiscard]] bool AllowsStanding(u32 Node) const;
+
+private:
+	explicit StanceTable(Bytes Records) : Records(Records) {}
+	Bytes Records;
 };
 
 enum class AssetState { Missing, Unreadable, Present };
@@ -50,7 +77,7 @@ enum class Status
 {
 	Ready, MissingPackage, InvalidSize, InvalidVersion, WrongMap, WrongVersion, WrongAgent,
 	InvalidPartCount, InvalidManifest, MissingAsset, UnreadableAsset, StaleAsset,
-	InvalidPayload, InvalidLinks
+	InvalidPayload, InvalidLinks, UnsupportedStance, InvalidStance, InvalidStanceLanding
 };
 
 struct Result
@@ -137,8 +164,9 @@ inline Result Issue(Status Code, xr_string_view File = PackageName)
 
 // ReadAsset resolves a schema-defined name against the same asset view used by
 // the map. Out is cleared on every failure. Record names borrow the package bytes.
+// A consumer must opt into v3 by passing the bytes of level.navstance.
 template <class Records, class Lookup>
-Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, Lookup ReadAsset)
+Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, Lookup ReadAsset, std::optional<Bytes> StanceData = {})
 {
 	using ArenaLadders::Detail::NextLine;
 	using ArenaLadders::Detail::Number;
@@ -155,9 +183,20 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 	}
 
 	auto Header = NextLine(Package);
-	if (Token(Header) != SchemaTag || Token(Header) != SchemaVersion || !Token(Header).empty())
+	const auto Tag = Token(Header);
+	const auto Format = Token(Header);
+	const bool HasStances = Format == StanceSchemaVersion;
+	if (Tag != SchemaTag || (!HasStances && Format != SchemaVersion) || !Token(Header).empty())
 	{
 		return Issue(Status::InvalidVersion);
+	}
+	if (HasStances && !StanceData)
+	{
+		return Issue(Status::UnsupportedStance, StanceName);
+	}
+	if (!HasStances && StanceData && !StanceData->empty())
+	{
+		return Issue(Status::InvalidManifest, StanceName);
 	}
 	auto MapLine = NextLine(Package);
 	const auto MapTag = Token(MapLine);
@@ -231,6 +270,31 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 		return Error;
 	}
 
+	std::optional<StanceTable> Stances;
+	if (HasStances)
+	{
+		auto Line = NextLine(Package);
+		const auto Name = Token(Line);
+		const auto Hash = Token(Line);
+		if (Name != StanceName || !IsDigest(Hash) || !Token(Line).empty())
+		{
+			return Issue(Status::InvalidManifest, StanceName);
+		}
+		if (StanceData->empty())
+		{
+			return Issue(Status::MissingAsset, StanceName);
+		}
+		if (!std::ranges::equal(Hash, Sha256(*StanceData)))
+		{
+			return Issue(Status::StaleAsset, StanceName);
+		}
+		Stances = StanceTable::Read(*StanceData, Expected.Grid);
+		if (!Stances)
+		{
+			return Issue(Status::InvalidStance, StanceName);
+		}
+	}
+
 	auto LinksLine = NextLine(Package);
 	u32 Size = 0;
 	if (Token(LinksLine) != "links" || !Number(Token(LinksLine), Size) || Size == 0 ||
@@ -248,6 +312,11 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 	if (!ArenaLadders::ReadAttachment(Package, Expected.Grid.Guid, Expected.Grid.Nodes, Parsed))
 	{
 		return Issue(Status::InvalidLinks);
+	}
+	if (Stances && std::ranges::any_of(Parsed, [&](const auto& Link)
+		{ return !Stances->AllowsStanding(Link.Entry) || !Stances->AllowsStanding(Link.Exit); }))
+	{
+		return Issue(Status::InvalidStanceLanding, StanceName);
 	}
 	if (!Parsed.empty() && !HasSpawn)
 	{

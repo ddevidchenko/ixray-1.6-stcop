@@ -30,9 +30,10 @@ struct Fixture
 	std::vector<Record> Links;
 	std::string Payload = "arena_ladders 1 42 ab\nclmbl#0 up 2 6 4\n";
 
-	std::string Package() const
+	std::string Package(std::optional<Bytes> Stances = {}) const
 	{
-		std::string Text = "arena_navlinks 2\nmap arena 1.0 stalker-v1\nparts 2\n";
+		std::string Text = Stances ? "arena_navlinks 3\n" : "arena_navlinks 2\n";
+		Text += "map arena 1.0 stalker-v1\nparts 2\n";
 		for (const auto Name : {"level.ai", "level.cform", "level_0.cform", "level_1.cform", "level.game", "level.spawn", "gamemtl.xr"})
 		{
 			const auto File = Effective.find(Name);
@@ -49,13 +50,20 @@ struct Fixture
 			}
 			Text += '\n';
 		}
+		if (Stances)
+		{
+			const auto Hash = Sha256(*Stances);
+			Text += "level.navstance ";
+			Text.append(Hash.data(), Hash.size());
+			Text += '\n';
+		}
 		Text += "links " + std::to_string(Payload.size()) + " ";
 		const auto Hash = Sha256(AsBytes(Payload));
 		Text.append(Hash.data(), Hash.size());
 		return Text + '\n' + Payload;
 	}
 
-	Result Open(xr_string_view Package)
+	Result Open(xr_string_view Package, std::optional<Bytes> Stances = {})
 	{
 		return Validate(Package, Expected, Links, [&](xr_string_view Name)
 		{
@@ -69,7 +77,7 @@ struct Fixture
 				return AssetDigest{AssetState::Unreadable};
 			}
 			return AssetDigest{AssetState::Present, Sha256(AsBytes(File->second))};
-		});
+		}, Stances);
 	}
 };
 
@@ -157,6 +165,100 @@ static bool Corruption()
 	return Ok;
 }
 
+static bool StanceManifest()
+{
+	Fixture Map;
+	Map.Payload = "arena_ladders 1 42 ab\nclmbl#0 up 1 3 4\n";
+	// Header: ANST, version 1, two GUID words, node count. A record is one flag byte and four little-endian IDs.
+	constexpr std::size_t Header = 28, Row = 17;
+	xr_array<u8, Header + 8 * Row> Data{};
+	std::ranges::fill(Data, 0xff);
+	std::ranges::fill(xr_span(Data).first(Header), 0);
+	std::ranges::copy(xr_string_view("ANST"), Data.begin());
+	Data[4] = 1;
+	Data[8] = 0x42;
+	Data[16] = 0xab;
+	Data[24] = 8;
+	for (std::size_t Index = 0; Index < 8; ++Index)
+	{
+		Data[Header + Index * Row] = 0;
+	}
+	Data[Header + Row] = 2;
+	Data[Header + 2 * Row] = 1;
+	Data[Header + 3 * Row] = 2;
+	const auto PutRightLink = [&](u32 Node, u32 Target)
+	{
+		const auto Offset = Header + Node * Row + 9;
+		for (u32 Byte = 0; Byte < sizeof(Target); ++Byte)
+		{
+			Data[Offset + Byte] = u8(Target >> (Byte * 8));
+		}
+	};
+	PutRightLink(1, 2);
+	PutRightLink(2, 3);
+
+	const auto Package = Map.Package(Bytes(Data));
+	bool Ok = Expect("v3 validates the stance file and its ladder payload together",
+		Map.Open(Package, Bytes(Data)).Code == Status::Ready && Map.Links.size() == 1);
+	const auto Label = Package.find("level.navstance ");
+	auto WrongName = Package;
+	WrongName.replace(Label, sizeof("level.navstance") - 1, "other.navstance");
+	Ok &= Expect("the stance manifest has a fixed file name",
+		Map.Open(WrongName, Bytes(Data)).Code == Status::InvalidManifest);
+	Map.Effective["level.ai"].push_back('!');
+	Ok &= Expect("a different native grid cannot reuse the same stance package",
+		Map.Open(Package, Bytes(Data)).Code == Status::StaleAsset);
+	Map.Effective["level.ai"].pop_back();
+	Ok &= Expect("validated stance bytes cannot accompany a v2 manifest",
+		Map.Open(Map.Package(), Bytes(Data)).Code == Status::InvalidManifest);
+	Ok &= Expect("a consumer without stance support fails closed", Map.Open(Package).Code == Status::UnsupportedStance &&
+		Map.Links.empty());
+	const auto Missing = Map.Open(Package, Bytes{});
+	Ok &= Expect("omitting the bound sidecar fails", Missing.Code == Status::MissingAsset &&
+		xr_string_view(Missing.File.data()) == "level.navstance");
+	Data[Header + 2 * Row] = 2;
+	const auto Stale = Map.Open(Package, Bytes(Data));
+	Ok &= Expect("a valid but mutated stance record cannot reuse the original hash", Stale.Code == Status::StaleAsset &&
+		xr_string_view(Stale.File.data()) == "level.navstance");
+	Data[Header + 2 * Row] = 1;
+	const auto Invalid = [&]
+	{
+		return Map.Open(Map.Package(Bytes(Data)), Bytes(Data)).Code == Status::InvalidStance && Map.Links.empty();
+	};
+	for (const std::size_t Offset : {std::size_t{0}, std::size_t{4}, std::size_t{8}, std::size_t{24}, Header + Row})
+	{
+		const u8 Previous = Data[Offset];
+		Data[Offset] = 0x80;
+		Ok &= Expect("even freshly hashed bytes must identify this grid and contain known flags", Invalid());
+		Data[Offset] = Previous;
+	}
+	PutRightLink(1, 1);
+	Ok &= Expect("a crouch link cannot target itself", Invalid());
+	PutRightLink(1, 8);
+	Ok &= Expect("a crouch link must target a native node", Invalid());
+	PutRightLink(1, 4);
+	Ok &= Expect("a crouch link must end at a crouch-capable node", Invalid());
+	PutRightLink(1, 2);
+	PutRightLink(0, 2);
+	Ok &= Expect("a standing-only node cannot have a crouch link", Invalid());
+	PutRightLink(0, 0xffffffffu);
+	Map.Payload = "arena_ladders 1 42 ab\nclmbl#0 up 1 2 4\n";
+	Ok &= Expect("a ladder requiring standing landings cannot target a crouch-only node",
+		Map.Open(Map.Package(Bytes(Data)), Bytes(Data)).Code == Status::InvalidStanceLanding && Map.Links.empty());
+	Map.Payload = "arena_ladders 1 42 ab\nclmbl#0 up 1 3 4\n";
+	const auto Truncated = Bytes(Data).first(Data.size() - 1);
+	Ok &= Expect("truncation fails even when the expected digest matches",
+		Map.Open(Map.Package(Truncated), Truncated).Code == Status::InvalidStance);
+	Map.Expected.Grid.Nodes = 5000;
+	std::vector<StanceNode> Nodes(Map.Expected.Grid.Nodes);
+	const auto LargeData = SerializeStances(Map.Expected.Grid.Guid, Nodes);
+	const auto SmallManifest = Map.Package(Bytes(LargeData));
+	Ok &= Expect("large stance grids keep their records outside the bounded manifest",
+		LargeData.size() > MaxPackageBytes && SmallManifest.size() < MaxPackageBytes &&
+		Map.Open(SmallManifest, Bytes(LargeData)).Code == Status::Ready);
+	return Ok;
+}
+
 static bool NativeMetadata()
 {
 	xr_array<u8, 40> Descriptor{};
@@ -195,7 +297,8 @@ bool Run()
 	const bool Identity = AssetIdentity();
 	const bool Package = Corruption();
 	const bool Native = NativeMetadata();
-	if (Identity && Package && Native)
+	const bool Stance = StanceManifest();
+	if (Identity && Package && Native && Stance)
 	{
 		std::puts("Arena navigation package checks passed");
 		return true;

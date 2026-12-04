@@ -12,6 +12,7 @@ add_library(xrNetServerMultiplayer OBJECT
     PendingAdmission.cpp PendingAdmission.h
     JoinTypes.cpp JoinTypes.h
     CombatantIdentity.h
+    CoopMapTransfer.cpp CoopMapTransfer.h
     PlayerInput.cpp PlayerInput.h
     CommandReceiveWindow.cpp CommandReceiveWindow.h
     PeerJoin.cpp PeerJoin.h
@@ -39,3 +40,4 @@ set_target_properties(xrNetServerMultiplayer PROPERTIES
     CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
 )
+

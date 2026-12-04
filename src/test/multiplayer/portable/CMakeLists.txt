@@ -14,6 +14,7 @@ set_tests_properties(Multiplayer.CompiledMapProbeOptions PROPERTIES LABELS "mult
 add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp
+    CoopMapTransferTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
     LegacyMultipacketTests.cpp
@@ -76,6 +77,9 @@ set_target_properties(TestMultiplayerUnit PROPERTIES CXX_STANDARD 23 CXX_STANDAR
 
 add_test(NAME Multiplayer.Sequence COMMAND TestMultiplayerUnit)
 add_test(NAME Multiplayer.MapSyncDeadline COMMAND TestMultiplayerUnit --map-sync)
+add_test(NAME Multiplayer.CoopMapWorker COMMAND TestMultiplayerUnit --coop-map-worker)
+add_test(NAME Multiplayer.CoopMapTransfer COMMAND TestMultiplayerUnit --coop-map-transfer)
+set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.LegacyStartup COMMAND TestMultiplayerUnit --legacy-startup)
 add_test(NAME Multiplayer.LegacyMultipacket COMMAND TestMultiplayerUnit --legacy-multipacket)

@@ -4,6 +4,12 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace CoopMapTransferTests
+{
+bool RunWorker();
+bool RunTransfer();
+}
+
 namespace MapSyncWaitTests
 {
 bool Run();
@@ -283,6 +289,14 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-map-worker") == 0)
+	{
+		return CoopMapTransferTests::RunWorker() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-map-transfer") == 0)
+	{
+		return CoopMapTransferTests::RunTransfer() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--verify-failure") == 0)
 	{
 		return SerialSequenceTests::CheckIsNewer({"deliberate failure", 42u, 41u, false}) ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -569,3 +583,4 @@ int main(int ArgumentCount, char** Arguments)
 	}
 	return Passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
+

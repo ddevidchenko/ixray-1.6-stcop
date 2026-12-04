@@ -400,45 +400,6 @@ bool ReadWalkGrid(Bytes Data, std::vector<WalkNode>& Nodes)
 	return true;
 }
 
-bool AppendCollision(Bytes Data, u32 ExpectedVersion, std::vector<Triangle>& Triangles)
-{
-	using ArenaNavigation::CollisionHeaderSize;
-	if (Data.size() < CollisionHeaderSize || ReadInteger(Data, 0) != ExpectedVersion)
-	{
-		return false;
-	}
-	const u32 VertexCount = ReadInteger(Data, 4);
-	const u32 FaceCount = ReadInteger(Data, 8);
-	const u64 FacesOffset = CollisionHeaderSize + u64(VertexCount) * 12;
-	if (FacesOffset + u64(FaceCount) * 16 != Data.size())
-	{
-		return false;
-	}
-	std::vector<Triangle> Parsed;
-	Parsed.reserve(FaceCount);
-	for (u32 Index = 0; Index < FaceCount; ++Index)
-	{
-		const auto Face = std::size_t(FacesOffset) + std::size_t(Index) * 16;
-		Triangle Output;
-		for (u32 Slot = 0; Slot < 3; ++Slot)
-		{
-			const auto Vertex = ReadInteger(Data, Face + Slot * 4);
-			if (Vertex >= VertexCount)
-			{
-				return false;
-			}
-			Output.Points[Slot] = ReadPoint(Data, CollisionHeaderSize + std::size_t(Vertex) * 12);
-			if (!Finite(Output.Points[Slot]))
-			{
-				return false;
-			}
-		}
-		Parsed.push_back(Output);
-	}
-	Triangles.insert(Triangles.end(), Parsed.begin(), Parsed.end());
-	return true;
-}
-
 std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<const WalkNode> Nodes, xr_span<const Triangle> Triangles)
 {
 	std::map<xr_string_view, u32> ActiveNames;

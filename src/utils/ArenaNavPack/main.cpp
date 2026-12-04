@@ -1,4 +1,5 @@
 #include "LadderBake.h"
+#include "CFormReader.h"
 
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,7 @@ namespace fs = std::filesystem;
 using namespace Multiplayer::ArenaNavigation;
 using Multiplayer::ArenaLadders::Record;
 namespace LadderBake = Multiplayer::ArenaLadders::Bake;
+namespace CollisionReader = Multiplayer::ArenaCollision;
 using AssetMap = std::map<std::string, AssetDigest, std::less<>>;
 
 std::vector<u8> ReadFile(const fs::path& Path, std::size_t Limit = std::numeric_limits<std::size_t>::max())
@@ -36,7 +38,7 @@ std::vector<u8> ReadFile(const fs::path& Path, std::size_t Limit = std::numeric_
 	return Data;
 }
 
-void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision, u32 Parts,
+void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision,
 	AssetMap& Assets)
 {
 	const auto Spawn = ReadFile(Directory / "level.spawn");
@@ -53,23 +55,21 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 	{
 		throw std::runtime_error("level.ai: invalid native node data for ladder extraction");
 	}
-	std::vector<LadderBake::Triangle> Triangles;
-	if (Parts == 0 && !LadderBake::AppendCollision(Collision, 4, Triangles))
-	{
-		throw std::runtime_error("level.cform: invalid static collision triangles");
-	}
-	for (u32 Part = 0; Part < Parts; ++Part)
+	const auto Triangles = CollisionReader::ReadCForm(Collision, [&](u32 Part)
 	{
 		const auto Name = CollisionPartName(Part);
-		const auto Bytes = ReadFile(Directory / Name.data());
-		if (!LadderBake::AppendCollision(Bytes, 6, Triangles))
-		{
-			throw std::runtime_error(std::string(Name.data()) + ": invalid static collision triangles");
-		}
+		auto Bytes = ReadFile(Directory / Name.data());
 		Assets.emplace(Name.data(), AssetDigest{AssetState::Present, Sha256(Bytes)});
+		return Bytes;
+	});
+	if (!Triangles)
+	{
+		const auto& Problem = Triangles.error();
+		const std::string File = Problem.Part ? CollisionPartName(*Problem.Part).data() : "level.cform";
+		throw std::runtime_error(File + ": " + CollisionReader::Describe(Problem.Code));
 	}
 
-	const auto Candidates = LadderBake::FindCandidates(Ladders, Nodes, Triangles);
+	const auto Candidates = LadderBake::FindCandidates(Ladders, Nodes, *Triangles);
 	u32 Links = 0;
 	for (std::size_t Index = 0; Index < Candidates.size(); ++Index)
 	{
@@ -147,7 +147,7 @@ void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_strin
 		DefaultLinks << std::dec;
 		if (AutoLadders)
 		{
-			ExtractLadders(DefaultLinks, Directory, GridBytes, Collision, *Parts, Assets);
+			ExtractLadders(DefaultLinks, Directory, GridBytes, Collision, Assets);
 		}
 		Payload = DefaultLinks.str();
 	}

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../xrGame/Multiplayer/ArenaLadderGeometry.h"
+#include "CFormReader.h"
 #include "../../xrGame/Multiplayer/ArenaNavigationPackage.h"
 
 #include <vector>
@@ -18,7 +18,7 @@ struct Ladder
 };
 
 struct WalkNode { Point Position; bool CanEnter, CanLeave; };
-struct Triangle { xr_array<Point, 3> Points; };
+using ArenaCollision::Triangle;
 enum class CandidateStatus
 {
 	Ready, Disabled, DuplicateName, InvalidShape, UnsupportedGeometry,
@@ -34,7 +34,6 @@ struct Candidate
 
 SpawnStatus ReadSpawn(Bytes Data, std::vector<Ladder>& Ladders);
 bool ReadWalkGrid(Bytes Data, std::vector<WalkNode>& Nodes);
-bool AppendCollision(Bytes Data, u32 ExpectedVersion, std::vector<Triangle>& Triangles);
 std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<const WalkNode> Nodes,
 	xr_span<const Triangle> Triangles);
 const char* Describe(CandidateStatus Status);

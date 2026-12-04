@@ -24,6 +24,7 @@ Items marked **Implemented / Windows pending** have passing macOS checks for the
 | Reliable submission, snapshots, native pacing and baseline streaming | MP-027a–d | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Sequenced player commands | MP-030 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Combatant baseline, catch-up and snapshots | MP-037a–o | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
+| Portable CForm geometry and material IDs | MP-101 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Native stalker movement and route evidence | MP-108 | [Windows route check](multiplayer-checkpoints/mp-108.md) |
 
 ## How to use this backlog
@@ -985,6 +986,7 @@ These items expand MP-071. Follow the [navigation pipeline](multiplayer-navigati
 - **Kind / runs / depends:** TDD; `P` for isolated format/geometry cases, `W`; MP-010, MP-100.
 - **Red:** ordinary/chunked collision representations of the same fixture yield equivalent triangles and collision queries. Missing chunks, invalid vertex indices, unsupported versions, duplicate coordinate transforms and inconsistent material mapping fail explicitly. Render-only surfaces never become floors; invisible actor blockers remain barriers.
 - **Green / seam:** reuse [CFormIO](../../src/xrCore/FormatParsers/LevelCForm/CFormIO.h) or runtime CDB extraction; validate filename conventions and flattened index semantics against actual [ObjectSpace loading](../../src/xrCore/Collision/xr_area.cpp). Freeze effective VFS collision/material inputs and hashes; do not import `level.geom` as navigation truth.
+- **Portable slice implemented / Windows pending.** `ArenaNavPack` reads a regular collision file or its descriptor and numbered parts. It resolves face indices against the combined vertex buffer in file order and preserves winding, world coordinates, and the original 14-bit material IDs. The reader rejects missing parts, invalid lengths or versions, inconsistent counts, nonfinite vertices, and out-of-range indices before returning triangles. The fixtures went RED on material loss and cross-part references over base `d0e32d6fe`. The real packer initially rejected the split fixture and now produces the same ladder links for both layouts. Targeted Debug, Release, and ASan/UBSan tests passed on macOS. The engine's material table remapping, NPC surface filters and real-map VFS parity remain Windows work. [Reader](../../src/utils/ArenaNavPack/CFormReader.cpp), [tests](../../src/test/multiplayer/portable/ArenaCFormTests.cpp).
 - [ ] **Complete when:** fixture and actual-map probes agree with Windows runtime static collision and the selected NPC collision filters, including chunked assets and addon/archive overrides, without manual scale/origin corrections.
 
 ### MP-102 — Generate or import a layered walk grid for the NPC capability profile

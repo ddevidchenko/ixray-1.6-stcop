@@ -215,6 +215,30 @@ exit 7
     Assert-Result (Select-String -Quiet -LiteralPath (Join-Path $Target 'w1-ladders.txt') -Pattern 'clmbl#0.*validated') 'The staged fixture keeps the automatic ladder diagnostics.'
 
     Remove-Item -LiteralPath $Target -Recurse
+    # Split the vertex and face arrays at different positions, as CFormIO does.
+    $MainForm = Join-Path $Source 'level.cform'
+    $Regular = [IO.File]::ReadAllBytes($MainForm)
+    [byte[]] $Split = $Regular[0..35] + 2,0,0,0
+    $Split[0] = 5
+    [IO.File]::WriteAllBytes($MainForm, $Split)
+    [byte[]] $FirstHeader = $Regular[0..35]
+    $FirstHeader[0] = 6
+    $FirstHeader[4] = 2
+    $FirstHeader[8] = 1
+    [byte[]] $SecondHeader = $FirstHeader.Clone()
+    $SecondHeader[4] = 4
+    [IO.File]::WriteAllBytes((Join-Path $Source 'level_0.cform'), ($FirstHeader + $Regular[36..59] + $Regular[108..123]))
+    [IO.File]::WriteAllBytes((Join-Path $Source 'level_1.cform'), ($SecondHeader + $Regular[60..107] + $Regular[124..139]))
+    try { $null = & $Prepare @Inputs }
+    catch { Assert-Result $false "Auto ladders could not read split static collision: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $SplitPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        $RegularLinks = ($AutoPackage -split '\r?\n' -cmatch '^clmbl#0 ') -join "`n"
+        $SplitLinks = ($SplitPackage -split '\r?\n' -cmatch '^clmbl#0 ') -join "`n"
+        Assert-Result ($SplitLinks -ceq $RegularLinks -and $SplitPackage.Contains("parts 2`n")) 'Regular and split collision produce the same ladder links in the real packer.'
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    [IO.File]::WriteAllBytes($MainForm, $Regular)
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))
     $null = & $Prepare @Inputs

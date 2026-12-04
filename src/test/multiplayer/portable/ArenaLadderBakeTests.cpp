@@ -193,28 +193,6 @@ static Buffer Grid(u32 Version, u32 NodeSize, u32 Bits)
 	return Bytes;
 }
 
-static Buffer Collision(u32 Version, xr_span<const Triangle> Triangles)
-{
-	Buffer Bytes;
-	Put(Bytes, Version);
-	Put(Bytes, u32(Triangles.size() * 3));
-	Put(Bytes, u32(Triangles.size()));
-	PutPoint(Bytes, {-8, -8, -8});
-	PutPoint(Bytes, {8, 8, 8});
-	for (const auto& Triangle : Triangles)
-	{
-		for (const auto& Point : Triangle.Points) { PutPoint(Bytes, Point); }
-	}
-	for (u32 Index = 0; Index < Triangles.size(); ++Index)
-	{
-		Put(Bytes, Index * 3);
-		Put(Bytes, Index * 3 + 1);
-		Put(Bytes, Index * 3 + 2);
-		Put(Bytes, 0);
-	}
-	return Bytes;
-}
-
 static bool Landings()
 {
 	std::vector<WalkNode> Nodes;
@@ -236,14 +214,7 @@ static bool Landings()
 	const Triangle Blocker{{{{0.5f, 0.25f, -1}, {0.5f, 2, 0}, {0.5f, 0.25f, 1}}}};
 	const Triangle NearMiss{{{{0.5f, 0.25f, 0.6f}, {0.5f, 2, 0.6f}, {0.5f, 0.25f, 1}}}};
 	const Triangle Floors[] = {Floor0, Floor4, NearMiss};
-	std::vector<Triangle> Faces;
-	Ok &= Expect(AppendCollision(Collision(4, {Floors, 1}), 4, Faces) &&
-		AppendCollision(Collision(6, {Floors + 1, 2}), 6, Faces) && Faces.size() == 3,
-		"Vanilla and split collision use the same triangle validation.");
-	auto BadCollision = Collision(6, {Floors, 1});
-	BadCollision[36 + 36] = 20;
-	Ok &= Expect(!AppendCollision(BadCollision, 6, Faces) && Faces.size() == 3,
-		"Invalid triangle indices do not leave a partially appended collision part.");
+	std::vector<Triangle> Faces(std::begin(Floors), std::end(Floors));
 
 	const auto Shape = BuildGeometry({0, 2, 0}, SpawnBasis({}), {0.f, 2.f, .45f});
 	const Ladder Ladders[]{{"ladder", {}, Shape, true}, {"ladder", {}, Shape, false}, {"broken", {}, {}, true}};

@@ -41,6 +41,7 @@ add_executable(TestMultiplayerUnit
     StalkerPrerequisitesTests.cpp
     ArenaLadderTests.cpp
     ArenaLadderBakeTests.cpp
+    ArenaCFormTests.cpp
     ArenaStalkerPoseTests.cpp
     ArenaMovementTests.cpp
     ArenaNavigationPackageTests.cpp
@@ -129,6 +130,7 @@ set(ArenaCryptoRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../../3rd-party/crypto/opens
 add_library(ArenaNavigationFormat STATIC
     ../../../xrGame/Multiplayer/ArenaNavigationPackage.cpp
     ../../../utils/ArenaNavPack/LadderBake.cpp
+    ../../../utils/ArenaNavPack/CFormReader.cpp
     ${ArenaCryptoRoot}/src/sha256.c
     ${ArenaCryptoRoot}/src/mem_clr.c
 )
@@ -149,6 +151,9 @@ set_tests_properties(Multiplayer.ArenaMovement PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaLadderBake COMMAND TestMultiplayerUnit --arena-ladder-bake)
 set_tests_properties(Multiplayer.ArenaLadderBake PROPERTIES LABELS multiplayer)
+
+add_test(NAME Multiplayer.ArenaCForm COMMAND TestMultiplayerUnit --arena-cform)
+set_tests_properties(Multiplayer.ArenaCForm PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaStalkerPose COMMAND TestMultiplayerUnit --arena-stalker-pose)
 set_tests_properties(Multiplayer.ArenaStalkerPose PROPERTIES LABELS multiplayer)

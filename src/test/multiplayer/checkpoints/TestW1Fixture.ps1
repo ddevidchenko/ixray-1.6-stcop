@@ -564,6 +564,38 @@ arena_baked_nodes 1 42 ab $GridHash
         Assert-Result ($LASTEXITCODE -eq 1 -and $Walk -ccontains 'required[0] node=2 unreachable') 'Native export keeps the reverse step-up link disabled.'
     }
 
+    $RampDirectory = Join-Path $Temp 'ramps'
+    $null = New-Item -ItemType Directory -Path $RampDirectory
+    $RampCform = Join-Path $RampDirectory 'level.cform'
+    $Stream = [IO.MemoryStream]::new()
+    $Writer = [IO.BinaryWriter]::new($Stream)
+    try {
+        $Writer.Write([uint32] 4)
+        $Writer.Write([uint32] 8)
+        $Writer.Write([uint32] 6)
+        $Writer.Write([byte[]]::new(24))
+        foreach ($Coordinate in -1,0,-1, -1,0,1, 1.5,0,1, 1.5,0,-1, 3.5,1,1, 3.5,1,-1, 5,1,1, 5,1,-1) {
+            $Writer.Write([single] $Coordinate)
+        }
+        foreach ($Field in 0,1,2,0, 0,2,3,0, 3,2,4,0, 3,4,5,0, 5,4,6,0, 5,6,7,0) { $Writer.Write([uint32] $Field) }
+        [IO.File]::WriteAllBytes($RampCform, $Stream.ToArray())
+    }
+    finally { $Writer.Dispose() }
+    $RampNodes = Join-Path $Temp 'ramps.txt'
+    $RampGrid = Join-Path $Temp 'ramp-level.ai'
+    $RampOptions = @(1, 0.125, '--bounds', -1,-1,-1, 5,4,1, '--standing', 0.2,1.8,30)
+    $Generated = & $NavigationPacker --generate-walk-grid $RampDirectory $Materials $RampNodes @RampOptions --seed 0 0 0 --require 4 1 0 2>&1
+    $RampReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $RampNodes)
+    Assert-Result $RampReady "The real packer finds a route through both continuous ramp seams. Output: $($Generated -join ', ')"
+    if ($RampReady) {
+        $null = & $NavigationPacker --write-walk-grid $RampNodes $RampGrid 11 1 44 ab --bake-cover $RampDirectory $Materials
+        Assert-Result ($LASTEXITCODE -eq 0) 'The ramp recipe writes and bakes cover as native level.ai.'
+        $Walk = & $NavigationPacker --check-walk-grid $RampGrid 0.125 --seed 0 0 0 --require 4 1 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=4 reachable') 'The native grid retains the uphill route through both seams.'
+        $Walk = & $NavigationPacker --check-walk-grid $RampGrid 0.125 --seed 4 1 0 --require 0 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=0 reachable') 'The reverse route connects both ramp seams after native export.'
+    }
+
     [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))

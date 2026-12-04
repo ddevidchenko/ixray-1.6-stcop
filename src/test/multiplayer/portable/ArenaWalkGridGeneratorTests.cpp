@@ -342,6 +342,155 @@ bool CheckStepClearance()
 	return Passed;
 }
 
+constexpr Point RampStart[]{{0, 0, 0}};
+constexpr Point RampEnd[]{{5, 1, 0}};
+
+GenerateSettings RampCorridor()
+{
+	auto Corridor = Settings;
+	Corridor.Arena.Maximum.X = 6;
+	Corridor.Arena.Maximum.Z = 1;
+	return Corridor;
+}
+
+std::vector<Triangle> LandingRamp(f32 Seam = 1.5f)
+{
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, Seam, 0, 0);
+	Floor(Scene, Seam, Seam + 2, 0, 1);
+	Floor(Scene, Seam + 2, 6, 1, 1);
+	return Scene;
+}
+
+bool CheckRampTransitions()
+{
+	const auto Corridor = RampCorridor();
+	auto Scene = LandingRamp();
+	const auto Uphill = Generate(Scene, Materials, Corridor, RampStart, RampEnd);
+	const auto Downhill = Generate(Scene, Materials, Corridor, RampEnd, RampStart);
+	bool Passed = Expect(Uphill && Downhill && Uphill->size() == 6 && Downhill->size() == 6, "A continuous flat-ramp-flat route connects in both directions without any step allowance.");
+	if (Uphill)
+	{
+		const auto Native = SerializedGrid::Write(*Uphill, {11, 1, {}, {1, 0}});
+		const auto Grid = Native ? Grid::Read(Native->GetBytes()) : Grid::Read({});
+		const auto JoinLinks = [&]
+		{
+			if (!Grid)
+			{
+				return false;
+			}
+			const auto Bottom = Grid->Project({1, 0, 0}, .01f);
+			const auto FirstRamp = Grid->Project({2, .25f, 0}, .01f);
+			const auto LastRamp = Grid->Project({3, .75f, 0}, .01f);
+			const auto Landing = Grid->Project({4, 1, 0}, .01f);
+			const auto Nodes = Grid->GetNodes();
+			return Bottom && FirstRamp && LastRamp && Landing && Nodes[*Bottom].Links[2] == *FirstRamp &&
+				   Nodes[*FirstRamp].Links[0] == *Bottom && Nodes[*LastRamp].Links[2] == *Landing && Nodes[*Landing].Links[0] == *LastRamp;
+		};
+		Passed &= Expect(JoinLinks(), "Native export preserves flat-to-ramp and ramp-to-flat links at both seams.");
+	}
+	std::ranges::reverse(Scene);
+	const auto Reordered = Generate(Scene, Materials, Corridor, RampStart, RampEnd);
+	Passed &= Expect(Reordered && Uphill && SerializeGeneratedNodes(*Reordered) == SerializeGeneratedNodes(*Uphill), "Shuffling the supporting faces preserves the joined route and its node order.");
+	for (const f32 Seam : {1.f, 1.125f})
+	{
+		Scene = LandingRamp(Seam);
+		const auto NearSeam = Generate(Scene, Materials, Corridor, RampStart, RampEnd);
+		Passed &= Expect(NearSeam && NearSeam->size() == 6, "A footprint spanning the seam remains walkable even when its center is on the seam or both centers are on the same plane.");
+	}
+	Scene = LandingRamp(1.f);
+	constexpr Point AtSeam[]{{1, 0, 0}};
+	const auto SeamSeed = Generate(Scene, Materials, Corridor, AtSeam, RampEnd);
+	Passed &= Expect(SeamSeed && SeamSeed->size() == 6, "The flat and ramp at the exact same height form one standing node at the seam.");
+	auto AlongSeam = Corridor;
+	AlongSeam.Arena.Maximum.Z = 2;
+	constexpr Point Along[]{{1, 0, 1}};
+	const auto Sideways = Generate(Scene, Materials, AlongSeam, AtSeam, Along);
+	const u32 Forward = Sideways && !Sideways->empty() ? Sideways->front().Links[1] : NoNode;
+	Passed &= Expect(Sideways && Forward < Sideways->size() && (*Sideways)[Forward].Position.Z == 1, "A rail running exactly along the seam uses its shared support height.");
+
+	Scene.clear();
+	Quad(Scene, {-1, 0, -1}, {-1, 0, 1}, {2, 0, 1}, {1, 0, -1});
+	Quad(Scene, {1, 0, -1}, {2, 0, 1}, {4, 1, 1}, {3, 1, -1});
+	Quad(Scene, {3, 1, -1}, {4, 1, 1}, {6, 1, 1}, {6, 1, -1});
+	const auto Oblique = Generate(Scene, Materials, Corridor, RampStart, RampEnd);
+	Passed &= Expect(Oblique && Oblique->size() == 6, "An oblique seam connects when it intersects all three rails at different points.");
+	for (auto& Face : Scene)
+	{
+		for (auto& Vertex : Face.Points)
+		{
+			std::swap(Vertex.X, Vertex.Z);
+		}
+		std::swap(Face.Points[0], Face.Points[1]);
+	}
+	auto AlongZ = Corridor;
+	std::swap(AlongZ.Arena.Maximum.X, AlongZ.Arena.Maximum.Z);
+	constexpr Point EndZ[]{{0, 1, 5}};
+	const auto OtherAxis = Generate(Scene, Materials, AlongZ, RampStart, EndZ);
+	Passed &= Expect(OtherAxis && OtherAxis->size() == 6, "Oblique seams also connect on the forward and back native axis.");
+	return Passed;
+}
+
+bool CheckRampSweep()
+{
+	auto Corridor = RampCorridor();
+	constexpr Point Flat[]{{1, 0, 0}};
+	constexpr Point Slope[]{{2, .25f, 0}};
+	constexpr Point Both[]{Flat[0], Slope[0]};
+	const auto DeniesCrossing = [&](xr_span<const Triangle> Scene, xr_span<const WorldBox> Excluded = {})
+	{
+		const auto Isolated = Generate(Scene, Materials, Corridor, Both, {}, Excluded);
+		const auto Up = Generate(Scene, Materials, Corridor, Flat, Slope, Excluded);
+		const auto Down = Generate(Scene, Materials, Corridor, Slope, Flat, Excluded);
+		return Isolated && Isolated->size() >= 2 && (*Isolated)[0].Links[2] == NoNode && (*Isolated)[1].Links[0] == NoNode &&
+			   !Up && Up.error().Code == GenerateError::UnreachableRequired && !Down && Down.error().Code == GenerateError::UnreachableRequired;
+	};
+	auto Scene = LandingRamp();
+	Floor(Scene, 1.4f, 1.6f, 1.75f, 1.75f);
+	bool Passed = Expect(DeniesCrossing(Scene), "A ceiling that only intersects the swept join blocks both directions.");
+	Scene = LandingRamp();
+	Floor(Scene, 1.62f, 1.66f, 1.84f, 1.84f);
+	Passed &= Expect(DeniesCrossing(Scene), "A ceiling above flat headroom can still intersect the raised sweep on the ramp side.");
+	Scene = LandingRamp();
+	Wall(Scene, 1.55f, .17f, .22f, 9);
+	Passed &= Expect(DeniesCrossing(Scene), "An invisible blocker across an outer part of the footprint blocks the join.");
+	constexpr WorldBox Excluded[]{{{1.48f, .5f, -.1f}, {1.56f, 1.f, .1f}}};
+	Passed &= Expect(DeniesCrossing(LandingRamp(), Excluded), "A forbidden volume halfway through the join blocks the route.");
+
+	Scene.clear();
+	Floor(Scene, -1, 1.45f, 0, 0);
+	Floor(Scene, 1.55f, 3.5f, .025f, 1);
+	Passed &= Expect(DeniesCrossing(Scene), "A ramp whose plane meets the flat floor across a hole remains disconnected.");
+	Scene.clear();
+	Floor(Scene, -1, 1.5f, 0, 0);
+	Floor(Scene, 1.5f, 3.5f, 0, 1, 0, -1, .1f);
+	Floor(Scene, 1.625f, 3.5f, .0625f, 1, 0, .1f, 1);
+	Passed &= Expect(DeniesCrossing(Scene), "A seam that is continuous at the center still fails when a side rail crosses a gap.");
+
+	Scene.clear();
+	Floor(Scene, -1, 1.5f, 0, 0);
+	Floor(Scene, 1.5f, 3.5f, .125f, 1.125f);
+	constexpr Point Lip[]{{2, .375f, 0}};
+	Corridor.Steps = {.5f, .5f};
+	const auto Raised = Generate(Scene, Materials, Corridor, Flat, Lip);
+	Passed &= Expect(!Raised && Raised.error().Code == GenerateError::UnreachableRequired, "A vertical lip at a flat-ramp boundary needs its own transition even with steps enabled.");
+	Scene = LandingRamp();
+	Floor(Scene, 1.35f, 1.45f, 1.81f, 1.81f);
+	Passed &= Expect(Generate(Scene, Materials, Corridor, Flat, Slope).has_value(), "A ceiling over the flat portion is checked at the actual floor height.");
+	constexpr WorldBox AboveFlat[]{{{1.35f, 1.81f, -.1f}, {1.45f, 1.85f, .1f}}};
+	Passed &= Expect(Generate(LandingRamp(), Materials, Corridor, Flat, Slope, AboveFlat).has_value(), "An exclusion over only the flat portion is checked against local headroom rather than the highest point of the ramp.");
+	Scene = LandingRamp();
+	Wall(Scene, 1.55f, .17f, .22f, 7);
+	Passed &= Expect(Generate(Scene, Materials, Corridor, Flat, Slope).has_value(), "Passable decoration stays passable across the seam.");
+	Scene.clear();
+	Floor(Scene, -1, 1.5f, -.625f, 0);
+	Floor(Scene, 1.5f, 3.5f, 0, 1);
+	constexpr Point TwoSlopes[]{{1, -.125f, 0}};
+	const auto Bend = Generate(Scene, Materials, Corridor, TwoSlopes, Slope);
+	Passed &= Expect(!Bend && Bend.error().Code == GenerateError::UnreachableRequired, "Two nonflat planes with different slopes stay outside the flat-ramp join.");
+	return Passed;
+}
+
 bool CheckLayersAndErrors()
 {
 	std::vector<Triangle> Scene;
@@ -390,6 +539,8 @@ bool Run()
 	Passed &= CheckStepDirections();
 	Passed &= CheckStepSelection();
 	Passed &= CheckStepClearance();
+	Passed &= CheckRampTransitions();
+	Passed &= CheckRampSweep();
 	Passed &= CheckLayersAndErrors();
 	if (Passed)
 	{

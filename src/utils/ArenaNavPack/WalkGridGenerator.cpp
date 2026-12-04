@@ -226,24 +226,35 @@ private:
 	}
 };
 
+struct HalfPlane
+{
+	f64 X, Z, Offset;
+
+	f64 Distance(f64 AlongX, f64 AlongZ) const { return X * AlongX + Z * AlongZ + Offset; }
+	HalfPlane Opposite() const { return {-X, -Z, -Offset}; }
+
+	bool Splits(const Footprint& Area) const
+	{
+		const auto Center = Distance(std::midpoint(Area.MinX, Area.MaxX), std::midpoint(Area.MinZ, Area.MaxZ));
+		const f64 Spread = (std::abs(X) * (Area.MaxX - Area.MinX) + std::abs(Z) * (Area.MaxZ - Area.MinZ)) * 0.5;
+		return std::abs(Center) < Spread;
+	}
+};
+
 struct Polygon
 {
 	xr_array<Position, 12> Points;
 	std::size_t Size;
 };
 
-Polygon Clip(Polygon Input, bool AxisX, f64 Limit, bool KeepAbove)
+template <class SignedDistance>
+Polygon Clip(const Polygon& Input, const SignedDistance& Distance)
 {
 	Polygon Output{{}, 0};
 	if (!Input.Size)
 	{
 		return Output;
 	}
-	const auto Distance = [&](Position Value)
-	{
-		const f64 Offset = (AxisX ? Value.X : Value.Z) - Limit;
-		return KeepAbove ? Offset : -Offset;
-	};
 	Position Previous = Input.Points[Input.Size - 1];
 	f64 Before = Distance(Previous);
 	for (std::size_t Index = 0; Index < Input.Size; ++Index)
@@ -266,18 +277,65 @@ Polygon Clip(Polygon Input, bool AxisX, f64 Limit, bool KeepAbove)
 	return Output;
 }
 
-bool Obstructs(const Face& Item, const Footprint& Area, const Plane& Floor, f64 Height, f64 BaseLow, f64 BaseHigh)
+Polygon ClipFootprint(Polygon Input, const Footprint& Area)
 {
-	if (!Item.Area.Overlaps(Area) || Item.MaxY <= BaseLow + ContactTolerance || Item.MinY > BaseHigh + Height)
+	Input = Clip(Input, [&](Position Value)
+				 { return Value.X - Area.MinX; });
+	Input = Clip(Input, [&](Position Value)
+				 { return Area.MaxX - Value.X; });
+	Input = Clip(Input, [&](Position Value)
+				 { return Value.Z - Area.MinZ; });
+	return Clip(Input, [&](Position Value)
+				{ return Area.MaxZ - Value.Z; });
+}
+
+Polygon ClipSide(const Polygon& Input, const HalfPlane& Side)
+{
+	return Clip(Input, [&](Position Value)
+				{ return Side.Distance(Value.X, Value.Z); });
+}
+
+struct Interval
+{
+	f64 First, Last;
+};
+
+std::optional<Interval> FloorHeights(const Footprint& Area, const Plane& Floor, const HalfPlane* Side)
+{
+	if (!Side)
+	{
+		const f64 Spread = Floor.Spread(Area), Height = Floor.Height(Area);
+		return Interval{Height - Spread, Height + Spread};
+	}
+	const Polygon Boundary{{{{Area.MinX, 0, Area.MinZ}, {Area.MinX, 0, Area.MaxZ}, {Area.MaxX, 0, Area.MaxZ}, {Area.MaxX, 0, Area.MinZ}}}, 4};
+	const auto Clipped = ClipSide(Boundary, *Side);
+	if (!Clipped.Size)
+	{
+		return {};
+	}
+	const f64 Infinity = std::numeric_limits<f64>::infinity();
+	Interval Range{Infinity, -Infinity};
+	for (const Position Vertex : xr_span(Clipped.Points).first(Clipped.Size))
+	{
+		const f64 Height = Floor.Height(Vertex.X, Vertex.Z);
+		Range.First = std::min(Range.First, Height);
+		Range.Last = std::max(Range.Last, Height);
+	}
+	return Range;
+}
+
+bool Obstructs(const Face& Item, const Footprint& Area, const Plane& Floor, f64 Height, const Interval& Base, const HalfPlane* Side)
+{
+	if (!Item.Area.Overlaps(Area) || Item.MaxY <= Base.First + ContactTolerance || Item.MinY > Base.Last + Height)
 	{
 		return false;
 	}
 	const auto [A, B, C] = Item.Geometry->Points;
-	Polygon Clipped{{{{A.X, A.Y, A.Z}, {B.X, B.Y, B.Z}, {C.X, C.Y, C.Z}}}, 3};
-	Clipped = Clip(Clipped, true, Area.MinX, true);
-	Clipped = Clip(Clipped, true, Area.MaxX, false);
-	Clipped = Clip(Clipped, false, Area.MinZ, true);
-	Clipped = Clip(Clipped, false, Area.MaxZ, false);
+	Polygon Clipped = ClipFootprint({{{{A.X, A.Y, A.Z}, {B.X, B.Y, B.Z}, {C.X, C.Y, C.Z}}}, 3}, Area);
+	if (Side)
+	{
+		Clipped = ClipSide(Clipped, *Side);
+	}
 	f64 Lowest = std::numeric_limits<f64>::infinity(), Highest = -Lowest;
 	for (const Position Vertex : xr_span(Clipped.Points).first(Clipped.Size))
 	{
@@ -287,11 +345,6 @@ bool Obstructs(const Face& Item, const Footprint& Area, const Plane& Floor, f64 
 	}
 	return Highest > ContactTolerance && Lowest <= Height;
 }
-
-struct Interval
-{
-	f64 First, Last;
-};
 
 std::optional<Interval> ProjectRail(const Triangle& Face, f64 X0, f64 Z0, f64 X1, f64 Z1)
 {
@@ -325,6 +378,23 @@ struct Rail
 
 	Rail Reverse() const { return {X1, Z1, X0, Z0}; }
 };
+
+std::optional<Rail> ClipRail(Rail Path, const HalfPlane& Side)
+{
+	const f64 Start = Side.Distance(Path.X0, Path.Z0);
+	const f64 End = Side.Distance(Path.X1, Path.Z1);
+	if (Start <= 0.0 && End <= 0.0)
+	{
+		return {};
+	}
+	if (Start < 0.0 || End < 0.0)
+	{
+		const f64 Fraction = Start / (Start - End);
+		const f64 X = std::lerp(Path.X0, Path.X1, Fraction), Z = std::lerp(Path.Z0, Path.Z1, Fraction);
+		return Start < 0.0 ? Rail{X, Z, Path.X1, Path.Z1} : Rail{Path.X0, Path.Z0, X, Z};
+	}
+	return Path;
+}
 
 // Return the continuous supported fraction from the start of the rail.
 f64 LeadingSupport(xr_span<const Face* const> Supports, const Rail& Path)
@@ -400,26 +470,35 @@ bool CheckRails(const Footprint& Area, SweepAxis Axis, const Predicate& Check)
 	return true;
 }
 
-bool SweepClear(const Footprint& Area, const Plane& Base, f64 BodyHeight, xr_span<const Face* const> Faces, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
+bool SweepClear(const Footprint& Area, const Plane& Base, f64 BodyHeight, xr_span<const Face* const> Faces, const WorldBox& Arena, xr_span<const WorldBox> Excluded, const HalfPlane* Side = nullptr)
 {
 	const auto& [Min, Max] = Arena;
-	const f64 Spread = Base.Spread(Area), Height = Base.Height(Area);
-	const f64 BaseLow = Height - Spread, BaseHigh = Height + Spread;
-	const f64 Top = BaseHigh + BodyHeight;
-	if (Area.MinX < Min.X || Area.MaxX > Max.X || Area.MinZ < Min.Z || Area.MaxZ > Max.Z || BaseLow < Min.Y || Top > Max.Y)
+	const auto BaseRange = FloorHeights(Area, Base, Side);
+	if (!BaseRange)
+	{
+		return true;
+	}
+	if (Area.MinX < Min.X || Area.MaxX > Max.X || Area.MinZ < Min.Z || Area.MaxZ > Max.Z ||
+		BaseRange->First < Min.Y || BaseRange->Last + BodyHeight > Max.Y)
 	{
 		return false;
 	}
 	for (const auto& Box : Excluded)
 	{
-		if (Box.Minimum.Y <= Top && Box.Maximum.Y >= BaseLow &&
-			Area.Overlaps({Box.Minimum.X, Box.Maximum.X, Box.Minimum.Z, Box.Maximum.Z}))
+		const Footprint Extent{Box.Minimum.X, Box.Maximum.X, Box.Minimum.Z, Box.Maximum.Z};
+		if (!Area.Overlaps(Extent))
+		{
+			continue;
+		}
+		const Footprint Overlap{std::max(Area.MinX, Extent.MinX), std::min(Area.MaxX, Extent.MaxX), std::max(Area.MinZ, Extent.MinZ), std::min(Area.MaxZ, Extent.MaxZ)};
+		const auto LocalRange = Side ? FloorHeights(Overlap, Base, Side) : BaseRange;
+		if (LocalRange && Box.Minimum.Y <= LocalRange->Last + BodyHeight && Box.Maximum.Y >= LocalRange->First)
 		{
 			return false;
 		}
 	}
 	return std::ranges::none_of(Faces, [&](const Face* Face)
-								{ return Obstructs(*Face, Area, Base, BodyHeight, BaseLow, BaseHigh); });
+								{ return Obstructs(*Face, Area, Base, BodyHeight, *BaseRange, Side); });
 }
 
 std::vector<const Face*> SupportingFaces(const Footprint& Area, const Plane& Floor, xr_span<const Face* const> Faces)
@@ -444,6 +523,70 @@ bool CanStand(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span
 	const auto Supports = SupportingFaces(Area, Floor, Faces);
 	return CheckRails(Area, Axis, [&](const Rail& Path)
 					  { return LeadingSupport(Supports, Path) >= 1.0 - SeamTolerance; });
+}
+
+bool HasJoinedSupport(const Footprint& Area, SweepAxis Axis, const HalfPlane& FirstSide, xr_span<const Face* const> FirstSupports, xr_span<const Face* const> SecondSupports)
+{
+	const auto SecondSide = FirstSide.Opposite();
+	return CheckRails(Area, Axis, [&](const Rail& Path)
+					  {
+		const f64 Start = FirstSide.Distance(Path.X0, Path.Z0);
+		const f64 End = FirstSide.Distance(Path.X1, Path.Z1);
+		if (std::abs(Start) <= SeamTolerance && std::abs(End) <= SeamTolerance)
+		{
+			// A rail along the join can use support from either side at the shared height.
+			std::vector<const Face*> Shared(FirstSupports.begin(), FirstSupports.end());
+			Shared.insert(Shared.end(), SecondSupports.begin(), SecondSupports.end());
+			return LeadingSupport(Shared, Path) >= 1.0 - SeamTolerance;
+		}
+		const auto First = ClipRail(Path, FirstSide);
+		const auto Second = ClipRail(Path, SecondSide);
+		return (!First || LeadingSupport(FirstSupports, *First) >= 1.0 - SeamTolerance) &&
+			(!Second || LeadingSupport(SecondSupports, *Second) >= 1.0 - SeamTolerance); });
+}
+
+bool CanJoin(const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const Plane& First, const Plane& Second, bool EndOnSecond, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+{
+	if (First.IsFlat() == Second.IsFlat())
+	{
+		return false;
+	}
+	// The supporting planes meet along an XZ line. Coverage must meet at that line,
+	// which rules out seams with a gap or a height discontinuity.
+	const f64 X = First.SlopeX - Second.SlopeX, Z = First.SlopeZ - Second.SlopeZ;
+	const f64 Scale = std::hypot(X, Z);
+	const HalfPlane Seam{X / Scale, Z / Scale, (First.Offset - Second.Offset) / Scale};
+	if (!Seam.Splits(Area))
+	{
+		return false;
+	}
+	const auto FirstSupports = SupportingFaces(Area, First, Faces);
+	const auto SecondSupports = SupportingFaces(Area, Second, Faces);
+	const auto Fits = [&](const HalfPlane& FirstSide)
+	{
+		const auto SecondSide = FirstSide.Opposite();
+		const auto& EndSide = EndOnSecond ? SecondSide : FirstSide;
+		if (FirstSide.Distance(Centers.X0, Centers.Z0) < -ContactTolerance ||
+			EndSide.Distance(Centers.X1, Centers.Z1) < -ContactTolerance)
+		{
+			return false;
+		}
+		return HasJoinedSupport(Area, Axis, FirstSide, FirstSupports, SecondSupports) &&
+			   SweepClear(Area, First, Settings.Standing.Height, Faces, Settings.Arena, Excluded, &FirstSide) &&
+			   SweepClear(Area, Second, Settings.Standing.Height, Faces, Settings.Arena, Excluded, &SecondSide);
+	};
+	return Fits(Seam) || Fits(Seam.Opposite());
+}
+
+bool CanFollowPlane(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+{
+	if (CanStand(Area, Floor, Axis, Faces, Settings, Excluded))
+	{
+		return true;
+	}
+	// A standing footprint or a path whose centers stay on one plane can still overhang a joined plane.
+	return std::ranges::any_of(Faces, [&](const Face* Face)
+							   { return Face->Floor && CanJoin(Area, Axis, Faces, Centers, Floor, *Face->Floor, false, Settings, Excluded); });
 }
 
 using Cell = std::pair<u32, u32>;
@@ -593,22 +736,33 @@ private:
 		{
 			return {};
 		}
-		const auto Area = Sweep(Origin.Center, Nearby.front().Center, Settings.Standing.HalfWidth);
+		const auto& Target = Nearby.front().Center;
+		const auto Area = Sweep(Origin.Center, Target, Settings.Standing.HalfWidth);
+		const Rail Centers{Origin.Center.X, Origin.Center.Z, Target.X, Target.Z};
+		const auto Faces = Mesh.Query(Area);
 		const auto Match = std::ranges::find_if(Nearby, [&](const Layer& Option)
 												{ return Origin.Floor.Matches(Option.Floor, Area); });
-		const bool StepsEnabled = Origin.Floor.IsFlat() && (Settings.Steps.MaxUp > 0.f || Settings.Steps.MaxDown > 0.f);
-		if (Match == Nearby.end() && !StepsEnabled)
-		{
-			return {};
-		}
-		const auto Faces = Mesh.Query(Area);
-		if (Match != Nearby.end() && CanStand(Area, Origin.Floor, Axis, Faces, Settings, Excluded))
+		if (Match != Nearby.end() && CanFollowPlane(Area, Origin.Floor, Axis, Faces, Centers, Settings, Excluded))
 		{
 			return std::size_t(Match - Nearby.begin());
 		}
-		if (!StepsEnabled)
+
+		std::optional<std::size_t> Join;
+		for (std::size_t Index = 0; Index < Nearby.size(); ++Index)
 		{
-			return {};
+			if (CanJoin(Area, Axis, Faces, Centers, Origin.Floor, Nearby[Index].Floor, true, Settings, Excluded))
+			{
+				if (Join)
+				{
+					return {};
+				}
+				Join = Index;
+			}
+		}
+		const bool StepsEnabled = Origin.Floor.IsFlat() && (Settings.Steps.MaxUp > 0.f || Settings.Steps.MaxDown > 0.f);
+		if (Join || !StepsEnabled)
+		{
+			return Join;
 		}
 
 		// Native adjacency has one slot per direction. Prefer the least height change
@@ -669,10 +823,21 @@ private:
 		}
 		std::ranges::sort(Candidates, {}, [](const Layer& Candidate)
 						  { return std::tuple(Candidate.Center.Y, Candidate.Floor.SlopeX, Candidate.Floor.SlopeZ, Candidate.Floor.Offset); });
+		const Rail Center{X, Z, X, Z};
 		for (const auto& Candidate : Candidates)
 		{
-			if ((Result.empty() || !Result.back().Floor.Matches(Candidate.Floor, Area)) &&
-				CanStand(Area, Candidate.Floor, SweepAxis::Both, Faces, Settings, Excluded))
+			if (!Result.empty())
+			{
+				const auto& Previous = Result.back();
+				// The join can put both support planes under one center at the same native height.
+				const bool SameSeamHeight = Previous.Floor.IsFlat() != Candidate.Floor.IsFlat() &&
+											std::abs(f64(Previous.Center.Y) - Candidate.Center.Y) <= ContactTolerance;
+				if (SameSeamHeight || Previous.Floor.Matches(Candidate.Floor, Area))
+				{
+					continue;
+				}
+			}
+			if (CanFollowPlane(Area, Candidate.Floor, SweepAxis::Both, Faces, Center, Settings, Excluded))
 			{
 				Result.push_back(Candidate);
 			}

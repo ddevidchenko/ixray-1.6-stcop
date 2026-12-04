@@ -41,6 +41,7 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 
 	net_start_result_total				= true;
 	MapProbeTicks = 0;
+	MapProbePhysics = nullptr;
 
 	pApp->LoadBegin				();
 
@@ -200,8 +201,9 @@ bool CLevel::OpenServerAdmission()
 	{
 		if (MapProbeTicks == 0)
 		{
+			MapProbePhysics = physics_world();
 			Msg("COOP-003 map physics: map=%s phase=before_admission status=%s",
-				map_data.m_name.c_str(), physics_world() ? "ready" : "missing");
+				map_data.m_name.c_str(), MapProbePhysics ? "ready" : "missing");
 		}
 		if (Server->GetClientsCount() != 0 || !Server->TickAuthoritativeMap() || Server->GetClientsCount() != 0)
 		{
@@ -227,6 +229,7 @@ void CLevel::FailServerStartup()
 	net_start_result_total = false;
 	Server->Disconnect();
 	xr_delete(Server);
+	StopMapPhysics();
 	Msg("! Failed to start server.");
 }
 

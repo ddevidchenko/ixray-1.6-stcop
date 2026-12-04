@@ -52,6 +52,7 @@
 #include "DemoInfo.h"
 
 #include "../xrPhysics/IPHWorld.h"
+#include "physics_game.h"
 #include "../xrPhysics/console_vars.h"
 
 #include "ScriptsSubsystems/Condlist/CondlistGC.h"
@@ -215,6 +216,33 @@ CLevel::CLevel():
 
 extern CAI_Space *g_ai_space;
 
+bool CLevel::StartMapPhysics()
+{
+	if (physics_world())
+	{
+		Msg("! Cannot start map physics while another physics world is active.");
+		return false;
+	}
+
+	auto Commander = xr_make_unique<CPHCommander>();
+	create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
+	auto* World = physics_world();
+	World->set_update_callback(Commander.get());
+	World->set_default_contact_shotmark(ContactShotMark);
+	World->set_default_character_contact_shotmark(CharacterContactShotMark);
+	MapPhysicsCommander = std::move(Commander);
+	return true;
+}
+
+void CLevel::StopMapPhysics()
+{
+	if (MapPhysicsCommander)
+	{
+		destroy_physics_world();
+		MapPhysicsCommander.reset();
+	}
+}
+
 CLevel::~CLevel()
 {
 	PROF_EVENT("CLevel::~CLevel");
@@ -232,11 +260,7 @@ CLevel::~CLevel()
 	g_pEventManager->Event.Handler_Detach	(eDemoPlay,		this);
 	g_pEventManager->Event.Handler_Detach	(eChangeRP,		this);
 
-	if (physics_world())
-	{
-		destroy_physics_world();
-		xr_delete(m_ph_commander_physics_worldstep);
-	}
+	StopMapPhysics();
 
 	// destroy PSs
 	for (POIt p_it=m_StaticParticles.begin(); m_StaticParticles.end()!=p_it; ++p_it)

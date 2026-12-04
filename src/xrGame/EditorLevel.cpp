@@ -1,9 +1,6 @@
 #include "StdAfx.h"
 
 #include "EditorLevel.h"
-#include "../xrPhysics/IPHWorld.h"
-#include "PHCommander.h"
-#include "physics_game.h"
 #include "game_cl_base.h"
 #include "NET_Queue.h"
 #include "file_transfer.h"
@@ -96,16 +93,11 @@ bool CLevelEditor::net_Start(const char* op_server, const char* op_client)
 	{
 		g_pGamePersistent->LoadTitle();
 
-		// Send physics to single or multithreaded mode
-		create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
-
-		R_ASSERT(physics_world());
-
-		m_ph_commander_physics_worldstep = new CPHCommander();
-		physics_world()->set_update_callback(m_ph_commander_physics_worldstep);
-		physics_world()->set_default_contact_shotmark(ContactShotMark);
-		physics_world()->set_default_character_contact_shotmark(CharacterContactShotMark);
-
+		if (!StartMapPhysics())
+		{
+			StopClientStartup();
+			return false;
+		}
 
 		// Send network to single or multithreaded mode
 		// *note: release version always has "mt_*" enabled

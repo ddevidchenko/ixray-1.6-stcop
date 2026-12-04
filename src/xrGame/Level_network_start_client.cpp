@@ -13,9 +13,6 @@
 
 #include "../xrPhysics/IPHWorld.h"
 
-
-#include "PHCommander.h"
-#include "physics_game.h"
 extern	pureFrame*				g_pNetProcessor;
 
 bool CLevel::net_Start_client	( const char* options )
@@ -111,14 +108,14 @@ bool	CLevel::net_start_client3				()
 			level_ver		= get_net_DescriptionData().map_version;
 			download_url	= get_net_DescriptionData().download_url;
 		}
-		// Dedicated DM already mounted the map and loaded its collision. A rescan here
-		// could change the map index after the server prepared it.
+		// Dedicated DM already started map physics. Preserve the mounted map
+		// and its collision for the internal client.
 		const auto* ServerGame = Server && Server->game ? Server->game->cast_game_sv_mp() : nullptr;
 		const bool PreparedMap = g_dedicated_server && ServerGame && ServerGame->Type() == eGameIDDeathmatch;
-		if (PreparedMap && (xr_strcmp(level_name, map_data.m_name.c_str()) ||
+		if (PreparedMap && (!MapPhysicsCommander || xr_strcmp(level_name, map_data.m_name.c_str()) ||
 			xr_strcmp(level_ver, map_data.m_map_version.c_str()) || (ServerGame->RequiresBotNavigation() && !ai().ArenaNavigationReady())))
 		{
-			Msg("! The local client description does not match the prepared dedicated map");
+			Msg("! The internal client could not attach to the prepared dedicated map");
 			StopClientStartup();
 			return true;
 		}
@@ -161,6 +158,11 @@ bool	CLevel::net_start_client3				()
 		map_data.m_level_geom_crc32 = 0;
 		if (!IsGameTypeSingle())
 			CalculateLevelCrc32		();
+
+		if (!PreparedMap && !StartMapPhysics())
+		{
+			StopClientStartup();
+		}
 	}
 	return true;
 }
@@ -173,23 +175,10 @@ bool CLevel::net_start_client4()
 		// Begin spawn
 		g_pGamePersistent->LoadTitle();
 
-		const auto* PreviousPhysics = MapProbeTicks != 0 ? physics_world() : nullptr;
-
-		// Send physics to single or multithreaded mode
-
-		create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
-		R_ASSERT(physics_world());
-
-		m_ph_commander_physics_worldstep = new CPHCommander();
-		physics_world()->set_update_callback(m_ph_commander_physics_worldstep);
-
-		physics_world()->set_default_contact_shotmark(ContactShotMark);
-		physics_world()->set_default_character_contact_shotmark(CharacterContactShotMark);
-
 		if (MapProbeTicks != 0)
 		{
 			Msg("COOP-003 map physics: map=%s phase=internal_client status=%s",
-				map_data.m_name.c_str(), PreviousPhysics == physics_world() ? "reused" : "created");
+				map_data.m_name.c_str(), MapProbePhysics == physics_world() ? "reused" : "replaced");
 		}
 
 		// Send network to single or multithreaded mode

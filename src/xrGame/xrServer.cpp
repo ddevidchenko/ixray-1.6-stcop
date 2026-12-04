@@ -2354,7 +2354,11 @@ bool xrServer::InitializeMapState(shared_str& Options)
 
 	// Direct-connect state is available to the default spawn before any client exists.
 	SetSessionOptions(Options.c_str());
-	return SLS_Default();
+	if (!SLS_Default())
+	{
+		return false;
+	}
+	return !DedicatedDeathmatch || Level().StartMapPhysics();
 }
 
 xrServer::EConnect xrServer::OpenClientAdmission()

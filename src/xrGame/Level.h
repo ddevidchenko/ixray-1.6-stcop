@@ -10,6 +10,7 @@
 #include "../xrCore/xrDebug.h"
 #include "xrServer.h"
 #include "GlobalFeelTouch.hpp"
+#include "PHCommander.h"
 
 #include "Level_network_map_sync.h"
 #include "Multiplayer/LegacyClientStartup.h"
@@ -43,7 +44,6 @@ class	CSeniorityHierarchyHolder;
 class	CClientSpawnManager;
 class	CGameObject;
 class	CAutosaveManager;
-class	CPHCommander;
 class	CLevelDebug;
 class	CLevelSoundManager;
 class	CGameTaskManager;
@@ -124,7 +124,7 @@ protected:
 
 	CPHCommander				*m_ph_commander;
 	CPHCommander				*m_ph_commander_scripts;
-	CPHCommander				*m_ph_commander_physics_worldstep;
+	xr_unique_ptr<CPHCommander> MapPhysicsCommander;
 	CScriptXRConditionsStorage* m_pScriptXRCondition;
 	CScriptXREffectsStorage* m_pScriptXREffects;
 	CScriptXRParser* m_pScriptXRParser;
@@ -283,7 +283,10 @@ protected:
 	bool				net_start2				();
 	bool OpenServerAdmission();
 	void FailServerStartup();
+	[[nodiscard]] bool StartMapPhysics();
+	void StopMapPhysics();
 	u32 MapProbeTicks = 0;
+	const IPHWorld* MapProbePhysics = nullptr;
 	bool				net_start3				();
 	bool				net_start4				();
 	bool				net_start5				();
@@ -538,8 +541,8 @@ IC CPHCommander & CLevel::ph_commander_scripts()
 }
 IC CPHCommander & CLevel::ph_commander_physics_worldstep()
 {
-	VERIFY(m_ph_commander_scripts);
-	return *m_ph_commander_physics_worldstep;
+	VERIFY(MapPhysicsCommander);
+	return *MapPhysicsCommander;
 }
 //by Mad Max 
 IC bool		OnServer()			{ return Level().IsServer();}

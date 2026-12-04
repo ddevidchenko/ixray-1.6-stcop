@@ -20,12 +20,20 @@ struct StandingProfile
 	f32 MaxSlopeDegrees;
 };
 
+// World units. Zero disables height changes in that direction.
+struct StepLimits
+{
+	f32 MaxUp = 0.f;
+	f32 MaxDown = 0.f;
+};
+
 struct GenerateSettings
 {
 	WorldBox Arena;
 	StandingProfile Standing;
 	f32 CellSize;
 	f32 HeightTolerance;
+	StepLimits Steps{};
 };
 
 enum class GenerateError

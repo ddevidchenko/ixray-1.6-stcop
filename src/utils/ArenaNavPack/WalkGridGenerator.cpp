@@ -18,6 +18,7 @@ namespace
 using ArenaCollision::Triangle;
 
 constexpr f64 ContactTolerance = 0.0001;
+constexpr f64 SeamTolerance = 1e-9;
 constexpr std::size_t NoBranch = std::numeric_limits<std::size_t>::max();
 
 struct Footprint
@@ -48,6 +49,7 @@ struct Plane
 	f64 SlopeX, SlopeZ, Offset;
 
 	f64 Height(f64 X, f64 Z) const { return SlopeX * X + SlopeZ * Z + Offset; }
+	bool IsFlat() const { return SlopeX == 0.0 && SlopeZ == 0.0; }
 
 	f64 Spread(const Footprint& Area) const
 	{
@@ -266,7 +268,7 @@ Polygon Clip(Polygon Input, bool AxisX, f64 Limit, bool KeepAbove)
 
 bool Obstructs(const Face& Item, const Footprint& Area, const Plane& Floor, f64 Height, f64 BaseLow, f64 BaseHigh)
 {
-	if (Item.MaxY <= BaseLow + ContactTolerance || Item.MinY > BaseHigh + Height)
+	if (!Item.Area.Overlaps(Area) || Item.MaxY <= BaseLow + ContactTolerance || Item.MinY > BaseHigh + Height)
 	{
 		return false;
 	}
@@ -317,29 +319,35 @@ std::optional<Interval> ProjectRail(const Triangle& Face, f64 X0, f64 Z0, f64 X1
 	return Range.First <= Range.Last ? std::optional(Range) : std::nullopt;
 }
 
-bool HasRailSupport(xr_span<const Face* const> Supports, f64 X0, f64 Z0, f64 X1, f64 Z1)
+struct Rail
+{
+	f64 X0, Z0, X1, Z1;
+
+	Rail Reverse() const { return {X1, Z1, X0, Z0}; }
+};
+
+// Return the continuous supported fraction from the start of the rail.
+f64 LeadingSupport(xr_span<const Face* const> Supports, const Rail& Path)
 {
 	std::vector<Interval> Coverage;
 	for (const auto* Support : Supports)
 	{
-		if (const auto Range = ProjectRail(*Support->Geometry, X0, Z0, X1, Z1))
+		if (const auto Range = ProjectRail(*Support->Geometry, Path.X0, Path.Z0, Path.X1, Path.Z1))
 		{
 			Coverage.push_back(*Range);
 		}
 	}
 	std::ranges::sort(Coverage, {}, &Interval::First);
 	f64 Covered = 0.0;
-	// Allow roundoff at shared triangle edges without closing a world-space gap.
-	constexpr f64 SeamTolerance = 1e-9;
 	for (const auto& Range : Coverage)
 	{
 		if (Range.First > Covered + SeamTolerance)
 		{
-			return false;
+			break;
 		}
 		Covered = std::max(Covered, Range.Last);
 	}
-	return Covered >= 1.0 - SeamTolerance;
+	return Covered;
 }
 
 bool ValidBox(const WorldBox& Box)
@@ -366,12 +374,38 @@ enum class SweepAxis
 	Both
 };
 
-bool CanStand(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+template <class Predicate>
+bool CheckRails(const Footprint& Area, SweepAxis Axis, const Predicate& Check)
 {
-	const auto& [Min, Max] = Settings.Arena;
-	const f64 Spread = Floor.Spread(Area), Height = Floor.Height(Area);
+	if (Axis != SweepAxis::Z)
+	{
+		for (f64 Z : {Area.MinZ, std::midpoint(Area.MinZ, Area.MaxZ), Area.MaxZ})
+		{
+			if (!Check(Rail{Area.MinX, Z, Area.MaxX, Z}))
+			{
+				return false;
+			}
+		}
+	}
+	if (Axis != SweepAxis::X)
+	{
+		for (f64 X : {Area.MinX, std::midpoint(Area.MinX, Area.MaxX), Area.MaxX})
+		{
+			if (!Check(Rail{X, Area.MinZ, X, Area.MaxZ}))
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool SweepClear(const Footprint& Area, const Plane& Base, f64 BodyHeight, xr_span<const Face* const> Faces, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
+{
+	const auto& [Min, Max] = Arena;
+	const f64 Spread = Base.Spread(Area), Height = Base.Height(Area);
 	const f64 BaseLow = Height - Spread, BaseHigh = Height + Spread;
-	const f64 Top = BaseHigh + Settings.Standing.Height;
+	const f64 Top = BaseHigh + BodyHeight;
 	if (Area.MinX < Min.X || Area.MaxX > Max.X || Area.MinZ < Min.Z || Area.MaxZ > Max.Z || BaseLow < Min.Y || Top > Max.Y)
 	{
 		return false;
@@ -384,39 +418,32 @@ bool CanStand(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span
 			return false;
 		}
 	}
+	return std::ranges::none_of(Faces, [&](const Face* Face)
+								{ return Obstructs(*Face, Area, Base, BodyHeight, BaseLow, BaseHigh); });
+}
+
+std::vector<const Face*> SupportingFaces(const Footprint& Area, const Plane& Floor, xr_span<const Face* const> Faces)
+{
 	std::vector<const Face*> Supports;
 	for (const auto* Face : Faces)
 	{
-		if (Obstructs(*Face, Area, Floor, Settings.Standing.Height, BaseLow, BaseHigh))
-		{
-			return false;
-		}
 		if (Face->Floor && Floor.Matches(*Face->Floor, Area))
 		{
 			Supports.push_back(Face);
 		}
 	}
-	if (Axis != SweepAxis::Z)
+	return Supports;
+}
+
+bool CanStand(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+{
+	if (!SweepClear(Area, Floor, Settings.Standing.Height, Faces, Settings.Arena, Excluded))
 	{
-		for (f64 Z : {Area.MinZ, std::midpoint(Area.MinZ, Area.MaxZ), Area.MaxZ})
-		{
-			if (!HasRailSupport(Supports, Area.MinX, Z, Area.MaxX, Z))
-			{
-				return false;
-			}
-		}
+		return false;
 	}
-	if (Axis != SweepAxis::X)
-	{
-		for (f64 X : {Area.MinX, std::midpoint(Area.MinX, Area.MaxX), Area.MaxX})
-		{
-			if (!HasRailSupport(Supports, X, Area.MinZ, X, Area.MaxZ))
-			{
-				return false;
-			}
-		}
-	}
-	return true;
+	const auto Supports = SupportingFaces(Area, Floor, Faces);
+	return CheckRails(Area, Axis, [&](const Rail& Path)
+					  { return LeadingSupport(Supports, Path) >= 1.0 - SeamTolerance; });
 }
 
 using Cell = std::pair<u32, u32>;
@@ -428,6 +455,8 @@ std::optional<Cell> LastCell(const GenerateSettings& Settings)
 	if (!ValidBox(Settings.Arena) || !std::isfinite(Settings.CellSize) || Settings.CellSize <= 0.f ||
 		!(std::isfinite(Profile.HalfWidth) && Profile.HalfWidth > 0.f && std::isfinite(Profile.Height) && Profile.Height > 0.f) ||
 		!(Profile.MaxSlopeDegrees >= 0.f && Profile.MaxSlopeDegrees < 90.f) ||
+		!std::isfinite(Settings.Steps.MaxUp) || Settings.Steps.MaxUp < 0.f ||
+		!std::isfinite(Settings.Steps.MaxDown) || Settings.Steps.MaxDown < 0.f ||
 		!std::isfinite(Settings.HeightTolerance) || Settings.HeightTolerance < 0.f)
 	{
 		return {};
@@ -456,6 +485,31 @@ struct Layer
 	Plane Floor;
 	u32 Node = NoNode;
 };
+
+bool CanStep(const Layer& First, const Layer& Last, const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+{
+	const bool Up = First.Center.Y < Last.Center.Y;
+	const auto& Lower = Up ? First : Last;
+	const auto& Upper = Up ? Last : First;
+	const f64 Rise = Upper.Floor.Offset - Lower.Floor.Offset;
+	const f64 BodyHeight = Settings.Standing.Height;
+	const auto LowerFootprint = Sweep(Lower.Center, Lower.Center, Settings.Standing.HalfWidth);
+	// A lift (or settle) occupies the whole vertical column at the lower tread.
+	// The horizontal part moves at upper tread height and can touch the riser at the feet.
+	if (!SweepClear(LowerFootprint, Lower.Floor, BodyHeight + Rise, Faces, Settings.Arena, Excluded) ||
+		!SweepClear(Area, Upper.Floor, BodyHeight, Faces, Settings.Arena, Excluded))
+	{
+		return false;
+	}
+	const auto LowSupports = SupportingFaces(Area, Lower.Floor, Faces);
+	const auto HighSupports = SupportingFaces(Area, Upper.Floor, Faces);
+	const bool LowAtStart = Axis == SweepAxis::X ? Lower.Center.X < Upper.Center.X : Lower.Center.Z < Upper.Center.Z;
+	// Each rail must run continuously from the lower tread into the upper tread.
+	return CheckRails(Area, Axis, [&](const Rail& Path)
+					  {
+		const auto LowPath = LowAtStart ? Path : Path.Reverse();
+		return LeadingSupport(LowSupports, LowPath) + LeadingSupport(HighSupports, LowPath.Reverse()) >= 1.0 - SeamTolerance; });
+}
 
 struct Location
 {
@@ -500,25 +554,17 @@ public:
 					continue;
 				}
 				const Cell Next{u32(NextX), u32(NextZ)};
-				const auto& Nearby = Layers(Next);
-				if (Nearby.empty())
+				const auto Match = FindNeighbor(Origin, Layers(Next), Dx ? SweepAxis::X : SweepAxis::Z);
+				if (!Match)
 				{
 					continue;
 				}
-				const auto Area = Sweep(Origin.Center, Nearby.front().Center, Settings.Standing.HalfWidth);
-				const auto Match = std::ranges::find_if(Nearby, [&](const Layer& Option)
-														{ return Origin.Floor.Matches(Option.Floor, Area); });
-				if (Match == Nearby.end() ||
-					!CanStand(Area, Origin.Floor, Dx ? SweepAxis::X : SweepAxis::Z, Mesh.Query(Area), Settings, Excluded))
-				{
-					continue;
-				}
-				const u32 Node = Visit({Next, std::size_t(Match - Nearby.begin())});
+				const u32 Node = Visit({Next, *Match});
 				if (Node == NoNode)
 				{
 					return std::unexpected(GenerateIssue{GenerateError::NodeLimit});
 				}
-				Nodes[Index].Links[Slot] = Node;
+				Nodes[Origin.Node].Links[Slot] = Node;
 			}
 		}
 		for (std::size_t Index = 0; Index < Required.size(); ++Index)
@@ -540,6 +586,60 @@ private:
 	std::map<Cell, std::vector<Layer>> Columns;
 	std::vector<Location> Pending;
 	std::vector<BakedNode> Nodes;
+
+	std::optional<std::size_t> FindNeighbor(const Layer& Origin, xr_span<const Layer> Nearby, SweepAxis Axis) const
+	{
+		if (Nearby.empty())
+		{
+			return {};
+		}
+		const auto Area = Sweep(Origin.Center, Nearby.front().Center, Settings.Standing.HalfWidth);
+		const auto Match = std::ranges::find_if(Nearby, [&](const Layer& Option)
+												{ return Origin.Floor.Matches(Option.Floor, Area); });
+		const bool StepsEnabled = Origin.Floor.IsFlat() && (Settings.Steps.MaxUp > 0.f || Settings.Steps.MaxDown > 0.f);
+		if (Match == Nearby.end() && !StepsEnabled)
+		{
+			return {};
+		}
+		const auto Faces = Mesh.Query(Area);
+		if (Match != Nearby.end() && CanStand(Area, Origin.Floor, Axis, Faces, Settings, Excluded))
+		{
+			return std::size_t(Match - Nearby.begin());
+		}
+		if (!StepsEnabled)
+		{
+			return {};
+		}
+
+		// Native adjacency has one slot per direction. Prefer the least height change
+		// among clear steps and leave a tie unresolved.
+		std::optional<std::size_t> Best;
+		f64 BestRise = std::numeric_limits<f64>::infinity();
+		bool Tied = false;
+		for (std::size_t Index = 0; Index < Nearby.size(); ++Index)
+		{
+			const auto& Target = Nearby[Index];
+			if (!Target.Floor.IsFlat())
+			{
+				continue;
+			}
+			const f64 Delta = Target.Floor.Offset - Origin.Floor.Offset;
+			const f64 Rise = std::abs(Delta);
+			const f64 Limit = Delta > 0.0 ? Settings.Steps.MaxUp : Settings.Steps.MaxDown;
+			if (Rise <= ContactTolerance || Rise > Limit || Rise > BestRise + ContactTolerance ||
+				!CanStep(Origin, Target, Area, Axis, Faces, Settings, Excluded))
+			{
+				continue;
+			}
+			Tied = std::abs(BestRise - Rise) <= ContactTolerance;
+			if (Rise < BestRise)
+			{
+				BestRise = Rise;
+				Best = Index;
+			}
+		}
+		return Tied ? std::nullopt : Best;
+	}
 
 	std::vector<Layer>& Layers(Cell Id)
 	{
@@ -703,7 +803,7 @@ const char* Describe(GenerateError Code)
 	switch (Code)
 	{
 		case InvalidSettings:
-			return "invalid bounds, cell size, tolerance or standing profile";
+			return "invalid bounds, cell size, tolerance, standing profile or step limits";
 		case InvalidExclusion:
 			return "invalid forbidden box";
 		case InvalidTriangle:

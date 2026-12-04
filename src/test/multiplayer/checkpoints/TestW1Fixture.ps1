@@ -532,6 +532,38 @@ arena_baked_nodes 1 42 ab $GridHash
     Assert-Result ($LASTEXITCODE -eq 1 -and ($Generated -join " ") -cmatch 'required point 0' -and
         !(Test-Path -LiteralPath $RejectedNodes)) 'An unreachable required layer emits a diagnostic and no recipe.'
 
+    $StepDirectory = Join-Path $Temp 'steps'
+    $null = New-Item -ItemType Directory -Path $StepDirectory
+    $StepCform = Join-Path $StepDirectory 'level.cform'
+    $Stream = [IO.MemoryStream]::new()
+    $Writer = [IO.BinaryWriter]::new($Stream)
+    try {
+        $Writer.Write([uint32] 4)
+        $Writer.Write([uint32] 8)
+        $Writer.Write([uint32] 6)
+        $Writer.Write([byte[]]::new(24))
+        foreach ($Coordinate in -1,0,-1, -1,0,1, 1.5,0,1, 1.5,0,-1, 1.5,0.25,-1, 1.5,0.25,1, 3,0.25,1, 3,0.25,-1) {
+            $Writer.Write([single] $Coordinate)
+        }
+        foreach ($Field in 0,1,2,0, 0,2,3,0, 4,5,6,0, 4,6,7,0, 3,4,5,0, 3,5,2,0) { $Writer.Write([uint32] $Field) }
+        [IO.File]::WriteAllBytes($StepCform, $Stream.ToArray())
+    }
+    finally { $Writer.Dispose() }
+    $StepNodes = Join-Path $Temp 'steps.txt'
+    $StepGrid = Join-Path $Temp 'step-level.ai'
+    $StepOptions = @(1, 0.125, '--bounds', -1,-1,-1, 3,3,1, '--standing', 0.2,1.8,30, '--steps', 0,0.25)
+    $Generated = & $NavigationPacker --generate-walk-grid $StepDirectory $Materials $StepNodes @StepOptions --seed 2 0.25 0 --require 0 0 0 2>&1
+    $StepReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $StepNodes)
+    Assert-Result $StepReady "The real packer accepts a step-down-only profile. Output: $($Generated -join ', ')"
+    if ($StepReady) {
+        $null = & $NavigationPacker --write-walk-grid $StepNodes $StepGrid 11 1 43 ab
+        Assert-Result ($LASTEXITCODE -eq 0) 'The step recipe writes as native level.ai.'
+        $Walk = & $NavigationPacker --check-walk-grid $StepGrid 0.125 --seed 2 0.25 0 --require 0 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=0 reachable') 'The step-down link reaches the low tread in the native graph.'
+        $Walk = & $NavigationPacker --check-walk-grid $StepGrid 0.125 --seed 0 0 0 --require 2 0.25 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 1 -and $Walk -ccontains 'required[0] node=2 unreachable') 'Native export keeps the reverse step-up link disabled.'
+    }
+
     [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))

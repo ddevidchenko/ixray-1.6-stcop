@@ -1,6 +1,6 @@
 # Navigation pipeline for multiplayer bots
 
-Status: code-backed design and tooling assessment, 19 November 2026. Companion to the [multiplayer plan](multiplayer-modernization-plan.md) and [TDD backlog](multiplayer-tdd-work-items.md). Portable tools support seeded continuous-plane nodes, native baking and package staging. Windows engine acceptance remains pending.
+Status: code-backed design and tooling assessment, 19 November 2026. Companion to the [multiplayer plan](multiplayer-modernization-plan.md) and [TDD backlog](multiplayer-tdd-work-items.md). Portable tools support seeded walk nodes, directed steps, native baking and package staging. Windows engine acceptance remains pending.
 
 The earlier MP-071 item left too much unspecified. This document defines the geometry input, generation routes, per-level attachment, runtime ownership and validation needed to make that item actionable. The user has the original game's compiled MP levels; original editable map source projects have not been established. Plan for compiled inputs, with optional decompilation into an authoring workspace. Engine/editor source availability is separate from editable map assets.
 
@@ -122,7 +122,7 @@ flowchart LR
 7. **Write native `level.ai` with validated bounds, planes, links and cover.** Reuse the native save/renumber concepts; remap every dependent reference after sorting, respect version/link limits, and generate a new GUID. The writer must be validated by loading its output with the actual engine graph loader.
 8. **Write the MP traversal attachments.** Resolve authored and discovered ladder landings to the final native node IDs, then emit the map-local link table and freshness metadata. Both authoring routes use the same validator.
 
-The [portable generator](multiplayer-checkpoints/w0.md#generate-seeded-walk-nodes-from-cform) emits a fresh node recipe from explicit seeds on flat floors and continuous planar ramps. The [W1 baked staging flow](multiplayer-checkpoints/w0.md#stage-a-baked-grid-and-authored-traversal) consumes prepared rows, bakes cover and writes the native grid. For an annotated rebake, it remaps and validates traversal before packaging it beside the matching assets. Whole-map baking runs offline. Route selection, directed step/drop transitions, and Windows execution on the intended map remain open.
+The [portable generator](multiplayer-checkpoints/w0.md#generate-seeded-walk-nodes-from-cform) emits a fresh node recipe from explicit seeds on flat floors and continuous planar ramps. Its optional step limits connect adjoining flat treads after support and swept-clearance checks. The [W1 baked staging flow](multiplayer-checkpoints/w0.md#stage-a-baked-grid-and-authored-traversal) consumes prepared rows, bakes cover and writes the native grid. For an annotated rebake, it remaps and validates traversal before packaging it beside the matching assets. Whole-map baking runs offline. Route selection, slope transitions, and Windows execution on the intended map remain open.
 
 ## How navigation attaches to a level
 

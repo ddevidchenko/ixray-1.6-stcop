@@ -136,6 +136,7 @@ The following tags are assigned for version one. Additional tags become valid as
 | `CatchUpStateEvent` | `0x0a` |
 | `SnapshotBatch` | `0x0b` |
 | `CombatantBarrierChunk` | `0x0c` |
+| `PlayerInput` | `0x0d` |
 
 The envelope codec checks the complete message size and framing. Payload decoders and the admission state machine validate fields and identity before dispatch. The returned payload view borrows the receive buffer for the duration of decoding. [Codec](../../src/xrNetServer/Multiplayer/WireEnvelope.h), [independent golden frames](../../src/test/multiplayer/portable/WireEnvelopeTests.cpp).
 
@@ -366,9 +367,20 @@ No eligible slot yields `ServerFull`; expiry yields `AdmissionTimedOut` once. Th
 
 ### Input and discrete actions
 
-Each command includes `u32 CommandSequence`, `u32 ClientTick`, signed `i8` forward/right input, `u16` yaw, `i16` pitch and a `u16` held-button mask. Declare direction normalization and button meanings in MP-030's golden fixtures. Yaw covers a full turn; pitch is bounded to the shared controller's allowed range. A client timestamp is evidence for bounded scheduling, not permission to choose an arbitrary execution/rewind time.
+`PlayerInput` uses bound envelope tag `0x0d` and the unreliable command delivery class. The payload is little-endian and contains a 12-byte header followed by the command records and then the action records. The total datagram is at most 186 bytes.
 
-Movement is continuous; fire presses, reload, equip and interaction requests need stable action IDs. Repeat pending action records until acknowledged or expired, independently of the four-command history. Each record carries action ID, originating command sequence, kind and a bounded parameter. The server returns the same accepted/rejected/expired result for duplicates, and never reassigns an old action to a new life.
+| Field | Encoding |
+| --- | --- |
+| Body | `u16 ObjectId`, `u32 Generation`, `u32 LifeId`. All parts must identify an assigned body. |
+| Counts | `u8` command count from 0 through 4, then `u8` action count from 0 through 8. At least one record is required. |
+| Command record | `u32 CommandSequence`, `u32 ClientTick`, `s8` forward, `s8` right, `u16` yaw, `s16` pitch and `u16` held-button mask. Exactly 16 bytes. |
+| Action record | `u32 ActionId`, `u32` originating command sequence, `u8` kind and `u8` parameter. Exactly 10 bytes. |
+
+Move axes run from −127 through 127. Positive means forward or right. Divide the pair by the larger of 127 and its Euclidean length to preserve partial input and cap diagonal speed. Yaw wraps over a full turn in 65,536 units. Signed pitch uses the same scale and accepts −16,384 through 16,384 inclusive, representing −90° through +90°. Held bits `0x0001`, `0x0002`, `0x0004`, `0x0008` and `0x0010` mean fire, aim, sprint, crouch and walk. Other bits are reserved. Client ticks are inputs to MP-032 scheduling.
+
+Action kinds `1` through `5` mean fire press, reload, equip, interact and jump. Equip carries an inventory slot from 0 through 31. Other kinds require a zero parameter. The game owner validates the actual slot and action eligibility. Repeat pending actions until acknowledged or expired independently of command history. A packet can carry an action whose originating command has already retired.
+
+Select the receive window using the admitted transport connection and active body. The decoded session, world, admission epoch and body must match that window exactly. Start both streams at zero for a fresh life. Each stream has its own owner-supplied floor and accepts unsigned forward distances 0 through 63, including across wrap. The first valid record for a serial wins. Keep unseen reordered records within the window and return them in packet order. Duplicate, retired and too-far-ahead records contribute no input. Only the owner advances floors, and an ambiguous or backward advance leaves both floors intact. Replace the window when the connection, world or body changes. Execution time, acknowledgements and action outcomes belong to MP-032 and the later weapon rules. [Codec](../../src/xrNetServer/Multiplayer/PlayerInput.h), [receive window](../../src/xrNetServer/Multiplayer/CommandReceiveWindow.h), [golden datagram and delivery trace](../../src/test/multiplayer/portable/PlayerInputTests.cpp).
 
 The weapon state machine owns semi-auto versus held automatic fire and cadence. Repeated press records plus a held button cannot produce two first shots. A request too old for the execution policy expires explicitly; retry is not unlimited retroactive firing. Final timeout/window values are measured configuration at MP-032/053, not implicit network-library defaults.
 

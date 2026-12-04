@@ -19,6 +19,8 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 		case Wire::MessageType::BaselineChunk:
 		case Wire::MessageType::CombatantBarrierChunk:
 			return OutgoingTraffic::Bulk;
+		case Wire::MessageType::PlayerInput:
+			return OutgoingTraffic::Command;
 		case Wire::MessageType::SnapshotBatch:
 			return OutgoingTraffic::Snapshot;
 	}

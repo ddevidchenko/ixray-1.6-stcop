@@ -38,6 +38,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CatchUpStateEvent:
 	case MessageType::SnapshotBatch:
 	case MessageType::CombatantBarrierChunk:
+	case MessageType::PlayerInput:
 		return true;
 	}
 	return false;

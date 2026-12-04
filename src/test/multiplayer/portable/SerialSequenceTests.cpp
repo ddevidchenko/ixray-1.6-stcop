@@ -44,6 +44,11 @@ namespace WirePayloadTests
 bool Run();
 }
 
+namespace PlayerInputTests
+{
+bool Run();
+}
+
 namespace ClientHelloTests
 {
 bool Run();
@@ -316,6 +321,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--wire-envelope") == 0)
 	{
 		return WireEnvelopeTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--player-input") == 0)
+	{
+		return PlayerInputTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--wire-payload") == 0)
 	{

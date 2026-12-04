@@ -21,6 +21,7 @@ add_executable(TestMultiplayerUnit
     BaselineSendTests.cpp
     WireEnvelopeTests.cpp
     WirePayloadTests.cpp
+    PlayerInputTests.cpp
     ClientHelloTests.cpp
     ServerWelcomeTests.cpp
     AdmissionRejectTests.cpp
@@ -77,6 +78,8 @@ add_test(NAME Multiplayer.BaselineSend COMMAND TestMultiplayerUnit --baseline-se
 set_tests_properties(Multiplayer.ReliableSendQueue Multiplayer.SnapshotSendQueue Multiplayer.OutgoingTraffic Multiplayer.BaselineSend PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.WireEnvelope COMMAND TestMultiplayerUnit --wire-envelope)
 add_test(NAME Multiplayer.WirePayload COMMAND TestMultiplayerUnit --wire-payload)
+add_test(NAME Multiplayer.PlayerInput COMMAND TestMultiplayerUnit --player-input)
+set_tests_properties(Multiplayer.PlayerInput PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.ClientHello COMMAND TestMultiplayerUnit --client-hello)
 add_test(NAME Multiplayer.ServerWelcome COMMAND TestMultiplayerUnit --server-welcome)
 add_test(NAME Multiplayer.AdmissionReject COMMAND TestMultiplayerUnit --admission-reject)

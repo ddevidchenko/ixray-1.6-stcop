@@ -12,6 +12,8 @@ add_library(xrNetServerMultiplayer OBJECT
     PendingAdmission.cpp PendingAdmission.h
     JoinTypes.cpp JoinTypes.h
     CombatantIdentity.h
+    PlayerInput.cpp PlayerInput.h
+    CommandReceiveWindow.cpp CommandReceiveWindow.h
     PeerJoin.cpp PeerJoin.h
     BoundMessage.cpp BoundMessage.h
     ClientJoin.cpp ClientJoin.h JoinBarrierFields.h

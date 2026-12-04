@@ -26,6 +26,7 @@ enum class MessageType : u8
 	CatchUpStateEvent = 0x0a,
 	SnapshotBatch = 0x0b,
 	CombatantBarrierChunk = 0x0c,
+	PlayerInput = 0x0d,
 };
 
 enum class EnvelopeError

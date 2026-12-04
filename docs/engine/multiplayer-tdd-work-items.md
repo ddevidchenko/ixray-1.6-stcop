@@ -22,6 +22,7 @@ Items marked **Implemented / Windows pending** have passing macOS checks for the
 | Test harness, timing, spread and transport fixtures | MP-010, MP-011a–b, MP-012 | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch), [two-client smoke](multiplayer-checkpoints/w0.md#run-the-two-client-check) |
 | Wire formats, admission and transport ownership | MP-020a–k, MP-021a–b, MP-022a–d, MP-023a–b, MP-024a, MP-025a–e, MP-026a–b | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch), [two-client check](multiplayer-checkpoints/w0.md#run-the-two-client-check) where listed |
 | Reliable submission, snapshots, native pacing and baseline streaming | MP-027a–d | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
+| Sequenced player commands | MP-030 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Combatant baseline, catch-up and snapshots | MP-037a–o | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Native stalker movement and route evidence | MP-108 | [Windows route check](multiplayer-checkpoints/mp-108.md) |
 
@@ -465,6 +466,7 @@ The level-only W1 path in MP-005d supersedes the graph-only experiment.
 - **Kind / runs / depends:** TDD; `P`; MP-020, MP-023.
 - **Red:** decode legal move/look/button edges; reject malformed/out-of-range commands; duplicate/reordered/redundant copies result in one logical command. Test sequence wrap, stale/future windows, and session/life mismatch.
 - **Green / seam:** `UserCommand` schema and bounded receive window in a portable production seam. Commands express intent, not authoritative transform/health/damage; isolate action edges from continuous held buttons.
+- **Implemented / Windows pending.** `Multiplayer.PlayerInput` checks a literal datagram, bounded parsing, normalized movement, delivery loss/reordering/duplication, serial wrap, and identities through respawn. The initial and reviewed Debug tests failed on the test-only scaffold over base `cbbe7e8c0` before implementation. The targeted checks passed on macOS in Debug, Release, and ASan/UBSan. The fixture uses a fixed delivery trace without a seed or game assets. [Wire and receive contract](multiplayer-implementation-contracts.md#input-and-discrete-actions), [portable tests](../../src/test/multiplayer/portable/PlayerInputTests.cpp).
 - [ ] **Complete when:** independent golden vectors and delivery traces demonstrate one interpretation of the same command on both hosts.
 
 ### MP-031 — Establish the authoritative fixed-step clock

@@ -39,6 +39,8 @@ function Initialize-W0Runtime {
     }
     $Report.runtime = [ordered] @{ case = $RuntimeCase; map = $Map; inputFiles = @(); port = $null; processes = @(); readyPeers = @(); startupPassed = $false; stage = 'asset preflight'; timedOut = $false }
 
+    if ($RuntimeCase -eq 'MapAuthority') { $Report.workItems = $Config.mapAuthority.workItems }
+
     if ($StalkerGameplay) {
         $Report.workItems = $Config.stalkerGameplay.workItems
         $Report.runtime.fixtureStatus = 'pending'
@@ -306,6 +308,7 @@ function Invoke-W0Runtime {
         if ($UsesStalkerNavigation) {
             $ServerOptions += '/' + $Config.stalkerNavigation.serverOption
         }
+        if ($Case -eq 'MapAuthority') { $ServerOptions += '/' + $Config.mapAuthority.serverOption }
         $Server = Start-W0Process 'server' $ServerExecutable ($TraceArguments + @('-start', "server($ServerOptions)", "client(localhost/port=$Port/name=W0Server)")) $Runtime
         $Children += $Server
         $ServerOutput = Join-Path $Bundle $Server.entry.stdout
@@ -341,6 +344,13 @@ function Invoke-W0Runtime {
                     throw 'The dedicated server did not prove navigation was ready before the listener. See server.stdout.log.'
                 }
             }
+            if ($Case -eq 'MapAuthority') {
+                $Outcome = Get-W0MapAuthorityOutcome $Output $Map $Port $Config.mapAuthority.ticks
+                $Report.runtime.mapAuthority = $Outcome
+                if ($Outcome -ceq 'invalid' -or ($ServerReady -and $Outcome -cne 'ready')) {
+                    throw 'Dedicated startup did not prove standalone map ticks before client admission.'
+                }
+            }
             if ($Output -cmatch '(?m)^Failed to start server\.\r?$') { throw 'The server reported startup failure. See server.stdout.log.' }
             return $ServerReady
         } $Children
@@ -363,6 +373,7 @@ function Invoke-W0Runtime {
             } $Children
         }
         $Report.runtime.startupPassed = $true
+        if ($Case -eq 'MapAuthority') { return 'coop_map_authority_passed' }
         if ($Case -eq 'StalkerNavigation') { return 'w1_navigation_passed' }
         if ($Case -eq 'StalkerGameplay') { return Invoke-W1StalkerGameplay $Runtime $Config.stalkerGameplay $Port $Children }
         if ($Case -eq 'Observe') {

@@ -429,6 +429,11 @@
                 ]
             }
         },
+        "mapAuthority": {
+            "workItems": ["COOP-003"],
+            "serverOption": "coop_map_lifecycle_probe=1",
+            "ticks": 3
+        },
         "stalkerNavigation": {
             "workItems": ["MP-005c", "MP-005d", "MP-106", "MP-107"],
             "files": ["level.ai", "level.game", "level.navlinks"],

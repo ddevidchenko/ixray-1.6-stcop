@@ -22,6 +22,22 @@ $InternalJoin = '[SteamNetClient] Connecting to server at 127.0.0.1:5446'
 Assert-Result ((Get-W0ListenerOutcome "$BindFailure`n$InternalJoin" 5446) -ceq 'continued') 'An internal client attempt after the bind error demonstrates continued startup.'
 Assert-Result ((Get-W0ListenerOutcome "$InternalJoin`n$BindFailure" 5446) -ceq 'pending') 'Only an internal client attempt after the failed bind is evidence of continued startup.'
 
+$MapTick1 = 'COOP-003 map tick: map=mp_atp tick=1 clients=0 admission=closed'
+$MapTick2 = $MapTick1.Replace('tick=1', 'tick=2')
+$MapTick3 = $MapTick1.Replace('tick=1', 'tick=3')
+$MapTicks = "$MapTick1`n$MapTick2`n$MapTick3"
+$MapListener = '[SteamNetServer] created on port 5446'
+Assert-Result ((Get-W0MapAuthorityOutcome $MapTick1 'mp_atp' 5446 3) -ceq 'pending') 'Partial standalone ticks may still be in progress.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapTicks`r`n$MapListener`r`n$InternalJoin" 'mp_atp' 5446 3) -ceq 'ready') 'Three consecutive standalone ticks precede the matching listener and the internal client.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapListener`n$MapTicks" 'mp_atp' 5446 3) -ceq 'invalid') 'Starting the listener before all standalone ticks fails.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapTicks`n$InternalJoin`n$MapListener" 'mp_atp' 5446 3) -ceq 'invalid') 'The internal client cannot attach before the listener.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapTick1`n$MapTick3`n$MapListener" 'mp_atp' 5446 3) -ceq 'invalid') 'A missing or out-of-order tick cannot pass.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapTicks`n$MapTick3`n$MapListener" 'mp_atp' 5446 3) -ceq 'invalid') 'Repeating a tick cannot pass.'
+Assert-Result ((Get-W0MapAuthorityOutcome (($MapTicks -replace 'clients=0', 'clients=1') + "`n$MapListener") 'mp_atp' 5446 3) -ceq 'invalid') 'The first authority ticks must have zero admitted clients.'
+Assert-Result ((Get-W0MapAuthorityOutcome "$MapTicks`n${MapListener}0" 'mp_atp' 5446 3) -ceq 'invalid') 'Only the expected port proves admission opened.'
+Assert-Result ((Get-W0MapAuthorityOutcome ($MapTicks.Replace('mp_atp', 'different_map') + "`n$MapListener") 'mp_atp' 5446 3) -ceq 'invalid') 'Ticks from a different map do not establish readiness.'
+
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

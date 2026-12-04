@@ -22,6 +22,31 @@ function Get-W0ListenerOutcome {
     return 'pending'
 }
 
+function Get-W0MapAuthorityOutcome {
+    param([string] $Output, [string] $Map, [int] $Port, [int] $Ticks)
+
+    $Next = 1
+    $Listening = $false
+    foreach ($Line in ($Output -split '\r?\n')) {
+        if ($Line.StartsWith('COOP-003 map tick: ', [StringComparison]::Ordinal)) {
+            if ($Listening -or $Next -gt $Ticks -or $Line -cne "COOP-003 map tick: map=$Map tick=$Next clients=0 admission=closed") {
+                return 'invalid'
+            }
+            ++$Next
+        }
+        elseif ($Line.StartsWith('[SteamNetServer] created on port ', [StringComparison]::Ordinal)) {
+            if ($Listening -or $Next -ne $Ticks + 1 -or $Line -cne "[SteamNetServer] created on port $Port") { return 'invalid' }
+            $Listening = $true
+        }
+        elseif (!$Listening -and ($Line.StartsWith('[SteamNetClient] Connecting to server at ', [StringComparison]::Ordinal) -or
+            $Line.StartsWith('DM ready: ', [StringComparison]::Ordinal))) {
+            return 'invalid'
+        }
+    }
+    if ($Listening) { return 'ready' }
+    return 'pending'
+}
+
 function Get-W1NavigationOutcome {
     param([string] $Output, [string] $Map, [bool] $ServerReady, [bool] $RequireBeforeListener)
 

@@ -13,7 +13,7 @@ param(
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
     [string] $RuntimeCase = 'Join',
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',
@@ -42,8 +42,8 @@ if ($ImportMode -ne [bool] $AnomalyRoot) {
 if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
     throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
 }
-if ($RuntimeCase -eq 'StalkerGameplay' -and $Mode -ne 'BaselineRuntime') {
-    throw '-RuntimeCase StalkerGameplay requires -Mode BaselineRuntime.'
+if ($RuntimeCase -in @('StalkerGameplay', 'MapAuthority') -and $Mode -ne 'BaselineRuntime') {
+    throw "-RuntimeCase $RuntimeCase requires -Mode BaselineRuntime."
 }
 if (($NavigationFault -ne 'None' -or $Shipping) -and ($Mode -ne 'BaselineRuntime' -or $RuntimeCase -ne 'StalkerNavigation')) {
     throw '-NavigationFault and -Shipping require -Mode BaselineRuntime -RuntimeCase StalkerNavigation.'

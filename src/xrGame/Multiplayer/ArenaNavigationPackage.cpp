@@ -59,6 +59,11 @@ Stance PoseAt(Bytes Records, u32 Node)
 {
 	return static_cast<Stance>(Records[StanceRecordSize * Node]);
 }
+
+u32 CrouchLinkAt(Bytes Records, u32 Node, std::size_t Slot)
+{
+	return ReadLittleEndian<u32>(Records, StanceRecordSize * Node + 1 + Slot * sizeof(u32));
+}
 }
 
 std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes)
@@ -81,9 +86,14 @@ std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode
 	return Data;
 }
 
+u64 StanceTable::ByteSize(u32 Nodes)
+{
+	return StanceHeaderSize + u64(StanceRecordSize) * Nodes;
+}
+
 std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Grid)
 {
-	if (!Grid.Nodes || Data.size() != StanceHeaderSize + u64(StanceRecordSize) * Grid.Nodes ||
+	if (!Grid.Nodes || Data.size() != ByteSize(Grid.Nodes) ||
 		!std::ranges::equal(Data.first(StanceMagic.size()), StanceMagic) ||
 		ReadLittleEndian<u32>(Data, 4) != StanceVersion ||
 		ReadLittleEndian<u64>(Data, 8) != Grid.Guid[0] || ReadLittleEndian<u64>(Data, 16) != Grid.Guid[1] ||
@@ -101,8 +111,7 @@ std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Gri
 		}
 		for (std::size_t Slot = 0; Slot < StanceLinkCount; ++Slot)
 		{
-			const auto Offset = StanceRecordSize * Node + 1 + Slot * sizeof(u32);
-			const u32 Target = ReadLittleEndian<u32>(Records, Offset);
+			const u32 Target = CrouchLinkAt(Records, Node, Slot);
 			if (Target != NoCrouchLink &&
 				(Pose == Stance::Standing || Target >= Grid.Nodes || Target == Node || PoseAt(Records, Target) == Stance::Standing))
 			{
@@ -116,6 +125,20 @@ std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Gri
 bool StanceTable::AllowsStanding(u32 Node) const
 {
 	return Node < Records.size() / StanceRecordSize && PoseAt(Records, Node) != Stance::Crouching;
+}
+
+bool StanceTable::AllowsCrouching(u32 Node) const
+{
+	return Node < Records.size() / StanceRecordSize && PoseAt(Records, Node) != Stance::Standing;
+}
+
+u32 StanceTable::CrouchLink(u32 Node, u8 Slot) const
+{
+	if (Node >= Records.size() / StanceRecordSize || Slot >= StanceLinkCount)
+	{
+		return NoCrouchLink;
+	}
+	return CrouchLinkAt(Records, Node, Slot);
 }
 
 std::optional<u32> ReadCollisionParts(Bytes Data)

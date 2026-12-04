@@ -2,6 +2,8 @@
 
 #include "ArenaLadderTraversal.h"
 #include "ArenaMovement.h"
+#include "ArenaNavigationPackage.h"
+#include "../../xrCore/LocatorAPI.h"
 
 class CClimableObject;
 class CRestrictedObject;
@@ -9,6 +11,12 @@ class ILevelGraph;
 
 namespace Multiplayer
 {
+namespace ArenaNavigation
+{
+struct RouteRequest;
+struct RouteStep;
+}
+
 class ArenaLadderNavigation
 {
 	struct Binding
@@ -42,8 +50,8 @@ public:
 	bool Acquire(u32 Index, u16 Owner);
 	void Release(u32 Index, u16 Owner);
 	bool SameLadder(u32 First, u32 Second) const;
-	bool Plan(const CRestrictedObject& Restrictions, u16 Owner, u32 Start, u32 Goal, u32 Budget,
-		const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<ArenaLadders::Step>& Path) const;
+	bool Plan(const CRestrictedObject& Restrictions, u16 Owner, const ArenaNavigation::RouteRequest& Request, u32 Budget,
+		const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<ArenaNavigation::RouteStep>& Path) const;
 	u32 ProjectWalkVertex(const Fvector& Feet) const;
 	bool AtLanding(u32 Node, const Fvector& Position) const;
 
@@ -52,5 +60,7 @@ private:
 	u64 MapGeneration;
 	xr_vector<Binding> Bindings;
 	xr_vector<Edge> Links;
+	xr_unique_ptr<CReaderGuarded> StanceReader;
+	std::optional<ArenaNavigation::StanceTable> Stances;
 };
 }

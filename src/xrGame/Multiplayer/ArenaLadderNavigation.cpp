@@ -1,8 +1,7 @@
 #include "StdAfx.h"
 #include "ArenaLadderNavigation.h"
 #include "ArenaLadderGeometry.h"
-#include "ArenaLadderRoute.h"
-#include "ArenaNavigationPackage.h"
+#include "ArenaStanceRoute.h"
 #include "../ClimableObject.h"
 #include "../Level.h"
 #include "../restricted_object.h"
@@ -60,8 +59,10 @@ bool ArenaLadderNavigation::Load(xr_string_view Map, xr_string_view Version, xr_
 	const Identity Expected{Map, Version, AgentProfile,
 		{{Header.guid().g[0], Header.guid().g[1]}, Header.vertex_count()}, *Parts};
 	xr_vector<Record> Records;
+	xr_unique_ptr<CReaderGuarded> Reader;
+	std::optional<StanceTable> Table;
 	const xr_string_view Text(static_cast<const char*>(Package->pointer()), std::size_t(Package->length()));
-	const auto Checked = Validate(Text, Expected, Records, [&](xr_string_view Name)
+	const auto Checked = LoadRoutingPackage(Text, Expected, Records, Table, [&](xr_string_view Name)
 	{
 		if (Name == "level.ai" || Name == "level.cform")
 		{
@@ -81,6 +82,19 @@ bool ArenaLadderNavigation::Load(xr_string_view Map, xr_string_view Version, xr_
 		}
 		return AssetDigest{AssetState::Present,
 			Sha256({static_cast<const u8*>(Input->pointer()), std::size_t(Input->length())})};
+	}, [&]() -> StanceAsset
+	{
+		if (!FS.exist("$level$", StanceName))
+		{
+			return {};
+		}
+		Reader.reset(new CReaderGuarded(FS.r_open("$level$", StanceName)));
+		const auto& Input = *Reader;
+		if (!Input || Input->length() <= 0)
+		{
+			return {AssetState::Unreadable};
+		}
+		return {AssetState::Present, {static_cast<const u8*>(Input->pointer()), std::size_t(Input->length())}};
 	});
 	if (Checked.Code != Status::Ready)
 	{
@@ -104,9 +118,11 @@ bool ArenaLadderNavigation::Load(xr_string_view Map, xr_string_view Version, xr_
 	{
 		return Left.Entry < Right.Entry;
 	});
-	Msg("Arena navigation: map=%.*s version=%.*s profile=%s file=%s links=%u",
+	StanceReader = std::move(Reader);
+	Stances = Table;
+	Msg("Arena navigation: map=%.*s version=%.*s profile=%s file=%s links=%u stances=%u",
 		int(Map.size()), Map.data(), int(Version.size()), Version.data(), ArenaNavigation::AgentProfile.data(),
-		ArenaNavigation::PackageName, u32(Links.size()));
+		ArenaNavigation::PackageName, u32(Links.size()), u32(Stances.has_value()));
 	return true;
 }
 
@@ -212,9 +228,10 @@ u32 ArenaLadderNavigation::ProjectWalkVertex(const Fvector& Feet) const
 	return HeightError(Closest) <= ArenaMovement::WalkVerticalTolerance ? Closest : ArenaMovement::Segment::Invalid;
 }
 
-bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owner, u32 Start, u32 Goal, u32 Budget,
-	const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<Step>& Path) const
+bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owner, const ArenaNavigation::RouteRequest& Request, u32 Budget,
+	const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<ArenaNavigation::RouteStep>& Path) const
 {
+	const u32 Start = Request.Start, Goal = Request.Goal;
 	Path.clear();
 	if (!Grid.valid_vertex_id(Start) || !Grid.valid_vertex_id(Goal) || !Restrictions.accessible(Goal))
 	{
@@ -226,19 +243,19 @@ bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owne
 	Restrictions.add_border(Start, Goal);
 	const xr_scope_exit RemoveBorder([&] { Restrictions.remove_border(); });
 	const auto Estimate = [&](u32 Vertex) { return Grid.vertex_position(Vertex).distance_to(Target); };
-	return FindRoute(Start, Goal, Budget, Path, [&](u32 From, auto Visit)
+	const auto Eligible = [&](u32 Node) { return Grid.is_accessible(Node) && Restrictions.accessible(Node); };
+	const f32 CellSize = Grid.header().cell_size();
+	const auto WalkCost = [&](u32 From, u32 To) -> std::optional<f32>
+	{
+		if (!Eligible(To) || Recovery.AvoidsWalk(Now, From, To))
+		{
+			return {};
+		}
+		return std::max(CellSize, Grid.vertex_position(From).distance_to(Grid.vertex_position(To)));
+	};
+	const auto LadderEdges = [&](u32 From, auto Visit)
 	{
 		const auto Position = Grid.vertex_position(From);
-		const auto Eligible = [&](u32 Node) { return Grid.is_accessible(Node) && Restrictions.accessible(Node); };
-		for (u8 Slot = 0; Slot < 4; ++Slot)
-		{
-			const u32 To = Grid.vertex(From)->link(Slot);
-			if (Eligible(To) && !Recovery.AvoidsWalk(Now, From, To))
-			{
-				Visit({To}, std::max(Grid.header().cell_size(), Position.distance_to(Grid.vertex_position(To))));
-			}
-		}
-
 		for (auto It = std::lower_bound(Links.begin(), Links.end(), From, [](const Edge& Edge, u32 Node)
 		{
 			return Edge.Entry < Node;
@@ -248,9 +265,12 @@ bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owne
 			if (Eligible(It->Exit) && Resolve(Index, Owner) &&
 				!Recovery.AvoidsLadder(Now, Index, [&](u32 First, u32 Second) { return SameLadder(First, Second); }))
 			{
-				Visit({It->Exit, Index}, std::max(It->Cost, Position.distance_to(Grid.vertex_position(It->Exit))));
+				Visit(It->Exit, Index, std::max(It->Cost, Position.distance_to(Grid.vertex_position(It->Exit))));
 			}
 		}
-	}, Estimate) == RouteResult::Found;
+	};
+	// A transition costs one cell of route distance. The motor owns its actual timing.
+	return ArenaNavigation::FindStanceRoute(Stances ? &*Stances : nullptr, Request, Budget, Path, CellSize,
+		[&](u32 From, u8 Slot) { return Grid.vertex(From)->link(Slot); }, WalkCost, LadderEdges, Estimate) == RouteResult::Found;
 }
 }

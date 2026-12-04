@@ -1,0 +1,105 @@
+#pragma once
+
+#include "ArenaLadderRoute.h"
+#include "ArenaNavigationPackage.h"
+
+namespace Multiplayer::ArenaNavigation
+{
+enum class RoutePose
+{
+	Standing,
+	Crouching
+};
+
+enum class RouteAction
+{
+	Start,
+	Walk,
+	Crouch,
+	Stand,
+	Ladder
+};
+
+struct RouteRequest
+{
+	u32 Start;
+	u32 Goal;
+	RoutePose StartPose = RoutePose::Standing;
+	std::optional<RoutePose> GoalPose{};
+	bool CanCrouch = false;
+};
+
+struct RouteStep
+{
+	u32 Vertex;
+	RoutePose Pose = RoutePose::Standing;
+	RouteAction Action = RouteAction::Start;
+	u32 Link = ArenaLadders::NoLink;
+	bool operator==(const RouteStep&) const = default;
+};
+
+// Walk cost also admits or rejects each directed edge. Ladders are supplied by the
+// caller after obstacle, reservation and recovery checks. Costs are in distance units.
+template <class Path, class NativeLink, class WalkCost, class Ladders, class Estimate>
+ArenaLadders::RouteResult FindStanceRoute(const StanceTable* Stances, const RouteRequest& Request, u32 Budget, Path& Out,
+	f32 ChangeCost, NativeLink StandingLink, WalkCost Cost, Ladders LadderEdges, Estimate Heuristic)
+{
+	using enum RoutePose;
+	const auto Allows = [&](u32 Node, RoutePose Pose)
+	{
+		if (Node == NoCrouchLink)
+		{
+			return false;
+		}
+		return Pose == Standing ? !Stances || Stances->AllowsStanding(Node) :
+			Request.CanCrouch && Stances && Stances->AllowsCrouching(Node);
+	};
+	Out.clear();
+	const bool GoalAllowed = Request.GoalPose ? Allows(Request.Goal, *Request.GoalPose) :
+		Allows(Request.Goal, Standing) || Allows(Request.Goal, Crouching);
+	if (!Allows(Request.Start, Request.StartPose) || !GoalAllowed)
+	{
+		return ArenaLadders::RouteResult::Unreachable;
+	}
+
+	const auto AtGoal = [&](RouteStep Item)
+	{
+		return Item.Vertex == Request.Goal && (!Request.GoalPose || Item.Pose == *Request.GoalPose);
+	};
+	const auto Key = [](RouteStep Item) { return u64(Item.Vertex) * 2 + (Item.Pose == Crouching); };
+	return ArenaLadders::FindRouteTo(RouteStep{Request.Start, Request.StartPose}, Budget, Out, AtGoal, Key,
+		[&](RouteStep From, auto Visit)
+		{
+			for (u8 Slot = 0; Slot < 4; ++Slot)
+			{
+				const u32 To = From.Pose == Standing ? StandingLink(From.Vertex, Slot) : Stances->CrouchLink(From.Vertex, Slot);
+				if (To != From.Vertex && Allows(To, From.Pose))
+				{
+					if (const auto Distance = Cost(From.Vertex, To))
+					{
+						Visit(RouteStep{To, From.Pose, RouteAction::Walk}, *Distance);
+					}
+				}
+			}
+
+			const auto NextPose = From.Pose == Standing ? Crouching : Standing;
+			if (Allows(From.Vertex, NextPose))
+			{
+				const auto Action = NextPose == Crouching ? RouteAction::Crouch : RouteAction::Stand;
+				Visit(RouteStep{From.Vertex, NextPose, Action}, ChangeCost);
+			}
+			if (From.Pose == Standing)
+			{
+				LadderEdges(From.Vertex, [&](u32 To, u32 Link, f32 Distance)
+				{
+					if (Allows(To, Standing))
+					{
+						Visit(RouteStep{To, Standing, RouteAction::Ladder, Link}, Distance);
+					}
+				});
+			}
+		},
+		[&](RouteStep Item) { return Heuristic(Item.Vertex); });
+}
+}
+

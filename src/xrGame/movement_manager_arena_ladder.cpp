@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "movement_manager.h"
 #include "Multiplayer/ArenaLadderNavigation.h"
+#include "Multiplayer/ArenaStanceRoute.h"
 #include "CharacterPhysicsSupport.h"
 #include "ClimableObject.h"
 #include "Creature.h"
@@ -94,8 +95,11 @@ void CMovementManager::ProcessArenaLevelPath()
 	Fvector Feet;
 	Physics->PHCharacter()->GetPosition(Feet);
 	const u32 Start = Links.ProjectWalkVertex(Feet);
-	xr_vector<Step> Route;
-	if (!Links.Plan(restrictions(), object().ID(), Start, Goal, ArenaPathNodes, ArenaRecovery, Now, Route))
+	using namespace Multiplayer::ArenaNavigation;
+	// This motor executes standing walking segments and ladders.
+	const RouteRequest Request{Start, Goal};
+	xr_vector<RouteStep> Route;
+	if (!Links.Plan(restrictions(), object().ID(), Request, ArenaPathNodes, ArenaRecovery, Now, Route))
 	{
 		ArenaRecovery.Reject(Now, {});
 		return;
@@ -105,7 +109,7 @@ void CMovementManager::ProcessArenaLevelPath()
 	Walk.clear();
 	for (const auto& Step : Route)
 	{
-		if (Step.Link != NoLink)
+		if (Step.Action == RouteAction::Ladder)
 		{
 			ArenaLadder.NextLink = Step.Link;
 			break;

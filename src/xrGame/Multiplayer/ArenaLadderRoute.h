@@ -12,18 +12,19 @@ namespace Multiplayer::ArenaLadders
 {
 // Expand supplies eligible directed neighbors and their positive costs. Estimate must
 // be a consistent lower bound (zero is valid). A budget miss returns no partial route.
-template <class Path, class Expand, class Estimate>
-RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Neighbors, Estimate Heuristic)
+template <class State, class Path, class Goal, class KeyOf, class Expand, class Estimate>
+RouteResult FindRouteTo(State Start, u32 NodeBudget, Path& Out, Goal AtGoal, KeyOf StateKey, Expand Neighbors, Estimate Heuristic)
 {
+	using Id = decltype(StateKey(Start));
 	struct Previous
 	{
-		u32 Vertex;
-		u32 Link;
+		Id Parent;
+		State Arrival;
 		f32 Cost;
 	};
 	struct Candidate
 	{
-		u32 Vertex;
+		Id Key;
 		f32 Cost;
 		f32 Priority;
 	};
@@ -33,7 +34,7 @@ RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Nei
 		{
 			return A.Priority > B.Priority;
 		}
-		return A.Vertex > B.Vertex;
+		return A.Key > B.Key;
 	};
 
 	Out.clear();
@@ -42,38 +43,41 @@ RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Nei
 		return RouteResult::BudgetExceeded;
 	}
 	std::pmr::monotonic_buffer_resource Storage;
-	std::pmr::unordered_map<u32, Previous> Visited{&Storage};
+	std::pmr::unordered_map<Id, Previous> Visited{&Storage};
 	std::priority_queue<Candidate, std::pmr::vector<Candidate>, decltype(Compare)> Queue(
 		Compare, std::pmr::vector<Candidate>{&Storage});
-	Visited.emplace(Start, Previous{Start, NoLink, 0.f});
-	Queue.push({Start, 0.f, Heuristic(Start)});
+	const Id StartKey = StateKey(Start);
+	Visited.emplace(StartKey, Previous{StartKey, Start, 0.f});
+	Queue.push({StartKey, 0.f, Heuristic(Start)});
 
 	while (!Queue.empty())
 	{
 		const auto Current = Queue.top();
 		Queue.pop();
-		if (Visited.at(Current.Vertex).Cost != Current.Cost)
+		const auto& Reached = Visited.at(Current.Key);
+		if (Reached.Cost != Current.Cost)
 		{
 			continue;
 		}
-		if (Current.Vertex == Goal)
+		if (AtGoal(Reached.Arrival))
 		{
-			for (u32 Vertex = Goal; Vertex != Start;)
+			for (Id Vertex = Current.Key; Vertex != StartKey;)
 			{
 				const auto& From = Visited.at(Vertex);
-				Out.push_back({Vertex, From.Link});
-				Vertex = From.Vertex;
+				Out.push_back(From.Arrival);
+				Vertex = From.Parent;
 			}
-			Out.push_back({Start});
+			Out.push_back(Start);
 			std::reverse(Out.begin(), Out.end());
 			return RouteResult::Found;
 		}
 
 		bool LimitReached = false;
-		Neighbors(Current.Vertex, [&](Step Edge, f32 Cost)
+		Neighbors(Reached.Arrival, [&](State Edge, f32 Cost)
 		{
 			const f32 Total = Current.Cost + Cost;
-			const auto Existing = Visited.find(Edge.Vertex);
+			const Id Next = StateKey(Edge);
+			const auto Existing = Visited.find(Next);
 			if (Existing == Visited.end())
 			{
 				if (Visited.size() == NodeBudget)
@@ -81,7 +85,7 @@ RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Nei
 					LimitReached = true;
 					return;
 				}
-				Visited.emplace(Edge.Vertex, Previous{Current.Vertex, Edge.Link, Total});
+				Visited.emplace(Next, Previous{Current.Key, Edge, Total});
 			}
 			else
 			{
@@ -89,9 +93,9 @@ RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Nei
 				{
 					return;
 				}
-				Existing->second = {Current.Vertex, Edge.Link, Total};
+				Existing->second = {Current.Key, Edge, Total};
 			}
-			Queue.push({Edge.Vertex, Total, Total + Heuristic(Edge.Vertex)});
+			Queue.push({Next, Total, Total + Heuristic(Edge)});
 		});
 		if (LimitReached)
 		{
@@ -101,4 +105,12 @@ RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Nei
 	return RouteResult::Unreachable;
 }
 
+template <class Path, class Expand, class Estimate>
+RouteResult FindRoute(u32 Start, u32 Goal, u32 NodeBudget, Path& Out, Expand Neighbors, Estimate Heuristic)
+{
+	return FindRouteTo(Step{Start}, NodeBudget, Out, [&](Step Item) { return Item.Vertex == Goal; },
+		[](Step Item) { return Item.Vertex; },
+		[&](Step Item, auto Visit) { Neighbors(Item.Vertex, Visit); },
+		[&](Step Item) { return Heuristic(Item.Vertex); });
+}
 }

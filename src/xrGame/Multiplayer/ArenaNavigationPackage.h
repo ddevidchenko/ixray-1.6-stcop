@@ -48,8 +48,11 @@ struct StanceNode
 class StanceTable
 {
 public:
+	[[nodiscard]] static u64 ByteSize(u32 Nodes);
 	[[nodiscard]] static std::optional<StanceTable> Read(Bytes Data, const GridIdentity& Grid);
 	[[nodiscard]] bool AllowsStanding(u32 Node) const;
+	[[nodiscard]] bool AllowsCrouching(u32 Node) const;
+	[[nodiscard]] u32 CrouchLink(u32 Node, u8 Slot) const;
 
 private:
 	explicit StanceTable(Bytes Records) : Records(Records) {}
@@ -62,6 +65,12 @@ struct AssetDigest
 {
 	AssetState State = AssetState::Missing;
 	Digest Hash{};
+};
+
+struct StanceAsset
+{
+	AssetState State = AssetState::Missing;
+	Bytes Data{};
 };
 
 struct Identity
@@ -162,17 +171,18 @@ inline Result Issue(Status Code, xr_string_view File = PackageName)
 	return Error;
 }
 
-// ReadAsset resolves a schema-defined name against the same asset view used by
-// the map. Out is cleared on every failure. Record names borrow the package bytes.
-// A consumer must opt into v3 by passing the bytes of level.navstance.
-template <class Records, class Lookup>
-Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, Lookup ReadAsset, std::optional<Bytes> StanceData = {})
+namespace Detail
+{
+template <class Records, class Lookup, class OpenStances>
+Result ReadPackage(xr_string_view Package, const Identity& Expected, Records& Out,
+	std::optional<StanceTable>& OutStances, Lookup ReadAsset, OpenStances ReadStances, bool SuppliedStances)
 {
 	using ArenaLadders::Detail::NextLine;
 	using ArenaLadders::Detail::Number;
 	using ArenaLadders::Detail::Token;
 
 	Out.clear();
+	OutStances.reset();
 	if (Package.empty())
 	{
 		return Issue(Status::MissingPackage);
@@ -190,11 +200,7 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 	{
 		return Issue(Status::InvalidVersion);
 	}
-	if (HasStances && !StanceData)
-	{
-		return Issue(Status::UnsupportedStance, StanceName);
-	}
-	if (!HasStances && StanceData && !StanceData->empty())
+	if (!HasStances && SuppliedStances)
 	{
 		return Issue(Status::InvalidManifest, StanceName);
 	}
@@ -280,15 +286,28 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 		{
 			return Issue(Status::InvalidManifest, StanceName);
 		}
-		if (StanceData->empty())
+		const std::optional<StanceAsset> Asset = ReadStances();
+		if (!Asset)
+		{
+			return Issue(Status::UnsupportedStance, StanceName);
+		}
+		if (Asset->State == AssetState::Missing)
 		{
 			return Issue(Status::MissingAsset, StanceName);
 		}
-		if (!std::ranges::equal(Hash, Sha256(*StanceData)))
+		if (Asset->State == AssetState::Unreadable)
+		{
+			return Issue(Status::UnreadableAsset, StanceName);
+		}
+		if (Asset->Data.size() != StanceTable::ByteSize(Expected.Grid.Nodes))
+		{
+			return Issue(Status::InvalidStance, StanceName);
+		}
+		if (!std::ranges::equal(Hash, Sha256(Asset->Data)))
 		{
 			return Issue(Status::StaleAsset, StanceName);
 		}
-		Stances = StanceTable::Read(*StanceData, Expected.Grid);
+		Stances = StanceTable::Read(Asset->Data, Expected.Grid);
 		if (!Stances)
 		{
 			return Issue(Status::InvalidStance, StanceName);
@@ -323,6 +342,32 @@ Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, 
 		return Issue(Status::MissingAsset, "level.spawn");
 	}
 	Out.swap(Parsed);
+	OutStances = Stances;
 	return {Status::Ready};
+}
+}
+
+// ReadAsset resolves a schema-defined name against the effective map. The
+// outputs are cleared on failure and borrow the supplied package and stance bytes.
+template <class Records, class Lookup, class OpenStances>
+Result LoadRoutingPackage(xr_string_view Package, const Identity& Expected, Records& Out,
+	std::optional<StanceTable>& OutStances, Lookup ReadAsset, OpenStances ReadStances)
+{
+	return Detail::ReadPackage(Package, Expected, Out, OutStances, ReadAsset, ReadStances, false);
+}
+
+// Package producers can check the bytes before publishing their output set.
+template <class Records, class Lookup>
+Result Validate(xr_string_view Package, const Identity& Expected, Records& Out, Lookup ReadAsset, std::optional<Bytes> StanceData = {})
+{
+	std::optional<StanceTable> Stances;
+	return Detail::ReadPackage(Package, Expected, Out, Stances, ReadAsset, [&]() -> std::optional<StanceAsset>
+	{
+		if (!StanceData)
+		{
+			return {};
+		}
+		return StanceData->empty() ? StanceAsset{} : StanceAsset{AssetState::Present, *StanceData};
+	}, StanceData && !StanceData->empty());
 }
 }

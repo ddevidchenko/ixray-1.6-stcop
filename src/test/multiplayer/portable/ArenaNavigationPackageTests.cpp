@@ -1,4 +1,4 @@
-#include "../../../xrGame/Multiplayer/ArenaNavigationPackage.h"
+#include "../../../xrGame/Multiplayer/ArenaStanceRoute.h"
 
 #include <array>
 #include <cstdio>
@@ -10,6 +10,7 @@ namespace ArenaNavigationPackageTests
 {
 using namespace Multiplayer::ArenaNavigation;
 using Multiplayer::ArenaLadders::Record;
+using Multiplayer::ArenaLadders::RouteResult;
 
 static bool Expect(const char* Case, bool Passed)
 {
@@ -63,21 +64,37 @@ struct Fixture
 		return Text + '\n' + Payload;
 	}
 
+	std::optional<StanceTable> PublishedStances;
+	u32 StanceReads = 0;
+
+	AssetDigest ReadDigest(xr_string_view Name) const
+	{
+		const auto File = Effective.find(Name);
+		if (File == Effective.end())
+		{
+			return {};
+		}
+		if (File->second.empty())
+		{
+			return {AssetState::Unreadable};
+		}
+		return {AssetState::Present, Sha256(AsBytes(File->second))};
+	}
+
 	Result Open(xr_string_view Package, std::optional<Bytes> Stances = {})
 	{
-		return Validate(Package, Expected, Links, [&](xr_string_view Name)
-		{
-			const auto File = Effective.find(Name);
-			if (File == Effective.end())
+		return Validate(Package, Expected, Links, [&](xr_string_view Name) { return ReadDigest(Name); }, Stances);
+	}
+
+	Result OpenRoutes(xr_string_view Package, StanceAsset Asset)
+	{
+		return LoadRoutingPackage(Package, Expected, Links, PublishedStances,
+			[&](xr_string_view Name) { return ReadDigest(Name); },
+			[&]
 			{
-				return AssetDigest{};
-			}
-			if (File->second.empty())
-			{
-				return AssetDigest{AssetState::Unreadable};
-			}
-			return AssetDigest{AssetState::Present, Sha256(AsBytes(File->second))};
-		}, Stances);
+				++StanceReads;
+				return Asset;
+			});
 	}
 };
 
@@ -259,6 +276,145 @@ static bool StanceManifest()
 	return Ok;
 }
 
+static bool StanceRouting()
+{
+	Fixture Map;
+	Map.Payload = "arena_ladders 1 42 ab\nclmbl#0 up 4 7 2\n";
+	xr_array<StanceNode, 8> Nodes{};
+	Nodes[1].Pose = Nodes[3].Pose = Stance::Both;
+	Nodes[2].Pose = Stance::Crouching;
+	Nodes[1].Links[2] = 2;
+	Nodes[2].Links[2] = 3;
+	const auto Data = SerializeStances(Map.Expected.Grid.Guid, Nodes);
+	const StanceAsset Sidecar{AssetState::Present, Data};
+	const auto Package = Map.Package(Bytes(Data));
+	bool Ok = Expect("legacy loading keeps its ladder and skips the stance file",
+		Map.OpenRoutes(Map.Package(), Sidecar).Code == Status::Ready && !Map.PublishedStances &&
+		Map.Links.size() == 1 && Map.StanceReads == 0);
+	Ok &= Expect("v3 runtime loading publishes both validated attachments",
+		Map.OpenRoutes(Package, Sidecar).Code == Status::Ready && Map.PublishedStances &&
+		Map.PublishedStances->AllowsStanding(1) && !Map.PublishedStances->AllowsStanding(2) &&
+		Map.Links.size() == 1 && Map.StanceReads == 1);
+	Map.Effective["level.ai"].push_back('!');
+	Ok &= Expect("a stale native grid fails before opening its stance asset",
+		Map.OpenRoutes(Package, Sidecar).Code == Status::StaleAsset && Map.StanceReads == 1 &&
+		!Map.PublishedStances && Map.Links.empty());
+	Map.Effective["level.ai"].pop_back();
+	Ok &= Expect("a good load restores the current publication",
+		Map.OpenRoutes(Package, Sidecar).Code == Status::Ready && Map.PublishedStances);
+	Ok &= Expect("a missing v3 stance asset clears a previous publication",
+		Map.OpenRoutes(Package, {}).Code == Status::MissingAsset && !Map.PublishedStances && Map.Links.empty());
+	Ok &= Expect("an unreadable stance asset has its own diagnostic",
+		Map.OpenRoutes(Package, {AssetState::Unreadable}).Code == Status::UnreadableAsset);
+	auto Changed = Data;
+	Changed[28] = 2;
+	Ok &= Expect("a stale v3 stance asset does not publish ladders or stance data",
+		Map.OpenRoutes(Package, {AssetState::Present, Changed}).Code == Status::StaleAsset &&
+		!Map.PublishedStances && Map.Links.empty());
+	Ok &= Expect("freshly hashed truncated stance data still fails",
+		Map.OpenRoutes(Map.Package(Bytes(Data).first(28)), {AssetState::Present, Bytes(Data).first(28)}).Code == Status::InvalidStance &&
+		!Map.PublishedStances && Map.Links.empty());
+	Ok &= Expect("a failed ladder payload clears the stance table too",
+		Map.OpenRoutes(Package.substr(0, Package.size() - 1), Sidecar).Code == Status::InvalidPayload &&
+		!Map.PublishedStances && Map.Links.empty());
+	const bool Loaded = Map.OpenRoutes(Package, Sidecar).Code == Status::Ready && Map.PublishedStances;
+	Ok &= Expect("reloading a valid package restores stance data", Loaded);
+	// Keep the planner checks independent of a loader regression.
+	const auto Table = Loaded ? Map.PublishedStances : StanceTable::Read(Data, Map.Expected.Grid);
+	if (!Table)
+	{
+		return false;
+	}
+	if (!Loaded)
+	{
+		Map.Links = {{"clmbl#0", Multiplayer::ArenaLadders::Direction::Up, 4, 7, 2.f}};
+	}
+
+	constexpr u32 None = NoCrouchLink;
+	constexpr xr_array<xr_array<u32, 4>, 8> Native{{
+		{None, None, 1, 6}, {0, None, 2, None}, {None, None, None, None}, {None, None, 4, None},
+		{3, None, None, None}, {None, None, None, None}, {0, None, 7, None}, {6, None, None, None}
+	}};
+	std::vector<RouteStep> Path;
+	bool LadderAvailable = true;
+	f32 ChangeCost = 1.f;
+	u32 Blocked = None;
+	const auto Find = [&](RouteRequest Request, u32 Budget = 32, bool Legacy = false)
+	{
+		return FindStanceRoute(Legacy ? nullptr : &*Table, Request, Budget, Path, ChangeCost,
+			[&](u32 From, u8 Slot) { return Native[From][Slot]; },
+			[&](u32 From, u32 To) -> std::optional<f32>
+			{
+				if (To >= Native.size() || To == Blocked)
+				{
+					return {};
+				}
+				return From == 6 || To == 6 ? 8.f : 1.f;
+			},
+			[&](u32 From, auto Visit)
+			{
+				for (const auto& Link : Map.Links)
+				{
+					if (LadderAvailable && Link.Entry == From && Link.Exit != Blocked)
+					{
+						Visit(Link.Exit, 0, Link.Cost);
+					}
+				}
+			}, [](u32) { return 0.f; });
+	};
+	using enum RoutePose;
+	using enum RouteAction;
+	const RouteRequest Mixed{0, 7, Standing, Standing, true};
+	const std::vector<RouteStep> MixedPath{
+		{0}, {1, Standing, Walk}, {1, Crouching, Crouch}, {2, Crouching, Walk}, {3, Crouching, Walk},
+		{3, Standing, Stand}, {4, Standing, Walk}, {7, Standing, Ladder, 0}
+	};
+	const std::vector<RouteStep> StandingPath{{0}, {6, Standing, Walk}, {7, Standing, Walk}};
+	Ok &= Expect("the cheaper route preserves both stationary transitions and the ladder action",
+		Find(Mixed) == RouteResult::Found && Path == MixedPath);
+	ChangeCost = 9.f;
+	Ok &= Expect("a capable caller takes the standing detour when transitions cost more",
+		Find(Mixed) == RouteResult::Found && Path == StandingPath);
+	ChangeCost = 1.f;
+	Ok &= Expect("the standing-only motor gets the standing detour", Find({0, 7}) == RouteResult::Found && Path == StandingPath);
+	Ok &= Expect("a controller without crouch support cannot request a crouched start",
+		Find({2, 3, Crouching}) == RouteResult::Unreachable && Path.empty());
+	Ok &= Expect("a v2 graph offers no crouch transitions even to a capable controller",
+		Find({1, 1, Standing, Crouching, true}, 32, true) == RouteResult::Unreachable && Path.empty());
+	Ok &= Expect("a native link into a crouch-only node cannot become a standing route",
+		Find({0, 2}) == RouteResult::Unreachable && Path.empty());
+	Ok &= Expect("legacy packages retain native walking and ladders",
+		Find({4, 7}, 32, true) == RouteResult::Found && Path == std::vector<RouteStep>{{4}, {7, Standing, Ladder, 0}});
+	Ok &= Expect("a crouch-only goal is reachable in crouch pose",
+		Find({0, 2, Standing, {}, true}) == RouteResult::Found && Path.back() == RouteStep{2, Crouching, Walk});
+	Ok &= Expect("an incompatible start or requested finish pose fails",
+		Find({2, 3, Standing, {}, true}) == RouteResult::Unreachable && Path.empty() &&
+		Find({1, 2, Standing, Standing, true}) == RouteResult::Unreachable && Path.empty());
+	Ok &= Expect("a crouched start follows only its directed crouch link",
+		Find({2, 3, Crouching, Crouching, true}) == RouteResult::Found &&
+		Path == std::vector<RouteStep>{{2, Crouching}, {3, Crouching, Walk}});
+	// The ladder would offer a longer round trip through the standing detour.
+	LadderAvailable = false;
+	Ok &= Expect("a directed crouch link cannot be used in reverse",
+		Find({3, 2, Crouching, Crouching, true}) == RouteResult::Unreachable && Path.empty());
+	LadderAvailable = true;
+	Ok &= Expect("a finish pose can require a transition at the same vertex",
+		Find({1, 1, Crouching, Standing, true}) == RouteResult::Found &&
+		Path == std::vector<RouteStep>{{1, Crouching}, {1, Standing, Stand}});
+	Blocked = 2;
+	Ok &= Expect("the walk restrictions also apply to crouch edges",
+		Find(Mixed) == RouteResult::Found && Path == StandingPath);
+	Blocked = None;
+	LadderAvailable = false;
+	Ok &= Expect("an unavailable ladder is skipped after stance transitions",
+		Find(Mixed) == RouteResult::Found && Path == StandingPath);
+	Ok &= Expect("a start that already satisfies the goal emits a start step",
+		Find({2, 2, Crouching, {}, true}, 1) == RouteResult::Found && Path == std::vector<RouteStep>{{2, Crouching}});
+	Ok &= Expect("the shared search budget includes both poses at one node and clears failed output",
+		Find({1, 1, Crouching, Standing, true}, 1) == RouteResult::BudgetExceeded && Path.empty());
+	return Ok;
+}
+
 static bool NativeMetadata()
 {
 	xr_array<u8, 40> Descriptor{};
@@ -298,7 +454,8 @@ bool Run()
 	const bool Package = Corruption();
 	const bool Native = NativeMetadata();
 	const bool Stance = StanceManifest();
-	if (Identity && Package && Native && Stance)
+	const bool Routing = StanceRouting();
+	if (Identity && Package && Native && Stance && Routing)
 	{
 		std::puts("Arena navigation package checks passed");
 		return true;

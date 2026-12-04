@@ -2297,10 +2297,10 @@ xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionDa
 	const auto Navigation = ParseMode(g_dedicated_server && ServerGame && game->Type() == eGameIDDeathmatch,
 		*session_name);
 	using namespace Multiplayer::LocalBotMatch;
-	const auto BotCount = ParseBotCount(*session_name, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*session_name));
-	if (!BotCount)
+	const auto BotOptions = ParseBotSettings(*session_name, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*session_name));
+	if (!BotOptions)
 	{
-		Msg("! Invalid bot_count for this server. Use 1 through %u on loopback dedicated Deathmatch with bots=1.", MaxBotCount);
+		Msg("! Invalid local bot options. Use bot_count=1 through %u and optional bot_difficulty=easy, normal or hard on loopback dedicated Deathmatch with bots=1.", MaxBotCount);
 		return ErrConnect;
 	}
 	if (ServerGame)
@@ -2325,10 +2325,10 @@ xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionDa
 		}
 
 		game->Create(session_name);
-		if (*BotCount)
+		if (BotOptions->Count)
 		{
 			auto Prepared = xr_make_unique<Spawns>();
-			const auto Failure = Prepared->Prepare(*this, *BotCount);
+			const auto Failure = Prepared->Prepare(*this, *BotOptions);
 			if (Failure != Error::None)
 			{
 				const auto Record = Failure == Error::NoStalker ? MissingStalkerRecord :
@@ -2517,7 +2517,7 @@ bool xrServer::SLS_Default()
 		using namespace Multiplayer::LocalBotMatch;
 		const bool CopiesSpawned = LocalBots->SpawnCopies(*this);
 		const u32 Spawned = LivingStalkerCount();
-		if (!CopiesSpawned || Spawned != LocalBots->Count())
+		if (!CopiesSpawned || Spawned != LocalBots->Bots().Count)
 		{
 			Msg("%s", IncompleteRosterRecord.data());
 			return false;

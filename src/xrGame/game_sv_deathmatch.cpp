@@ -1741,8 +1741,8 @@ void game_sv_Deathmatch::OnPlayerConnect(ClientID id_who)
 			{
 				using namespace Multiplayer::LocalBotMatch;
 				const u32 Count = m_server->LivingStalkerCount();
-				const u32 Requested = m_server->RequestedLocalBots();
-				if (Requested && Count != Requested)
+				const auto Bots = m_server->LocalBotSettings();
+				if (Bots.Count && Count != Bots.Count)
 				{
 					Msg("%s", IncompleteRosterRecord.data());
 				}
@@ -1750,7 +1750,11 @@ void game_sv_Deathmatch::OnPlayerConnect(ClientID id_who)
 				{
 					Msg("%s", MissingStalkerRecord.data());
 				}
-				else if (Requested)
+				else if (const auto* Skill = Profile(Bots.Level))
+				{
+					Msg("%s%u bots=%u difficulty=%s", ReadyRecord.data(), u32(m_server->GetPort()), Count, Skill->Token.data());
+				}
+				else if (Bots.Count)
 				{
 					Msg("%s%u bots=%u", ReadyRecord.data(), u32(m_server->GetPort()), Count);
 				}

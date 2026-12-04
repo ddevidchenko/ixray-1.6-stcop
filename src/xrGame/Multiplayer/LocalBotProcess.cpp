@@ -19,13 +19,17 @@ Process::~Process()
 	}
 }
 
-const char* Process::Start(xr_string_view Map, xr_string_view Version, xr_string_view PlayerName, u32 Count)
+const char* Process::Start(xr_string_view Map, xr_string_view Version, xr_string_view PlayerName, u32 Count, Difficulty Level)
 {
 	if (!ValidBotCount(Count))
 	{
 		return "st_local_bots_invalid_count";
 	}
-	const auto Command = ServerCommand(Map, Version, Count);
+	if (!Profile(Level))
+	{
+		return "st_local_bots_invalid_difficulty";
+	}
+	const auto Command = ServerCommand(Map, Version, Count, Level);
 	if (!Command)
 	{
 		return "st_local_bots_map_missing";
@@ -110,7 +114,7 @@ const char* Process::Start(xr_string_view Map, xr_string_view Version, xr_string
 	}
 	Msg("Local bot match server logs: %s", OverlayArgument.c_str());
 	Player = PlayerName;
-	Match.Begin(SDL_GetTicks(), Count);
+	Match.Begin(SDL_GetTicks(), Count, Level);
 	return nullptr;
 }
 

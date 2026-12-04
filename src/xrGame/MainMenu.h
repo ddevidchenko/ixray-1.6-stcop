@@ -159,7 +159,7 @@ public:
 
 	void			SetErrorDialog					(EErrorDlg ErrDlg);
 	EErrorDlg		GetErrorDialogType				() const { return m_NeedErrDialog; } ;
-	const char* StartLocalBotMatch(const char* Map, const char* Version, const char* Player, u32 Count);
+	const char* StartLocalBotMatch(const char* Map, const char* Version, const char* Player, u32 Count, Multiplayer::LocalBotMatch::Difficulty Difficulty);
 	bool LocalBotMatchStarting() const;
 	void CancelLocalBotMatch();
 	void LocalBotMatchJoinFinished(const char* ClientOptions, bool Success);

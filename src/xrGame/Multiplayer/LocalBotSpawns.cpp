@@ -30,7 +30,7 @@ struct StalkerSource
 };
 } // namespace
 
-Error Spawns::Prepare(xrServer& Server, u32 Count)
+Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
 {
 	const auto* Navigation = ai().ArenaLadderLinks();
 	if (!Navigation || Server.game->custom_sls_default())
@@ -133,7 +133,7 @@ Error Spawns::Prepare(xrServer& Server, u32 Count)
 		Clearance.Horizontal = std::max(Clearance.Horizontal, 2.f * Baked->HalfWidth);
 		Clearance.Vertical = std::max(Clearance.Vertical, Baked->Height);
 	}
-	const auto Slots = PlanSpawns(Count, Anchors, Reserved, Clearance, SpawnSearchBudget, Standing);
+	const auto Slots = PlanSpawns(Bots.Count, Anchors, Reserved, Clearance, SpawnSearchBudget, Standing);
 	if (!Slots)
 	{
 		return Error::NoSpawnSpace;
@@ -160,7 +160,7 @@ Error Spawns::Prepare(xrServer& Server, u32 Count)
 		Copies.emplace_back(Packet.B.data, Packet.B.data + Packet.B.count);
 	}
 	std::sort(ManagedChunks.begin(), ManagedChunks.end());
-	Target = Count;
+	Settings = Bots;
 	return Error::None;
 }
 

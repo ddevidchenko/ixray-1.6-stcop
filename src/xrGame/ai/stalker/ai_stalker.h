@@ -9,6 +9,7 @@
 #pragma once
 
 #include "../../Multiplayer/ArenaStalkerPose.h"
+#include "../../Multiplayer/LocalBotDifficulty.h"
 #include "../../Creature.h"
 #include "../../ObjectHandler.h"
 #include "../../AI_PhraseDialogManager.h"
@@ -252,6 +253,7 @@ public:
 	virtual bool						UsedAI_Locations					();
 
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
+	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);
 	virtual void						Die									(CObject* who);
@@ -352,6 +354,7 @@ private:
 	bool W1PlannerTraced = false;
 	void TraceW1GameplayEvent(LPCSTR Event);
 
+	Multiplayer::LocalBotMatch::FireReaction BotFireReaction;
 	Multiplayer::ArenaStalkerPose::Replica ArenaReplica;
 	xrSRWLock ArenaPoseLock;
 	Multiplayer::ArenaStalkerPose::Snapshot ArenaPublishedPose;

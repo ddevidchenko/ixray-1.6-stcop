@@ -9,6 +9,7 @@
 #include "WeaponMagazined.h"
 #include "Grenade.h"
 #include "Actor.h"
+#include "ai/stalker/ai_stalker.h"
 #include "InventoryVolumeSystem.h"
 #include "../xrScripts/script_callback_ex.h"
 #include "ui/UICarBodyWnd.h"
@@ -916,6 +917,15 @@ void CInventory::SendActionEvent(u16 cmd, u32 flags)
 
 bool CInventory::Action(u16 cmd, u32 flags)
 {
+	if (cmd == kWPN_FIRE && (flags & CMD_START))
+	{
+		const auto* Stalker = m_pOwner->cast_stalker();
+		if (Stalker && !Stalker->CanStartLocalBotFire() && ActiveItem() && ActiveItem()->cast_weapon())
+		{
+			return false;
+		}
+	}
+
 	CActor* pActor = m_pOwner->cast_actor();
 
 	if (pActor)

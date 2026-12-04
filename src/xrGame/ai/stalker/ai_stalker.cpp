@@ -761,6 +761,14 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 	m_pPhysics_support->in_NetSpawn	(e);
 
 	const auto Role = Multiplayer::ResolveStalkerRole(OnServer(), Local());
+	using namespace Multiplayer::LocalBotMatch;
+	const auto LevelOfSkill = g_Alive() && Role == Multiplayer::StalkerRole::Authority && Level().Server ?
+		Level().Server->LocalBotSettings().Level : Difficulty::Legacy;
+	BotFireReaction.Reset(LevelOfSkill);
+	if (const auto* Skill = Profile(LevelOfSkill))
+	{
+		Msg("Local bot skill: stalker=%u difficulty=%s reaction_ms=%u", u32(ID()), Skill->Token.data(), Skill->ReactionMs);
+	}
 	if (g_Alive() && tpHuman->ArenaSpawnPose.Life)
 	{
 		if (Role == Multiplayer::StalkerRole::Authority)
@@ -796,6 +804,7 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 void CAI_Stalker::net_Destroy()
 {
+	BotFireReaction.Reset(Multiplayer::LocalBotMatch::Difficulty::Legacy);
 	{
 		const xrSRWLockGuard Guard(ArenaPoseLock);
 		ArenaPublishedPose = {};
@@ -822,6 +831,22 @@ void CAI_Stalker::update_object_handler	()
 		return;
 
 	PROF_EVENT("AI: [Stalker] Update Handler");
+
+	if (BotFireReaction.Configured())
+	{
+		const auto* Enemy = memory().enemy().selected();
+		BotFireReaction.Observe(Device.dwTimeGlobal, Enemy ? std::optional{Enemy->ID()} : std::nullopt,
+			Enemy && memory().visual().visible_right_now(Enemy));
+		if (!BotFireReaction.AllowsFire())
+		{
+			auto* ActiveItem = inventory().ActiveItem();
+			auto* Weapon = ActiveItem ? ActiveItem->cast_weapon() : nullptr;
+			if (Weapon && (Weapon->IsWorking() || Weapon->GetState() == CWeapon::eFire))
+			{
+				inventory().Action(kWPN_FIRE, CMD_STOP);
+			}
+		}
+	}
 
 	try {
 		try {

@@ -231,7 +231,14 @@ function mp_main:UpdateBotMode()
 	local bots = available and self.check_local_bots:GetCheck()
 	self.check_dedicated:Enable(not bots)
 	self.edit_server_name:Enable(not bots)
+	self.cap_password:Show(not bots)
+	self.edit_password:Show(not bots)
 	self.edit_password:Enable(not bots)
+	if not bots and self.combo_local_bot_difficulty:IsListShown() then
+		self.combo_local_bot_difficulty:ShowList(false)
+	end
+	self.cap_local_bot_difficulty:Show(bots)
+	self.combo_local_bot_difficulty:Show(bots)
 	self.cap_max_players:Show(not bots)
 	self.spin_max_players:Show(not bots)
 	self.cap_local_bot_count:Show(bots)
@@ -334,7 +341,7 @@ end
 function mp_main:OnBtn_Create()
 	if self.check_local_bots:GetCheck() and self.map_list:CanPlayWithBots() then
 		local count = tonumber(self.spin_local_bot_count:GetText()) or 0
-		local reason = self.map_list:StartLocalBotMatch(self.player_name:GetText(), count)
+		local reason = self.map_list:StartLocalBotMatch(self.player_name:GetText(), count, self.combo_local_bot_difficulty:CurrentID())
 		if reason then
 			self.message_box:InitMessageBox("message_box_error")
 			self.message_box:SetText(game.translate_string(reason))

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "../../xrCore/ScalarTypes.h"
-#include "../../xrCore/_stl_extensions_nonalloc.h"
+#include "LocalBotDifficulty.h"
 
 #include <algorithm>
 #include <charconv>
@@ -17,6 +16,7 @@ enum class Error
 	NoStalker,
 	NoSpawnSpace,
 	RosterMismatch,
+	DifficultyMismatch,
 	ServerStart,
 	Timeout,
 	JoinFailed,
@@ -40,9 +40,17 @@ inline constexpr u32 MaxBotCount = 31;
 
 inline constexpr bool ValidBotCount(u32 Count) { return Count >= 1 && Count <= MaxBotCount; }
 
-inline std::optional<u32> ParseBotCount(xr_string_view Options, bool CountAllowed)
+struct BotSettings
 {
 	u32 Count = 0;
+	Difficulty Level = Difficulty::Legacy;
+
+	bool operator==(const BotSettings&) const = default;
+};
+
+inline std::optional<BotSettings> ParseBotSettings(xr_string_view Options, bool LocalOptionsAllowed)
+{
+	BotSettings Bots;
 	auto Slash = Options.find('/');
 	while (Slash != xr_string_view::npos)
 	{
@@ -50,22 +58,46 @@ inline std::optional<u32> ParseBotCount(xr_string_view Options, bool CountAllowe
 		Slash = Options.find('/');
 		const auto Item = Options.substr(0, Slash);
 		const auto Equals = Item.find('=');
-		if (Item.substr(0, Equals) != "bot_count")
+		const auto Key = Item.substr(0, Equals);
+		if (Key != "bot_count" && Key != "bot_difficulty")
 		{
 			continue;
 		}
-		if (!CountAllowed || Count || Equals == xr_string_view::npos)
+		if (!LocalOptionsAllowed || Equals == xr_string_view::npos)
 		{
 			return {};
 		}
 		const auto Value = Item.substr(Equals + 1);
-		const auto Result = std::from_chars(Value.data(), Value.data() + Value.size(), Count);
-		if (Result.ec != std::errc{} || Result.ptr != Value.data() + Value.size() || !ValidBotCount(Count))
+		if (Key == "bot_count")
 		{
-			return {};
+			if (Bots.Count)
+			{
+				return {};
+			}
+			const auto Result = std::from_chars(Value.data(), Value.data() + Value.size(), Bots.Count);
+			if (Result.ec != std::errc{} || Result.ptr != Value.data() + Value.size() || !ValidBotCount(Bots.Count))
+			{
+				return {};
+			}
+		}
+		else
+		{
+			if (Bots.Level != Difficulty::Legacy)
+			{
+				return {};
+			}
+			Bots.Level = ParseDifficulty(Value);
+			if (Bots.Level == Difficulty::Legacy)
+			{
+				return {};
+			}
 		}
 	}
-	return Count;
+	if (!Bots.Count && Bots.Level != Difficulty::Legacy)
+	{
+		return {};
+	}
+	return Bots;
 }
 
 inline constexpr xr_string_view ReadyRecord = "Local bot match ready: port=";
@@ -84,16 +116,17 @@ inline bool MapToken(xr_string_view Token, std::size_t Limit)
 								Ch == '_' || Ch == '-' || Ch == '.'; });
 }
 
-inline std::optional<std::string> ServerCommand(xr_string_view Map, xr_string_view Version, u32 Count)
+inline std::optional<std::string> ServerCommand(xr_string_view Map, xr_string_view Version, u32 Count, Difficulty Level = DefaultDifficulty)
 {
-	if (!ValidBotCount(Count) || !MapToken(Map, 63) || !MapToken(Version, 23))
+	const auto* Skill = Profile(Level);
+	if (!Skill || !ValidBotCount(Count) || !MapToken(Map, 63) || !MapToken(Version, 23))
 	{
 		return {};
 	}
 	std::string Command = "server(";
 	Command.append(Map).append("/deathmatch/ver=").append(Version);
 	Command += "/maxplayers=32/public=0/bind=loopback/portsv=0/bots=1/bot_count=";
-	Command += std::to_string(Count);
+	Command.append(std::to_string(Count)).append("/bot_difficulty=").append(Skill->Token);
 	Command += ") client(127.0.0.1/name=LocalBotServer)";
 	return Command;
 }
@@ -127,7 +160,7 @@ class Output
 {
 	std::string Line;
 	u16 ReadyPort = 0;
-	u32 ReadyCount = 0;
+	BotSettings ReadyBots;
 	Error Rejection = Error::None;
 	bool Discard = false;
 
@@ -177,13 +210,31 @@ class Output
 					return;
 				}
 				Value.remove_prefix(CountPrefix.size());
+				const auto End = Value.find(' ');
+				const auto CountText = Value.substr(0, End);
 				u32 Count = 0;
-				const auto Parsed = std::from_chars(Value.data(), Value.data() + Value.size(), Count);
-				if (Parsed.ec != std::errc{} || Parsed.ptr != Value.data() + Value.size() || !ValidBotCount(Count))
+				const auto Parsed = std::from_chars(CountText.data(), CountText.data() + CountText.size(), Count);
+				if (Parsed.ec != std::errc{} || Parsed.ptr != CountText.data() + CountText.size() || !ValidBotCount(Count))
 				{
 					return;
 				}
-				ReadyCount = Count;
+				auto Level = Difficulty::Legacy;
+				if (End != xr_string_view::npos)
+				{
+					constexpr xr_string_view DifficultyPrefix = " difficulty=";
+					Value.remove_prefix(End);
+					if (!Value.starts_with(DifficultyPrefix))
+					{
+						return;
+					}
+					Value.remove_prefix(DifficultyPrefix.size());
+					Level = ParseDifficulty(Value);
+					if (Level == Difficulty::Legacy)
+					{
+						return;
+					}
+				}
+				ReadyBots = {Count, Level};
 			}
 			ReadyPort = Port;
 		}
@@ -215,7 +266,7 @@ public:
 	}
 
 	u16 Port() const { return ReadyPort; }
-	u32 Count() const { return ReadyCount; }
+	BotSettings Bots() const { return ReadyBots; }
 	Error Failure() const { return Rejection; }
 };
 
@@ -231,7 +282,7 @@ class Session
 	};
 	Phase State = Phase::Idle;
 	u64 Began = 0;
-	u32 RequestedCount = 0;
+	BotSettings RequestedBots;
 	static constexpr u64 Timeout = 120000;
 
 	Decision End(Action Next, Error Failure = Error::None)
@@ -241,11 +292,11 @@ class Session
 	}
 
 public:
-	void Begin(u64 Now, u32 Count)
+	void Begin(u64 Now, u32 Count, Difficulty Level = DefaultDifficulty)
 	{
 		State = Phase::Preparing;
 		Began = Now;
-		RequestedCount = Count;
+		RequestedBots = {Count, Level};
 	}
 
 	bool Preparing() const { return State == Phase::Preparing; }
@@ -283,9 +334,13 @@ public:
 		}
 		if (Preparing() && Log.Port())
 		{
-			if (Log.Count() != RequestedCount)
+			if (Log.Bots().Count != RequestedBots.Count)
 			{
 				return End(Action::Fail, Error::RosterMismatch);
+			}
+			if (Log.Bots().Level != RequestedBots.Level)
+			{
+				return End(Action::Fail, Error::DifficultyMismatch);
 			}
 			State = Phase::Joining;
 			Began = Now;

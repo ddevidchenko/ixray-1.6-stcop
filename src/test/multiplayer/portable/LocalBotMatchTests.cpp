@@ -21,19 +21,19 @@ bool Expect(bool Passed, const char* Description)
 
 static bool BotCount()
 {
-	bool Ok = Expect(ParseBotCount("arena/deathmatch/bots=1/bot_count=31", true) == 31 &&
-		ParseBotCount("arena/deathmatch/bot_count=1", true) == 1 &&
-		ParseBotCount("arena/deathmatch/bots=1", false) == 0 &&
-		ParseBotCount("arena/deathmatch/hname=bot_count=4", true) == 0,
+	bool Ok = Expect(ParseBotSettings("arena/deathmatch/bots=1/bot_count=31", true) == BotSettings{31} &&
+		ParseBotSettings("arena/deathmatch/bot_count=1", true) == BotSettings{1} &&
+		ParseBotSettings("arena/deathmatch/bots=1", false) == BotSettings{0} &&
+		ParseBotSettings("arena/deathmatch/hname=bot_count=4", true) == BotSettings{},
 		"The accepted count is one through 31 and omission keeps authored spawning.");
 	for (const xr_string_view Bad : {"", "0", "32", "65536", "-1", "+2", "2x", "2.0", "4/bot_count=4"})
 	{
 		std::string Options = "arena/deathmatch/bot_count=";
 		Options += Bad;
-		Ok &= Expect(!ParseBotCount(Options, true), "Malformed, duplicate and out-of-range counts fail.");
+		Ok &= Expect(!ParseBotSettings(Options, true), "Malformed, duplicate and out-of-range counts fail.");
 	}
-	Ok &= Expect(!ParseBotCount("arena/deathmatch/bot_count", true) &&
-		!ParseBotCount("arena/deathmatch/bot_count=4", false),
+	Ok &= Expect(!ParseBotSettings("arena/deathmatch/bot_count", true) &&
+		!ParseBotSettings("arena/deathmatch/bot_count=4", false),
 		"An explicit count is available only for private bot-enabled dedicated Deathmatch.");
 	Ok &= Expect(!ServerCommand("arena", "1.0", 0) && !ServerCommand("arena", "1.0", 32),
 		"The launcher enforces the same range as the server.");
@@ -85,12 +85,116 @@ static bool Placement()
 	return Ok;
 }
 
+static bool BotDifficulty()
+{
+	constexpr xr_string_view Options = "arena/deathmatch/bot_difficulty=hard/bots=1/bot_count=7";
+	bool Ok = Expect(ParseBotSettings(Options, true) == BotSettings{7, Difficulty::Hard} &&
+		ParseBotSettings("arena/deathmatch/bot_count=7/bot_difficulty=easy", true) == BotSettings{7, Difficulty::Easy} &&
+		ParseBotSettings("arena/deathmatch/bot_count=7", true) == BotSettings{7, Difficulty::Legacy} &&
+		ParseBotSettings("arena/deathmatch/hname=bot_difficulty=hard", false) == BotSettings{},
+		"Difficulty is explicit, order-independent and private, with legacy behavior when omitted.");
+	for (const xr_string_view Invalid : {"bot_difficulty=HARD", "bot_difficulty=harder", "bot_difficulty=0",
+		"bot_difficulty=", "bot_difficulty", "bot_difficulty=hard/bot_difficulty=easy"})
+	{
+		Ok &= Expect(!ParseBotSettings(std::string("arena/deathmatch/bot_count=2/") + std::string(Invalid), true),
+			"Only one exact named difficulty can configure a local match.");
+	}
+	Ok &= Expect(!ParseBotSettings(Options, false) &&
+		!ParseBotSettings("arena/deathmatch/bots=1/bot_difficulty=hard", true),
+		"Public and uncounted bot matches cannot opt into the local difficulty policy.");
+	const auto Hard = ServerCommand("arena", "1.0", 7, Difficulty::Hard);
+	Ok &= Expect(Hard && Hard->find("/bot_count=7/bot_difficulty=hard)") != std::string::npos &&
+		!ServerCommand("arena", "1.0", 7, Difficulty::Legacy) &&
+		!ServerCommand("arena", "1.0", 7, static_cast<Difficulty>(99)),
+		"The launcher sends the selected skill and rejects unsupported menu values.");
+
+	Session Match;
+	Output HardReady;
+	HardReady.Add("Local bot match ready: port=24123 bots=7 difficulty=hard\n");
+	Match.Begin(0, 7, Difficulty::Hard);
+	Ok &= Expect(Match.Poll(1, true, HardReady, false).Next == Action::Join,
+		"The server must confirm both roster and difficulty.");
+	Match.Begin(0, 7, Difficulty::Easy);
+	Ok &= Expect(Match.Poll(1, true, HardReady, false).Failure == Error::DifficultyMismatch,
+		"A child using the wrong skill must not be joined.");
+	Output OldCounted;
+	OldCounted.Add("Local bot match ready: port=24123 bots=7\n");
+	Match.Begin(0, 7, Difficulty::Normal);
+	Ok &= Expect(Match.Poll(1, true, OldCounted, false).Failure == Error::DifficultyMismatch,
+		"A counted child with no difficulty cannot verify an explicit selection.");
+	Output Malformed;
+	Malformed.Add("Local bot match ready: port=24123 bots=7 difficulty=easy difficulty=hard\n");
+	Ok &= Expect(Malformed.Port() == 0, "A readiness line cannot confirm multiple difficulty values.");
+	return Ok;
+}
+
+static bool BotReaction()
+{
+	using Multiplayer::LocalBotMatch::FireReaction;
+	FireReaction Easy, Normal, Hard;
+	Easy.Reset(Difficulty::Easy);
+	Normal.Reset(Difficulty::Normal);
+	Hard.Reset(Difficulty::Hard);
+	for (auto* Bot : {&Easy, &Normal, &Hard})
+	{
+		Bot->Observe(200, 1, false);
+		Bot->Observe(1000, 1, false);
+	}
+	bool Ok = Expect(!Easy.AllowsFire() && !Normal.AllowsFire() && !Hard.AllowsFire(),
+		"Hidden or unobserved targets cannot start a reaction timer.");
+	for (auto* Bot : {&Easy, &Normal, &Hard})
+	{
+		Bot->Observe(1100, 1, true);
+		Bot->Observe(1199, 1, true);
+	}
+	Ok &= Expect(!Easy.AllowsFire() && !Normal.AllowsFire() && !Hard.AllowsFire(),
+		"All profiles have a finite response delay even with repeated observations.");
+	for (auto* Bot : {&Easy, &Normal, &Hard})
+	{
+		Bot->Observe(1200, 1, true);
+	}
+	Ok &= Expect(!Easy.AllowsFire() && !Normal.AllowsFire() && Hard.AllowsFire(),
+		"Hard can fire after 100 ms while Easy and Normal are still reacting.");
+	Normal.Observe(1350, 1, true);
+	Easy.Observe(1549, 1, true);
+	Ok &= Expect(Normal.AllowsFire() && !Easy.AllowsFire(), "Normal responds at 250 ms.");
+	Easy.Observe(1550, 1, true);
+	Ok &= Expect(Easy.AllowsFire(), "Easy responds at 450 ms.");
+
+	Hard.Observe(1250, 1, false);
+	Ok &= Expect(Hard.AllowsFire(), "A settled target can still be suppressed using existing remembered aim.");
+	Hard.Observe(1260, 1, true);
+	Ok &= Expect(!Hard.AllowsFire(), "Reacquisition starts a new delay.");
+	Hard.Observe(1300, 1, false);
+	Hard.Observe(1800, 1, false);
+	Ok &= Expect(!Hard.AllowsFire(), "A lost target cannot finish a pending reaction while hidden.");
+	Hard.Observe(1900, 1, true);
+	Hard.Observe(2000, 1, true);
+	Hard.Observe(2000, 2, true);
+	Ok &= Expect(!Hard.AllowsFire(), "Switching targets resets an already settled fire intent.");
+	Hard.Observe(2100, 2, true);
+	Hard.Observe(2101, {}, false);
+	Ok &= Expect(!Hard.AllowsFire(), "Losing target selection clears a settled intent.");
+
+	Hard.Reset(Difficulty::Hard);
+	Hard.Observe(u32(-50), 2, true);
+	Hard.Observe(49, 2, true);
+	Ok &= Expect(!Hard.AllowsFire(), "Clock wrap cannot cut a reaction short.");
+	Hard.Observe(50, 2, true);
+	Ok &= Expect(Hard.AllowsFire(), "Clock wrap preserves elapsed reaction time.");
+	Hard.Reset(Difficulty::Hard);
+	Ok &= Expect(!Hard.AllowsFire(), "Respawning or restarting a round clears previous reaction state.");
+	Hard.Reset(Difficulty::Legacy);
+	Ok &= Expect(Hard.AllowsFire(), "Existing servers and single-player keep their normal fire control.");
+	return Ok;
+}
+
 bool Run()
 {
 	const auto Command = ServerCommand("w1_arena", "1.0", 5);
-	bool Ok = BotCount() & Placement();
+	bool Ok = BotCount() & Placement() & BotDifficulty() & BotReaction();
 	Ok &= Expect(Command && *Command ==
-		"server(w1_arena/deathmatch/ver=1.0/maxplayers=32/public=0/bind=loopback/portsv=0/bots=1/bot_count=5) client(127.0.0.1/name=LocalBotServer)",
+		"server(w1_arena/deathmatch/ver=1.0/maxplayers=32/public=0/bind=loopback/portsv=0/bots=1/bot_count=5/bot_difficulty=normal) client(127.0.0.1/name=LocalBotServer)",
 		"Launch the selected version as a private dedicated DM with an automatically selected port.");
 	Ok &= Expect(!ServerCommand("../other", "1.0", 1) && !ServerCommand("x) client(y", "1.0", 1) &&
 		!ServerCommand("w1_arena", "1.0/bots=0", 1) && !ServerCommand("", "1.0", 1) && !ServerCommand("w1_arena", "", 1),
@@ -142,7 +246,7 @@ bool Run()
 	Log.Add("DM ready: role=remote peer=1 pid=1\nLocal bot match ready: port=24");
 	Ok &= Expect(Match.Starting() && Match.Poll(1001, true, Log, false).Next == Action::None,
 		"Partial and unrelated records cannot start a client.");
-	Log.Add("123 bots=4\r\n");
+	Log.Add("123 bots=4 difficulty=normal\r\n");
 	Ok &= Expect(Log.Port() == 24123 && Match.Poll(1002, true, Log, false).Next == Action::Join &&
 		Match.Poll(1003, true, Log, false).Next == Action::None, "Join the owned server once after a complete readiness record.");
 	Match.JoinFinished(true);

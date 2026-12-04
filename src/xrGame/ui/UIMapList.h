@@ -45,7 +45,8 @@ public:
 	bool CanPlayWithBots();
 	void SetBotMapsOnly(bool Enabled);
 	void ConfigureLocalBotCount(CUISpinNum* Count);
-	const char* StartLocalBotMatch(const char* Player, u32 Count);
+	void ConfigureLocalBotDifficulty(CUIComboBox* Selector);
+	const char* StartLocalBotMatch(const char* Player, u32 Count, u32 DifficultyId);
 	bool LocalBotMatchStarting();
 	void CancelLocalBotMatch();
 			void	ClearList();

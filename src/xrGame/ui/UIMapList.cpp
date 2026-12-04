@@ -134,7 +134,17 @@ void CUIMapList::ConfigureLocalBotCount(CUISpinNum* Count)
 	Count->SetRange(1, int(MaxBotCount), int(DefaultBotCount));
 }
 
-const char* CUIMapList::StartLocalBotMatch(const char* Player, u32 Count)
+void CUIMapList::ConfigureLocalBotDifficulty(CUIComboBox* Selector)
+{
+	using namespace Multiplayer::LocalBotMatch;
+	for (const auto& Skill : Skills)
+	{
+		Selector->AddItem_(Skill.Label, int(Skill.Level))->SetTAG(u32(Skill.Level));
+	}
+	Selector->SetItemToken(int(DefaultDifficulty));
+}
+
+const char* CUIMapList::StartLocalBotMatch(const char* Player, u32 Count, u32 DifficultyId)
 {
 	if (!CanPlayWithBots() || !BotMapsOnly)
 	{
@@ -150,7 +160,7 @@ const char* CUIMapList::StartLocalBotMatch(const char* Player, u32 Count)
 	{
 		return "st_local_bots_map_missing";
 	}
-	return MainMenu()->StartLocalBotMatch(Map.map_name.c_str(), Map.map_ver.c_str(), Player, Count);
+	return MainMenu()->StartLocalBotMatch(Map.map_name.c_str(), Map.map_ver.c_str(), Player, Count, static_cast<Multiplayer::LocalBotMatch::Difficulty>(DifficultyId));
 }
 
 bool CUIMapList::LocalBotMatchStarting()
@@ -624,6 +634,7 @@ void CUIMapList::script_register(lua_State* L)
 		.def("CanPlayWithBots", &CUIMapList::CanPlayWithBots)
 		.def("SetBotMapsOnly", &CUIMapList::SetBotMapsOnly)
 		.def("ConfigureLocalBotCount", &CUIMapList::ConfigureLocalBotCount)
+		.def("ConfigureLocalBotDifficulty", &CUIMapList::ConfigureLocalBotDifficulty)
 		.def("StartLocalBotMatch", &CUIMapList::StartLocalBotMatch)
 		.def("LocalBotMatchStarting", &CUIMapList::LocalBotMatchStarting)
 		.def("CancelLocalBotMatch", &CUIMapList::CancelLocalBotMatch)

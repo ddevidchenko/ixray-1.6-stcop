@@ -11,13 +11,13 @@ class Spawns
 	xr_vector<u32> ManagedChunks;
 	xr_vector<u32> SelectedChunks;
 	xr_vector<xr_vector<u8>> Copies;
-	u32 Target = 0;
+	BotSettings Settings;
 
 public:
-	Error Prepare(xrServer& Server, u32 Count);
+	Error Prepare(xrServer& Server, BotSettings Bots);
 	bool IncludesLevelChunk(u32 Chunk) const;
 	bool SpawnCopies(xrServer& Server) const;
-	u32 Count() const { return Target; }
+	BotSettings Bots() const { return Settings; }
 };
 } // namespace Multiplayer::LocalBotMatch
 

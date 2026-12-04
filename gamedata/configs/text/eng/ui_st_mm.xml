@@ -93,6 +93,24 @@
 	<string id="st_local_bots_count">
 		<text>Bot count</text>
 	</string>
+	<string id="st_local_bots_difficulty">
+		<text>Bot difficulty</text>
+	</string>
+	<string id="st_local_bots_easy">
+		<text>Easy</text>
+	</string>
+	<string id="st_local_bots_normal">
+		<text>Normal</text>
+	</string>
+	<string id="st_local_bots_hard">
+		<text>Hard</text>
+	</string>
+	<string id="st_local_bots_invalid_difficulty">
+		<text>Choose Easy, Normal, or Hard for bot difficulty.</text>
+	</string>
+	<string id="st_local_bots_difficulty_mismatch">
+		<text>The local server did not confirm the requested bot difficulty.</text>
+	</string>
 	<string id="st_local_bots_invalid_count">
 		<text>Choose between 1 and 31 bots.</text>
 	</string>

@@ -14,6 +14,9 @@
 		<cap_password x="17" y="65" width="96" height="25">
 			<text font="letterica16" complex_mode="0" vert_align="c" align="r">mm_mp_password</text>
 		</cap_password>
+		<cap_local_bot_difficulty x="17" y="65" width="96" height="25">
+			<text font="letterica16" complex_mode="0" vert_align="c" align="r">st_local_bots_difficulty</text>
+		</cap_local_bot_difficulty>
 		<cap_game_mode x="17" y="90" width="96" height="25">
 			<text font="letterica16" complex_mode="0" vert_align="c" align="r">mm_mp_gamemode</text>
 		</cap_game_mode>
@@ -33,6 +36,9 @@
 		    <text x="3" font="letterica16" complex_mode="0" vert_align="c"/>
 		    <texture>ui_inGame2_edit_box_1</texture>
 	    </edit_password>
+		<combo_local_bot_difficulty x="120" y="67" width="220" list_length="3" always_show_scroll="0">
+			<list_font r="170" g="170" b="170" font="letterica16"/>
+		</combo_local_bot_difficulty>
 		<spin_game_mode x="120" y="92" width="220" height="20">
 			<options_item entry="mm_net_srv_gamemode" group="mm_mp_server"/>
 		    <text_color>

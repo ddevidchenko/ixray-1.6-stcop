@@ -93,6 +93,24 @@
 	<string id="st_local_bots_count">
 		<text>Число ботов</text>
 	</string>
+	<string id="st_local_bots_difficulty">
+		<text>Сложность ботов</text>
+	</string>
+	<string id="st_local_bots_easy">
+		<text>Легко</text>
+	</string>
+	<string id="st_local_bots_normal">
+		<text>Нормально</text>
+	</string>
+	<string id="st_local_bots_hard">
+		<text>Сложно</text>
+	</string>
+	<string id="st_local_bots_invalid_difficulty">
+		<text>Выберите уровень сложности ботов.</text>
+	</string>
+	<string id="st_local_bots_difficulty_mismatch">
+		<text>Локальный сервер не подтвердил выбранную сложность ботов.</text>
+	</string>
 	<string id="st_local_bots_invalid_count">
 		<text>Выберите от 1 до 31 бота.</text>
 	</string>

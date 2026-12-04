@@ -109,6 +109,7 @@ CPHWorld::CPHWorld() :
 	m_previous_frame_time = 0.f;
 	b_frame_mark = false;
 	m_steps_num = 0;
+	CompletedFixedStep = 0;
 	m_steps_short_num = 0;
 	m_frame_sum = 0.f;
 	m_delay = 0;
@@ -459,7 +460,10 @@ void CPHWorld::FrameStep(dReal step)
 		Msg("!!!TOO MANY PHYSICS STEPS PER FRAME = %d !!!", it_number);
 
 	for (UINT i = 0; i < it_number; ++i)
+	{
 		Step();
+		CompletedFixedStep = m_steps_num;
+	}
 
 	b_processing = false;
 #ifdef DEBUG

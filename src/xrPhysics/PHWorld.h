@@ -39,6 +39,7 @@ class CPHWorld	:	public	pureFrame,
 	bool						b_world_freezed;
 	bool						b_processing;
 	bool						b_exist;
+	u64 CompletedFixedStep = 0;
 	static const u32			update_delay = 1;
 
 	CPHMesh						Mesh;
@@ -107,6 +108,8 @@ IC	bool						Processing						()							{return b_processing;}
 	u32							CalcNumSteps					(u32 dTime)					;
 	u16							ObjectsNumber					(bool UpdateOnly = false)	;
 IC	u16							StepsShortCnt					()							{return m_steps_short_num;}
+	// Only FrameStep publishes this stamp. Legacy solver probes can advance StepsNum.
+	u64 LastCompletedFixedStep() const { return CompletedFixedStep; }
 	u64							&StepsNum						()							{return m_steps_num;}
 	float						FrameTime						()							{return	m_frame_time;}
 ContactCallbackFun				*default_contact_shotmark		()							{ return m_default_contact_shotmark; }

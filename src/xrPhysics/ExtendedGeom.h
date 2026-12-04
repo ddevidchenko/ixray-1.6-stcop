@@ -126,6 +126,7 @@ struct dxGeomUserData
 	Fvector						last_aabb_size									;
 	Fvector						last_aabb_pos									;
 	bool						pushing_neg, pushing_b_neg, b_static_colide;
+	bool StanceProbeSensor = false;
 };
 
 IC dxGeomUserData* dGeomGetUserData(dxGeom* geom)

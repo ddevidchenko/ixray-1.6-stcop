@@ -61,6 +61,7 @@ protected:
 
 	virtual		dGeomID			dSpacedGeom						()								=0;
 	virtual		void			get_spatial_params				()								=0;
+	bool StanceProbeBlocked(dGeomID Candidate, f32 FeetY, bool ActorObstacle) const;
 	virtual		void			spatial_register				()								;
 				void			SetRayMotions					()								{m_flags.set(fl_ray_motions,true);}
 				void			UnsetRayMotions					()								{m_flags.set(fl_ray_motions,false);}

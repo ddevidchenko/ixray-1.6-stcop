@@ -22,6 +22,10 @@ CPHAICharacter::CPHAICharacter()
 
 void CPHAICharacter::Create(dVector3 sizes)
 {
+	if (!b_exist)
+	{
+		StanceChange = {};
+	}
 	inherited::Create(sizes);
 	m_forced_physics_control=false;
 	ContactObjectId = u16(-1);

@@ -1,7 +1,9 @@
 #include "../../../xrGame/Multiplayer/ArenaMovement.h"
 #include "../../../xrGame/Multiplayer/ArenaLadderRoute.h"
+#include "../../../xrPhysics/PHNPCStance.h"
 
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 namespace ArenaMovementTests
@@ -158,12 +160,109 @@ static bool BoundedSteering()
 	return Ok;
 }
 
+static bool NPCStanceGeometry()
+{
+	using namespace NPCStance;
+	const auto Standing = CharacterShape({.70f, 1.80f, .80f});
+	const auto Crouching = CharacterShape({.80f, 1.20f, .80f});
+	bool Ok = Expect(std::abs(Standing.WheelRadius - .35f) < .0001f &&
+		std::abs(Standing.CylinderHeight - 1.10f) < .0001f &&
+		std::abs(Crouching.WheelRadius - .40f) < .0001f &&
+		std::abs(Crouching.CylinderHeight - .40f) < .0001f,
+		"The NPC uses the smaller horizontal extent as the wheel diameter, even when crouching is wider.");
+	const f32 Overlap = .4f * std::sqrt(1.f - 1.f / 1.2f / 1.2f) / 2.f;
+	Ok &= Expect(std::abs(Crouching.UpperRadius() - .4f / 1.2f) < .0001f &&
+		std::abs(Crouching.ShellLength() - (.4f + Overlap)) < .0001f &&
+		std::abs(Crouching.ShellOffset() - (.2f - Overlap)) < .0001f,
+		"The probe and live shape share the cylinder and top sphere dimensions.");
+	const f32 Floor = -2.f;
+	Ok &= Expect(std::abs(WheelCenterY(Floor, Standing) - Floor - .35f) < .0001f &&
+		std::abs(WheelCenterY(Floor, Crouching) - Floor - .40f) < .0001f,
+		"The wheel center moves up when the radius grows while the feet stay on the same floor.");
+	Ok &= Expect(!BlocksContact(0.f, -1.f, 1.f) && !BlocksContact(.005f, 1.f, .003f) &&
+		BlocksContact(.02f, 1.f, 0.f), "A tangent surface and shallow ground contact fit. A body sunk into the floor does not.");
+	Ok &= Expect(!BlocksStaticMaterial(true, false) && BlocksStaticMaterial(true, true) &&
+		BlocksStaticMaterial(false, false), "Passable triangles are ignored unless they are explicit actor obstacles.");
+	Ok &= Expect(BlocksContact(.005f, -1.f, 1.f) && BlocksContact(.005f, 0.f, .003f) &&
+		BlocksContact(.005f, 1.f, .5f) && BlocksContact(std::numeric_limits<f32>::quiet_NaN(), 1.f, 0.f),
+		"The floor tolerance cannot hide ceiling, wall, raised obstacle or malformed contacts.");
+	return Ok;
+}
+
+static bool NPCStanceTransitions()
+{
+	using namespace NPCStance;
+	constexpr Dimensions Stand{.70f, 1.80f, .70f}, Crouch{.80f, 1.20f, .80f};
+	constexpr f32 FeetY = 3.5f;
+	Shape Live = CharacterShape(Stand);
+	u32 Probes = 0, Commits = 0;
+	f32 RightBoundary = .37f, Ceiling = 10.f;
+	Transition Stance;
+	StepSample Sample{12, 12, 10, true, true};
+	const auto Change = [&](Dimensions Target)
+	{
+		return Stance.TryChange(Sample, Target, Live, [&](const Shape& Candidate)
+		{
+			++Probes;
+			const f32 Top = WheelCenterY(FeetY, Candidate) + Candidate.CylinderHeight + Candidate.UpperRadius();
+			return Candidate.WheelRadius > RightBoundary || Top > Ceiling;
+		}, [&](const Shape& Candidate)
+		{
+			++Commits;
+			Live = Candidate;
+		});
+	};
+
+	bool Ok = Expect(Change(Crouch) == Result::Blocked && Live == CharacterShape(Stand) && Probes == 1 && Commits == 0,
+		"Crouching can be blocked by width even with ample headroom.");
+	RightBoundary = 1.f;
+	Ok &= Expect(Change(Crouch) == Result::Deferred && Probes == 1 && Commits == 0,
+		"Retries in the same fixed step cannot advance the stance.");
+	Sample.WorldStep = 13;
+	Ok &= Expect(Change(Crouch) == Result::Deferred && Probes == 1,
+		"A step advanced by a physics probe cannot masquerade as a completed fixed step.");
+	Sample.CompletedFixedStep = 13;
+	Sample.Ready = false;
+	Ok &= Expect(Change(Crouch) == Result::Deferred && Probes == 1, "An active or frozen world cannot run the probe.");
+	Sample.Ready = true;
+	Sample.Grounded = false;
+	Ok &= Expect(Change(Crouch) == Result::Deferred && Probes == 1, "An airborne NPC holds its current stance.");
+	Sample.Grounded = true;
+	Ok &= Expect(Change(Crouch) == Result::Applied && Live == CharacterShape(Crouch) && Probes == 2 && Commits == 1,
+		"A fresh grounded step commits a clear stance exactly once.");
+	Ok &= Expect(Change(Crouch) == Result::Applied && Probes == 2 && Commits == 1 &&
+		Change(Stand) == Result::Deferred, "Repeating the current stance is idempotent. A second change waits.");
+	Sample = {14, 14, 10, true, true};
+	Ceiling = FeetY + 1.4f;
+	Ok &= Expect(Change(Stand) == Result::Blocked && Live == CharacterShape(Crouch) && Probes == 3 && Commits == 1,
+		"A blocked stand leaves the crouching shape in place.");
+	Sample = {15, 15, 10, true, true};
+	Ceiling = 10.f;
+	Ok &= Expect(Change(Stand) == Result::Applied && Live == CharacterShape(Stand) && Probes == 4 && Commits == 2,
+		"Standing retries at the same feet plane after the obstruction clears.");
+
+	Sample = {16, 16, 16, true, true};
+	Stance = {};
+	Ok &= Expect(Change(Crouch) == Result::Deferred && Probes == 4, "A new body needs a fixed step of its own.");
+	Sample = {17, 17, 16, true, true};
+	for (const Dimensions Invalid : {Dimensions{0.f, 1.f, 1.f}, Dimensions{.8f, .7f, .8f},
+		Dimensions{.7f, 1.8f, std::numeric_limits<f32>::infinity()},
+		Dimensions{std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max(), std::numeric_limits<f32>::max()}})
+	{
+		Ok &= Expect(Change(Invalid) == Result::InvalidDimensions && Probes == 4 && Commits == 2,
+			"Invalid extents fail before collision and leave the body untouched.");
+	}
+	return Ok;
+}
+
 bool Run()
 {
 	bool Ok = ConfirmedWalking();
 	Ok &= BlockedWalking();
 	Ok &= Replanning();
 	Ok &= BoundedSteering();
+	Ok &= NPCStanceGeometry();
+	Ok &= NPCStanceTransitions();
 	if (Ok)
 	{
 		std::puts("Arena movement checks passed");

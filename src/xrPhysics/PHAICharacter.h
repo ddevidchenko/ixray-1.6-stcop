@@ -10,8 +10,10 @@ class CPHAICharacter :
 	u32		ContactTime = 0;
 	u16		PassageObjectId = u16(-1);
 	u32		PassageTime = 0;
+	NPCStance::Transition StanceChange;
 public:
 	CPHAICharacter();
+	NPCStance::Result TryChangeStance(NPCStance::Dimensions Target);
 	u16 RecentContact() const;
 	void AllowPassage(u16 ObjectId);
 	bool AllowsPassage(const CPHAICharacter& Other) const;

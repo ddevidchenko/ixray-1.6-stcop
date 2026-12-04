@@ -68,6 +68,8 @@ protected:
 	dReal m_radius;
 	dReal m_cyl_hight;
 
+	void ApplyCharacterShape(const NPCStance::Shape& Shape);
+
 	////////////////////////// movement
 	dVector3 m_control_force;
 	Fvector	 m_acceleration;	

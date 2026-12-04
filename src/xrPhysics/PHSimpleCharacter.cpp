@@ -196,17 +196,19 @@ void CPHSimpleCharacter::TestPathCallback(bool& do_colide,bool bo1,dContact& c,S
 
 void CPHSimpleCharacter::SetBox(const dVector3& sizes)
 {
-	m_radius = std::min(sizes[0], sizes[2]) / 2.f;
-	m_cyl_hight = sizes[1] - 2.f * m_radius;
-	if (m_cyl_hight < 0.f) m_cyl_hight = 0.01f;
-	const dReal k = 1.20f;
-	dReal doun = m_radius * _sqrt(1.f - 1.f / k / k) / 2.f;
-	dGeomCylinderSetParams(m_geom_shell, m_radius / k, m_cyl_hight + doun);
+	ApplyCharacterShape(NPCStance::CharacterShape({sizes[0], sizes[1], sizes[2]}));
+}
+
+void CPHSimpleCharacter::ApplyCharacterShape(const NPCStance::Shape& Shape)
+{
+	m_radius = Shape.WheelRadius;
+	m_cyl_hight = Shape.CylinderHeight;
+	dGeomCylinderSetParams(m_geom_shell, Shape.UpperRadius(), Shape.ShellLength());
 	dGeomSphereSetRadius(m_wheel, m_radius);
-	dGeomSphereSetRadius(m_hat, m_radius / k);
+	dGeomSphereSetRadius(m_hat, Shape.UpperRadius());
 
 	dGeomSetPosition(m_hat, 0.f, m_cyl_hight, 0.f);
-	dGeomSetPosition(m_geom_shell, 0.f, m_cyl_hight / 2.f - doun, 0.f);
+	dGeomSetPosition(m_geom_shell, 0.f, Shape.ShellOffset(), 0.f);
 
 	float test_radius = m_radius * 2.f;
 	float test_height = test_radius + m_radius / 2.f;
@@ -237,19 +239,15 @@ void CPHSimpleCharacter::Create(dVector3 sizes){
 	m_creation_step		=	ph_world->m_steps_num;
 	////////////////////////////////////////////////////////
 
-	m_radius= std::min(sizes[0],sizes[2])/2.f;
-	m_current_object_radius=m_radius;
-	m_cyl_hight=sizes[1]-2.f*m_radius;
-	if (m_cyl_hight<0.f) m_cyl_hight=0.01f;
+	const auto Shape = NPCStance::CharacterShape({sizes[0], sizes[1], sizes[2]});
+	m_radius = Shape.WheelRadius;
+	m_current_object_radius = m_radius;
+	m_cyl_hight = Shape.CylinderHeight;
 
-	b_exist=true;
-	const dReal k=1.20f;
-	dReal doun=m_radius*_sqrt(1.f-1.f/k/k)/2.f;
-
-	m_geom_shell=dCreateCylinder(0,m_radius/k,m_cyl_hight+doun);
-
-	m_wheel=dCreateSphere(0,m_radius);
-	m_hat=dCreateSphere(0,m_radius/k);
+	b_exist = true;
+	m_geom_shell = dCreateCylinder(0, Shape.UpperRadius(), Shape.ShellLength());
+	m_wheel = dCreateSphere(0, m_radius);
+	m_hat = dCreateSphere(0, Shape.UpperRadius());
 
 	m_shell_transform=dCreateGeomTransform(0);
 	dGeomTransformSetCleanup(m_shell_transform,0);
@@ -259,7 +257,7 @@ void CPHSimpleCharacter::Create(dVector3 sizes){
 	dGeomTransformSetInfo(m_shell_transform,1);
 	dGeomTransformSetInfo(m_hat_transform,1);
 	dGeomSetPosition(m_hat,0.f,m_cyl_hight,0.f);
-	dGeomSetPosition(m_geom_shell,0.f,m_cyl_hight/2.f-doun,0.f);
+	dGeomSetPosition(m_geom_shell, 0.f, Shape.ShellOffset(), 0.f);
 
 	dGeomTransformSetGeom(m_hat_transform,m_hat);
 
@@ -307,6 +305,7 @@ void CPHSimpleCharacter::Create(dVector3 sizes){
 	dSpaceAdd(m_space,m_cap_transform);
 	dGeomSetBody(m_cap_transform,m_body);
 	dGeomUserDataSetObjectContactCallback(m_cap,TestPathCallback);
+	dGeomGetUserData(m_cap)->StanceProbeSensor = true;
 	dGeomGetUserData(m_cap)->b_static_colide=false;
 
 	if(m_phys_ref_object)

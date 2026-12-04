@@ -596,6 +596,38 @@ arena_baked_nodes 1 42 ab $GridHash
         Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=0 reachable') 'The reverse route connects both ramp seams after native export.'
     }
 
+    $BendDirectory = Join-Path $Temp 'ramp-bend'
+    $null = New-Item -ItemType Directory -Path $BendDirectory
+    $BendCform = Join-Path $BendDirectory 'level.cform'
+    $Stream = [IO.MemoryStream]::new()
+    $Writer = [IO.BinaryWriter]::new($Stream)
+    try {
+        $Writer.Write([uint32] 4)
+        $Writer.Write([uint32] 6)
+        $Writer.Write([uint32] 4)
+        $Writer.Write([byte[]]::new(24))
+        foreach ($Coordinate in -1,-0.625,-1, -1,-0.625,1, 1.5,0,1, 1.5,0,-1, 5,1.75,1, 5,1.75,-1) {
+            $Writer.Write([single] $Coordinate)
+        }
+        foreach ($Field in 0,1,2,0, 0,2,3,0, 3,2,4,0, 3,4,5,0) { $Writer.Write([uint32] $Field) }
+        [IO.File]::WriteAllBytes($BendCform, $Stream.ToArray())
+    }
+    finally { $Writer.Dispose() }
+    $BendNodes = Join-Path $Temp 'ramp-bend.txt'
+    $BendGrid = Join-Path $Temp 'ramp-bend-level.ai'
+    $BendOptions = @(1, 0.125, '--bounds', -1,-2,-1, 5,4,1, '--standing', 0.2,1.8,30)
+    $Generated = & $NavigationPacker --generate-walk-grid $BendDirectory $Materials $BendNodes @BendOptions --seed 0 -0.375 0 --require 4 1.25 0 2>&1
+    $BendReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $BendNodes)
+    Assert-Result $BendReady "The real packer finds a route through a continuous change of ramp slope. Output: $($Generated -join ', ')"
+    if ($BendReady) {
+        $null = & $NavigationPacker --write-walk-grid $BendNodes $BendGrid 11 1 45 ab --bake-cover $BendDirectory $Materials
+        Assert-Result ($LASTEXITCODE -eq 0) 'The ramp-bend recipe writes and bakes cover as native level.ai.'
+        $Walk = & $NavigationPacker --check-walk-grid $BendGrid 0.125 --seed 0 -0.375 0 --require 4 1.25 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=4 reachable') 'The native grid retains the uphill route through the slope change.'
+        $Walk = & $NavigationPacker --check-walk-grid $BendGrid 0.125 --seed 4 1.25 0 --require 0 -0.375 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=0 reachable') 'The downhill ramp-to-ramp route survives native export.'
+    }
+
     [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))

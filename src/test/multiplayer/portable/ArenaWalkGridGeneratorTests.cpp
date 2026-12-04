@@ -482,12 +482,131 @@ bool CheckRampSweep()
 	Scene = LandingRamp();
 	Wall(Scene, 1.55f, .17f, .22f, 7);
 	Passed &= Expect(Generate(Scene, Materials, Corridor, Flat, Slope).has_value(), "Passable decoration stays passable across the seam.");
+	return Passed;
+}
+
+std::vector<Triangle> TwoRamps(f32 Before, f32 After, f32 Seam = 1.5f)
+{
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, Seam, (-1 - Seam) * Before, 0);
+	Floor(Scene, Seam, 6, 0, (6 - Seam) * After);
+	return Scene;
+}
+
+bool CheckRampBends()
+{
+	auto Corridor = RampCorridor();
+	Corridor.Arena.Minimum.Y = -2;
+	bool Passed = true;
+	for (const f32 After : {.5f, -.25f})
+	{
+		auto Scene = TwoRamps(.25f, After);
+		const Point Start[]{{0, -.375f, 0}}, End[]{{5, 3.5f * After, 0}};
+		const auto Across = Generate(Scene, Materials, Corridor, Start, End);
+		const auto Reverse = Generate(Scene, Materials, Corridor, End, Start);
+		Passed &= Expect(Across && Reverse && Across->size() == 6 && Reverse->size() == 6, "A continuous change of grade or crest connects both ways without step allowances.");
+		if (Across)
+		{
+			const auto Native = SerializedGrid::Write(*Across, {11, 1, {}, {1, 0}});
+			const auto Reloaded = Native ? Grid::Read(Native->GetBytes()) : Grid::Read({});
+			if (Expect(Reloaded.has_value(), "The joined ramps survive native serialization."))
+			{
+				const auto First = Reloaded->Project({1, -.125f, 0}, .01f);
+				const auto Second = Reloaded->Project({2, After * .5f, 0}, .01f);
+				const auto Nodes = Reloaded->GetNodes();
+				Passed &= Expect(First && Second && Nodes[*First].Links[2] == *Second && Nodes[*Second].Links[0] == *First, "Native export keeps both directional links across the different supporting planes.");
+			}
+			else
+			{
+				Passed = false;
+			}
+		}
+	}
+	auto Valley = TwoRamps(-.25f, .5f, 2.f);
+	constexpr Point Seam[]{{2, 0, 0}}, Ends[]{{0, .5f, 0}, {5, 1.5f, 0}};
+	const auto AtSeam = Generate(Valley, Materials, Corridor, Seam, Ends);
+	Passed &= Expect(AtSeam && AtSeam->size() == 6 && AtSeam->front().Position.Y == 0 && SerializedGrid::Write(*AtSeam, {11, 1, {}, {1, 0}}).has_value(), "Two nonflat planes under a valley seam produce one standing node that reaches both sides.");
+	std::ranges::reverse(Valley);
+	const auto Reordered = Generate(Valley, Materials, Corridor, Seam, Ends);
+	Passed &= Expect(Reordered && AtSeam && SerializeGeneratedNodes(*Reordered) == SerializeGeneratedNodes(*AtSeam), "The standing plane and links at the seam are deterministic under face reordering.");
+	auto SideCorridor = Corridor;
+	SideCorridor.Arena.Maximum.Z = 2;
+	constexpr Point Along[]{{2, 0, 1}};
+	const auto Sideways = Generate(Valley, Materials, SideCorridor, Seam, Along);
+	const u32 Forward = Sideways && !Sideways->empty() ? Sideways->front().Links[1] : NoNode;
+	Passed &= Expect(Sideways && Forward < Sideways->size() && (*Sideways)[Forward].Position.Z == 1, "A sideways link along the shared seam uses one native node at each center.");
+
+	std::vector<Triangle> Oblique;
+	Quad(Oblique, {-1, -.625f, -1}, {-1, -.625f, 1}, {2, .125f, 1}, {1, -.125f, -1});
+	Quad(Oblique, {1, -.125f, -1}, {2, .125f, 1}, {6, 2.125f, 1}, {6, 2.375f, -1});
+	constexpr Point ObliqueStart[]{{0, -.375f, 0}}, ObliqueEnd[]{{5, 1.75f, 0}};
+	const auto AcrossOblique = Generate(Oblique, Materials, Corridor, ObliqueStart, ObliqueEnd);
+	Passed &= Expect(AcrossOblique && AcrossOblique->size() == 6, "An oblique seam joins at a different height on each travel rail.");
+	for (auto& Face : Oblique)
+	{
+		for (auto& Vertex : Face.Points)
+		{
+			std::swap(Vertex.X, Vertex.Z);
+		}
+		std::swap(Face.Points[0], Face.Points[1]);
+	}
+	std::swap(Corridor.Arena.Maximum.X, Corridor.Arena.Maximum.Z);
+	constexpr Point EndZ[]{{0, 1.75f, 5}};
+	const auto AlongZ = Generate(Oblique, Materials, Corridor, ObliqueStart, EndZ);
+	Passed &= Expect(AlongZ && AlongZ->size() == 6, "An oblique ramp join works on the other native axis as well.");
+	return Passed;
+}
+
+bool CheckRampBendClearance()
+{
+	const auto Corridor = RampCorridor();
+	constexpr Point Before[]{{1, -.125f, 0}}, After[]{{2, .25f, 0}};
+	constexpr Point Both[]{Before[0], After[0]};
+	const auto DeniesCrossing = [&](xr_span<const Triangle> Scene, xr_span<const WorldBox> Excluded = {})
+	{
+		const auto Resting = Generate(Scene, Materials, Corridor, Both, {}, Excluded);
+		const auto Across = Generate(Scene, Materials, Corridor, Before, After, Excluded);
+		const auto Reverse = Generate(Scene, Materials, Corridor, After, Before, Excluded);
+		return Resting && Resting->size() >= 2 && (*Resting)[0].Links[2] == NoNode && (*Resting)[1].Links[0] == NoNode &&
+			   !Across && Across.error().Code == GenerateError::UnreachableRequired && !Reverse && Reverse.error().Code == GenerateError::UnreachableRequired;
+	};
+	auto Scene = TwoRamps(.25f, .5f);
+	Floor(Scene, 1.62f, 1.66f, 1.84f, 1.84f);
+	bool Passed = Expect(DeniesCrossing(Scene), "A ceiling that clears the shallower plane still blocks the actual raised sweep.");
+	Scene = TwoRamps(.25f, .5f);
+	Wall(Scene, 1.55f, .17f, .22f, 9);
+	Passed &= Expect(DeniesCrossing(Scene), "An invisible obstacle on the outer swept width blocks the ramp join.");
+	constexpr WorldBox Excluded[]{{{1.48f, .4f, -.1f}, {1.56f, .9f, .1f}}};
+	Passed &= Expect(DeniesCrossing(TwoRamps(.25f, .5f), Excluded), "A forbidden volume meeting only the join blocks both directions.");
+
 	Scene.clear();
 	Floor(Scene, -1, 1.5f, -.625f, 0);
-	Floor(Scene, 1.5f, 3.5f, 0, 1);
-	constexpr Point TwoSlopes[]{{1, -.125f, 0}};
-	const auto Bend = Generate(Scene, Materials, Corridor, TwoSlopes, Slope);
-	Passed &= Expect(!Bend && Bend.error().Code == GenerateError::UnreachableRequired, "Two nonflat planes with different slopes stay outside the flat-ramp join.");
+	Floor(Scene, 1.5f, 6, 0, 2.25f, 0, -1, .1f);
+	Floor(Scene, 1.625f, 6, .0625f, 2.25f, 0, .1f, 3);
+	Passed &= Expect(DeniesCrossing(Scene), "A gap in a side rail blocks a join with continuous center support.");
+
+	auto Stepped = Corridor;
+	Stepped.Steps = {.5f, .5f};
+	Scene.clear();
+	Floor(Scene, -1, 1.5f, -.625f, 0);
+	Floor(Scene, 1.5f, 6, .125f, 2.375f);
+	constexpr Point UpperLip[]{{2, .375f, 0}};
+	const auto Lip = Generate(Scene, Materials, Stepped, Before, UpperLip);
+	Passed &= Expect(!Lip && Lip.error().Code == GenerateError::UnreachableRequired, "A vertical lip between ramps stays disconnected with flat step limits enabled.");
+	Scene.clear();
+	Floor(Scene, -1, 1.5f, -.625f, 0);
+	Floor(Scene, 1.5f, 6, .125f, 1.25f);
+	constexpr Point ParallelUpper[]{{2, .25f, 0}};
+	const auto Parallel = Generate(Scene, Materials, Stepped, Before, ParallelUpper);
+	Passed &= Expect(!Parallel && Parallel.error().Code == GenerateError::UnreachableRequired, "Parallel offset ramps have no shared seam.");
+
+	Scene = TwoRamps(.25f, .5f);
+	Floor(Scene, 1.35f, 1.4f, 1.79f, 1.79f);
+	Passed &= Expect(Generate(Scene, Materials, Corridor, Before, After).has_value(), "Headroom over only the lower ramp is checked against its local floor plane.");
+	auto ShallowProfile = Corridor;
+	ShallowProfile.Standing.MaxSlopeDegrees = 20;
+	const auto Steep = Generate(TwoRamps(.25f, .5f), Materials, ShallowProfile, Before, After);
+	Passed &= Expect(!Steep && Steep.error().Code == GenerateError::UnreachableRequired, "Each plane at the join must qualify under the standing slope limit.");
 	return Passed;
 }
 
@@ -541,6 +660,8 @@ bool Run()
 	Passed &= CheckStepClearance();
 	Passed &= CheckRampTransitions();
 	Passed &= CheckRampSweep();
+	Passed &= CheckRampBends();
+	Passed &= CheckRampBendClearance();
 	Passed &= CheckLayersAndErrors();
 	if (Passed)
 	{

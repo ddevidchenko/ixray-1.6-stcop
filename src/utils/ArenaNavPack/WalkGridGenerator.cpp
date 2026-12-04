@@ -547,13 +547,13 @@ bool HasJoinedSupport(const Footprint& Area, SweepAxis Axis, const HalfPlane& Fi
 
 bool CanJoin(const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const Plane& First, const Plane& Second, bool EndOnSecond, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
 {
-	if (First.IsFlat() == Second.IsFlat())
+	const f64 X = First.SlopeX - Second.SlopeX, Z = First.SlopeZ - Second.SlopeZ;
+	if (X == 0.0 && Z == 0.0)
 	{
 		return false;
 	}
-	// The supporting planes meet along an XZ line. Coverage must meet at that line,
+	// Nonparallel supports meet along an XZ line. Coverage must meet at that line,
 	// which rules out seams with a gap or a height discontinuity.
-	const f64 X = First.SlopeX - Second.SlopeX, Z = First.SlopeZ - Second.SlopeZ;
 	const f64 Scale = std::hypot(X, Z);
 	const HalfPlane Seam{X / Scale, Z / Scale, (First.Offset - Second.Offset) / Scale};
 	if (!Seam.Splits(Area))
@@ -829,10 +829,10 @@ private:
 			if (!Result.empty())
 			{
 				const auto& Previous = Result.back();
-				// The join can put both support planes under one center at the same native height.
-				const bool SameSeamHeight = Previous.Floor.IsFlat() != Candidate.Floor.IsFlat() &&
-											std::abs(f64(Previous.Center.Y) - Candidate.Center.Y) <= ContactTolerance;
-				if (SameSeamHeight || Previous.Floor.Matches(Candidate.Floor, Area))
+				// Merge same-height candidates at a proven join into one standing node.
+				if (Previous.Floor.Matches(Candidate.Floor, Area) ||
+					(std::abs(f64(Previous.Center.Y) - Candidate.Center.Y) <= ContactTolerance &&
+					 CanJoin(Area, SweepAxis::Both, Faces, Center, Previous.Floor, Candidate.Floor, true, Settings, Excluded)))
 				{
 					continue;
 				}

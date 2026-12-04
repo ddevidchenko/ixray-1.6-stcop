@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace CoopWorkerIpcTests
+{
+bool Run();
+}
+
 namespace CoopMapTransferTests
 {
 bool RunWorker();
@@ -289,6 +294,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-worker-ipc") == 0)
+	{
+		return CoopWorkerIpcTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-map-worker") == 0)
 	{
 		return CoopMapTransferTests::RunWorker() ? EXIT_SUCCESS : EXIT_FAILURE;

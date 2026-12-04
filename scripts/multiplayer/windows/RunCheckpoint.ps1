@@ -6,7 +6,7 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
     [string] $Revision,
 
-    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime', 'CoopImport', 'CoopRenderImport')]
+    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime', 'CoopImport', 'CoopRenderImport', 'CoopTwoMap')]
     [string] $Mode = 'Portable',
 
     [string] $ResultsRoot,
@@ -35,9 +35,9 @@ if ($LanCase -and ($Mode -ne 'BaselineRuntime' -or !$LanHostAddress -or !$LanGue
 if (!$LanCase -and ($LanHostAddress -or $LanGuestAddress -or $WanIsolated -or $PSBoundParameters.ContainsKey('LanPort'))) {
     throw 'LAN options require -RuntimeCase CoopLanHost or CoopLanGuests.'
 }
-$ImportMode = $Mode -in @('CoopImport', 'CoopRenderImport')
+$ImportMode = $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
 if ($ImportMode -ne [bool] $AnomalyRoot) {
-    throw 'CoopImport and CoopRenderImport require -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
+    throw 'CoopImport, CoopRenderImport and CoopTwoMap require -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
 }
 if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
     throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
@@ -277,6 +277,17 @@ try {
             . (Join-Path $RuntimeScripts 'CoopRenderImport.ps1')
             $Runtime = Initialize-CoopPreviewRuntime $GameDataRoot $Report.import.payloadDirectory $Workspace $Config
             $Report.status = Invoke-CoopRenderedImport $Runtime $Config $BinaryDirectory $Definition.CoopImport.maps
+        }
+        elseif ($Mode -eq 'CoopTwoMap') {
+            . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
+            $WorkerSource = Join-Path $Source 'src/test/multiplayer/portable'
+            $WorkerBuild = Join-Path $Workspace 'worker'
+            $WorkerConfigure = @('-S', $WorkerSource, '-B', $WorkerBuild, '-A', 'x64', '-DIXRAY_COOP_WORKER_PROBE=ON')
+            $null = Invoke-CheckpointStep 'configure-coop-worker' $CMake $WorkerConfigure $Source $Config.configureTimeoutSeconds
+            $null = Invoke-CheckpointStep 'build-coop-worker' $CMake @('--build', $WorkerBuild, '--config', $Config.configuration,
+                '--parallel', '--target', 'CoopWorkerProbe') $Source $Config.buildTimeoutSeconds
+            $Program = Join-Path $WorkerBuild "$($Config.configuration)/CoopWorkerProbe.exe"
+            $Report.status = Invoke-CoopTwoMapProbe $Program $Workspace $Config.workerTimeoutSeconds
         }
         else {
             $Report.status = $Preflight

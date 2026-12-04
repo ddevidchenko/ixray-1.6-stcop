@@ -20,6 +20,11 @@
                 "step": "coop-map-transfer"
             },
             {
+                "name": "Multiplayer.CoopWorkerIpc",
+                "successMessage": "Co-op worker IPC checks passed",
+                "step": "coop-worker-ipc"
+            },
+            {
                 "name": "Multiplayer.MapSyncDeadline",
                 "successMessage": "Map sync deadline checks passed",
                 "step": "map-sync-deadline"
@@ -383,6 +388,14 @@
             {"source": "k00_marsh", "destination": "l01_escape", "changer": "mar_level_changer_to_escape_1", "restrictor": "mar_space_restrictor_to_escape_1"},
             {"source": "k00_marsh", "destination": "l01_escape", "changer": "mar_level_changer_to_escape_2", "restrictor": "mar_space_restrictor_to_escape_2"}
         ]
+    },
+    "CoopTwoMap": {
+        "workItems": ["COOP-003"],
+        "configuration": "RelWithDebInfo",
+        "targets": ["xrCompress"],
+        "configureTimeoutSeconds": 1200,
+        "buildTimeoutSeconds": 3600,
+        "workerTimeoutSeconds": 180
     },
     "CoopRenderImport": {
         "workItems": ["COOP-002"],

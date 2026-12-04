@@ -15,6 +15,7 @@ add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp
     CoopMapTransferTests.cpp
+    CoopWorkerIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
     LegacyMultipacketTests.cpp
@@ -79,7 +80,8 @@ add_test(NAME Multiplayer.Sequence COMMAND TestMultiplayerUnit)
 add_test(NAME Multiplayer.MapSyncDeadline COMMAND TestMultiplayerUnit --map-sync)
 add_test(NAME Multiplayer.CoopMapWorker COMMAND TestMultiplayerUnit --coop-map-worker)
 add_test(NAME Multiplayer.CoopMapTransfer COMMAND TestMultiplayerUnit --coop-map-transfer)
-set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer PROPERTIES LABELS multiplayer)
+add_test(NAME Multiplayer.CoopWorkerIpc COMMAND TestMultiplayerUnit --coop-worker-ipc)
+set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.LegacyStartup COMMAND TestMultiplayerUnit --legacy-startup)
 add_test(NAME Multiplayer.LegacyMultipacket COMMAND TestMultiplayerUnit --legacy-multipacket)
@@ -164,6 +166,35 @@ set_tests_properties(Multiplayer.ArenaNavigationPackage PROPERTIES LABELS multip
 
 add_executable(ArenaNavPack ../../../utils/ArenaNavPack/main.cpp)
 target_link_libraries(ArenaNavPack PRIVATE ArenaNavigationFormat)
+
+option(IXRAY_COOP_WORKER_PROBE "Build the co-op two-process map-worker checkpoint" OFF)
+if(IXRAY_COOP_WORKER_PROBE)
+    if(NOT TARGET SDL3::SDL3)
+        find_package(SDL3 3.2 CONFIG QUIET)
+    endif()
+    if(NOT TARGET SDL3::SDL3)
+        include(FetchContent)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+        set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+        FetchContent_Declare(SDL3
+            URL https://github.com/libsdl-org/SDL/archive/refs/tags/release-3.2.22.tar.gz
+            DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        )
+        FetchContent_MakeAvailable(SDL3)
+    endif()
+    add_executable(CoopWorkerProbe CoopWorkerProbe.cpp ../../../xrNetServer/Multiplayer/CoopWorkerProcess.cpp)
+    target_link_libraries(CoopWorkerProbe PRIVATE xrNetServerMultiplayer ArenaNavigationFormat SDL3::SDL3)
+    target_compile_features(CoopWorkerProbe PRIVATE cxx_std_23)
+    set_target_properties(CoopWorkerProbe PROPERTIES CXX_EXTENSIONS OFF)
+    if(WIN32 AND TARGET SDL3::SDL3-shared)
+        add_custom_command(TARGET CoopWorkerProbe POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL3::SDL3-shared> $<TARGET_FILE_DIR:CoopWorkerProbe>
+        )
+    endif()
+    add_test(NAME Multiplayer.CoopWorkerProcesses COMMAND CoopWorkerProbe --synthetic)
+    set_tests_properties(Multiplayer.CoopWorkerProcesses PROPERTIES LABELS multiplayer TIMEOUT 30)
+endif()
 
 add_test(NAME Multiplayer.DedicatedArenaNavigation COMMAND TestMultiplayerUnit --dedicated-arena-nav)
 set_tests_properties(Multiplayer.DedicatedArenaNavigation PROPERTIES LABELS multiplayer)

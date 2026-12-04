@@ -1,0 +1,81 @@
+#Requires -Version 7.4
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/CoopTwoMap.ps1')
+
+$Import = @{
+    payloadDirectory = (Join-Path ([IO.Path]::GetTempPath()) 'extracted Anomaly/fixture')
+    evidence = @{ maps = @(
+        @{ map = 'l01_escape'; status = 'compatible'; aiNodes = 10; arrivals = @(@{ destination = 'k00_marsh'; levelNode = 15 }) }
+        @{ map = 'k00_marsh'; status = 'compatible'; aiNodes = 20; arrivals = @(@{ destination = 'l01_escape'; levelNode = 4 }) }
+    ) }
+}
+$Log = @'
+COOP-003 split source_pid=10 target_pid=11
+COOP-003 reunion passed
+COOP-003 fault before-commit stopped_pid=21 exit=1 recovery_pid=20 recovery_map=0
+COOP-003 fault after-commit stopped_pid=31 exit=1 recovery_pid=32 recovery_map=1
+COOP-003 two-map IPC checks passed
+'@
+$Workers = @'
+COOP-003 worker map=0 incarnation=1 grid_nodes=10 collision_faces=6
+COOP-003 worker map=1 incarnation=1 grid_nodes=20 collision_faces=8
+COOP-003 worker map=1 incarnation=2 grid_nodes=20 collision_faces=8
+'@
+$Failures = [Collections.Generic.List[string]]::new()
+function Assert-Result([bool] $Condition, [string] $Description) {
+    if (!$Condition) { $Failures.Add($Description) }
+}
+
+$Arguments = @(New-CoopTwoMapArguments $Import)
+Assert-Result (($Arguments -join '|') -ceq (@('--maps', (Join-Path $Import.payloadDirectory 'levels/l01_escape'), '4',
+    (Join-Path $Import.payloadDirectory 'levels/k00_marsh'), '15') -join '|')) 'The worker gets both staged map directories and each incoming arrival node without shell splitting.'
+$Evidence = Get-CoopTwoMapEvidence $Log $Workers $Import
+Assert-Result ($Evidence.status -ceq 'passed' -and @($Evidence.faults).Count -eq 2 -and @($Evidence.workers).Count -eq 3) 'A successful checkpoint retains both faults and all loaded worker incarnations.'
+foreach ($Case in @(
+    $Log.Replace('target_pid=11', 'target_pid=10'),
+    $Log.Replace('stopped_pid=31 exit=1', 'stopped_pid=31 exit=0'),
+    $Log.Replace('recovery_pid=32 recovery_map=1', 'recovery_pid=31 recovery_map=1'),
+    $Log.Replace('recovery_pid=32 recovery_map=1', 'recovery_pid=32 recovery_map=0'),
+    $Log.Replace('COOP-003 reunion passed', ''),
+    ($Log + "`nCOOP-003 two-map IPC checks passed")
+)) {
+    Assert-Result ((Get-CoopTwoMapEvidence $Case $Workers $Import).status -ceq 'failed') 'A success marker cannot hide invalid process identity, a missing reunion, or the wrong recovery.'
+}
+Assert-Result ((Get-CoopTwoMapEvidence $Log ($Workers.Replace('grid_nodes=20', 'grid_nodes=21')) $Import).status -ceq 'failed') 'A worker must open the same native grid that preflight checked.'
+Assert-Result ((Get-CoopTwoMapEvidence $Log ($Workers.Replace('map=1 incarnation=2', 'map=0 incarnation=2')) $Import).status -ceq 'failed') 'The replacement must load the committed map with a fresh incarnation.'
+
+$Incomplete = $Import.Clone()
+$Incomplete.evidence = @{ maps = @($Import.evidence.maps[0]) }
+$Rejected = $false
+try { $null = New-CoopTwoMapArguments $Incomplete }
+catch { $Rejected = $true }
+Assert-Result $Rejected 'A probe cannot run against a preflight that omitted one map.'
+$EarlyPass = "COOP-003 two-map IPC checks passed`n" + ($Log -replace '(?m)^COOP-003 two-map IPC checks passed$', '')
+Assert-Result ((Get-CoopTwoMapEvidence $EarlyPass $Workers $Import).status -ceq 'failed') 'The verdict only follows completed recovery evidence.'
+
+$Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
+try {
+    $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))
+    $Report = @{ import = $Import }
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-two-map' -and $Program -ceq 'CoopWorkerProbe.exe' -and $Directory -ceq $Bundle -and $Timeout -eq 180 -and
+            $Steps[2] -ceq '4' -and $Steps[4] -ceq '15') 'The checkpoint runs the built probe with the paired arrival nodes and a process deadline.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-two-map.stdout.log') -Value $Log
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-two-map.stderr.log') -Value $Workers
+        if ($FailedProcess) { throw 'Synthetic process failure after output.' }
+    }
+    $FailedProcess = $false
+    $Result = Invoke-CoopTwoMapProbe 'CoopWorkerProbe.exe' $Bundle 180
+    Assert-Result ($Result -ceq 'coop_two_map_ipc_passed' -and $Report.import.twoMap.status -ceq 'passed') 'The Windows wrapper records parsed successful evidence.'
+    $FailedProcess = $true
+    $Rejected = $false
+    try { $null = Invoke-CoopTwoMapProbe 'CoopWorkerProbe.exe' $Bundle 180 }
+    catch { $Rejected = $true }
+    Assert-Result ($Rejected -and $Report.import.twoMap.status -ceq 'failed' -and $Report.import.twoMap.faults.Count -eq 2) 'A process failure cannot pass, and the runner retains partial evidence.'
+}
+finally { Remove-Item -LiteralPath $Bundle -Recurse -Force }
+
+if ($Failures.Count) { throw ($Failures -join [Environment]::NewLine) }
+Write-Host 'COOP-003 two-map checkpoint evidence checks passed'
+

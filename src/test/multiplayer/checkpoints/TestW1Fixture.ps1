@@ -628,6 +628,42 @@ arena_baked_nodes 1 42 ab $GridHash
         Assert-Result ($LASTEXITCODE -eq 0 -and $Walk -ccontains 'required[0] node=0 reachable') 'The downhill ramp-to-ramp route survives native export.'
     }
 
+    $CrouchDirectory = Join-Path $Temp 'crouch-corridor'
+    $null = New-Item -ItemType Directory -Path $CrouchDirectory
+    $CrouchCform = Join-Path $CrouchDirectory 'level.cform'
+    $Stream = [IO.MemoryStream]::new()
+    $Writer = [IO.BinaryWriter]::new($Stream)
+    try {
+        $Writer.Write([uint32] 4)
+        $Writer.Write([uint32] 8)
+        $Writer.Write([uint32] 4)
+        $Writer.Write([byte[]]::new(24))
+        foreach ($Coordinate in -1,0,-1, -1,0,1, 4,0,1, 4,0,-1, 0.6,1.3,-1, 0.6,1.3,1, 2.4,1.3,1, 2.4,1.3,-1) {
+            $Writer.Write([single] $Coordinate)
+        }
+        foreach ($Field in 0,1,2,0, 0,2,3,0, 4,5,6,0, 4,6,7,0) { $Writer.Write([uint32] $Field) }
+        [IO.File]::WriteAllBytes($CrouchCform, $Stream.ToArray())
+    }
+    finally { $Writer.Dispose() }
+    $CrouchNodes = Join-Path $Temp 'crouch-nodes.txt'
+    $CrouchGrid = Join-Path $CrouchDirectory 'level.ai'
+    $CrouchOptions = @(1, 0.125, '--bounds', -1,-1,-1, 4,4,1, '--standing', 0.25,1.8,30)
+    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --seed 0 0 0 --require 3 0 0 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and !(Test-Path -LiteralPath $CrouchNodes)) 'The low corridor is unreachable in standing-only generation.'
+    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --crouch 0.15 1.1 --seed 0 0 0 --require 3 0 0 2>&1
+    $CrouchReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $CrouchNodes)
+    Assert-Result $CrouchReady "The real packer finds the opted-in crouch route. Output: $($Generated -join ', ')"
+    if ($CrouchReady) {
+        $Recipe = Get-Content -Raw -LiteralPath $CrouchNodes
+        Assert-Result ($Recipe.StartsWith("arena_baked_nodes 2 0 0 -`n") -and $Recipe.Contains("1 0 0 126 0 0 - - - - crouching 0 - 2 -`n")) 'The portable recipe records crouch links without a standing route.'
+        $Rejected = & $NavigationPacker --write-walk-grid $CrouchNodes $CrouchGrid 11 1 46 ab 2>&1
+        Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'native level[.]ai.*crouch stance' -and
+            !(Test-Path -LiteralPath $CrouchGrid)) 'Native writing refuses stance recipes without creating level.ai.'
+        $Rejected = & $NavigationPacker --bake-package $CrouchDirectory $Materials w1_arena 1.0 $CrouchNodes 11 1 47 ab 2>&1
+        Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'native level[.]ai.*crouch stance' -and
+            !(Test-Path -LiteralPath $CrouchGrid) -and !(Test-Path -LiteralPath (Join-Path $CrouchDirectory 'level.navlinks'))) 'Staging refuses stance recipes before publishing a grid or package.'
+    }
+
     [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))

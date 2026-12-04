@@ -3,6 +3,7 @@
 #include "GameMaterialReader.h"
 #include "NativeGridWriter.h"
 
+#include <optional>
 #include <string>
 
 namespace Multiplayer::ArenaWalkGrid
@@ -11,6 +12,12 @@ struct WorldBox
 {
 	Point Minimum;
 	Point Maximum;
+};
+
+struct BodyDimensions
+{
+	f32 HalfWidth;
+	f32 Height;
 };
 
 struct StandingProfile
@@ -34,6 +41,8 @@ struct GenerateSettings
 	f32 CellSize;
 	f32 HeightTolerance;
 	StepLimits Steps{};
+	// Optional nested body profile. Both stances share the slope and step limits.
+	std::optional<BodyDimensions> Crouching{};
 };
 
 enum class GenerateError

@@ -4,9 +4,16 @@
 #include "../../xrGame/Multiplayer/ArenaNavigationPackage.h"
 
 #include <functional>
+#include <optional>
 
 namespace Multiplayer::ArenaWalkGrid
 {
+struct CrouchTraversal
+{
+	bool Required = false;
+	xr_array<u32, 4> Links{NoNode, NoNode, NoNode, NoNode};
+};
+
 // Plane and cover words are already encoded in native format. Links use source IDs.
 struct BakedNode
 {
@@ -15,6 +22,8 @@ struct BakedNode
 	u16 HighCover;
 	u16 LowCover;
 	xr_array<u32, 4> Links{NoNode, NoNode, NoNode, NoNode};
+	// Absent for standing-only nodes. A present entry carries a separate set of crouching links.
+	std::optional<CrouchTraversal> Crouch{};
 };
 
 struct CoverWords
@@ -46,7 +55,8 @@ enum class WriteError
 	InvalidBounds,
 	InvalidPosition,
 	DuplicatePosition,
-	InvalidLink
+	InvalidLink,
+	UnsupportedStance
 };
 
 struct WriteIssue

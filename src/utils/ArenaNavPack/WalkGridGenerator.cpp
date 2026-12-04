@@ -514,9 +514,9 @@ std::vector<const Face*> SupportingFaces(const Footprint& Area, const Plane& Flo
 	return Supports;
 }
 
-bool CanStand(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+bool CanFollowSinglePlane(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, f64 BodyHeight, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
 {
-	if (!SweepClear(Area, Floor, Settings.Standing.Height, Faces, Settings.Arena, Excluded))
+	if (!SweepClear(Area, Floor, BodyHeight, Faces, Arena, Excluded))
 	{
 		return false;
 	}
@@ -545,7 +545,7 @@ bool HasJoinedSupport(const Footprint& Area, SweepAxis Axis, const HalfPlane& Fi
 			(!Second || LeadingSupport(SecondSupports, *Second) >= 1.0 - SeamTolerance); });
 }
 
-bool CanJoin(const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const Plane& First, const Plane& Second, bool EndOnSecond, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+bool CanJoin(const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const Plane& First, const Plane& Second, bool EndOnSecond, f64 BodyHeight, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
 {
 	const f64 X = First.SlopeX - Second.SlopeX, Z = First.SlopeZ - Second.SlopeZ;
 	if (X == 0.0 && Z == 0.0)
@@ -572,21 +572,21 @@ bool CanJoin(const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> F
 			return false;
 		}
 		return HasJoinedSupport(Area, Axis, FirstSide, FirstSupports, SecondSupports) &&
-			   SweepClear(Area, First, Settings.Standing.Height, Faces, Settings.Arena, Excluded, &FirstSide) &&
-			   SweepClear(Area, Second, Settings.Standing.Height, Faces, Settings.Arena, Excluded, &SecondSide);
+			   SweepClear(Area, First, BodyHeight, Faces, Arena, Excluded, &FirstSide) &&
+			   SweepClear(Area, Second, BodyHeight, Faces, Arena, Excluded, &SecondSide);
 	};
 	return Fits(Seam) || Fits(Seam.Opposite());
 }
 
-bool CanFollowPlane(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+bool CanFollowPlane(const Footprint& Area, const Plane& Floor, SweepAxis Axis, xr_span<const Face* const> Faces, const Rail& Centers, f64 BodyHeight, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
 {
-	if (CanStand(Area, Floor, Axis, Faces, Settings, Excluded))
+	if (CanFollowSinglePlane(Area, Floor, Axis, Faces, BodyHeight, Arena, Excluded))
 	{
 		return true;
 	}
-	// A standing footprint or a path whose centers stay on one plane can still overhang a joined plane.
+	// A stationary footprint or a path whose centers stay on one plane can still overhang a joined plane.
 	return std::ranges::any_of(Faces, [&](const Face* Face)
-							   { return Face->Floor && CanJoin(Area, Axis, Faces, Centers, Floor, *Face->Floor, false, Settings, Excluded); });
+							   { return Face->Floor && CanJoin(Area, Axis, Faces, Centers, Floor, *Face->Floor, false, BodyHeight, Arena, Excluded); });
 }
 
 using Cell = std::pair<u32, u32>;
@@ -595,8 +595,11 @@ std::optional<Cell> LastCell(const GenerateSettings& Settings)
 {
 	const auto& [Min, Max] = Settings.Arena;
 	const auto& Profile = Settings.Standing;
+	const auto& Crouch = Settings.Crouching;
 	if (!ValidBox(Settings.Arena) || !std::isfinite(Settings.CellSize) || Settings.CellSize <= 0.f ||
 		!(std::isfinite(Profile.HalfWidth) && Profile.HalfWidth > 0.f && std::isfinite(Profile.Height) && Profile.Height > 0.f) ||
+		(Crouch && !(Crouch->HalfWidth > 0.f && Crouch->HalfWidth <= Profile.HalfWidth &&
+					 Crouch->Height > 0.f && Crouch->Height <= Profile.Height)) ||
 		!(Profile.MaxSlopeDegrees >= 0.f && Profile.MaxSlopeDegrees < 90.f) ||
 		!std::isfinite(Settings.Steps.MaxUp) || Settings.Steps.MaxUp < 0.f ||
 		!std::isfinite(Settings.Steps.MaxDown) || Settings.Steps.MaxDown < 0.f ||
@@ -622,25 +625,37 @@ std::optional<Cell> LastCell(const GenerateSettings& Settings)
 	return Cell{u32(SizeX), u32(SizeZ)};
 }
 
+enum class Stance
+{
+	Standing,
+	Crouching
+};
+
 struct Layer
 {
 	Point Center;
 	Plane Floor;
+	bool Standing = false;
+	bool Crouching = false;
 	u32 Node = NoNode;
+
+	bool Supports(Stance Pose) const
+	{
+		return Pose == Stance::Standing ? Standing : Crouching;
+	}
 };
 
-bool CanStep(const Layer& First, const Layer& Last, const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, const GenerateSettings& Settings, xr_span<const WorldBox> Excluded)
+bool CanStep(const Layer& First, const Layer& Last, const Footprint& Area, SweepAxis Axis, xr_span<const Face* const> Faces, BodyDimensions Body, const WorldBox& Arena, xr_span<const WorldBox> Excluded)
 {
 	const bool Up = First.Center.Y < Last.Center.Y;
 	const auto& Lower = Up ? First : Last;
 	const auto& Upper = Up ? Last : First;
 	const f64 Rise = Upper.Floor.Offset - Lower.Floor.Offset;
-	const f64 BodyHeight = Settings.Standing.Height;
-	const auto LowerFootprint = Sweep(Lower.Center, Lower.Center, Settings.Standing.HalfWidth);
+	const auto LowerFootprint = Sweep(Lower.Center, Lower.Center, Body.HalfWidth);
 	// A lift (or settle) occupies the whole vertical column at the lower tread.
 	// The horizontal part moves at upper tread height and can touch the riser at the feet.
-	if (!SweepClear(LowerFootprint, Lower.Floor, BodyHeight + Rise, Faces, Settings.Arena, Excluded) ||
-		!SweepClear(Area, Upper.Floor, BodyHeight, Faces, Settings.Arena, Excluded))
+	if (!SweepClear(LowerFootprint, Lower.Floor, f64(Body.Height) + Rise, Faces, Arena, Excluded) ||
+		!SweepClear(Area, Upper.Floor, Body.Height, Faces, Arena, Excluded))
 	{
 		return false;
 	}
@@ -697,17 +712,28 @@ public:
 					continue;
 				}
 				const Cell Next{u32(NextX), u32(NextZ)};
-				const auto Match = FindNeighbor(Origin, Layers(Next), Dx ? SweepAxis::X : SweepAxis::Z);
-				if (!Match)
+				const auto& Nearby = Layers(Next);
+				// A node that admits both poses allows a stance change before starting the next sweep.
+				for (const Stance Pose : {Stance::Standing, Stance::Crouching})
 				{
-					continue;
+					if (!Origin.Supports(Pose))
+					{
+						continue;
+					}
+					const auto Match = FindNeighbor(Origin, Nearby, Dx ? SweepAxis::X : SweepAxis::Z, Pose);
+					if (!Match)
+					{
+						continue;
+					}
+					const u32 Node = Visit({Next, *Match});
+					if (Node == NoNode)
+					{
+						return std::unexpected(GenerateIssue{GenerateError::NodeLimit});
+					}
+					auto& From = Nodes[Origin.Node];
+					auto& Links = Pose == Stance::Standing ? From.Links : From.Crouch->Links;
+					Links[Slot] = Node;
 				}
-				const u32 Node = Visit({Next, *Match});
-				if (Node == NoNode)
-				{
-					return std::unexpected(GenerateIssue{GenerateError::NodeLimit});
-				}
-				Nodes[Origin.Node].Links[Slot] = Node;
 			}
 		}
 		for (std::size_t Index = 0; Index < Required.size(); ++Index)
@@ -730,19 +756,20 @@ private:
 	std::vector<Location> Pending;
 	std::vector<BakedNode> Nodes;
 
-	std::optional<std::size_t> FindNeighbor(const Layer& Origin, xr_span<const Layer> Nearby, SweepAxis Axis) const
+	std::optional<std::size_t> FindNeighbor(const Layer& Origin, xr_span<const Layer> Nearby, SweepAxis Axis, Stance Pose) const
 	{
 		if (Nearby.empty())
 		{
 			return {};
 		}
 		const auto& Target = Nearby.front().Center;
-		const auto Area = Sweep(Origin.Center, Target, Settings.Standing.HalfWidth);
+		const BodyDimensions Body = Pose == Stance::Standing ? BodyDimensions{Settings.Standing.HalfWidth, Settings.Standing.Height} : *Settings.Crouching;
+		const auto Area = Sweep(Origin.Center, Target, Body.HalfWidth);
 		const Rail Centers{Origin.Center.X, Origin.Center.Z, Target.X, Target.Z};
 		const auto Faces = Mesh.Query(Area);
 		const auto Match = std::ranges::find_if(Nearby, [&](const Layer& Option)
-												{ return Origin.Floor.Matches(Option.Floor, Area); });
-		if (Match != Nearby.end() && CanFollowPlane(Area, Origin.Floor, Axis, Faces, Centers, Settings, Excluded))
+												{ return Option.Supports(Pose) && Origin.Floor.Matches(Option.Floor, Area); });
+		if (Match != Nearby.end() && CanFollowPlane(Area, Origin.Floor, Axis, Faces, Centers, Body.Height, Settings.Arena, Excluded))
 		{
 			return std::size_t(Match - Nearby.begin());
 		}
@@ -750,7 +777,8 @@ private:
 		std::optional<std::size_t> Join;
 		for (std::size_t Index = 0; Index < Nearby.size(); ++Index)
 		{
-			if (CanJoin(Area, Axis, Faces, Centers, Origin.Floor, Nearby[Index].Floor, true, Settings, Excluded))
+			const auto& Target = Nearby[Index];
+			if (Target.Supports(Pose) && CanJoin(Area, Axis, Faces, Centers, Origin.Floor, Target.Floor, true, Body.Height, Settings.Arena, Excluded))
 			{
 				if (Join)
 				{
@@ -773,7 +801,7 @@ private:
 		for (std::size_t Index = 0; Index < Nearby.size(); ++Index)
 		{
 			const auto& Target = Nearby[Index];
-			if (!Target.Floor.IsFlat())
+			if (!Target.Supports(Pose) || !Target.Floor.IsFlat())
 			{
 				continue;
 			}
@@ -781,7 +809,7 @@ private:
 			const f64 Rise = std::abs(Delta);
 			const f64 Limit = Delta > 0.0 ? Settings.Steps.MaxUp : Settings.Steps.MaxDown;
 			if (Rise <= ContactTolerance || Rise > Limit || Rise > BestRise + ContactTolerance ||
-				!CanStep(Origin, Target, Area, Axis, Faces, Settings, Excluded))
+				!CanStep(Origin, Target, Area, Axis, Faces, Body, Settings.Arena, Excluded))
 			{
 				continue;
 			}
@@ -806,8 +834,12 @@ private:
 		const auto& Min = Settings.Arena.Minimum;
 		const f32 X = f32(f64(Min.X) + f64(Id.first) * Settings.CellSize);
 		const f32 Z = f32(f64(Min.Z) + f64(Id.second) * Settings.CellSize);
-		const Footprint Area = Sweep({X, 0.f, Z}, {X, 0.f, Z}, Settings.Standing.HalfWidth);
-		const auto Faces = Mesh.Query(Area);
+		const Point At{X, 0.f, Z};
+		const Footprint StandingArea = Sweep(At, At, Settings.Standing.HalfWidth);
+		const auto& Crouch = Settings.Crouching;
+		const auto CrouchingArea = Crouch ? Sweep(At, At, Crouch->HalfWidth) : Footprint{};
+		// The narrower footprint reuses the candidates from the standing query.
+		const auto Faces = Mesh.Query(StandingArea);
 		std::vector<Layer> Candidates;
 		for (const auto* Face : Faces)
 		{
@@ -824,23 +856,38 @@ private:
 		std::ranges::sort(Candidates, {}, [](const Layer& Candidate)
 						  { return std::tuple(Candidate.Center.Y, Candidate.Floor.SlopeX, Candidate.Floor.SlopeZ, Candidate.Floor.Offset); });
 		const Rail Center{X, Z, X, Z};
-		for (const auto& Candidate : Candidates)
+		for (auto Candidate : Candidates)
 		{
-			if (!Result.empty())
+			if (!Result.empty() && Result.back().Floor.Matches(Candidate.Floor, StandingArea))
 			{
-				const auto& Previous = Result.back();
-				// Merge same-height candidates at a proven join into one standing node.
-				if (Previous.Floor.Matches(Candidate.Floor, Area) ||
-					(std::abs(f64(Previous.Center.Y) - Candidate.Center.Y) <= ContactTolerance &&
-					 CanJoin(Area, SweepAxis::Both, Faces, Center, Previous.Floor, Candidate.Floor, true, Settings, Excluded)))
+				continue;
+			}
+			Candidate.Standing = CanFollowPlane(StandingArea, Candidate.Floor, SweepAxis::Both, Faces, Center, Settings.Standing.Height, Settings.Arena, Excluded);
+			Candidate.Crouching = Crouch && CanFollowPlane(CrouchingArea, Candidate.Floor, SweepAxis::Both, Faces, Center, Crouch->Height, Settings.Arena, Excluded);
+			if (!Candidate.Standing && !Candidate.Crouching)
+			{
+				continue;
+			}
+			if (!Result.empty() && std::abs(f64(Result.back().Center.Y) - Candidate.Center.Y) <= ContactTolerance)
+			{
+				auto& Previous = Result.back();
+				const auto Joins = [&](const Footprint& Area, f64 Height)
 				{
+					return CanJoin(Area, SweepAxis::Both, Faces, Center, Previous.Floor, Candidate.Floor, true, Height, Settings.Arena, Excluded);
+				};
+				// Keep a single node at a proven seam using a plane that preserves both candidates' stances.
+				if ((Previous.Standing && Candidate.Standing && Joins(StandingArea, Settings.Standing.Height)) ||
+					(Previous.Crouching && Candidate.Crouching && Joins(CrouchingArea, Crouch->Height)))
+				{
+					if ((!Candidate.Standing || Previous.Standing) && (!Candidate.Crouching || Previous.Crouching))
+					{
+						continue;
+					}
+					Previous = Candidate;
 					continue;
 				}
 			}
-			if (CanFollowPlane(Area, Candidate.Floor, SweepAxis::Both, Faces, Center, Settings, Excluded))
-			{
-				Result.push_back(Candidate);
-			}
+			Result.push_back(Candidate);
 		}
 		return Result;
 	}
@@ -903,6 +950,10 @@ private:
 		}
 		Candidate.Node = u32(Nodes.size());
 		Nodes.push_back({Candidate.Center, Candidate.Floor.Pack(), 0, 0});
+		if (Candidate.Crouching)
+		{
+			Nodes.back().Crouch = CrouchTraversal{!Candidate.Standing};
+		}
 		Pending.push_back(Item);
 		return Candidate.Node;
 	}
@@ -941,12 +992,12 @@ std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes)
 {
 	std::ostringstream Output;
 	Output.imbue(std::locale::classic());
-	Output << std::setprecision(std::numeric_limits<f32>::max_digits10) << "arena_baked_nodes 1 0 0 -\n";
-	for (const auto& Node : Nodes)
+	const bool HasCrouch = std::ranges::any_of(Nodes, [](const BakedNode& Node)
+											   { return Node.Crouch.has_value(); });
+	Output << std::setprecision(std::numeric_limits<f32>::max_digits10) << "arena_baked_nodes " << (HasCrouch ? '2' : '1') << " 0 0 -\n";
+	const auto WriteLinks = [&](const xr_array<u32, 4>& Links)
 	{
-		const auto [X, Y, Z] = Node.Position;
-		Output << X << ' ' << Y << ' ' << Z << ' ' << Node.Plane << " 0 0";
-		for (u32 Link : Node.Links)
+		for (u32 Link : Links)
 		{
 			if (Link == NoNode)
 			{
@@ -956,6 +1007,21 @@ std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes)
 			{
 				Output << ' ' << Link;
 			}
+		}
+	};
+	for (const auto& Node : Nodes)
+	{
+		const auto [X, Y, Z] = Node.Position;
+		Output << X << ' ' << Y << ' ' << Z << ' ' << Node.Plane << " 0 0";
+		WriteLinks(Node.Links);
+		if (Node.Crouch)
+		{
+			Output << (Node.Crouch->Required ? " crouching" : " both");
+			WriteLinks(Node.Crouch->Links);
+		}
+		else if (HasCrouch)
+		{
+			Output << " standing - - - -";
 		}
 		Output << '\n';
 	}
@@ -968,7 +1034,7 @@ const char* Describe(GenerateError Code)
 	switch (Code)
 	{
 		case InvalidSettings:
-			return "invalid bounds, cell size, tolerance, standing profile or step limits";
+			return "invalid bounds, cell size, tolerance, standing or crouch profile, or step limits";
 		case InvalidExclusion:
 			return "invalid forbidden box";
 		case InvalidTriangle:

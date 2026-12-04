@@ -418,7 +418,13 @@ std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid
 		throw std::runtime_error("missing or empty baked nodes: " + Source.string());
 	}
 	xr_string_view Header = Line;
-	if (Token(Header) != "arena_baked_nodes" || Token(Header) != "1" ||
+	const auto Format = Token(Header);
+	const auto Version = Token(Header);
+	if (Format == "arena_baked_nodes" && Version == "2")
+	{
+		throw std::runtime_error(Source.string() + ":1: " + WalkGrid::Describe(WalkGrid::WriteError::UnsupportedStance));
+	}
+	if (Format != "arena_baked_nodes" || Version != "1" ||
 		!Number(Token(Header), Options.SourceGuid[0], 16) || !Number(Token(Header), Options.SourceGuid[1], 16))
 	{
 		throw std::runtime_error(Source.string() + ":1: invalid baked node header");
@@ -517,6 +523,7 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 	RequireNewOutput(Destination);
 	std::optional<WalkGrid::WorldBox> Bounds;
 	std::optional<WalkGrid::StandingProfile> Standing;
+	std::optional<WalkGrid::BodyDimensions> Crouch;
 	std::optional<WalkGrid::StepLimits> Steps;
 	std::vector<WalkGrid::Point> Seeds, Required;
 	std::vector<WalkGrid::WorldBox> Excluded;
@@ -548,6 +555,12 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 			Options = Options.subspan(3);
 			continue;
 		}
+		if (Flag == "--crouch" && !Crouch && Options.size() >= 2)
+		{
+			Crouch = {ReadNumber<f32>(Options[0]), ReadNumber<f32>(Options[1])};
+			Options = Options.subspan(2);
+			continue;
+		}
 		if (Flag == "--steps" && !Steps && Options.size() >= 2)
 		{
 			Steps = {ReadNumber<f32>(Options[0]), ReadNumber<f32>(Options[1])};
@@ -573,7 +586,7 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 	}
 	const auto CollisionPath = Directory / "level.cform";
 	const auto Triangles = ReadCollision(Directory, ReadFile(CollisionPath));
-	const auto Nodes = WalkGrid::Generate(Triangles, *Materials, {*Bounds, *Standing, CellSize, HeightTolerance, Steps.value_or(WalkGrid::StepLimits{})}, Seeds, Required, Excluded);
+	const auto Nodes = WalkGrid::Generate(Triangles, *Materials, {*Bounds, *Standing, CellSize, HeightTolerance, Steps.value_or(WalkGrid::StepLimits{}), Crouch}, Seeds, Required, Excluded);
 	if (!Nodes)
 	{
 		const auto& Issue = Nodes.error();
@@ -847,7 +860,7 @@ int main(int ArgumentCount, char** Arguments)
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
 					 "       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
-					 "       ArenaNavPack --generate-walk-grid <map-directory> <gamemtl.xr> <baked-nodes> <cell-size> <height-tolerance> --bounds minX minY minZ maxX maxY maxZ --standing half-width height max-slope-degrees [--steps max-up max-down] --seed x y z [--require x y z] [--exclude-box minX minY minZ maxX maxY maxZ]\n"
+					 "       ArenaNavPack --generate-walk-grid <map-directory> <gamemtl.xr> <baked-nodes> <cell-size> <height-tolerance> --bounds minX minY minZ maxX maxY maxZ --standing half-width height max-slope-degrees [--steps max-up max-down] [--crouch half-width height] --seed x y z [--require x y z] [--exclude-box minX minY minZ maxX maxY maxZ]\n"
 					 "       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
 					 "       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n"
 					 "       ArenaNavPack --bake-package <staged-map-directory> <gamemtl.xr> <map> <version> <baked-nodes> <native-version> <cell-size> <guid-low-hex> <guid-high-hex> [<original-level.ai> <annotation-file>]\n";

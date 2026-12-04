@@ -89,6 +89,10 @@ std::expected<SerializedGrid, WriteIssue> SerializedGrid::Write(xr_span<const Ba
 	for (u32 Index = 0; Index < Nodes.size(); ++Index)
 	{
 		const auto& Node = Nodes[Index];
+		if (Node.Crouch)
+		{
+			return std::unexpected(WriteIssue{UnsupportedStance, Index});
+		}
 		const Point Position = Node.Position;
 		if (!ArenaLadders::Finite(Position))
 		{
@@ -227,6 +231,8 @@ const char* Describe(WriteError Code)
 			return "node position collides after native quantization";
 		case InvalidLink:
 			return "walk link names the current node or an unknown source node";
+		case UnsupportedStance:
+			return "native level.ai cannot represent crouch stance data";
 	}
 	return "unknown native writer error";
 }

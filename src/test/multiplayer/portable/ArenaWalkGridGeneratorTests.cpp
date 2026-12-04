@@ -610,6 +610,160 @@ bool CheckRampBendClearance()
 	return Passed;
 }
 
+GenerateSettings CrouchCorridor()
+{
+	auto Corridor = Settings;
+	Corridor.Arena.Maximum.Z = 1;
+	Corridor.Crouching = BodyDimensions{.15f, 1.1f};
+	return Corridor;
+}
+
+bool CheckCrouchRoutes()
+{
+	auto Corridor = CrouchCorridor();
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, 4, 0, 0);
+	Floor(Scene, 1.35f, 1.65f, 1.3f, 1.3f);
+	const auto Crossing = Generate(Scene, Materials, Corridor, Origin, OtherEnd);
+	bool Passed = Expect(Crossing && Crossing->size() == 4, "A ceiling between standable nodes opens a crouch-only edge.");
+	if (Crossing && Crossing->size() == 4)
+	{
+		const auto& Before = (*Crossing)[1];
+		const auto& After = (*Crossing)[2];
+		Passed &= Expect(Before.Position.X == 1 && After.Position.X == 2, "The low ceiling lies between the two centers.");
+		Passed &= Expect(Before.Crouch && After.Crouch && !Before.Crouch->Required && !After.Crouch->Required,
+			"Both poses fit at either end of the ceiling.");
+		Passed &= Expect(Before.Links[2] == NoNode && After.Links[0] == NoNode, "The standing sweeps hit the ceiling.");
+		Passed &= Expect(Before.Crouch && After.Crouch && Before.Crouch->Links[2] == 2 && After.Crouch->Links[0] == 1,
+			"Both crouching sweeps clear the ceiling.");
+		const auto Recipe = SerializeGeneratedNodes(*Crossing);
+		Passed &= Expect(Recipe.starts_with("arena_baked_nodes 2 0 0 -\n") && Recipe.contains("1 0 0 126 0 0 0 - - - both 0 - 2 -\n"), "Recipe v2 records both native-order link sets and the node's stance capability.");
+		const auto Native = SerializedGrid::Write(*Crossing, {11, 1, {}, {1, 0}});
+		Passed &= Expect(!Native && Native.error().Code == WriteError::UnsupportedStance, "Native level.ai cannot discard deliberate stance data.");
+	}
+	auto StandingOnly = Corridor;
+	StandingOnly.Crouching.reset();
+	const auto NoCrouch = Generate(Scene, Materials, StandingOnly, Origin, OtherEnd);
+	Passed &= Expect(!NoCrouch && NoCrouch.error().Code == GenerateError::UnreachableRequired, "Standing-only generation still rejects the same route.");
+
+	Scene.clear();
+	Floor(Scene, -1, 4, 0, 0);
+	Floor(Scene, .6f, 2.4f, 1.3f, 1.3f);
+	const auto Inside = Generate(Scene, Materials, Corridor, Origin, OtherEnd);
+	const bool HasCorridor = Expect(Inside && Inside->size() == 4, "The low corridor is reachable.");
+	Passed &= HasCorridor;
+	if (HasCorridor)
+	{
+		const auto& Under = (*Inside)[1];
+		const auto& Exit = (*Inside)[3];
+		Passed &= Expect(Under.Crouch && Under.Crouch->Required && Under.Crouch->Links[2] == 2,
+			"The node under the roof has a crouching continuation.");
+		Passed &= Expect(Under.Links == xr_array{NoNode, NoNode, NoNode, NoNode}, "The crouch-only node has no standing links.");
+		Passed &= Expect(Exit.Crouch && !Exit.Crouch->Required, "Both poses fit past the end of the roof.");
+	}
+	constexpr Point UnderCeiling[]{{1, 0, 0}};
+	const auto FromCrouch = Generate(Scene, Materials, Corridor, UnderCeiling, OtherEnd);
+	Passed &= Expect(FromCrouch && FromCrouch->front().Crouch && FromCrouch->front().Crouch->Required, "An opted-in seed can start crouched where only the smaller pose fits.");
+	Scene.clear();
+	Floor(Scene, -1, .07f, 0, 0);
+	Floor(Scene, .12f, 4, 0, 0);
+	Floor(Scene, .07f, .12f, 0, 0, 0, -1, .13f);
+	Floor(Scene, .07f, .12f, 0, 0, 0, .17f);
+	Floor(Scene, 1.65f, 2.4f, 1.3f, 1.3f);
+	const auto SmallHole = Generate(Scene, Materials, Corridor, Origin, OtherEnd);
+	const bool HasRoute = Expect(SmallHole && SmallHole->size() == 4, "The route after the small hole is reachable.");
+	Passed &= HasRoute;
+	if (HasRoute)
+	{
+		const auto& Start = SmallHole->front();
+		const auto& Transition = (*SmallHole)[1];
+		const auto& Low = (*SmallHole)[2];
+		Passed &= Expect(!Start.Crouch && Start.Links[2] == 1, "A crouch rail over a small hole forces the route to start standing.");
+		Passed &= Expect(Transition.Crouch && !Transition.Crouch->Required && Transition.Crouch->Links[2] == 2,
+			"The next node allows a stance change before entering the low section.");
+		Passed &= Expect(Low.Crouch && Low.Crouch->Required, "Entering the low section requires crouching.");
+		Passed &= Expect(SerializeGeneratedNodes(*SmallHole).contains("0 0 0 126 0 0 - - 1 - standing - - - -\n"),
+			"The mixed recipe marks the first node as standing-only.");
+	}
+	const BakedNode IsolatedCrouch[]{{{0, 0, 0}, 126, 0, 0, {NoNode, NoNode, NoNode, NoNode}, CrouchTraversal{true}}};
+	const auto Native = SerializedGrid::Write(IsolatedCrouch, {11, 1, {}, {1, 0}});
+	Passed &= Expect(!Native && Native.error().Code == WriteError::UnsupportedStance && Native.error().Node == 0, "The native writer also rejects a crouch-only node with no outgoing links.");
+	return Passed;
+}
+
+bool CheckCrouchSweeps()
+{
+	auto Corridor = CrouchCorridor();
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, 4, 0, 0);
+	Wall(Scene, 1.5f, -1, -.175f, 0);
+	Wall(Scene, 1.5f, .175f, 1, 0);
+	const auto Narrow = Generate(Scene, Materials, Corridor, Origin, OtherEnd);
+	bool Passed = Expect(Narrow && Narrow->size() == 4 && (*Narrow)[1].Crouch && (*Narrow)[1].Crouch->Links[2] == 2 && (*Narrow)[1].Links[2] == NoNode, "Crouched width as well as headroom controls the swept link.");
+	auto TooWide = Corridor;
+	TooWide.Crouching->HalfWidth = .2f;
+	const auto Wide = Generate(Scene, Materials, TooWide, Origin, OtherEnd);
+	Passed &= Expect(!Wide && Wide.error().Code == GenerateError::UnreachableRequired, "A doorway narrower than both poses leaves both links absent.");
+	constexpr WorldBox Excluded[]{{{1.4f, .5f, -.1f}, {1.6f, .8f, .1f}}};
+	const auto Forbidden = Generate(Scene, Materials, Corridor, Origin, OtherEnd, Excluded);
+	Passed &= Expect(!Forbidden && Forbidden.error().Code == GenerateError::UnreachableRequired, "Exclusions still block the crouch sweep.");
+
+	auto Ramp = RampCorridor();
+	Ramp.Crouching = Corridor.Crouching;
+	constexpr Point Flat[]{{1, 0, 0}}, Slope[]{{2, .25f, 0}};
+	Scene = LandingRamp();
+	Floor(Scene, 1.4f, 1.6f, 1.25f, 1.25f);
+	const auto RampLink = Generate(Scene, Materials, Ramp, Flat, Slope);
+	Passed &= Expect(RampLink && RampLink->front().Crouch && RampLink->front().Crouch->Links[2] != NoNode && RampLink->front().Links[2] == NoNode, "Crouch clearance is evaluated on both halves of a flat-ramp seam.");
+	Scene = LandingRamp();
+	Floor(Scene, 1.58f, 1.65f, 1.12f, 1.12f);
+	const auto LowRamp = Generate(Scene, Materials, Ramp, Flat, Slope);
+	Passed &= Expect(!LowRamp && LowRamp.error().Code == GenerateError::UnreachableRequired, "The ramp-side headroom is measured from the local floor for crouch clearance too.");
+
+	Scene = LandingRamp(1.f);
+	Floor(Scene, .65f, 1.35f, 1.3f, 1.3f);
+	constexpr Point FromSeam[]{{1, 0, 0}}, OnRamp[]{{2, .5f, 0}};
+	const auto Seam = Generate(Scene, Materials, Ramp, FromSeam, OnRamp);
+	const auto AtSeam = [](const BakedNode& Node) { return Node.Position.X == 1; };
+	Passed &= Expect(Seam && Seam->front().Crouch && Seam->front().Crouch->Required && Seam->front().Crouch->Links[2] != NoNode,
+		"A crouch-only seed at a supported seam connects to the ramp.");
+	Passed &= Expect(Seam && std::ranges::count_if(*Seam, AtSeam) == 1, "The supported seam resolves to a single node.");
+	std::ranges::reverse(Scene);
+	const auto Reordered = Generate(Scene, Materials, Ramp, FromSeam, OnRamp);
+	Passed &= Expect(Seam && Reordered && SerializeGeneratedNodes(*Seam) == SerializeGeneratedNodes(*Reordered), "Reordering collision faces preserves the crouch links and source IDs.");
+
+	Corridor.Steps = {1.3f, 0.f};
+	Scene.clear();
+	Floor(Scene, -1, 4, 0, 0);
+	Floor(Scene, 1.5f, 4, 1.3f, 1.3f);
+	const auto Stacked = Generate(Scene, Materials, Corridor, Flat, OtherEnd);
+	if (Expect(Stacked && Stacked->front().Crouch && Stacked->front().Links[2] < Stacked->size() && Stacked->front().Crouch->Links[2] < Stacked->size(), "Each stance has a valid eastward connection at the raised walkway."))
+	{
+		const auto& From = Stacked->front();
+		Passed &= Expect((*Stacked)[From.Links[2]].Position.Y == 1.3f && (*Stacked)[From.Crouch->Links[2]].Position.Y == 0.f, "The standing step and the crouching lower continuation keep different destinations in the same slot.");
+	}
+	else
+	{
+		Passed = false;
+	}
+
+	Corridor.Steps = {.25f, 0.f};
+	Scene = TwoTreads(.25f);
+	Floor(Scene, .9f, 1.1f, 1.9f, 1.9f);
+	const auto Step = Generate(Scene, Materials, Corridor, Flat, Slope);
+	Passed &= Expect(Step && Step->front().Crouch && Step->front().Crouch->Links[2] != NoNode && Step->front().Links[2] == NoNode, "The bounded step lift and horizontal sweep use the chosen stance.");
+	const auto ReverseStep = Generate(Scene, Materials, Corridor, Slope, Flat);
+	Passed &= Expect(!ReverseStep && ReverseStep.error().Code == GenerateError::UnreachableRequired, "The crouch link respects the same directional step-down limit.");
+	for (const BodyDimensions Invalid : {BodyDimensions{-.1f, 1.f}, BodyDimensions{.35f, 1.f}, BodyDimensions{.15f, 2.f}, BodyDimensions{.15f, std::numeric_limits<f32>::quiet_NaN()}})
+	{
+		auto Bad = Corridor;
+		Bad.Crouching = Invalid;
+		const auto Rejected = Generate(Scene, Materials, Bad, Flat);
+		Passed &= Expect(!Rejected && Rejected.error().Code == GenerateError::InvalidSettings, "The crouch body must be finite, positive and fit within the standing dimensions.");
+	}
+	return Passed;
+}
+
 bool CheckLayersAndErrors()
 {
 	std::vector<Triangle> Scene;
@@ -662,6 +816,8 @@ bool Run()
 	Passed &= CheckRampSweep();
 	Passed &= CheckRampBends();
 	Passed &= CheckRampBendClearance();
+	Passed &= CheckCrouchRoutes();
+	Passed &= CheckCrouchSweeps();
 	Passed &= CheckLayersAndErrors();
 	if (Passed)
 	{

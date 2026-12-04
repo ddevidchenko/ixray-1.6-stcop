@@ -58,6 +58,7 @@ class Grid
 public:
 	[[nodiscard]] static std::expected<Grid, ImportIssue> Read(Bytes Data);
 	[[nodiscard]] xr_span<const WalkNode> GetNodes() const noexcept { return Nodes; }
+	[[nodiscard]] const xr_array<u64, 2>& GetGuid() const noexcept { return Guid; }
 	// Project to a unique nearest node center in the same horizontal cell.
 	[[nodiscard]] std::optional<u32> Project(Point Position, f32 HeightTolerance) const noexcept;
 	[[nodiscard]] std::expected<std::vector<Visit>, ReachabilityIssue> FindReachable(
@@ -68,6 +69,7 @@ private:
 	Grid() = default;
 
 	std::vector<WalkNode> Nodes;
+	xr_array<u64, 2> Guid{};
 	Point Minimum{};
 	Point Maximum{};
 	f32 CellSize = 0.f;

@@ -144,6 +144,7 @@ namespace ArenaStalkerPoseTests { bool Run(); }
 namespace ArenaLadderBakeTests { bool Run(); }
 namespace ArenaCFormTests { bool Run(); }
 namespace ArenaWalkGridTests { bool Run(); }
+namespace ArenaAnnotationTests { bool Run(); }
 namespace ArenaLadderTests
 {
 bool Run();
@@ -418,6 +419,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-stalker-pose") == 0)
 	{
 		return ArenaStalkerPoseTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-annotations") == 0)
+	{
+		return ArenaAnnotationTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-walk-grid") == 0)
 	{

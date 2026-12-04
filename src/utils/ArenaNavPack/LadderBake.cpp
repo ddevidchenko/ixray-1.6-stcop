@@ -385,6 +385,47 @@ std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<con
 	return Candidates;
 }
 
+CandidateStatus CheckAuthoredLadder(xr_string_view Name, const WalkNode& Lower, const WalkNode& Upper,
+	xr_span<const Ladder> Ladders, xr_span<const Triangle> Triangles)
+{
+	const Ladder* Active = nullptr;
+	bool IsDisabled = false;
+	for (const auto& Ladder : Ladders)
+	{
+		if (Ladder.Name != Name)
+		{
+			continue;
+		}
+		if (!Ladder.Deathmatch)
+		{
+			IsDisabled = true;
+			continue;
+		}
+		if (Active)
+		{
+			return CandidateStatus::DuplicateName;
+		}
+		Active = &Ladder;
+	}
+	if (!Active)
+	{
+		return IsDisabled ? CandidateStatus::Disabled : CandidateStatus::MissingLadder;
+	}
+	if (!Active->Shape)
+	{
+		return CandidateStatus::InvalidShape;
+	}
+
+	// Use the same geometry checks as automatic extraction, limited to the authored pair.
+	const xr_array<WalkNode, 2> Pair{Lower, Upper};
+	const auto Candidate = ValidateShape(*Active->Shape, Pair, Triangles);
+	if (Candidate.Status == CandidateStatus::Ready && (Candidate.Lower != 0 || Candidate.Upper != 1))
+	{
+		return CandidateStatus::Incompatible;
+	}
+	return Candidate.Status;
+}
+
 const char* Describe(CandidateStatus Status)
 {
 	switch (Status)
@@ -399,6 +440,7 @@ const char* Describe(CandidateStatus Status)
 	case CandidateStatus::BlockedLower: return "lower landing blocked or unsupported";
 	case CandidateStatus::BlockedUpper: return "upper landing blocked or unsupported";
 	case CandidateStatus::Incompatible: return "landings do not form a compatible pair";
+	case CandidateStatus::MissingLadder: return "no matching semantic ladder";
 	}
 	return "invalid ladder candidate";
 }

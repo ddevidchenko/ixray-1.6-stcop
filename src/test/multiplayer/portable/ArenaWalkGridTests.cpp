@@ -97,6 +97,7 @@ static bool CheckImport()
 			Passed = false;
 			continue;
 		}
+		Passed &= Expect(Grid->GetGuid() == xr_array<u64, 2>{0x42, 0x27}, "The imported grid retains its GUID for authoring validation.");
 		const auto Nodes = Grid->GetNodes();
 		if (!Expect(Nodes.size() == std::size(Records), "Native node IDs and count must survive import."))
 		{

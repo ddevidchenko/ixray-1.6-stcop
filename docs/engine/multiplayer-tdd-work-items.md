@@ -26,6 +26,7 @@ Items marked **Implemented / Windows pending** have passing macOS checks for the
 | Combatant baseline, catch-up and snapshots | MP-037a–o | [W0 portable and peer batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Portable CForm geometry and material IDs | MP-101 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Authored walk-grid import and reachability | MP-102 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
+| Authored traversal and tactical validation | MP-103 | [W0 portable batch](multiplayer-checkpoints/w0.md#run-the-portable-and-peer-batch) |
 | Native stalker movement and route evidence | MP-108 | [Windows route check](multiplayer-checkpoints/mp-108.md) |
 
 ## How to use this backlog
@@ -1003,6 +1004,7 @@ These items expand MP-071. Follow the [navigation pipeline](multiplayer-navigati
 - **Kind / runs / depends:** TDD; `P/W`; MP-100–102, MP-109.
 - **Red:** a jump/drop/ladder/door link is rejected when endpoints, direction, ability, landing clearance or map identity are invalid. A disconnected platform remains unreachable without a valid explicit link. Cover/avoid/arena annotations cannot refer to deleted nodes or regions outside the allowed bounds.
 - **Green / seam:** versioned traversal authoring schema source schema and typed link/area validation. Keep walking adjacency separate from action links; validate selected actions through the actual NPC movement/physics path. Reuse existing scene annotations through an importer only where their semantics match.
+- **Portable validation slice implemented / Windows pending.** `ArenaNavPack --check-annotations` validates the versioned authoring file against the selected map/version, `stalker-v1`, and the compiled grid's GUID and SHA-256. It checks bounds, directional ladder endpoints, finite costs, unique records, and cover/avoid/arena anchors. A ladder needs a unique active spawn and supported, clear landings at the exact authored nodes. Unsupported jump, drop and door links fail explicitly. The validator and CLI fixtures went RED before implementation over `0aa9283b1`. Targeted Debug, Release, ASan/UBSan, and packer staging checks passed on macOS. The audit is read-only. Annotation remapping, runtime attachment of this authoring format and controller acceptance remain open. [Validator](../../src/utils/ArenaNavPack/Annotations.cpp), [fixtures](../../src/test/multiplayer/portable/ArenaAnnotationTests.cpp), [runbook](multiplayer-checkpoints/w0.md#mp-103-traversal-and-tactical-annotation-validation).
 - [ ] **Complete when:** authored links and areas survive generation/remapping and every included traversal action has a reproducible controller test; no link teleports the bot or invents a route through a wall.
 
 ### MP-104 — Bake cover and serialize a valid native level.ai

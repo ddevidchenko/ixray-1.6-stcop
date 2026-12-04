@@ -219,6 +219,35 @@ exit 7
     }
     finally { $Writer.Dispose() }
 
+    $AnnotationPath = Join-Path $Temp 'arena annotations.txt'
+    $GridHash = (Get-FileHash -LiteralPath $GridPath).Hash.ToLowerInvariant()
+    @"
+arena_annotations 1
+map w1_arena 1.0 stalker-v1
+grid 42 ab $GridHash
+bounds -2 -1 -3 5 6 3
+link ladder clmbl#0 up 0 1 4.5
+link ladder clmbl#0 down 1 0 4.5
+area cover east_cover 1.5 -0.5 -0.5 2.5 0.5 0.5 2
+area avoid upper_risk 0.5 3.5 -0.5 2.5 4.5 0.5
+"@ | Set-Content -LiteralPath $AnnotationPath -Encoding utf8NoBOM
+    $Audit = & $NavigationPacker --check-annotations $Source w1_arena 1.0 $AnnotationPath 2>&1
+    Assert-Result ($LASTEXITCODE -eq 0 -and $Audit -ccontains 'annotations valid: links=2 areas=2') "The CLI validates the exact ladder and tactical areas. Output: $($Audit -join ', ')"
+    $WalkOnly = & $NavigationPacker --check-walk-grid $GridPath 0.25 --seed 1 0 0 --require 2 4 0 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and $WalkOnly -ccontains 'required[0] node=3 unreachable') 'A validated action link cannot become a native walking edge.'
+    $Audit = & $NavigationPacker --check-annotations $Source w1_arena 1.1 $AnnotationPath 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Audit -join "`n") -cmatch ':2: .*map or version') 'The CLI rejects mismatched map identity before staging.'
+
+    $MainForm = Join-Path $Source 'level.cform'
+    $Regular = [IO.File]::ReadAllBytes($MainForm)
+    [byte[]] $MissingSupport = $Regular[0..123]
+    $MissingSupport[8] = 1
+    [IO.File]::WriteAllBytes($MainForm, $MissingSupport)
+    $Audit = & $NavigationPacker --check-annotations $Source w1_arena 1.0 $AnnotationPath 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Audit -join "`n") -cmatch ':5: .*upper landing blocked or unsupported') 'The CLI rejects an authored ladder with no upper static support.'
+    [IO.File]::WriteAllBytes($MainForm, $Regular)
+    Assert-Result (!(Test-Path -LiteralPath (Join-Path $Source 'level.navlinks')) -and (Get-FileHash -LiteralPath $GridPath).Hash -ceq $BeforeAudit) 'Validation is read-only and leaves native walking adjacency alone.'
+
     $null = & $Prepare @Inputs
     $AutoPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
     Assert-Result ($AutoPackage -match '(?m)^clmbl#0 up 0 1 [0-9.]+' -and $AutoPackage -match '(?m)^clmbl#0 down 1 0 [0-9.]+') 'Automatic staging publishes both validated ladder directions.'

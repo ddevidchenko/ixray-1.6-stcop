@@ -23,7 +23,7 @@ using ArenaCollision::Triangle;
 enum class CandidateStatus
 {
 	Ready, Disabled, DuplicateName, InvalidShape, UnsupportedGeometry,
-	MissingLower, MissingUpper, BlockedLower, BlockedUpper, Incompatible
+	MissingLower, MissingUpper, BlockedLower, BlockedUpper, Incompatible, MissingLadder
 };
 struct Candidate
 {
@@ -36,5 +36,7 @@ struct Candidate
 SpawnStatus ReadSpawn(Bytes Data, std::vector<Ladder>& Ladders);
 std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<const WalkNode> Nodes,
 	xr_span<const Triangle> Triangles);
+CandidateStatus CheckAuthoredLadder(xr_string_view Name, const WalkNode& Lower, const WalkNode& Upper,
+	xr_span<const Ladder> Ladders, xr_span<const Triangle> Triangles);
 const char* Describe(CandidateStatus Status);
 }

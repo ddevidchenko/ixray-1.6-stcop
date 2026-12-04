@@ -1,3 +1,4 @@
+#include "Annotations.h"
 #include "LadderBake.h"
 #include "CFormReader.h"
 #include "WalkGrid.h"
@@ -23,6 +24,7 @@ using Multiplayer::ArenaLadders::Record;
 namespace LadderBake = Multiplayer::ArenaLadders::Bake;
 namespace CollisionReader = Multiplayer::ArenaCollision;
 namespace WalkGrid = Multiplayer::ArenaWalkGrid;
+namespace Annotations = Multiplayer::ArenaAnnotations;
 using AssetMap = std::map<std::string, AssetDigest, std::less<>>;
 
 std::vector<u8> ReadFile(const fs::path& Path, std::size_t Limit = std::numeric_limits<std::size_t>::max())
@@ -57,11 +59,8 @@ WalkGrid::Grid ReadWalkGrid(Bytes Data)
 	return std::move(*Grid);
 }
 
-void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision,
-	AssetMap& Assets)
+std::vector<LadderBake::Ladder> ReadLadders(Bytes Spawn)
 {
-	const auto Spawn = ReadFile(Directory / "level.spawn");
-	Assets.emplace("level.spawn", AssetDigest{AssetState::Present, Sha256(Spawn)});
 	std::vector<LadderBake::Ladder> Ladders;
 	const auto Spawns = LadderBake::ReadSpawn(Spawn, Ladders);
 	if (Spawns != LadderBake::SpawnStatus::Ready)
@@ -69,12 +68,19 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 		throw std::runtime_error(Spawns == LadderBake::SpawnStatus::Unsupported ?
 			"level.spawn: unsupported chunk or climbable spawn format" : "level.spawn: invalid chunk or climbable packet");
 	}
-	const auto Grid = ReadWalkGrid(GridBytes);
-	const auto Triangles = CollisionReader::ReadCForm(Collision, [&](u32 Part)
+	return Ladders;
+}
+
+std::vector<CollisionReader::Triangle> ReadCollision(const fs::path& Directory, Bytes Collision, AssetMap* Assets = nullptr)
+{
+	auto Triangles = CollisionReader::ReadCForm(Collision, [&](u32 Part)
 	{
 		const auto Name = CollisionPartName(Part);
 		auto Bytes = ReadFile(Directory / Name.data());
-		Assets.emplace(Name.data(), AssetDigest{AssetState::Present, Sha256(Bytes)});
+		if (Assets)
+		{
+			Assets->emplace(Name.data(), AssetDigest{AssetState::Present, Sha256(Bytes)});
+		}
 		return Bytes;
 	});
 	if (!Triangles)
@@ -84,7 +90,17 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 		throw std::runtime_error(File + ": " + CollisionReader::Describe(Problem.Code));
 	}
 
-	const auto Candidates = LadderBake::FindCandidates(Ladders, Grid.GetNodes(), *Triangles);
+	return std::move(*Triangles);
+}
+
+void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision, AssetMap& Assets)
+{
+	const auto Spawn = ReadFile(Directory / "level.spawn");
+	Assets.emplace("level.spawn", AssetDigest{AssetState::Present, Sha256(Spawn)});
+	const auto Ladders = ReadLadders(Spawn);
+	const auto Grid = ReadWalkGrid(GridBytes);
+	const auto Triangles = ReadCollision(Directory, Collision, &Assets);
+	const auto Candidates = LadderBake::FindCandidates(Ladders, Grid.GetNodes(), Triangles);
 	u32 Links = 0;
 	for (std::size_t Index = 0; Index < Candidates.size(); ++Index)
 	{
@@ -315,15 +331,59 @@ bool CheckWalkGrid(const fs::path& Path, f32 HeightTolerance, xr_span<char* cons
 	}
 	return Passed;
 }
+
+void CheckAnnotations(const fs::path& Directory, xr_string_view Map, xr_string_view Version, const fs::path& SourcePath)
+{
+	if (!IsIdentifier(Map, 63) || !IsIdentifier(Version, 31, true))
+	{
+		throw std::runtime_error("invalid map name or version");
+	}
+	const auto Source = ReadFile(SourcePath, Annotations::MaxSourceBytes);
+	const xr_string_view Text(reinterpret_cast<const char*>(Source.data()), Source.size());
+	const auto GridBytes = ReadFile(Directory / "level.ai");
+	const auto Grid = ReadWalkGrid(GridBytes);
+	const Annotations::Identity Identity{Map, Version, Grid.GetGuid(), Sha256(GridBytes)};
+
+	std::vector<u8> Spawn;
+	std::vector<LadderBake::Ladder> Ladders;
+	std::vector<CollisionReader::Triangle> Triangles;
+	const auto VerifyLadderLambda = [&](xr_string_view Name, const WalkGrid::WalkNode& Lower, const WalkGrid::WalkNode& Upper)
+	{
+		if (Spawn.empty())
+		{
+			Spawn = ReadFile(Directory / "level.spawn");
+			Ladders = ReadLadders(Spawn);
+			Triangles = ReadCollision(Directory, ReadFile(Directory / "level.cform"));
+		}
+		return LadderBake::CheckAuthoredLadder(Name, Lower, Upper, Ladders, Triangles);
+	};
+	const auto Checked = Annotations::Validate(Text, Identity, Grid.GetNodes(), VerifyLadderLambda);
+	if (!Checked)
+	{
+		const auto& Issue = Checked.error();
+		auto Message = SourcePath.string() + ':' + std::to_string(Issue.Line) + ": " + Annotations::Describe(Issue.Code);
+		if (Issue.Code == Annotations::Error::InvalidLanding)
+		{
+			Message += ": ";
+			Message += LadderBake::Describe(Issue.Landing);
+		}
+		throw std::runtime_error(Message);
+	}
+	std::cout << "annotations valid: links=" << Checked->Links.size() << " areas=" << Checked->Areas.size() << '\n';
+}
 }
 
 int main(int ArgumentCount, char** Arguments)
 {
-	const bool Audit = ArgumentCount >= 2 && xr_string_view(Arguments[1]) == "--check-walk-grid";
-	if ((!Audit && ArgumentCount != 5 && ArgumentCount != 6) || (Audit && ArgumentCount < 4))
+	const xr_string_view Command = ArgumentCount >= 2 ? Arguments[1] : "";
+	const bool Audit = Command == "--check-walk-grid";
+	const bool ValidateAnnotations = Command == "--check-annotations";
+	if ((!Audit && ArgumentCount != 5 && ArgumentCount != 6) || (Audit && ArgumentCount < 4) ||
+		(ValidateAnnotations && ArgumentCount != 6))
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
-			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n";
+			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
+			"       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n";
 		return 1;
 	}
 	try
@@ -331,6 +391,11 @@ int main(int ArgumentCount, char** Arguments)
 		if (Audit)
 		{
 			return CheckWalkGrid(Arguments[2], ReadNumber<f32>(Arguments[3]), {Arguments + 4, std::size_t(ArgumentCount - 4)}) ? 0 : 1;
+		}
+		if (ValidateAnnotations)
+		{
+			CheckAnnotations(Arguments[2], Arguments[3], Arguments[4], Arguments[5]);
+			return 0;
 		}
 		const xr_string_view Option = ArgumentCount == 6 ? Arguments[5] : "";
 		const bool AutoLadders = Option == "--extract-ladders";

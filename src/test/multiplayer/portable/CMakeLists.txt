@@ -43,6 +43,7 @@ add_executable(TestMultiplayerUnit
     ArenaLadderBakeTests.cpp
     ArenaCFormTests.cpp
     ArenaWalkGridTests.cpp
+    ArenaAnnotationTests.cpp
     ArenaStalkerPoseTests.cpp
     ArenaMovementTests.cpp
     ArenaNavigationPackageTests.cpp
@@ -133,6 +134,7 @@ add_library(ArenaNavigationFormat STATIC
     ../../../utils/ArenaNavPack/LadderBake.cpp
     ../../../utils/ArenaNavPack/CFormReader.cpp
     ../../../utils/ArenaNavPack/WalkGrid.cpp
+    ../../../utils/ArenaNavPack/Annotations.cpp
     ${ArenaCryptoRoot}/src/sha256.c
     ${ArenaCryptoRoot}/src/mem_clr.c
 )
@@ -159,6 +161,9 @@ set_tests_properties(Multiplayer.ArenaCForm PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaWalkGrid COMMAND TestMultiplayerUnit --arena-walk-grid)
 set_tests_properties(Multiplayer.ArenaWalkGrid PROPERTIES LABELS multiplayer)
+
+add_test(NAME Multiplayer.ArenaAnnotations COMMAND TestMultiplayerUnit --arena-annotations)
+set_tests_properties(Multiplayer.ArenaAnnotations PROPERTIES LABELS multiplayer)
 
 add_test(NAME Multiplayer.ArenaStalkerPose COMMAND TestMultiplayerUnit --arena-stalker-pose)
 set_tests_properties(Multiplayer.ArenaStalkerPose PROPERTIES LABELS multiplayer)

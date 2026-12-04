@@ -36,6 +36,7 @@ std::expected<Grid, ImportIssue> Grid::Read(Bytes Data)
 	}
 	const auto Layout = GetGridNodeLayout(ReadInteger(Data, 0));
 	Grid Result;
+	Result.Guid = Identity->Guid;
 	Result.Minimum = {ReadFloat(Data, 16), ReadFloat(Data, 20), ReadFloat(Data, 24)};
 	Result.Maximum = {ReadFloat(Data, 28), ReadFloat(Data, 32), ReadFloat(Data, 36)};
 	Result.CellSize = ReadFloat(Data, 8);

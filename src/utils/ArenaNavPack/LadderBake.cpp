@@ -351,55 +351,6 @@ SpawnStatus ReadSpawn(Bytes Data, std::vector<Ladder>& Ladders)
 	return SpawnStatus::Ready;
 }
 
-bool ReadWalkGrid(Bytes Data, std::vector<WalkNode>& Nodes)
-{
-	using namespace ArenaNavigation;
-	Nodes.clear();
-	const auto Grid = ReadGridIdentity(Data);
-	if (!Grid)
-	{
-		return false;
-	}
-	const auto Version = ReadInteger(Data, 0);
-	const u32 NodeSize = Version == 8 ? 21 : Version == 10 ? 23 : Version == 11 ? 24 : 25;
-	const u32 LinkBits = Version <= 10 ? 23 : Version == 11 ? 25 : 26;
-	const f32 Cell = ReadFloat(Data, 8);
-	const f32 Height = ReadFloat(Data, 12);
-	const auto Min = ReadPoint(Data, 16);
-	const auto Max = ReadPoint(Data, 28);
-	const u32 Rows = u32(std::floor((Max.Z - Min.Z) / Cell + 0.001f + 1.5f));
-	const u32 Columns = u32(std::floor((Max.X - Min.X) / Cell + 0.001f + 1.5f));
-
-	std::vector<WalkNode> Parsed(Grid->Nodes);
-	u32 Previous = 0;
-	for (u32 Index = 0; Index < Grid->Nodes; ++Index)
-	{
-		const auto Node = Data.subspan(GridHeaderSize + std::size_t(Index) * NodeSize, NodeSize);
-		const u32 XZ = ReadInteger(Node, NodeSize - 5, 3);
-		const u32 Y = ReadInteger(Node, NodeSize - 2, 2);
-		const Point Position{Min.X + f32(XZ / Rows) * Cell, Min.Y + f32(Y) / 65535.f * Height,
-			Min.Z + f32(XZ % Rows) * Cell};
-		if (XZ >= Rows * Columns || XZ < Previous || !Finite(Position))
-		{
-			return false;
-		}
-		Previous = XZ;
-		Parsed[Index].Position = Position;
-		for (u32 Slot = 0; Slot < 4; ++Slot)
-		{
-			const u32 StartBit = Slot * LinkBits;
-			const u32 To = (ReadInteger(Node, StartBit / 8) >> (StartBit % 8)) & ((1u << LinkBits) - 1);
-			if (To < Grid->Nodes && To != Index)
-			{
-				Parsed[Index].CanLeave = true;
-				Parsed[To].CanEnter = true;
-			}
-		}
-	}
-	Nodes.swap(Parsed);
-	return true;
-}
-
 std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<const WalkNode> Nodes, xr_span<const Triangle> Triangles)
 {
 	std::map<xr_string_view, u32> ActiveNames;

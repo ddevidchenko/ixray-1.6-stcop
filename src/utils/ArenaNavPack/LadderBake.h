@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CFormReader.h"
+#include "WalkGrid.h"
 #include "../../xrGame/Multiplayer/ArenaNavigationPackage.h"
 
 #include <vector>
@@ -17,7 +18,7 @@ struct Ladder
 	bool Deathmatch;
 };
 
-struct WalkNode { Point Position; bool CanEnter, CanLeave; };
+using ArenaWalkGrid::WalkNode;
 using ArenaCollision::Triangle;
 enum class CandidateStatus
 {
@@ -33,7 +34,6 @@ struct Candidate
 };
 
 SpawnStatus ReadSpawn(Bytes Data, std::vector<Ladder>& Ladders);
-bool ReadWalkGrid(Bytes Data, std::vector<WalkNode>& Nodes);
 std::vector<Candidate> FindCandidates(xr_span<const Ladder> Ladders, xr_span<const WalkNode> Nodes,
 	xr_span<const Triangle> Triangles);
 const char* Describe(CandidateStatus Status);

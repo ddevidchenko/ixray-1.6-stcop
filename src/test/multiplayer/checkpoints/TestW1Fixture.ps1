@@ -176,23 +176,34 @@ exit 7
     $CookedSpawn = Join-Path $Source 'level.spawn'
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))
 
-    # Four nodes in two XZ columns. The lower pair and upper pair each share one walk edge in both directions.
-    $AutoGrid = [byte[]]::new(56 + 24 * 4)
+    # Four version-13 nodes in two XZ cells. Each floor has its own pair of directed links.
+    $AutoGrid = [byte[]]::new(56 + 25 * 4)
     $Grid[0..55].CopyTo($AutoGrid, 0)
+    $AutoGrid[0] = 13
     $AutoGrid[4] = 4
     [BitConverter]::GetBytes([single] 4).CopyTo($AutoGrid, 12)
     [BitConverter]::GetBytes([single] 3).CopyTo($AutoGrid, 28)
     [BitConverter]::GetBytes([single] 4).CopyTo($AutoGrid, 32)
     for ($Index = 0; $Index -lt 4; ++$Index) {
-        $Offset = 56 + 24 * $Index
+        $Offset = 56 + 25 * $Index
         [byte[]]::new(13).CopyTo($AutoGrid, $Offset)
         [array]::Fill($AutoGrid, [byte] 255, $Offset + 3, 10)
-        $AutoGrid[$Offset + 3] = 254
+        $AutoGrid[$Offset + 3] = 252
         $AutoGrid[$Offset] = ($Index + 2) % 4
         $AutoGrid[$Offset + 19] = if ($Index -lt 2) { 1 } else { 2 }
-        if ($Index % 2) { [BitConverter]::GetBytes([uint16] 65535).CopyTo($AutoGrid, $Offset + 22) }
+        if ($Index % 2) { [BitConverter]::GetBytes([uint16] 65535).CopyTo($AutoGrid, $Offset + 23) }
     }
     [IO.File]::WriteAllBytes($GridPath, $AutoGrid)
+
+    $BeforeAudit = (Get-FileHash -LiteralPath $GridPath).Hash
+    $Audit = & $NavigationPacker --check-walk-grid $GridPath 0.25 --seed 1 0 0 --require 2 0 0 2>&1
+    Assert-Result ($LASTEXITCODE -eq 0 -and $Audit -ccontains 'required[0] node=2 reachable') "The audit command reaches the required point on the seed floor. Output: $($Audit -join ', ')"
+    $Audit = & $NavigationPacker --check-walk-grid $GridPath 0.25 --seed 1 0 0 --require 2 4 0 --require 2 0 0 --exclude 2 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and $Audit -ccontains 'required[0] node=3 unreachable' -and
+        $Audit -ccontains 'required[1] node=2 excluded') "The audit reports a different floor and an excluded destination distinctly. Output: $($Audit -join ', ')"
+    $Audit = & $NavigationPacker --check-walk-grid $GridPath 0.25 --require 2 0 0 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Audit -join "`n") -cmatch 'at least one --seed') 'An audit with no seed fails explicitly.'
+    Assert-Result ((Get-FileHash -LiteralPath $GridPath).Hash -ceq $BeforeAudit) 'The walk-grid audit preserves the original compiled grid.'
 
     # Vanilla collision contains a floor triangle beneath each landing.
     $Stream = [IO.MemoryStream]::new()

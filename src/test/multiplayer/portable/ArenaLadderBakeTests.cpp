@@ -176,7 +176,8 @@ static Buffer Grid(u32 Version, u32 NodeSize, u32 Bits)
 	Put(Bytes, 0);
 	for (u32 Index = 0; Index < 4; ++Index)
 	{
-		Buffer Node(NodeSize - 5, 0xff);
+		const u32 XzBytes = Version == 13 ? 4 : 3;
+		Buffer Node(NodeSize - XzBytes - 2, 0xff);
 		const u32 Adjacent = (Index + 2) % 4;
 		for (u32 Bit = 0; Bit < Bits; ++Bit)
 		{
@@ -186,7 +187,7 @@ static Buffer Grid(u32 Version, u32 NodeSize, u32 Bits)
 				Node[PackedBit / 8] &= u8(~(1u << (PackedBit % 8)));
 			}
 		}
-		Put(Node, Index < 2 ? 3 : 6, 3);
+		Put(Node, Index < 2 ? 3 : 6, XzBytes);
 		Put(Node, Index % 2 ? 32768 : 0, 2);
 		Bytes.insert(Bytes.end(), Node.begin(), Node.end());
 	}
@@ -195,19 +196,15 @@ static Buffer Grid(u32 Version, u32 NodeSize, u32 Bits)
 
 static bool Landings()
 {
-	std::vector<WalkNode> Nodes;
-	const bool GridFits = ReadWalkGrid(Grid(13, 25, 26), Nodes);
-	bool Ok = Expect(GridFits && Nodes.size() == 4 && Nodes[0].CanEnter && Nodes[1].CanLeave &&
-		Near(Nodes[1].Position, {0.7f, 4.f, 0.f}),
+	const auto WalkGrid = Multiplayer::ArenaWalkGrid::Grid::Read(Grid(13, 25, 26));
+	if (!Expect(WalkGrid && WalkGrid->GetNodes().size() == 4, "The authored ladder fixture must import."))
+	{
+		return false;
+	}
+	const auto Imported = WalkGrid->GetNodes();
+	std::vector<WalkNode> Nodes(Imported.begin(), Imported.end());
+	bool Ok = Expect(Nodes[0].CanEnter && Nodes[1].CanLeave && Near(Nodes[1].Position, {0.7f, 4.f, 0.f}),
 		"Stacked native nodes preserve their IDs, floor height and adjacency.");
-	Ok &= Expect(ReadWalkGrid(Grid(10, 23, 23), Nodes) && Nodes.size() == 4 && Nodes[2].CanEnter &&
-		Nodes[3].CanLeave && Nodes[1].CanEnter, "Stock CoP grids preserve their node coordinates and links.");
-	Ok &= Expect(ReadWalkGrid(Grid(8, 21, 23), Nodes) && Nodes.size() == 4 && Nodes[1].CanEnter,
-		"Version 8 grids preserve their shorter native node layout.");
-	auto BadGrid = Grid(11, 24, 25);
-	BadGrid[56 + 24 * 3 + 19] = 0;
-	Ok &= Expect(!ReadWalkGrid(BadGrid, Nodes) && Nodes.empty(), "An out-of-order XZ index invalidates the grid.");
-	ReadWalkGrid(Grid(13, 25, 26), Nodes);
 
 	const Triangle Floor0{{{{-2, 0, -3}, {-2, 0, 3}, {5, 0, 0}}}};
 	const Triangle Floor4{{{{-2, 4, -3}, {-2, 4, 3}, {5, 4, 0}}}};

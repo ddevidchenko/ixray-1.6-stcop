@@ -70,14 +70,7 @@ std::optional<GridIdentity> ReadGridIdentity(Bytes Data)
 	{
 		return {};
 	}
-	u32 NodeSize = 0;
-	switch (ReadLittleEndian<u32>(Data, 0))
-	{
-	case 8: NodeSize = 21; break;
-	case 10: NodeSize = 23; break;
-	case 11: NodeSize = 24; break;
-	case 13: NodeSize = 25; break;
-	}
+	const u32 NodeSize = GetGridNodeLayout(ReadLittleEndian<u32>(Data, 0)).Size;
 	const u32 Count = ReadLittleEndian<u32>(Data, 4);
 	const auto ReadFloat = [&](std::size_t Offset) { return std::bit_cast<f32>(ReadLittleEndian<u32>(Data, Offset)); };
 	const f32 CellSize = ReadFloat(8);

@@ -60,6 +60,25 @@ struct Result
 };
 
 std::optional<u32> ReadCollisionParts(Bytes Data);
+struct GridNodeLayout
+{
+	u32 Size;
+	u32 LinkBits;
+	u32 XzBytes;
+};
+
+[[nodiscard]] constexpr GridNodeLayout GetGridNodeLayout(u32 Version) noexcept
+{
+	switch (Version)
+	{
+	case 8: return {21, 23, 3};
+	case 10: return {23, 23, 3};
+	case 11: return {24, 25, 3};
+	case 13: return {25, 26, 4};
+	}
+	return {};
+}
+
 std::optional<GridIdentity> ReadGridIdentity(Bytes Data);
 const char* Describe(Status Code);
 

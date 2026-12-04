@@ -1,6 +1,9 @@
 #include "LadderBake.h"
 #include "CFormReader.h"
+#include "WalkGrid.h"
 
+#include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -19,6 +22,7 @@ using namespace Multiplayer::ArenaNavigation;
 using Multiplayer::ArenaLadders::Record;
 namespace LadderBake = Multiplayer::ArenaLadders::Bake;
 namespace CollisionReader = Multiplayer::ArenaCollision;
+namespace WalkGrid = Multiplayer::ArenaWalkGrid;
 using AssetMap = std::map<std::string, AssetDigest, std::less<>>;
 
 std::vector<u8> ReadFile(const fs::path& Path, std::size_t Limit = std::numeric_limits<std::size_t>::max())
@@ -38,6 +42,21 @@ std::vector<u8> ReadFile(const fs::path& Path, std::size_t Limit = std::numeric_
 	return Data;
 }
 
+WalkGrid::Grid ReadWalkGrid(Bytes Data)
+{
+	auto Grid = WalkGrid::Grid::Read(Data);
+	if (!Grid)
+	{
+		const auto& Problem = Grid.error();
+		if (Problem.Code == WalkGrid::ImportError::InvalidNodePosition)
+		{
+			throw std::runtime_error("level.ai: invalid position or cell order at node " + std::to_string(Problem.Node));
+		}
+		throw std::runtime_error("level.ai: invalid native grid header or record size");
+	}
+	return std::move(*Grid);
+}
+
 void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision,
 	AssetMap& Assets)
 {
@@ -50,11 +69,7 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 		throw std::runtime_error(Spawns == LadderBake::SpawnStatus::Unsupported ?
 			"level.spawn: unsupported chunk or climbable spawn format" : "level.spawn: invalid chunk or climbable packet");
 	}
-	std::vector<LadderBake::WalkNode> Nodes;
-	if (!LadderBake::ReadWalkGrid(GridBytes, Nodes))
-	{
-		throw std::runtime_error("level.ai: invalid native node data for ladder extraction");
-	}
+	const auto Grid = ReadWalkGrid(GridBytes);
 	const auto Triangles = CollisionReader::ReadCForm(Collision, [&](u32 Part)
 	{
 		const auto Name = CollisionPartName(Part);
@@ -69,7 +84,7 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 		throw std::runtime_error(File + ": " + CollisionReader::Describe(Problem.Code));
 	}
 
-	const auto Candidates = LadderBake::FindCandidates(Ladders, Nodes, *Triangles);
+	const auto Candidates = LadderBake::FindCandidates(Ladders, Grid.GetNodes(), *Triangles);
 	u32 Links = 0;
 	for (std::size_t Index = 0; Index < Candidates.size(); ++Index)
 	{
@@ -207,17 +222,116 @@ void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_strin
 	std::cout.write(MaterialHash.data(), MaterialHash.size());
 	std::cout << '\n';
 }
+
+template <class Value>
+Value ReadNumber(xr_string_view Text)
+{
+	Value Number{};
+	const char* End = Text.data() + Text.size();
+	const auto Parsed = std::from_chars(Text.data(), End, Number);
+	if (Parsed.ec != std::errc{} || Parsed.ptr != End)
+	{
+		throw std::runtime_error("invalid walk-grid number: " + std::string(Text));
+	}
+	return Number;
+}
+
+std::string DescribeWalkIssue(WalkGrid::ReachabilityIssue Problem)
+{
+	using enum WalkGrid::ReachabilityError;
+	switch (Problem.Code)
+	{
+	case MissingSeeds: return "at least one --seed is required";
+	case InvalidSeed: return "seed node out of range: " + std::to_string(Problem.Node);
+	case InvalidExclusion: return "excluded node out of range: " + std::to_string(Problem.Node);
+	case ExcludedSeed: return "seed projects to excluded node " + std::to_string(Problem.Node);
+	}
+	return "invalid walk-grid query";
+}
+
+bool CheckWalkGrid(const fs::path& Path, f32 HeightTolerance, xr_span<char* const> Options)
+{
+	if (!std::isfinite(HeightTolerance) || HeightTolerance < 0.f)
+	{
+		throw std::runtime_error("walk-grid height tolerance must be finite and nonnegative");
+	}
+	const auto Grid = ReadWalkGrid(ReadFile(Path));
+	std::vector<u32> Seeds;
+	std::vector<u32> Excluded;
+	std::vector<std::optional<u32>> Required;
+	while (!Options.empty())
+	{
+		const xr_string_view Flag = Options.front();
+		Options = Options.subspan(1);
+		if (Flag == "--exclude" && !Options.empty())
+		{
+			Excluded.push_back(ReadNumber<u32>(Options.front()));
+			Options = Options.subspan(1);
+			continue;
+		}
+		if ((Flag != "--seed" && Flag != "--require") || Options.size() < 3)
+		{
+			throw std::runtime_error("expected --seed x y z, --require x y z, or --exclude node");
+		}
+		const WalkGrid::Point Position{ReadNumber<f32>(Options[0]), ReadNumber<f32>(Options[1]), ReadNumber<f32>(Options[2])};
+		Options = Options.subspan(3);
+		const auto Node = Grid.Project(Position, HeightTolerance);
+		if (Flag == "--require")
+		{
+			Required.push_back(Node);
+			continue;
+		}
+		if (!Node)
+		{
+			throw std::runtime_error("seed[" + std::to_string(Seeds.size()) + "] has no unique layer within tolerance");
+		}
+		Seeds.push_back(*Node);
+	}
+	if (Required.empty())
+	{
+		throw std::runtime_error("at least one --require is required");
+	}
+	const auto Visits = Grid.FindReachable(Seeds, Excluded);
+	if (!Visits)
+	{
+		throw std::runtime_error(DescribeWalkIssue(Visits.error()));
+	}
+	bool Passed = true;
+	for (std::size_t Index = 0; Index < Required.size(); ++Index)
+	{
+		std::cout << "required[" << Index << "] ";
+		if (const auto Node = Required[Index])
+		{
+			const auto State = (*Visits)[*Node];
+			const bool IsReached = State == WalkGrid::Visit::Reached;
+			std::cout << "node=" << *Node << ' ' << (IsReached ? "reachable" : State == WalkGrid::Visit::Excluded ? "excluded" : "unreachable") << '\n';
+			Passed = Passed && IsReached;
+		}
+		else
+		{
+			std::cout << "no unique layer within tolerance\n";
+			Passed = false;
+		}
+	}
+	return Passed;
+}
 }
 
 int main(int ArgumentCount, char** Arguments)
 {
-	if (ArgumentCount != 5 && ArgumentCount != 6)
+	const bool Audit = ArgumentCount >= 2 && xr_string_view(Arguments[1]) == "--check-walk-grid";
+	if ((!Audit && ArgumentCount != 5 && ArgumentCount != 6) || (Audit && ArgumentCount < 4))
 	{
-		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n";
+		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
+			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n";
 		return 1;
 	}
 	try
 	{
+		if (Audit)
+		{
+			return CheckWalkGrid(Arguments[2], ReadNumber<f32>(Arguments[3]), {Arguments + 4, std::size_t(ArgumentCount - 4)}) ? 0 : 1;
+		}
 		const xr_string_view Option = ArgumentCount == 6 ? Arguments[5] : "";
 		const bool AutoLadders = Option == "--extract-ladders";
 		const fs::path Source = AutoLadders ? xr_string_view{} : Option;

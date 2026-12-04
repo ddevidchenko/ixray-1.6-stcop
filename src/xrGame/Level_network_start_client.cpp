@@ -263,6 +263,10 @@ bool CLevel::net_start_client6()
 		pApp->LoadForceFinish();
 		g_pGamePersistent->LoadTitle();
 		Device.PreCache(60, true, true);
+		if (!g_dedicated_server && OnClient() && game && game->Type() == eGameIDDeathmatch && strstr(Core.Params, "-coop_lan_probe"))
+		{
+			Msg("DM client ready: map=%s", map_data.m_name.c_str());
+		}
 	}
 
 	net_start_result_total = connected_to_server;
@@ -270,3 +274,4 @@ bool CLevel::net_start_client6()
 	pApp->LoadEnd();
 	return true;
 }
+

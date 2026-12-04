@@ -4,6 +4,8 @@ Status: code analysis and implementation proposal, 19 November 2026. Source base
 
 Implementation backlog: [TDD work items](multiplayer-tdd-work-items.md), with dependencies, test-first cases, platform requirements, and completion evidence.
 
+The [16-player freeplay co-op plan](multiplayer-coop-freeplay-plan.md) tracks the LAN mode and its dependencies on the shared multiplayer work.
+
 Implementation contracts: [protocol, session flow, native-NPC adapters and tick order](multiplayer-implementation-contracts.md), separating confirmed user decisions from proposed engineering defaults.
 
 Detailed behavior and architecture: [bot AI design](multiplayer-bot-ai-design.md), including developer research, preferred stalker NPC reuse, fallback options, perception/memory, tactics, difficulty and bot population.

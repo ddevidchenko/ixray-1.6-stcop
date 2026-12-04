@@ -6,23 +6,38 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{40}$')]
     [string] $Revision,
 
-    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime')]
+    [ValidateSet('Portable', 'Peers', 'BaselineBuild', 'BaselineRuntime', 'CoopImport')]
     [string] $Mode = 'Portable',
 
     [string] $ResultsRoot,
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'StalkerNavigation', 'StalkerGameplay')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
     [string] $RuntimeCase = 'Join',
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',
     [switch] $Shipping,
+    [string] $LanHostAddress,
+    [string] $LanGuestAddress,
+    [ValidateRange(1, 65535)][int] $LanPort = 5445,
+    [switch] $WanIsolated,
+    [string] $AnomalyRoot,
     [string] $WorkspaceRoot
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$LanCase = $RuntimeCase -in @('CoopLanHost', 'CoopLanGuests')
+if ($LanCase -and ($Mode -ne 'BaselineRuntime' -or !$LanHostAddress -or !$LanGuestAddress -or !$WanIsolated)) {
+    throw 'CoopLanHost and CoopLanGuests require BaselineRuntime, both LAN IPv4 addresses and -WanIsolated.'
+}
+if (!$LanCase -and ($LanHostAddress -or $LanGuestAddress -or $WanIsolated -or $PSBoundParameters.ContainsKey('LanPort'))) {
+    throw 'LAN options require -RuntimeCase CoopLanHost or CoopLanGuests.'
+}
+if (($Mode -eq 'CoopImport') -ne [bool] $AnomalyRoot) {
+    throw '-Mode CoopImport requires -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
+}
 if ($RuntimeCase -eq 'StalkerGameplay' -and $Mode -ne 'BaselineRuntime') {
     throw '-RuntimeCase StalkerGameplay requires -Mode BaselineRuntime.'
 }
@@ -205,7 +220,17 @@ try {
             if ($RuntimeCase -eq 'StalkerGameplay' -and !$Config.PSObject.Properties['stalkerGameplay']) {
                 throw 'The requested revision has no W1 stalker gameplay scenario definition.'
             }
-            . (Join-Path $PSScriptRoot 'W0Runtime.ps1')
+            $RuntimeScripts = if ($LanCase) { Join-Path $Source 'scripts/multiplayer/windows' } else { $PSScriptRoot }
+            . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
+            if ($LanCase) {
+                . (Join-Path $RuntimeScripts 'W0Evidence.ps1')
+                . (Join-Path $RuntimeScripts 'CoopLan.ps1')
+                $Report.workItems = $Config.coopLan.workItems
+                $null = New-CoopLanCommands $Map $LanHostAddress $LanGuestAddress $LanPort
+                if (!$IsWindows -or [Console]::IsInputRedirected) { throw 'The LAN probe requires an interactive Windows PowerShell terminal.' }
+                if ($RuntimeCase -eq 'CoopLanHost') { Confirm-CoopLanInterfaces $LanHostAddress $LanGuestAddress }
+                else { Confirm-CoopLanInterfaces $LanGuestAddress $LanHostAddress }
+            }
             $RuntimeRoot = Initialize-W0Runtime $GameDataRoot $Map $Config $Workspace
         }
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
@@ -218,11 +243,27 @@ try {
         $null = Invoke-CheckpointStep 'build' $CMake $BuildArguments $Source $EngineBuild.buildTimeoutSeconds
         if ($Mode -eq 'BaselineRuntime') {
             $BinaryDirectory = Join-Path $Build "bin/$EngineConfiguration"
-            $Report.status = Invoke-W0Runtime $RuntimeRoot $Map $Config $RuntimeCase $BinaryDirectory $NavigationFault
+            if ($LanCase) {
+                $Report.status = Invoke-CoopLanRuntime $RuntimeRoot $Map $Config $RuntimeCase $BinaryDirectory $LanHostAddress $LanGuestAddress $LanPort
+            }
+            else {
+                $Report.status = Invoke-W0Runtime $RuntimeRoot $Map $Config $RuntimeCase $BinaryDirectory $NavigationFault
+            }
         }
         elseif ($Mode -eq 'BaselineBuild') {
             $Report.status = 'build_passed'
         }
+    }
+    elseif ($Mode -eq 'CoopImport') {
+        if (!$IsWindows) { throw 'CoopImport builds and runs the Windows archive extractor.' }
+        . (Join-Path $Source 'scripts/multiplayer/windows/CoopImport.ps1')
+        $Donor = (Get-Item -LiteralPath $AnomalyRoot).FullName
+        $null = Get-CoopAnomalyArchives $Donor
+        $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_COMPRESSOR_ONLY=ON', '-DIXRAY_USE_COMPRESSOR=ON')
+        $null = Invoke-CheckpointStep 'configure' $CMake $Configure $Source $Config.configureTimeoutSeconds
+        $BuildArguments = @('--build', $Build, '--config', $Config.configuration, '--parallel', '--target') + $Config.targets
+        $null = Invoke-CheckpointStep 'build' $CMake $BuildArguments $Source $Config.buildTimeoutSeconds
+        $Report.status = Invoke-CoopAnomalyImport $Donor $Config $Workspace (Join-Path $Build "bin/$($Config.configuration)")
     }
     else {
         $Configure = @('-S', $Config.sourceDirectory, '-B', $Build, '-DIXRAY_MULTIPLAYER_VERIFY_TEST_FAILURE=ON', "-DCMAKE_BUILD_TYPE=$($Config.configuration)")
@@ -282,3 +323,4 @@ finally {
 if ($Report.status -in @('failed', 'runtime_observation_failed', 'runtime_observation_incomplete')) {
     exit 1
 }
+

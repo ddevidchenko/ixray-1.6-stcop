@@ -747,6 +747,10 @@ void game_sv_Deathmatch::OnPlayerReady(ClientID id)
 
 void game_sv_Deathmatch::OnPlayerDisconnect(ClientID id_who, LPSTR Name, u16 GameID)
 {
+	if (g_dedicated_server && strstr(Core.Params, "-coop_lan_probe"))
+	{
+		Msg("DM peer left: peer=%u", id_who.value());
+	}
 	inherited::OnPlayerDisconnect	(id_who, Name, GameID);
 };
 
@@ -1737,6 +1741,12 @@ void game_sv_Deathmatch::OnPlayerConnect(ClientID id_who)
 		{
 			const char* Role = xrCData == m_server->GetServerClient() ? "server" : "remote";
 			Msg("DM ready: role=%s peer=%u pid=%u", Role, id_who.value(), xrCData->process_id);
+			if (xrCData != m_server->GetServerClient() && xrCData->m_dwPort && strstr(Core.Params, "-coop_lan_probe"))
+			{
+				string64 EndpointAddress{};
+				xrCData->m_cAddress.to_buf(EndpointAddress, sizeof(EndpointAddress));
+				Msg("DM peer endpoint: peer=%u address=%s:%u", id_who.value(), EndpointAddress, u32(xrCData->m_dwPort));
+			}
 			if (xrCData == m_server->GetServerClient() && m_server->IsLoopbackOnly() && RequiresBotNavigation())
 			{
 				using namespace Multiplayer::LocalBotMatch;
@@ -2239,3 +2249,4 @@ bool game_sv_Deathmatch::CanChargeFreeAmmo(char const * ammo_section)
 
 	return true;
 }
+

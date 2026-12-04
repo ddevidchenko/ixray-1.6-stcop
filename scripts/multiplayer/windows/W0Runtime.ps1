@@ -246,6 +246,32 @@ function Set-W1FixtureFault {
     }
 }
 
+function Complete-W0Processes {
+    param([object[]] $Children, [string] $Runtime, [switch] $CaptureClientScreenshots)
+
+    foreach ($Child in $Children) {
+        try {
+            if (!$Child.process.HasExited) {
+                try { $Child.process.Kill($true); $Child.entry.stoppedByRunner = $true }
+                catch [InvalidOperationException] { if (!$Child.process.HasExited) { throw } }
+            }
+            if (!$Child.process.WaitForExit(5000)) { throw "Timed out stopping $($Child.entry.name)." }
+            $Child.entry.exitCode = $Child.process.ExitCode
+            if ($CaptureClientScreenshots -and $Child.entry.name -ne 'server') {
+                $Child.entry.screenshots = @(Copy-W1Screenshots $Runtime $Child.root $Child.entry.name $Bundle)
+            }
+            $EngineLog = Get-W0EngineLog $Runtime $Child.root
+            if ($EngineLog) {
+                $Child.entry.engineLog = "logs/$($Child.entry.name).engine.log"
+                Copy-Item -LiteralPath $EngineLog -Destination (Join-Path $Bundle $Child.entry.engineLog)
+            }
+        }
+        catch { $Child.entry.cleanupError = $_.Exception.Message }
+        finally { $Child.process.Dispose() }
+    }
+    if (@($Children | Where-Object { $_.entry.Contains('cleanupError') }).Count) { throw 'Process cleanup or engine log collection failed. See the process records.' }
+}
+
 function Invoke-W0Runtime {
     param([string] $Runtime, [string] $Map, $Config, [string] $Case, [string] $BinaryDirectory, [string] $NavigationFault = 'None')
 
@@ -347,27 +373,7 @@ function Invoke-W0Runtime {
     }
     finally {
         $Reservation.Dispose()
-        foreach ($Child in $Children) {
-            try {
-                if (!$Child.process.HasExited) {
-                    try { $Child.process.Kill($true); $Child.entry.stoppedByRunner = $true }
-                    catch [InvalidOperationException] { if (!$Child.process.HasExited) { throw } }
-                }
-                if (!$Child.process.WaitForExit(5000)) { throw "Timed out stopping $($Child.entry.name)." }
-                $Child.entry.exitCode = $Child.process.ExitCode
-                if ($Case -eq 'StalkerGameplay' -and $Child.entry.name -ne 'server') {
-                    $Child.entry.screenshots = @(Copy-W1Screenshots $Runtime $Child.root $Child.entry.name $Bundle)
-                }
-                $EngineLog = Get-W0EngineLog $Runtime $Child.root
-                if ($EngineLog) {
-                    $Child.entry.engineLog = "logs/$($Child.entry.name).engine.log"
-                    Copy-Item -LiteralPath $EngineLog -Destination (Join-Path $Bundle $Child.entry.engineLog)
-                }
-            }
-            catch { $Child.entry.cleanupError = $_.Exception.Message }
-            finally { $Child.process.Dispose() }
-        }
-        if (@($Children | Where-Object { $_.entry.Contains('cleanupError') }).Count) { throw 'Process cleanup or engine log collection failed. See the process records.' }
+        Complete-W0Processes $Children $Runtime -CaptureClientScreenshots:($Case -eq 'StalkerGameplay')
     }
 }
 

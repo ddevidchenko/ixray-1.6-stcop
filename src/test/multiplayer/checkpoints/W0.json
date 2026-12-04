@@ -358,6 +358,16 @@
         "configureTimeoutSeconds": 1200,
         "buildTimeoutSeconds": 3600
     },
+    "CoopImport": {
+        "workItems": ["COOP-002"],
+        "donor": "Anomaly 1.5.3",
+        "configuration": "RelWithDebInfo",
+        "targets": ["xrCompress"],
+        "configureTimeoutSeconds": 1200,
+        "buildTimeoutSeconds": 3600,
+        "extractTimeoutSeconds": 900,
+        "maps": ["l01_escape", "k00_marsh"]
+    },
     "BaselineRuntime": {
         "workItems": ["MP-001", "MP-002", "MP-005a", "MP-021a", "MP-025b", "MP-025d", "MP-025e"],
         "configuration": "RelWithDebInfo",
@@ -366,6 +376,17 @@
         "serverTimeoutSeconds": 120,
         "clientTimeoutSeconds": 180,
         "logTimeoutSeconds": 15,
+        "coopLan": {
+            "workItems": ["COOP-001"],
+            "rendezvousSeconds": 1800,
+            "observation": {
+                "durationSeconds": 600,
+                "checklist": [
+                    {"id": "join-and-move", "instruction": "Press Space to enter play in both guest windows. Move CoopGuest1 and confirm CoopGuest2 sees it move on the same loaded map."},
+                    {"id": "dm-frag-and-respawn", "instruction": "Have CoopGuest1 kill CoopGuest2. Confirm the frag on the Tab scoreboard. Respawn CoopGuest2 and confirm it is visible to CoopGuest1."}
+                ]
+            }
+        },
         "stalkerNavigation": {
             "workItems": ["MP-005c", "MP-005d", "MP-106", "MP-107"],
             "files": ["level.ai", "level.game", "level.navlinks"],
@@ -401,3 +422,4 @@
         }
     }
 }
+

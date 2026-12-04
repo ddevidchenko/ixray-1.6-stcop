@@ -1,6 +1,6 @@
 # Navigation pipeline for multiplayer bots
 
-Status: code-backed design and tooling assessment, 19 November 2026. Companion to the [multiplayer plan](multiplayer-modernization-plan.md) and [TDD backlog](multiplayer-tdd-work-items.md). The new baker, package format, loader and work-item tests described below are proposals, not implemented tools. No Windows bake/runtime verification was performed for this document.
+Status: code-backed design and tooling assessment, 19 November 2026. Companion to the [multiplayer plan](multiplayer-modernization-plan.md) and [TDD backlog](multiplayer-tdd-work-items.md). Portable baking and package staging are available for prepared node sources. Windows engine acceptance remains pending.
 
 The earlier MP-071 item left too much unspecified. This document defines the geometry input, generation routes, per-level attachment, runtime ownership and validation needed to make that item actionable. The user has the original game's compiled MP levels; original editable map source projects have not been established. Plan for compiled inputs, with optional decompilation into an authoring workspace. Engine/editor source availability is separate from editable map assets.
 
@@ -122,7 +122,7 @@ flowchart LR
 7. **Write native `level.ai` with validated bounds, planes, links and cover.** Reuse the native save/renumber concepts; remap every dependent reference after sorting, respect version/link limits, and generate a new GUID. The writer must be validated by loading its output with the actual engine graph loader.
 8. **Write the MP traversal attachments.** Resolve authored and discovered ladder landings to the final native node IDs, then emit the map-local link table and freshness metadata. Both authoring routes use the same validator.
 
-A CLI entry point and build integration for this new route must be added as part of the navigation work items. No invented executable/command is presented as available today. A nav-only mode in `xrLevelBuilder` can reuse its infrastructure; keep geometry/graph algorithms testable independently of the compiler UI. Whole-map baking is offline, not an expensive job during a live 32-player match.
+The [W1 baked staging flow](multiplayer-checkpoints/w0.md#stage-a-baked-grid-and-authored-traversal) accepts prepared node rows and authored traversal. It bakes cover, writes and remaps the native grid, then packages the validated traversal beside the matching assets. Whole-map baking runs offline. Route selection, direct generation of walkable nodes, and Windows execution on the intended map remain open.
 
 ## How navigation attaches to a level
 

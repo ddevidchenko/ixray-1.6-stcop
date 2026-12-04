@@ -8,8 +8,10 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -97,13 +99,135 @@ std::vector<CollisionReader::Triangle> ReadCollision(const fs::path& Directory, 
 	return std::move(*Triangles);
 }
 
-void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridBytes, Bytes Collision, AssetMap& Assets)
+struct GridAsset
 {
-	const auto Spawn = ReadFile(Directory / "level.spawn");
-	Assets.emplace("level.spawn", AssetDigest{AssetState::Present, Sha256(Spawn)});
-	const auto Ladders = ReadLadders(Spawn);
+	GridIdentity Identity;
+	Digest Hash;
+};
+
+class MapAssets
+{
+public:
+	explicit MapAssets(const fs::path& Directory) : Directory(Directory) {}
+
+	std::vector<u8> Read(xr_string_view Name, const fs::path& Path)
+	{
+		auto Data = ReadFile(Path);
+		Digests.emplace(Name, AssetDigest{AssetState::Present, Sha256(Data)});
+		return Data;
+	}
+
+	Bytes Collision()
+	{
+		if (Descriptor.empty())
+		{
+			Descriptor = Read("level.cform", Directory / "level.cform");
+		}
+		return Descriptor;
+	}
+
+	xr_span<const CollisionReader::Triangle> Triangles()
+	{
+		if (!StaticTriangles)
+		{
+			StaticTriangles = ReadCollision(Directory, Collision(), &Digests);
+		}
+		return *StaticTriangles;
+	}
+
+	xr_span<const LadderBake::Ladder> Ladders()
+	{
+		if (Spawn.empty())
+		{
+			Spawn = Read("level.spawn", Directory / "level.spawn");
+			SpawnLadders = ReadLadders(Spawn);
+		}
+		return SpawnLadders;
+	}
+
+	GridAsset BindGrid(Bytes Data)
+	{
+		const auto Grid = ReadGridIdentity(Data);
+		if (!Grid)
+		{
+			throw std::runtime_error("invalid native level.ai header or node count");
+		}
+		const auto Hash = Sha256(Data);
+		Digests.emplace("level.ai", AssetDigest{AssetState::Present, Hash});
+		return {*Grid, Hash};
+	}
+
+	AssetDigest GetDigest(xr_string_view Name, const fs::path& Materials)
+	{
+		const auto Match = Digests.find(Name);
+		if (Match != Digests.end())
+		{
+			return Match->second;
+		}
+		const auto Path = Name == "gamemtl.xr" ? Materials : Directory / Name;
+		if (Name == "level.spawn" && !fs::exists(Path))
+		{
+			Digests.emplace(Name, AssetDigest{});
+		}
+		else
+		{
+			Read(Name, Path);
+		}
+		return Digests.find(Name)->second;
+	}
+
+private:
+	fs::path Directory;
+	AssetMap Digests;
+	std::vector<u8> Descriptor;
+	std::optional<std::vector<CollisionReader::Triangle>> StaticTriangles;
+	std::vector<u8> Spawn;
+	std::vector<LadderBake::Ladder> SpawnLadders;
+};
+
+void RequireNewOutput(const fs::path& Path)
+{
+	if (fs::exists(Path))
+	{
+		throw std::runtime_error("output already exists: " + Path.string());
+	}
+}
+
+void WriteNewFile(const fs::path& Path, Bytes Data)
+{
+	std::ofstream Output(Path, std::ios::binary | std::ios::noreplace);
+	if (!Output)
+	{
+		throw std::runtime_error("could not create output: " + Path.string());
+	}
+	Output.write(reinterpret_cast<const char*>(Data.data()), std::streamsize(Data.size()));
+	Output.close();
+	if (!Output)
+	{
+		std::error_code CleanupIssue;
+		fs::remove(Path, CleanupIssue);
+		throw std::runtime_error("could not write output: " + Path.string());
+	}
+}
+
+void ValidateMapName(xr_string_view Map, xr_string_view Version)
+{
+	if (!IsIdentifier(Map, 63) || !IsIdentifier(Version, 31, true))
+	{
+		throw std::runtime_error("invalid map name or version");
+	}
+}
+
+void WriteLadderHeader(std::ostream& Output, const xr_array<u64, 2>& Guid)
+{
+	Output << "arena_ladders 1 " << std::hex << Guid[0] << ' ' << Guid[1] << std::dec << '\n';
+}
+
+void ExtractLadders(std::ostream& Output, MapAssets& Assets, Bytes GridBytes)
+{
+	const auto Ladders = Assets.Ladders();
 	const auto Grid = ReadWalkGrid(GridBytes);
-	const auto Triangles = ReadCollision(Directory, Collision, &Assets);
+	const auto Triangles = Assets.Triangles();
 	const auto Candidates = LadderBake::FindCandidates(Ladders, Grid.GetNodes(), Triangles);
 	u32 Links = 0;
 	for (std::size_t Index = 0; Index < Candidates.size(); ++Index)
@@ -140,34 +264,64 @@ void ExtractLadders(std::ostream& Output, const fs::path& Directory, Bytes GridB
 	std::cerr << "ladder candidates=" << Candidates.size() << " directed links=" << Links << '\n';
 }
 
-void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_string_view Map,
-	xr_string_view Version, const fs::path* LadderSource, bool AutoLadders)
+std::string BuildPackage(MapAssets& Assets, const fs::path& Materials, xr_string_view Map, xr_string_view Version, const GridIdentity& Grid, xr_string_view Payload)
 {
-	if (!IsIdentifier(Map, 63) || !IsIdentifier(Version, 31, true))
-	{
-		throw std::runtime_error("invalid map name or version");
-	}
-	const auto Destination = Directory / PackageName;
-	if (fs::exists(Destination))
-	{
-		throw std::runtime_error("navigation package already exists: " + Destination.string());
-	}
-
-	AssetMap Assets;
-	const auto GridBytes = ReadFile(Directory / "level.ai");
-	Assets.emplace("level.ai", AssetDigest{AssetState::Present, Sha256(GridBytes)});
-	const auto Grid = ReadGridIdentity(GridBytes);
-	if (!Grid)
-	{
-		throw std::runtime_error("invalid native level.ai header or node count");
-	}
-	const auto Collision = ReadFile(Directory / "level.cform");
-	Assets.emplace("level.cform", AssetDigest{AssetState::Present, Sha256(Collision)});
-	const auto Parts = ReadCollisionParts(Collision);
+	const auto Parts = ReadCollisionParts(Assets.Collision());
 	if (!Parts)
 	{
 		throw std::runtime_error("invalid level.cform collision part count or descriptor");
 	}
+	std::ostringstream Package;
+	Package.imbue(std::locale::classic());
+	Package << SchemaTag << ' ' << SchemaVersion << '\n';
+	Package << "map " << Map << ' ' << Version << ' ' << AgentProfile << '\n';
+	Package << "parts " << *Parts << '\n';
+	ForEachAsset(*Parts, [&](xr_string_view Name)
+				 {
+		const auto Asset = Assets.GetDigest(Name, Materials);
+		Package << Name << ' ';
+		if (Asset.State == AssetState::Missing)
+		{
+			Package << '-';
+		}
+		else
+		{
+			Package.write(Asset.Hash.data(), Asset.Hash.size());
+		}
+		Package << '\n';
+		return true; });
+	const auto Hash = Sha256(AsBytes(Payload));
+	Package << "links " << Payload.size() << ' ';
+	Package.write(Hash.data(), Hash.size());
+	Package << '\n'
+			<< Payload;
+	auto Text = std::move(Package).str();
+	std::vector<Record> Records;
+	const auto Checked = Validate(Text, {Map, Version, AgentProfile, Grid, *Parts}, Records, [&](xr_string_view Name)
+								  { return Assets.GetDigest(Name, Materials); });
+	if (Checked.Code != Status::Ready)
+	{
+		throw std::runtime_error(std::string(Checked.File.data()) + ": " + Describe(Checked.Code));
+	}
+	return Text;
+}
+
+void ReportMaterialHash(MapAssets& Assets, const fs::path& Materials)
+{
+	const auto Hash = Assets.GetDigest("gamemtl.xr", Materials).Hash;
+	std::cout.write(Hash.data(), Hash.size());
+	std::cout << '\n';
+}
+
+void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_string_view Map, xr_string_view Version, const fs::path* LadderSource, bool AutoLadders)
+{
+	ValidateMapName(Map, Version);
+	const auto Destination = Directory / PackageName;
+	RequireNewOutput(Destination);
+
+	MapAssets Assets(Directory);
+	const auto GridBytes = ReadFile(Directory / "level.ai");
+	const auto Grid = Assets.BindGrid(GridBytes).Identity;
 
 	std::string Payload;
 	if (LadderSource)
@@ -178,69 +332,17 @@ void WritePackage(const fs::path& Directory, const fs::path& Materials, xr_strin
 	else
 	{
 		std::ostringstream DefaultLinks;
-		DefaultLinks << "arena_ladders 1 " << std::hex << Grid->Guid[0] << ' ' << Grid->Guid[1] << '\n';
-		DefaultLinks << std::dec;
+		DefaultLinks.imbue(std::locale::classic());
+		WriteLadderHeader(DefaultLinks, Grid.Guid);
 		if (AutoLadders)
 		{
-			ExtractLadders(DefaultLinks, Directory, GridBytes, Collision, Assets);
+			ExtractLadders(DefaultLinks, Assets, GridBytes);
 		}
-		Payload = DefaultLinks.str();
+		Payload = std::move(DefaultLinks).str();
 	}
-
-	std::ostringstream Package;
-	Package << SchemaTag << ' ' << SchemaVersion << '\n';
-	Package << "map " << Map << ' ' << Version << ' ' << AgentProfile << '\n';
-	Package << "parts " << *Parts << '\n';
-	ForEachAsset(*Parts, [&](xr_string_view Name)
-	{
-		const auto Path = Name == "gamemtl.xr" ? Materials : Directory / Name;
-		auto Match = Assets.find(Name);
-		if (Match == Assets.end())
-		{
-			AssetDigest Asset;
-			if (Name != "level.spawn" || fs::exists(Path))
-			{
-				Asset = {AssetState::Present, Sha256(ReadFile(Path))};
-			}
-			Match = Assets.emplace(Name, Asset).first;
-		}
-		Package << Name << ' ';
-		if (Match->second.State == AssetState::Missing)
-		{
-			Package << '-';
-		}
-		else
-		{
-			const auto& Hash = Match->second.Hash;
-			Package.write(Hash.data(), Hash.size());
-		}
-		Package << '\n';
-		return true;
-	});
-
-	const auto Hash = Sha256(AsBytes(Payload));
-	Package << "links " << Payload.size() << ' ';
-	Package.write(Hash.data(), Hash.size());
-	Package << '\n' << Payload;
-	const auto Text = Package.str();
-	std::vector<Record> Records;
-	const auto Checked = Validate(Text, {Map, Version, AgentProfile, *Grid, *Parts}, Records,
-		[&](xr_string_view Name) { return Assets.find(Name)->second; });
-	if (Checked.Code != Status::Ready)
-	{
-		throw std::runtime_error(std::string(Checked.File.data()) + ": " + Describe(Checked.Code));
-	}
-
-	std::ofstream Output(Destination, std::ios::binary | std::ios::noreplace);
-	Output.write(Text.data(), std::streamsize(Text.size()));
-	Output.close();
-	if (!Output)
-	{
-		throw std::runtime_error("could not write navigation package: " + Destination.string());
-	}
-	const auto& MaterialHash = Assets.at("gamemtl.xr").Hash;
-	std::cout.write(MaterialHash.data(), MaterialHash.size());
-	std::cout << '\n';
+	const auto Package = BuildPackage(Assets, Materials, Map, Version, Grid, Payload);
+	WriteNewFile(Destination, AsBytes(Package));
+	ReportMaterialHash(Assets, Materials);
 }
 
 template <class Value, class... Format>
@@ -278,20 +380,20 @@ struct CoverInputs
 	fs::path Materials;
 };
 
-WalkGrid::CoverSampler ReadCoverSampler(const CoverInputs& Inputs)
+WalkGrid::CoverSampler ReadCoverSampler(MapAssets& Assets, const CoverInputs& Inputs)
 {
-	const auto Materials = CollisionReader::ReadGameMaterials(ReadFile(Inputs.Materials));
+	const auto Materials = CollisionReader::ReadGameMaterials(Assets.Read("gamemtl.xr", Inputs.Materials));
 	if (!Materials)
 	{
 		throw std::runtime_error(Inputs.Materials.string() + ": " + CollisionReader::Describe(Materials.error()));
 	}
-	const auto Triangles = ReadCollision(Inputs.Directory, ReadFile(Inputs.Directory / "level.cform"));
+	const auto Triangles = Assets.Triangles();
 	auto Sampler = CoverBake::Build(Triangles, *Materials);
 	if (!Sampler)
 	{
 		const auto& Issue = Sampler.error();
 		std::string Message = (Inputs.Directory / "level.cform").string() + ": " + CoverBake::Describe(Issue.Code) +
-			" at triangle " + std::to_string(Issue.Index);
+							  " at triangle " + std::to_string(Issue.Index);
 		if (Issue.Code == CoverBake::Error::InvalidMaterial)
 		{
 			Message += " (ID " + std::to_string(Issue.MaterialId) + " in " + Inputs.Materials.string() + ')';
@@ -301,8 +403,7 @@ WalkGrid::CoverSampler ReadCoverSampler(const CoverInputs& Inputs)
 	return std::move(*Sampler);
 }
 
-void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options,
-	const std::optional<CoverInputs>& Cover)
+std::vector<WalkGrid::BakedNode> ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Options)
 {
 	const u32 Capacity = WalkGrid::MaxWritableNodes(Options.Version);
 	if (!Capacity)
@@ -357,8 +458,12 @@ void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid
 		throw std::runtime_error("could not read baked nodes: " + Source.string());
 	}
 
-	const auto SampleCover = Cover ? ReadCoverSampler(*Cover) : WalkGrid::CoverSampler{};
-	const auto Candidate = WalkGrid::SerializedGrid::Write(Nodes, Options, SampleCover);
+	return Nodes;
+}
+
+WalkGrid::SerializedGrid BakeGrid(const fs::path& Source, xr_span<const WalkGrid::BakedNode> Nodes, const WalkGrid::WriteOptions& Options, const WalkGrid::CoverSampler& SampleCover)
+{
+	auto Candidate = WalkGrid::SerializedGrid::Write(Nodes, Options, SampleCover);
 	if (!Candidate)
 	{
 		const auto& Issue = Candidate.error();
@@ -369,26 +474,32 @@ void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid
 		}
 		throw std::runtime_error(Message);
 	}
-	const auto Data = Candidate->GetBytes();
-	std::ofstream Output(Destination, std::ios::binary | std::ios::noreplace);
-	if (!Output)
+	return std::move(*Candidate);
+}
+
+WalkGrid::WriteOptions GridWriteOptions(const char* Version, const char* CellSize, const char* GuidLow, const char* GuidHigh)
+{
+	return {ReadNumber<u32>(Version), ReadNumber<f32>(CellSize), {}, {ReadNumber<u64>(GuidLow, 16), ReadNumber<u64>(GuidHigh, 16)}};
+}
+
+void WriteWalkGrid(const fs::path& Source, const fs::path& Destination, WalkGrid::WriteOptions Options, const std::optional<CoverInputs>& Cover)
+{
+	const auto Nodes = ReadBakedNodes(Source, Options);
+	WalkGrid::CoverSampler SampleCover;
+	if (Cover)
 	{
-		throw std::runtime_error("could not create candidate grid: " + Destination.string());
+		MapAssets Assets(Cover->Directory);
+		SampleCover = ReadCoverSampler(Assets, *Cover);
 	}
-	Output.write(reinterpret_cast<const char*>(Data.data()), std::streamsize(Data.size()));
-	Output.close();
-	if (!Output)
-	{
-		std::error_code CleanupIssue;
-		fs::remove(Destination, CleanupIssue);
-		throw std::runtime_error("could not write candidate grid: " + Destination.string());
-	}
+	const auto Candidate = BakeGrid(Source, Nodes, Options, SampleCover);
+	const auto Data = Candidate.GetBytes();
+	WriteNewFile(Destination, Data);
 
 	const auto Digest = Sha256(Data);
-	std::cout << "grid " << std::hex << Candidate->GetGuid()[0] << ' ' << Candidate->GetGuid()[1] << std::dec << ' ';
+	std::cout << "grid " << std::hex << Candidate.GetGuid()[0] << ' ' << Candidate.GetGuid()[1] << std::dec << ' ';
 	std::cout.write(Digest.data(), Digest.size());
 	std::cout << '\n';
-	const auto OldToNew = Candidate->GetOldToNew();
+	const auto OldToNew = Candidate.GetOldToNew();
 	for (u32 SourceNode = 0; SourceNode < OldToNew.size(); ++SourceNode)
 	{
 		std::cout << SourceNode << ' ' << OldToNew[SourceNode] << '\n';
@@ -475,36 +586,18 @@ bool CheckWalkGrid(const fs::path& Path, f32 HeightTolerance, xr_span<char* cons
 	return Passed;
 }
 
-void CheckAnnotations(const fs::path& Directory, xr_string_view Map, xr_string_view Version, const fs::path& SourcePath)
+Annotations::Source ValidateAnnotations(xr_string_view Text, const Annotations::Identity& Identity, const WalkGrid::Grid& Grid, MapAssets& Assets, xr_string_view Label)
 {
-	if (!IsIdentifier(Map, 63) || !IsIdentifier(Version, 31, true))
+	const auto VerifyLadder = [&](xr_string_view Name, const WalkGrid::WalkNode& Lower, const WalkGrid::WalkNode& Upper)
 	{
-		throw std::runtime_error("invalid map name or version");
-	}
-	const auto Source = ReadFile(SourcePath, Annotations::MaxSourceBytes);
-	const xr_string_view Text(reinterpret_cast<const char*>(Source.data()), Source.size());
-	const auto GridBytes = ReadFile(Directory / "level.ai");
-	const auto Grid = ReadWalkGrid(GridBytes);
-	const Annotations::Identity Identity{Map, Version, Grid.GetGuid(), Sha256(GridBytes)};
-
-	std::vector<u8> Spawn;
-	std::vector<LadderBake::Ladder> Ladders;
-	std::vector<CollisionReader::Triangle> Triangles;
-	const auto VerifyLadderLambda = [&](xr_string_view Name, const WalkGrid::WalkNode& Lower, const WalkGrid::WalkNode& Upper)
-	{
-		if (Spawn.empty())
-		{
-			Spawn = ReadFile(Directory / "level.spawn");
-			Ladders = ReadLadders(Spawn);
-			Triangles = ReadCollision(Directory, ReadFile(Directory / "level.cform"));
-		}
-		return LadderBake::CheckAuthoredLadder(Name, Lower, Upper, Ladders, Triangles);
+		const auto Ladders = Assets.Ladders();
+		return LadderBake::CheckAuthoredLadder(Name, Lower, Upper, Ladders, Assets.Triangles());
 	};
-	const auto Checked = Annotations::Validate(Text, Identity, Grid.GetNodes(), VerifyLadderLambda);
+	auto Checked = Annotations::Validate(Text, Identity, Grid.GetNodes(), VerifyLadder);
 	if (!Checked)
 	{
 		const auto& Issue = Checked.error();
-		auto Message = SourcePath.string() + ':' + std::to_string(Issue.Line) + ": " + Annotations::Describe(Issue.Code);
+		auto Message = std::string(Label) + ':' + std::to_string(Issue.Line) + ": " + Annotations::Describe(Issue.Code);
 		if (Issue.Code == Annotations::Error::InvalidLanding)
 		{
 			Message += ": ";
@@ -512,25 +605,146 @@ void CheckAnnotations(const fs::path& Directory, xr_string_view Map, xr_string_v
 		}
 		throw std::runtime_error(Message);
 	}
-	std::cout << "annotations valid: links=" << Checked->Links.size() << " areas=" << Checked->Areas.size() << '\n';
+	return std::move(*Checked);
 }
+
+void CheckAnnotations(const fs::path& Directory, xr_string_view Map, xr_string_view Version, const fs::path& SourcePath)
+{
+	ValidateMapName(Map, Version);
+	const auto Source = ReadFile(SourcePath, Annotations::MaxSourceBytes);
+	const xr_string_view Text(reinterpret_cast<const char*>(Source.data()), Source.size());
+	const auto GridBytes = ReadFile(Directory / "level.ai");
+	const auto Grid = ReadWalkGrid(GridBytes);
+	MapAssets Assets(Directory);
+	const auto Checked = ValidateAnnotations(Text, {Map, Version, Grid.GetGuid(), Sha256(GridBytes)}, Grid, Assets, SourcePath.string());
+	std::cout << "annotations valid: links=" << Checked.Links.size() << " areas=" << Checked.Areas.size() << '\n';
 }
+
+struct AnnotationInputs
+{
+	fs::path OriginalGrid;
+	fs::path Source;
+};
+
+std::string RemapAnnotations(const WalkGrid::SerializedGrid& Candidate, const AnnotationInputs& Inputs, MapAssets& Assets, xr_string_view Map, xr_string_view Version)
+{
+	const auto GridBytes = ReadFile(Inputs.OriginalGrid);
+	const auto Grid = ReadWalkGrid(GridBytes);
+	const auto GridHash = Sha256(GridBytes);
+	if (Grid.GetGuid() != Candidate.GetSourceGuid() || GridHash != Candidate.GetSourceHash())
+	{
+		throw std::runtime_error(Inputs.OriginalGrid.string() + ": baked source grid GUID or SHA-256 does not match level.ai");
+	}
+	if (Grid.GetNodes().size() != Candidate.GetOldToNew().size())
+	{
+		throw std::runtime_error(Inputs.OriginalGrid.string() + ": baked source node count must match the original grid");
+	}
+	const auto SourceBytes = ReadFile(Inputs.Source, Annotations::MaxSourceBytes);
+	const xr_string_view Text(reinterpret_cast<const char*>(SourceBytes.data()), SourceBytes.size());
+	auto Authored = ValidateAnnotations(Text, {Map, Version, Grid.GetGuid(), GridHash}, Grid, Assets, Inputs.Source.string());
+	const auto Remapped = Annotations::RemapNodes(std::move(Authored), Candidate);
+	if (!Remapped)
+	{
+		throw std::runtime_error(Inputs.Source.string() + ": " + Annotations::Describe(Remapped.error().Code));
+	}
+	return Annotations::Serialize(*Remapped, Map, Version);
+}
+
+struct OutputFile
+{
+	fs::path Path;
+	Bytes Data;
+};
+
+void WritePackageFiles(xr_span<const OutputFile> Outputs)
+{
+	// Keep the staging directory reusable after an I/O failure.
+	std::size_t Index = 0;
+	try
+	{
+		for (; Index < Outputs.size(); ++Index)
+		{
+			const auto& [Path, Data] = Outputs[Index];
+			if (!Data.empty())
+			{
+				WriteNewFile(Path, Data);
+			}
+		}
+	}
+	catch (...)
+	{
+		while (Index > 0)
+		{
+			const auto& [Path, Data] = Outputs[--Index];
+			if (!Data.empty())
+			{
+				std::error_code CleanupIssue;
+				fs::remove(Path, CleanupIssue);
+			}
+		}
+		throw;
+	}
+}
+
+void BakePackage(const CoverInputs& Cover, xr_string_view Map, xr_string_view Version, const fs::path& BakedSource, WalkGrid::WriteOptions Options, const std::optional<AnnotationInputs>& AnnotationSource)
+{
+	ValidateMapName(Map, Version);
+	const auto GridPath = Cover.Directory / "level.ai";
+	const auto PackagePath = Cover.Directory / PackageName;
+	const auto SidecarPath = Cover.Directory / "w1-annotations.txt";
+	RequireNewOutput(PackagePath);
+	RequireNewOutput(GridPath);
+	if (AnnotationSource)
+	{
+		RequireNewOutput(SidecarPath);
+	}
+
+	const auto Nodes = ReadBakedNodes(BakedSource, Options);
+	MapAssets Assets(Cover.Directory);
+	const auto Candidate = BakeGrid(BakedSource, Nodes, Options, ReadCoverSampler(Assets, Cover));
+	const auto [Grid, GridHash] = Assets.BindGrid(Candidate.GetBytes());
+	std::ostringstream Payload;
+	Payload.imbue(std::locale::classic());
+	Payload << std::setprecision(std::numeric_limits<f32>::max_digits10);
+	WriteLadderHeader(Payload, Grid.Guid);
+	std::string Remapped;
+	if (AnnotationSource)
+	{
+		Remapped = RemapAnnotations(Candidate, *AnnotationSource, Assets, Map, Version);
+		const auto Native = ReadWalkGrid(Candidate.GetBytes());
+		const auto Checked = ValidateAnnotations(Remapped, {Map, Version, Grid.Guid, GridHash}, Native, Assets, "rebaked annotations");
+		for (const auto& Link : Checked.Links)
+		{
+			Payload << Link.Name << (Link.Travel == Annotations::Direction::Up ? " up " : " down ")
+					<< Link.Entry << ' ' << Link.Exit << ' ' << Link.Cost << '\n';
+		}
+	}
+	const auto Package = BuildPackage(Assets, Cover.Materials, Map, Version, Grid, Payload.view());
+	// Stage the package after the grid and optional authoring sidecar.
+	const OutputFile Outputs[]{{GridPath, Candidate.GetBytes()}, {SidecarPath, AsBytes(Remapped)}, {PackagePath, AsBytes(Package)}};
+	WritePackageFiles(Outputs);
+	ReportMaterialHash(Assets, Cover.Materials);
+}
+} // namespace
 
 int main(int ArgumentCount, char** Arguments)
 {
 	const xr_string_view Command = ArgumentCount >= 2 ? Arguments[1] : "";
 	const bool Audit = Command == "--check-walk-grid";
 	const bool ValidateAnnotations = Command == "--check-annotations";
+	const bool BuildNavigation = Command == "--bake-package";
 	const bool WriteNative = Command == "--write-walk-grid";
 	const bool BakeCover = WriteNative && ArgumentCount == 11 && xr_string_view(Arguments[8]) == "--bake-cover";
 	if ((Audit && ArgumentCount < 4) || (ValidateAnnotations && ArgumentCount != 6) ||
 		(WriteNative && ArgumentCount != 8 && !BakeCover) ||
-		(!Audit && !WriteNative && ArgumentCount != 5 && ArgumentCount != 6))
+		(BuildNavigation && ArgumentCount != 11 && ArgumentCount != 13) ||
+		(!Audit && !WriteNative && !BuildNavigation && ArgumentCount != 5 && ArgumentCount != 6))
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
-			"       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
-			"       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
-			"       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n";
+					 "       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
+					 "       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
+					 "       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n"
+					 "       ArenaNavPack --bake-package <staged-map-directory> <gamemtl.xr> <map> <version> <baked-nodes> <native-version> <cell-size> <guid-low-hex> <guid-high-hex> [<original-level.ai> <annotation-file>]\n";
 		return 1;
 	}
 	try
@@ -547,8 +761,13 @@ int main(int ArgumentCount, char** Arguments)
 		if (WriteNative)
 		{
 			const auto Cover = BakeCover ? std::optional(CoverInputs{Arguments[9], Arguments[10]}) : std::nullopt;
-			WriteWalkGrid(Arguments[2], Arguments[3], {ReadNumber<u32>(Arguments[4]), ReadNumber<f32>(Arguments[5]), {},
-				{ReadNumber<u64>(Arguments[6], 16), ReadNumber<u64>(Arguments[7], 16)}}, Cover);
+			WriteWalkGrid(Arguments[2], Arguments[3], GridWriteOptions(Arguments[4], Arguments[5], Arguments[6], Arguments[7]), Cover);
+			return 0;
+		}
+		if (BuildNavigation)
+		{
+			const auto Annotations = ArgumentCount == 13 ? std::optional(AnnotationInputs{Arguments[11], Arguments[12]}) : std::nullopt;
+			BakePackage({Arguments[2], Arguments[3]}, Arguments[4], Arguments[5], Arguments[6], GridWriteOptions(Arguments[7], Arguments[8], Arguments[9], Arguments[10]), Annotations);
 			return 0;
 		}
 		const xr_string_view Option = ArgumentCount == 6 ? Arguments[5] : "";

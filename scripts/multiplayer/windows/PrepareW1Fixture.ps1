@@ -9,7 +9,11 @@ param(
     [string] $MaterialFile,
     [string] $LadderSource,
     [switch] $AutoLadders,
-    [switch] $StalkerGameplay
+    [switch] $StalkerGameplay,
+    [string] $BakedNodes,
+    [single] $BakeCellSize,
+    [ValidateSet('10', '11', '13')][int] $BakeGridVersion = 11,
+    [string] $AnnotationSource
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -83,7 +87,20 @@ $Parent = Join-Path (Resolve-Path -LiteralPath $GameDataRoot).Path 'gamedata/lev
 $Target = Join-Path $Parent $Map
 if (Test-Path -LiteralPath $Target) { throw "The staged map already exists at $Target. Use a fresh runtime copy for a new bake." }
 
-$RequiredFiles = @('level', 'level.ltx', 'level.geom', 'level.cform', 'level.game', 'level.ai')
+if (($AutoLadders -and $LadderSource) -or ($BakedNodes -and ($AutoLadders -or $LadderSource))) {
+    throw 'Choose either -AutoLadders, -LadderSource or -BakedNodes.'
+}
+if ($BakedNodes) {
+    if (![single]::IsFinite($BakeCellSize) -or $BakeCellSize -le 0) { throw 'Provide a finite positive -BakeCellSize with -BakedNodes.' }
+    $BakedNodes = (Get-Item -LiteralPath $BakedNodes).FullName
+    if ($AnnotationSource) { $AnnotationSource = (Get-Item -LiteralPath $AnnotationSource).FullName }
+}
+elseif ($AnnotationSource -or $PSBoundParameters.ContainsKey('BakeCellSize') -or $PSBoundParameters.ContainsKey('BakeGridVersion')) {
+    throw 'Use -BakedNodes with -BakeCellSize, -BakeGridVersion or -AnnotationSource.'
+}
+
+$RequiredFiles = @('level', 'level.ltx', 'level.geom', 'level.cform', 'level.game')
+if (!$BakedNodes -or $AnnotationSource) { $RequiredFiles += 'level.ai' }
 if ($StalkerGameplay) { $RequiredFiles += 'level.spawn' }
 foreach ($Name in $RequiredFiles) {
     $File = Get-Item -LiteralPath (Join-Path $Source $Name) -ErrorAction SilentlyContinue
@@ -97,7 +114,6 @@ $Materials = Get-Item -LiteralPath $MaterialFile -ErrorAction SilentlyContinue
 if ($Materials -isnot [IO.FileInfo] -or !$Materials.Length) {
     throw "Provide the matching gamemtl.xr used by the game and SDK. Missing or empty file at $MaterialFile."
 }
-if ($AutoLadders -and $LadderSource) { throw 'Choose either -AutoLadders or -LadderSource.' }
 if ($LadderSource) {
     $LadderSource = (Get-Item -LiteralPath $LadderSource).FullName
 }
@@ -107,14 +123,24 @@ $Pending = Join-Path $Parent ('.w1-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $Pending
 try {
     Get-ChildItem -LiteralPath $Source -File | Where-Object {
+        if ($BakedNodes -and $_.Name -eq 'level.ai') { return $false }
         $_.Name -eq 'level' -or $_.Name -like 'lmap#*.dds' -or $_.Name -match '^level_\d+\.cform$' -or
-        ($_.Name -like 'level.*' -and $_.Name -ne 'level.navlinks' -and ($_.Name -ne 'level.spawn' -or $LadderSource -or $AutoLadders -or $StalkerGameplay))
+        ($_.Name -like 'level.*' -and $_.Name -ne 'level.navlinks' -and
+            ($_.Name -ne 'level.spawn' -or $LadderSource -or $AutoLadders -or $StalkerGameplay -or $AnnotationSource))
     } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Pending }
 
     $SpawnCount = Get-W1RespawnCount (Join-Path $Pending 'level.game')
     $PackArgs = @($Pending, $Materials.FullName, $Map, $MapVersion)
     if ($LadderSource) { $PackArgs += $LadderSource }
     if ($AutoLadders) { $PackArgs += '--extract-ladders' }
+    if ($BakedNodes) {
+        $Guid = [Guid]::NewGuid().ToByteArray()
+        $GuidLow = [BitConverter]::ToUInt64($Guid, 0).ToString('x')
+        $GuidHigh = [BitConverter]::ToUInt64($Guid, 8).ToString('x')
+        $CellSize = $BakeCellSize.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+        $PackArgs = @('--bake-package') + $PackArgs + @($BakedNodes, $BakeGridVersion, $CellSize, $GuidLow, $GuidHigh)
+        if ($AnnotationSource) { $PackArgs += @((Join-Path $Source 'level.ai'), $AnnotationSource) }
+    }
     $PSNativeCommandUseErrorActionPreference = $false
     $PackLog = Join-Path $Pending 'w1-ladders.txt'
     $PackOutput = & $Packer @PackArgs 2>$PackLog

@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 #include <utility>
 
 namespace Multiplayer::ArenaAnnotations
@@ -35,6 +39,21 @@ std::optional<Kind> FindKind(xr_string_view Text, const std::pair<xr_string_view
 {
 	const auto Match = std::ranges::find(Names, Text, &std::pair<xr_string_view, Kind>::first);
 	return Match == std::end(Names) ? std::nullopt : std::optional(Match->second);
+}
+
+template <class Kind, std::size_t Size>
+xr_string_view NameOf(Kind Value, const std::pair<xr_string_view, Kind> (&Names)[Size])
+{
+	const auto Match = std::ranges::find(Names, Value, &std::pair<xr_string_view, Kind>::second);
+	return Match == std::end(Names) ? xr_string_view{} : Match->first;
+}
+
+void WriteBounds(std::ostream& Output, const Bounds& Extent)
+{
+	for (const Point Value : {Extent.Minimum, Extent.Maximum})
+	{
+		Output << ' ' << Value.X << ' ' << Value.Y << ' ' << Value.Z;
+	}
 }
 
 bool IsName(xr_string_view Name)
@@ -305,6 +324,35 @@ std::expected<Source, RemapIssue> RemapNodes(Source Annotations, const ArenaWalk
 	Annotations.GridGuid = Grid.GetGuid();
 	Annotations.GridHash = ArenaNavigation::Sha256(Grid.GetBytes());
 	return Annotations;
+}
+
+std::string Serialize(const Source& Data, xr_string_view Map, xr_string_view Version)
+{
+	std::ostringstream Output;
+	Output.imbue(std::locale::classic());
+	Output << std::setprecision(std::numeric_limits<f32>::max_digits10);
+	Output << "arena_annotations 1\nmap " << Map << ' ' << Version << ' ' << ArenaNavigation::AgentProfile << '\n';
+	Output << "grid " << std::hex << Data.GridGuid[0] << ' ' << Data.GridGuid[1] << std::dec << ' ';
+	Output.write(Data.GridHash.data(), Data.GridHash.size());
+	Output << "\nbounds";
+	WriteBounds(Output, Data.ArenaBounds);
+	Output << '\n';
+	for (const auto& Link : Data.Links)
+	{
+		Output << "link " << NameOf(Link.Kind, LinkNames) << ' ' << Link.Name << ' ' << NameOf(Link.Travel, DirectionNames) << ' '
+			   << Link.Entry << ' ' << Link.Exit << ' ' << Link.Cost << '\n';
+	}
+	for (const auto& Area : Data.Areas)
+	{
+		Output << "area " << NameOf(Area.Kind, AreaNames) << ' ' << Area.Name;
+		WriteBounds(Output, Area.Extent);
+		for (u32 Node : Area.Nodes)
+		{
+			Output << ' ' << Node;
+		}
+		Output << '\n';
+	}
+	return std::move(Output).str();
 }
 
 const char* Describe(Error Code)

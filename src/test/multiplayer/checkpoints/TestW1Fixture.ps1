@@ -349,6 +349,107 @@ area avoid upper_risk 0.5 3.5 -0.5 2.5 4.5 0.5
     [IO.File]::WriteAllBytes($MainForm, $Regular)
     Assert-Result (!(Test-Path -LiteralPath (Join-Path $Source 'level.navlinks')) -and (Get-FileHash -LiteralPath $GridPath).Hash -ceq $BeforeAudit) 'Validation is read-only and leaves native walking adjacency alone.'
 
+    # Keep the source ID order while moving the two supporting nodes into an earlier XZ cell.
+    $TypedSource = Get-Content -Raw -LiteralPath $AnnotationPath
+    $TypedBake = @"
+arena_baked_nodes 1 42 ab $GridHash
+1 0 0 126 0 0 2 - - -
+1 4 0 126 0 0 3 - - -
+0 0 0 126 0 0 0 - - -
+0 4 0 126 0 0 1 - - -
+"@
+    $TypedAnnotations = $TypedSource.Replace('area cover east_cover 1.5 -0.5 -0.5 2.5 0.5 0.5 2', 'area cover lower_cover 0.5 -0.5 -0.5 3.5 0.5 0.5 0')
+    $TypedPath = Join-Path $Temp 'rebake annotations.txt'
+    [IO.File]::WriteAllText($BakeSource, $TypedBake)
+    [IO.File]::WriteAllText($TypedPath, $TypedAnnotations)
+    $DefaultMain = [BitConverter]::GetBytes([uint32] 0) + [Text.Encoding]::ASCII.GetBytes("default`0")
+    $DefaultMaterial = (ConvertTo-Chunk 0x1000 $DefaultMain) + (ConvertTo-Chunk 0x1001 ([byte[]]::new(4))) +
+        (ConvertTo-Chunk 0x1002 ([byte[]]::new(20))) + (ConvertTo-Chunk 0x1003 ([byte[]]::new(16)))
+    $BakeMaterials = (ConvertTo-Chunk 0x1000 ([BitConverter]::GetBytes([uint16] 1))) +
+        (ConvertTo-Chunk 0x1001 ([byte[]]::new(8))) + (ConvertTo-Chunk 0x1002 (ConvertTo-Chunk 0 $DefaultMaterial))
+    [IO.File]::WriteAllBytes($Materials, $BakeMaterials)
+    $Inputs.BakedNodes = $BakeSource
+    $Inputs.BakeCellSize = 1
+    $Inputs.AnnotationSource = $TypedPath
+    Assert-Rejected 'Choose either'
+    $Inputs.Remove('AutoLadders')
+
+    $OtherGrid = [byte[]] $AutoGrid.Clone()
+    $OtherGrid[73] = 126
+    [IO.File]::WriteAllBytes($GridPath, $OtherGrid)
+    Assert-Rejected 'grid GUID or SHA-256'
+    [IO.File]::WriteAllBytes($GridPath, $AutoGrid)
+    [IO.File]::WriteAllText($BakeSource, $TypedBake + "`n3 0 0 126 0 0 - - - -")
+    Assert-Rejected 'source node count'
+    [IO.File]::WriteAllText($BakeSource, $TypedBake)
+    [IO.File]::WriteAllText($TypedPath, $TypedSource)
+    Assert-Rejected 'rebaked annotations'
+    [IO.File]::WriteAllText($TypedPath, $TypedAnnotations.Replace('area avoid upper_risk 0.5 3.5 -0.5 2.5 4.5 0.5', 'area avoid upper_risk 0.5 3.5 -0.5 3.5 4.5 0.5'))
+    [IO.File]::WriteAllText($BakeSource, $TypedBake.Replace('1 0 0 126', '3 0 0 126'))
+    Assert-Rejected 'lower walk node'
+    [IO.File]::WriteAllText($BakeSource, $TypedBake)
+    [IO.File]::WriteAllText($TypedPath, $TypedAnnotations)
+    try { $null = & $Prepare @Inputs }
+    catch { Assert-Result $false "Baked annotations did not stage: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $BakedGridPath = Join-Path $Target 'level.ai'
+        $Native = [IO.File]::ReadAllBytes($BakedGridPath)
+        $BakedHash = (Get-FileHash -LiteralPath $BakedGridPath).Hash.ToLowerInvariant()
+        $GuidStamp = "$([BitConverter]::ToUInt64($Native, 40).ToString('x')) $([BitConverter]::ToUInt64($Native, 48).ToString('x'))"
+        $TypedPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        $PublishedAnnotations = Join-Path $Target 'w1-annotations.txt'
+        $Remapped = Get-Content -Raw -LiteralPath $PublishedAnnotations
+        Assert-Result ($GuidStamp -cne '42 ab' -and $BakedHash -cne $GridHash -and
+            $TypedPackage.Contains("level.ai $BakedHash`n") -and $TypedPackage.Contains("arena_ladders 1 $GuidStamp`n") -and
+            $TypedPackage.Contains("clmbl#0 up 2 3 4.5`n") -and $TypedPackage.Contains("clmbl#0 down 3 2 4.5`n")) 'The runtime payload binds both remapped ladder directions and their exact baked grid.'
+        Assert-Result (!$TypedPackage.Contains('lower_cover') -and $Remapped.Contains("grid $GuidStamp $BakedHash`n") -and
+            $Remapped.Contains("area cover lower_cover 0.5 -0.5 -0.5 3.5 0.5 0.5 2`n")) 'The staged authoring artifact carries the new stamp and tactical anchor.'
+        Assert-Result ([BitConverter]::ToUInt32($Native, 0) -eq 11 -and [BitConverter]::ToUInt16($Native, 69) -eq 0xffff -and
+            (Get-FileHash -LiteralPath $GridPath).Hash -ceq $BeforeAudit) 'The staged grid is freshly cover-baked and the editor grid is preserved.'
+        $BakedReport = Get-Content -Raw -LiteralPath (Join-Path $Target 'w1-fixture.json') | ConvertFrom-Json
+        foreach ($Name in 'level.ai', 'level.navlinks', 'level.spawn', 'w1-annotations.txt') {
+            $Stamp = @($BakedReport.files | Where-Object name -ceq $Name)
+            Assert-Result ($Stamp.Count -eq 1 -and $Stamp[0].sha256 -ceq (Get-FileHash -LiteralPath (Join-Path $Target $Name)).Hash) "The deployment manifest records the exact $Name bytes."
+        }
+        $Audit = & $NavigationPacker --check-annotations $Target w1_arena 1.0 $PublishedAnnotations 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0 -and $Audit -ccontains 'annotations valid: links=2 areas=2') 'The remapped authoring file validates against the packaged native grid.'
+        $WalkOnly = & $NavigationPacker --check-walk-grid $BakedGridPath 0.25 --seed 1 0 0 --require 0 0 0 --require 1 4 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 1 -and $WalkOnly -ccontains 'required[0] node=0 reachable' -and
+            $WalkOnly -ccontains 'required[1] node=3 unreachable') 'The baked native graph preserves walk reachability and keeps traversal separate.'
+        $Existing = ''
+        try { $null = & $Prepare @Inputs } catch { $Existing = $_.Exception.Message }
+        Assert-Result ($Existing -like '*staged map already exists*' -and (Get-FileHash -LiteralPath $BakedGridPath).Hash.ToLowerInvariant() -ceq
+            $BakedHash) 'A repeated bake preserves the installed pair.'
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    # Exercise refusal before the standalone packer can write any part of the output set.
+    $ConflictingStage = Join-Path $Temp 'existing-nav'
+    $null = New-Item -ItemType Directory -Path $ConflictingStage
+    $ExistingPackage = Join-Path $ConflictingStage 'level.navlinks'
+    [IO.File]::WriteAllText($ExistingPackage, 'existing package')
+    $Refusal = & $NavigationPacker --bake-package $ConflictingStage $Materials w1_arena 1.0 $BakeSource 11 1 43 ab $GridPath $TypedPath 2>&1
+    Assert-Result ($LASTEXITCODE -eq 1 -and ($Refusal -join " ") -cmatch 'already exists' -and
+        [IO.File]::ReadAllText($ExistingPackage) -ceq 'existing package' -and
+        !(Test-Path -LiteralPath (Join-Path $ConflictingStage 'level.ai'))) 'A direct bake cannot overwrite an existing package or leave a partial pair.'
+
+    $SplitBakeInputs = $Inputs.Clone()
+    $Inputs.Remove('AnnotationSource')
+    [IO.File]::WriteAllText($BakeSource, $TypedBake.Replace("42 ab $GridHash", '0 0 -'))
+    Remove-Item -LiteralPath $GridPath
+    try { $null = & $Prepare @Inputs }
+    catch { Assert-Result $false "A baked walk-only map did not stage: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $WalkPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        Assert-Result ($WalkPackage -cnotmatch '(?m)^clmbl#0 ' -and !(Test-Path -LiteralPath (Join-Path $Target 'level.spawn')) -and
+            !(Test-Path -LiteralPath (Join-Path $Target 'w1-annotations.txt'))) 'Walk-only staging can bake without an editor grid or authored traversal.'
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    [IO.File]::WriteAllBytes($GridPath, $AutoGrid)
+    [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
+    $Inputs.Remove('BakedNodes')
+    $Inputs.Remove('BakeCellSize')
+    $Inputs.AutoLadders = $true
+
     $null = & $Prepare @Inputs
     $AutoPackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
     Assert-Result ($AutoPackage -match '(?m)^clmbl#0 up 0 1 [0-9.]+' -and $AutoPackage -match '(?m)^clmbl#0 down 1 0 [0-9.]+') 'Automatic staging publishes both validated ladder directions.'
@@ -379,6 +480,24 @@ area avoid upper_risk 0.5 3.5 -0.5 2.5 4.5 0.5
         Assert-Result ($SplitLinks -ceq $RegularLinks -and $SplitPackage.Contains("parts 2`n")) 'Regular and split collision produce the same ladder links in the real packer.'
         Remove-Item -LiteralPath $Target -Recurse
     }
+
+    [IO.File]::WriteAllBytes($Materials, $BakeMaterials)
+    [IO.File]::WriteAllText($BakeSource, $TypedBake)
+    [IO.File]::WriteAllText($TypedPath, ($TypedAnnotations -replace '(?m)^link ladder clmbl#0 down [^\r\n]+\r?\n', ''))
+    try { $null = & $Prepare @SplitBakeInputs }
+    catch { Assert-Result $false "Baked annotations did not stage with split collision: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $Target) {
+        $SplitBakePackage = Get-Content -Raw -LiteralPath (Join-Path $Target 'level.navlinks')
+        Assert-Result ($SplitBakePackage.Contains("parts 2`n") -and $SplitBakePackage.Contains("clmbl#0 up 2 3 4.5`n") -and
+            !$SplitBakePackage.Contains('clmbl#0 down')) 'Split collision stages exactly the one authored ladder direction.'
+        foreach ($Name in 'level.cform', 'level_0.cform', 'level_1.cform', 'level.spawn', 'level.game', 'gamemtl.xr') {
+            $Path = if ($Name -eq 'gamemtl.xr') { $Materials } else { Join-Path $Target $Name }
+            $Hash = (Get-FileHash -LiteralPath $Path).Hash.ToLowerInvariant()
+            Assert-Result ($SplitBakePackage.Contains("$Name $Hash`n")) "The baked package binds the exact $Name snapshot."
+        }
+        Remove-Item -LiteralPath $Target -Recurse
+    }
+    [IO.File]::WriteAllBytes($Materials, [byte[]] (7, 8, 9))
     [IO.File]::WriteAllBytes($MainForm, $Regular)
     $Packet[64] = 1 # This fixture's game type mask now enables single-player only.
     [IO.File]::WriteAllBytes($CookedSpawn, (ConvertTo-Chunk 0 $Packet))

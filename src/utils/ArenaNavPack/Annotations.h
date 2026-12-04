@@ -4,6 +4,7 @@
 
 #include <expected>
 #include <functional>
+#include <string>
 
 namespace Multiplayer::ArenaWalkGrid
 {
@@ -121,6 +122,7 @@ struct RemapIssue
 
 // Remap verified source IDs and bind them to the new bytes. Revalidate geometry before packaging.
 [[nodiscard]] std::expected<Source, RemapIssue> RemapNodes(Source Annotations, const ArenaWalkGrid::SerializedGrid& Grid);
+[[nodiscard]] std::string Serialize(const Source& Data, xr_string_view Map, xr_string_view Version);
 const char* Describe(Error Code);
 } // namespace Multiplayer::ArenaAnnotations
 

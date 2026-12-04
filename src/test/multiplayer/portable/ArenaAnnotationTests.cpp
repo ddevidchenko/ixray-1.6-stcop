@@ -73,6 +73,24 @@ static bool CheckValid()
 	return Passed;
 }
 
+static bool CheckSerialize()
+{
+	std::string Text(Header);
+	Text += "link ladder clmbl#0 up 0 1 4.50000048\n"
+			"area cover low_cover -1 -0.5 -1 1 0.5 1 0 2\n"
+			"area avoid risk -1 3 -1 1 5 1 1\n"
+			"area arena central -2 -1 -3 5 6 3\n";
+	const auto Identity = ExpectedIdentity();
+	const auto Authored = Validate(Text, Identity, Nodes, AcceptPairLambda);
+	if (!Expect(Authored.has_value(), "The canonical export fixture starts with valid source annotations."))
+	{
+		return false;
+	}
+	const auto Serialized = Serialize(*Authored, Identity.Map, Identity.Version);
+	const auto Result = Validate(Serialized, Identity, Nodes, AcceptPairLambda);
+	return Expect(Result && Result->Links.size() == 1 && Result->Areas.size() == 3 && Result->Links[0].Name == "clmbl#0" && Result->Links[0].Travel == Direction::Up && Result->Links[0].Cost == Authored->Links[0].Cost && Result->Areas[0].Nodes == std::vector<u32>{0, 2} && Result->Areas[1].Nodes == std::vector<u32>{1} && Result->Areas[2].Nodes.empty(), "Canonical export preserves exact float cost, authored direction and all tactical area anchors.");
+}
+
 static bool CheckRejections()
 {
 	struct HeaderCase
@@ -202,6 +220,7 @@ static bool CheckLimitsAndEvidenceOrder()
 bool Run()
 {
 	bool Passed = CheckValid();
+	Passed &= CheckSerialize();
 	Passed &= CheckRejections();
 	Passed &= CheckGeometry();
 	Passed &= CheckLimitsAndEvidenceOrder();

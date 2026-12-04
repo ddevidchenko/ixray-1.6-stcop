@@ -1,6 +1,9 @@
 ﻿<?xml version='1.0' encoding="UTF-8"?>
 
 <xml>
+	<character id="mp_local_stalker">
+		<specific_character>stalker_monolith_default</specific_character>
+	</character>
 	<!-- НОВЫЕ ПРОФИЛЯ -->
 	<character id="actor">
 		<class>Actor</class>

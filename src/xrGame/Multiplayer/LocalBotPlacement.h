@@ -34,7 +34,7 @@ struct WalkNode
 
 struct SpawnSlot
 {
-	std::size_t Source;
+	std::optional<std::size_t> Source;
 	u32 Node;
 	Point Feet;
 	bool Authored;
@@ -48,7 +48,7 @@ struct Separation
 	f32 Vertical;
 };
 
-inline std::optional<std::vector<SpawnSlot>> PlanSpawns(u32 Count, xr_span<const Anchor> Anchors, xr_span<const Point> Reserved, Separation Clearance, u32 Budget, const auto& StandingNode)
+inline std::optional<std::vector<SpawnSlot>> PlanSpawns(u32 Count, xr_span<const Anchor> Anchors, xr_span<const Point> Reserved, Separation Clearance, u32 Budget, const auto& StandingNode, xr_span<const u32> FallbackNodes = {})
 {
 	if (!ValidBotCount(Count) || !(Clearance.Horizontal > 0.f) || !(Clearance.Vertical > 0.f))
 	{
@@ -108,13 +108,29 @@ inline std::optional<std::vector<SpawnSlot>> PlanSpawns(u32 Count, xr_span<const
 		}
 	}
 
-	// Follow reciprocal standing edges so a generated bot can get back to the authored area.
+	if (!FirstSource)
+	{
+		for (u32 Node : FallbackNodes)
+		{
+			if (Pending.size() >= Budget)
+			{
+				break;
+			}
+			const auto Stand = StandingNode(Node);
+			if (Stand && Finite(Stand->Feet) && Visited.insert(Node).second)
+			{
+				Pending.push_back({Node, *Stand});
+			}
+		}
+	}
+
+	// Follow reciprocal standing edges so a generated bot can return to the start area.
 	for (std::size_t Index = 0; Index < Pending.size(); ++Index)
 	{
 		const auto [From, Walk] = Pending[Index];
 		if (Free(From, Walk.Feet))
 		{
-			Slots.push_back({*FirstSource, From, Walk.Feet, false});
+			Slots.push_back({FirstSource, From, Walk.Feet, false});
 			if (Slots.size() == Count)
 			{
 				return Slots;

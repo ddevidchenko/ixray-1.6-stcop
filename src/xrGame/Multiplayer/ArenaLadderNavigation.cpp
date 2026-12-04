@@ -223,7 +223,7 @@ bool ArenaLadderNavigation::AtLanding(u32 Node, const Fvector& Position) const
 		std::abs(Grid.vertex_plane_y(Node, Position.x, Position.z) - Position.y) <= 0.2f;
 }
 
-u32 ArenaLadderNavigation::ProjectWalkVertex(const Fvector& Feet) const
+u32 ArenaLadderNavigation::ProjectWalkVertex(const Fvector& Feet, f32 VerticalTolerance) const
 {
 	if (!Grid.valid_vertex_position(Feet))
 	{
@@ -235,10 +235,10 @@ u32 ArenaLadderNavigation::ProjectWalkVertex(const Fvector& Feet) const
 	};
 	const u32 Below = Grid.vertex_id(Feet);
 	Fvector Raised = Feet;
-	Raised.y += ArenaMovement::WalkVerticalTolerance;
+	Raised.y += VerticalTolerance;
 	const u32 Near = Grid.valid_vertex_position(Raised) ? Grid.vertex_id(Raised) : Below;
 	const u32 Closest = HeightError(Near) < HeightError(Below) ? Near : Below;
-	return HeightError(Closest) <= ArenaMovement::WalkVerticalTolerance ? Closest : ArenaMovement::Segment::Invalid;
+	return HeightError(Closest) <= VerticalTolerance ? Closest : ArenaMovement::Segment::Invalid;
 }
 
 std::optional<NPCStance::Dimensions> ArenaLadderNavigation::StanceTarget(u32 Node, ArenaNavigation::RoutePose Target,

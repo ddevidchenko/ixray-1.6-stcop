@@ -433,7 +433,11 @@ bool CGameObject::net_Spawn		(CSE_Abstract*	DC)
 			CSE_ALifeObject* const alife_object	= E->cast_alife_object();
 			if ( alife_object && ai().level_graph().valid_vertex_id(alife_object->m_tNodeID) ) {
 				ai_location().level_vertex		(alife_object->m_tNodeID);
-				ai_location().game_vertex		(alife_object->m_tGraphID);
+				const auto* GameGraph = ai().get_game_graph();
+				if (GameGraph && GameGraph->valid_vertex_id(alife_object->m_tGraphID))
+				{
+					ai_location().game_vertex(alife_object->m_tGraphID);
+				}
 			}
 		}
 	}

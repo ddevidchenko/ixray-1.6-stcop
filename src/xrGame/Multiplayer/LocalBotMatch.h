@@ -14,6 +14,7 @@ enum class Error
 	None,
 	Navigation,
 	NoStalker,
+	ProfileUnavailable,
 	NoSpawnSpace,
 	RosterMismatch,
 	DifficultyMismatch,
@@ -102,6 +103,7 @@ inline std::optional<BotSettings> ParseBotSettings(xr_string_view Options, bool 
 
 inline constexpr xr_string_view ReadyRecord = "Local bot match ready: port=";
 inline constexpr xr_string_view MissingStalkerRecord = "Local bot match failed: no stalker spawn";
+inline constexpr xr_string_view ProfileUnavailableRecord = "Local bot match failed: reusable stalker profile unavailable";
 inline constexpr xr_string_view NoSpawnSpaceRecord = "Local bot match failed: insufficient standing spawn positions";
 inline constexpr xr_string_view IncompleteRosterRecord = "Local bot match failed: incomplete bot roster";
 
@@ -177,6 +179,10 @@ class Output
 		else if (Value == MissingStalkerRecord)
 		{
 			Rejection = Error::NoStalker;
+		}
+		else if (Value == ProfileUnavailableRecord)
+		{
+			Rejection = Error::ProfileUnavailable;
 		}
 		else if (Value == NoSpawnSpaceRecord)
 		{

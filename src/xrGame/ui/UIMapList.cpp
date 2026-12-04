@@ -103,7 +103,6 @@ bool IsLocalBotMap(const SGameTypeMaps::SMapItm& Map)
 	}
 	const xr_string Folder = xr_string(Map.map_name.c_str()) + "\\";
 	return FS.exist("$game_levels$", (Folder + "level.navlinks").c_str()) &&
-		FS.exist("$game_levels$", (Folder + "level.spawn").c_str()) &&
 		FS.exist("$game_levels$", (Folder + "level.ai").c_str()) &&
 		FS.exist("$game_levels$", (Folder + "level.cform").c_str());
 }

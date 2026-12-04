@@ -1,5 +1,6 @@
 #include "../../../xrGame/Multiplayer/LocalBotMatch.h"
 #include "../../../xrGame/Multiplayer/LocalBotPlacement.h"
+#include "../../../xrGame/Multiplayer/LocalBotProfile.h"
 
 #include "../../../xrNetServer/Multiplayer/LoopbackListener.h"
 
@@ -79,7 +80,26 @@ static bool Placement()
 		"A bounded search fails without returning an incomplete layout.");
 	const Anchor Invalid[]{{0, {std::numeric_limits<f32>::quiet_NaN(), 0.f, 0.f}}, {5, Grid[5].Feet}};
 	Ok &= Expect(!PlanSpawns(1, {}, {}, Clearance, 16, Standing) && !PlanSpawns(1, Invalid, {}, Clearance, 16, Standing),
-		"A traversable arena still needs a finite authored stalker position on a standing node.");
+		"Without an authored or fallback start, no roster can be placed.");
+	const u32 Fallback[]{0, 0, None, 5};
+	const Point Starter[]{{0.f, 0.1f, 0.f}};
+	const auto BuiltIn = PlanSpawns(3, {}, Starter, Clearance, 16, Standing, Fallback);
+	Ok &= Expect(BuiltIn && *BuiltIn == std::vector<SpawnSlot>{{{}, 1, Grid[1].Feet, false},
+		{{}, 2, Grid[2].Feet, false}, {{}, 6, Grid[6].Feet, false}},
+		"A reusable profile fills from distinct standing nodes without treating player starts as authored bots.");
+	const u32 Disconnected[]{3};
+	Ok &= Expect(PlanSpawns(1, Authored, Starter, Clearance, 16, Standing, Disconnected) ==
+		PlanSpawns(1, Authored, Starter, Clearance, 16, Standing),
+		"Authored stalkers take precedence over a reusable profile.");
+	Ok &= Expect(!PlanSpawns(4, {}, Starter, Clearance, 16, Standing, Fallback) &&
+		!PlanSpawns(3, {}, Starter, Clearance, 1, Standing, Fallback),
+		"The fallback respects disconnection, the search budget and the full roster requirement.");
+	using Multiplayer::StalkerRole;
+	Ok &= Expect(SpawnsStalkerSupplies(ReusableStalkerSection, StalkerRole::Authority) &&
+		!SpawnsStalkerSupplies(ReusableStalkerSection, StalkerRole::Replica) &&
+		!SpawnsStalkerSupplies(ReusableStalkerSection, StalkerRole::Inactive) &&
+		SpawnsStalkerSupplies("stalker", StalkerRole::Replica),
+		"The reusable supplies spawn only under authority and ordinary stalkers keep their existing behavior.");
 	const auto Restart = PlanSpawns(3, Authored, Human, Clearance, 16, Standing);
 	Ok &= Expect(Extra && Restart && *Extra == *Restart, "Resetting a round reconstructs the same roster from authored data.");
 	return Ok;
@@ -274,6 +294,11 @@ bool Run()
 	NoSpace.Add("Local bot match failed: insufficient standing spawn positions\nFailed to start server.\n");
 	Ok &= Expect(Match.Poll(1, false, NoSpace, false).Failure == Error::NoSpawnSpace,
 		"A narrow map reports insufficient standing positions even if the child has already stopped.");
+	Match.Begin(0, 4);
+	Output MissingProfile;
+	MissingProfile.Add("Local bot match failed: reusable stalker profile unavailable\nFailed to start server.\n");
+	Ok &= Expect(Match.Poll(1, false, MissingProfile, false).Failure == Error::ProfileUnavailable,
+		"A missing installed profile reports its own failure and the client stays in the menu.");
 	Match.Begin(0, 4);
 	Output Incomplete;
 	Incomplete.Add("Local bot match failed: incomplete bot roster\n");

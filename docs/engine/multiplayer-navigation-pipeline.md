@@ -158,7 +158,9 @@ The loader resolves the map through `$level$` and the game materials through `$g
 4. When required navigation is missing or invalid, bot-enabled startup fails with a map and file diagnostic. Omit the bot option or set `bots=0` for the normal human DM startup.
 5. On unload, stop scheduling arena path work before destroying consumers. Keep graph data alive during object cleanup so stalkers can release ladder reservations. Deferred builders check their generation before reading path data. Discard queued builders before releasing the walk grid, links, caches, and readers.
 
-Play with Bots sends `bot_count=N` to loopback dedicated Deathmatch with `bots=1`. The server prepares a roster before opening the listener. It prefers authored living stalkers on standing nodes and fills remaining positions over reciprocal standing links from authored spawn nodes. Positions must be clear of the player respawn points and the other bots. The server rejects a count it cannot place and reuses the roster on each round restart. Dedicated DM with `bots=1` alone uses the authored spawns.
+Play with Bots sends `bot_count=N` to loopback dedicated Deathmatch with `bots=1`. The server prepares a roster before opening the listener. It prefers authored living stalkers on standing nodes and fills remaining positions over reciprocal standing links. A map without authored living Deathmatch stalkers can use the built-in `mp_local_stalker` profile and seed placement from its team-0 player starts. Positions must be clear of the player respawn points and the other bots. The server rejects a count it cannot place and reuses the roster on each round restart. Dedicated DM with `bots=1` alone uses the authored spawns.
+
+The [mp_atp preparation command](multiplayer-checkpoints/w0.md#prepare-stock-mp_atp-for-play-with-bots) generates and packages a standing walk grid and static cover from the cooked collision and Deathmatch starts. It keeps staged spawn data when present. Its first real-map Windows bake and gameplay check remain open.
 
 ### How bots consume it
 

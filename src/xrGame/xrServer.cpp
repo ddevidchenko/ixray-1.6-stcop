@@ -2332,7 +2332,8 @@ xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionDa
 			if (Failure != Error::None)
 			{
 				const auto Record = Failure == Error::NoStalker ? MissingStalkerRecord :
-					Failure == Error::NoSpawnSpace ? NoSpawnSpaceRecord : IncompleteRosterRecord;
+					Failure == Error::NoSpawnSpace ? NoSpawnSpaceRecord :
+					Failure == Error::ProfileUnavailable ? ProfileUnavailableRecord : IncompleteRosterRecord;
 				Msg("%s", Record.data());
 				return false;
 			}

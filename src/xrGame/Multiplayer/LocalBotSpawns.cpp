@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "LocalBotSpawns.h"
 #include "LocalBotPlacement.h"
+#include "LocalBotProfile.h"
 #include "ArenaLadderNavigation.h"
 #include "../ai_space.h"
 #include "../game_sv_base.h"
@@ -17,6 +18,7 @@ namespace Multiplayer::LocalBotMatch
 namespace
 {
 constexpr u32 SpawnSearchBudget = 8192;
+constexpr f32 PlayerStartHeightTolerance = .65f;
 
 Point ToPoint(const Fvector& Position)
 {
@@ -28,6 +30,45 @@ struct StalkerSource
 	u32 Chunk;
 	xr_unique_ptr<CSE_ALifeHumanStalker> Entity;
 };
+
+xr_unique_ptr<CSE_ALifeHumanStalker> CreateReusableStalker(xrServer& Server)
+{
+	if (!pSettings->section_exist(ReusableStalkerSection) || !pSettings->line_exist(ReusableStalkerSection, "class") ||
+		pSettings->r_clsid(ReusableStalkerSection, "class") != CLSID_AI_STALKER)
+	{
+		return {};
+	}
+	auto* Entity = Server.entity_Create(ReusableStalkerSection);
+	auto* Stalker = smart_cast<CSE_ALifeHumanStalker*>(Entity);
+	if (!Stalker)
+	{
+		F_entity_Destroy(Entity);
+		return {};
+	}
+	xr_unique_ptr<CSE_ALifeHumanStalker> Result(Stalker);
+	if (!Stalker->m_ini_string.size() || !Stalker->match_configuration())
+	{
+		return {};
+	}
+	const auto& Loadout = Stalker->spawn_ini();
+	const char* Item;
+	const char* Value;
+	if (!Loadout.section_exist("spawn") || !Loadout.r_line("spawn", 0, &Item, &Value))
+	{
+		return {};
+	}
+	int Index = 0;
+	do
+	{
+		if (!pSettings->section_exist(Item) || !pSettings->line_exist(Item, "class"))
+		{
+			return {};
+		}
+	} while (Loadout.r_line("spawn", ++Index, &Item, &Value));
+	Stalker->m_gameType.m_GameType.assign(eGameIDDeathmatch);
+	Stalker->specific_character();
+	return Result;
+}
 } // namespace
 
 Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
@@ -39,10 +80,6 @@ Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
 	}
 
 	const auto LevelSpawn = FS.rg_open("$level$", "level.spawn");
-	if (!LevelSpawn)
-	{
-		return Error::NoStalker;
-	}
 	const auto& Grid = ai().level_graph();
 	const auto Standing = [&](u32 Node) -> std::optional<WalkNode>
 	{
@@ -57,7 +94,7 @@ Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
 	xr_vector<StalkerSource> Stalkers;
 	xr_vector<Anchor> Anchors;
 	u32 ChunkId = 0;
-	auto* Chunk = LevelSpawn->open_chunk_iterator(ChunkId);
+	auto* Chunk = LevelSpawn ? LevelSpawn->open_chunk_iterator(ChunkId) : nullptr;
 	const xr_scope_exit CloseChunk([&]
 	{
 		if (Chunk)
@@ -117,15 +154,24 @@ Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
 		Anchors.push_back({Node, ToPoint(Stalker->o_Position)});
 		Stalkers.push_back({ChunkId, std::move(Owner)});
 	}
-	if (Anchors.empty())
+	if (Anchors.empty() && !ManagedChunks.empty())
 	{
 		return Error::NoStalker;
 	}
 
 	xr_vector<Point> Reserved;
+	xr_vector<u32> FallbackNodes;
 	for (const auto& Respawn : Server.game->rpoints[0])
 	{
 		Reserved.push_back(ToPoint(Respawn.P));
+		if (Anchors.empty())
+		{
+			const u32 Node = Navigation->ProjectWalkVertex(Respawn.P, PlayerStartHeightTolerance);
+			if (Navigation->AllowsStandingSpawn(Node))
+			{
+				FallbackNodes.push_back(Node);
+			}
+		}
 	}
 	Separation Clearance{1.5f, 1.8f};
 	if (const auto Baked = Navigation->BakedStandingClearance())
@@ -133,21 +179,31 @@ Error Spawns::Prepare(xrServer& Server, BotSettings Bots)
 		Clearance.Horizontal = std::max(Clearance.Horizontal, 2.f * Baked->HalfWidth);
 		Clearance.Vertical = std::max(Clearance.Vertical, Baked->Height);
 	}
-	const auto Slots = PlanSpawns(Bots.Count, Anchors, Reserved, Clearance, SpawnSearchBudget, Standing);
+	const auto Slots = PlanSpawns(Bots.Count, Anchors, Reserved, Clearance, SpawnSearchBudget, Standing, FallbackNodes);
 	if (!Slots)
 	{
 		return Error::NoSpawnSpace;
 	}
 
+	xr_unique_ptr<CSE_ALifeHumanStalker> Reusable;
+	if (!Slots->front().Source)
+	{
+		Reusable = CreateReusableStalker(Server);
+		if (!Reusable)
+		{
+			return Error::ProfileUnavailable;
+		}
+		Msg("Local bot profile: section=%s", ReusableStalkerSection);
+	}
+
 	for (const auto& Slot : *Slots)
 	{
-		auto& Template = Stalkers[Slot.Source];
 		if (Slot.Authored)
 		{
-			SelectedChunks.push_back(Template.Chunk);
+			SelectedChunks.push_back(Stalkers[*Slot.Source].Chunk);
 			continue;
 		}
-		auto& Copy = *Template.Entity;
+		auto& Copy = Slot.Source ? *Stalkers[*Slot.Source].Entity : *Reusable;
 		Copy.ID = Copy.ID_Parent = Copy.ID_Phantom = u16(-1);
 		Copy.m_tSpawnID = u16(-1);
 		Copy.m_tNodeID = Slot.Node;

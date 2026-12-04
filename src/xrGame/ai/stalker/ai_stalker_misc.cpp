@@ -7,6 +7,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 #include "StdAfx.h"
+#include "../../Multiplayer/LocalBotProfile.h"
 #include "pch_script.h"
 #include "ai_stalker.h"
 #include "ai_stalker_space.h"
@@ -96,7 +97,15 @@ bool CAI_Stalker::useful		(const CEnemyManager *manager, const CEntityAlive *obj
 
 ALife::ERelationType CAI_Stalker::tfGetRelationType	(const CEntityAlive *tpEntityAlive) const
 {
+	if (!tpEntityAlive)
+	{
+		return ALife::eRelationTypeDummy;
+	}
 	CEntityAlive* EAO = const_cast<CEntityAlive*>(tpEntityAlive);
+	if (EAO->cast_actor() && Level().GameID() == eGameIDDeathmatch && Multiplayer::LocalBotMatch::IsReusableStalker(*cNameSect()))
+	{
+		return ALife::eRelationTypeEnemy;
+	}
 	const CInventoryOwner* pOtherIO = EAO->cast_inventory_owner();	
 	ALife::ERelationType relation = ALife::eRelationTypeDummy;
 		

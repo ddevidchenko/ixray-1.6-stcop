@@ -147,6 +147,9 @@
 	<string id="st_local_bots_navigation">
 		<text>The local server rejected the map navigation package.</text>
 	</string>
+	<string id="st_local_bots_profile_unavailable">
+		<text>The reusable multiplayer stalker profile or its loadout is missing. Check the installed game data.</text>
+	</string>
 	<string id="st_local_bots_no_stalker">
 		<text>The map has no live Deathmatch stalker spawn.</text>
 	</string>

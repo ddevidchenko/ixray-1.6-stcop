@@ -559,6 +559,76 @@ arena_baked_nodes 2 42 ab $GridHash
     Assert-Result ($LASTEXITCODE -eq 1 -and ($Generated -join " ") -cmatch 'required point 0' -and
         !(Test-Path -LiteralPath $RejectedNodes)) 'An unreachable required layer emits a diagnostic and no recipe.'
 
+    $StockMap = Join-Path $Editor 'gamedata/levels/mp_atp'
+    $StockTarget = Join-Path $Game 'gamedata/levels/mp_atp'
+    $null = New-Item -ItemType Directory -Path $StockMap
+    Set-RespawnPoints 0 2 2
+    foreach ($Name in 'level', 'level.geom', 'level.cform', 'level.game') {
+        Copy-Item -LiteralPath (Join-Path $Source $Name) -Destination $StockMap
+    }
+    $StockLtx = Join-Path $StockMap 'level.ltx'
+    [IO.File]::WriteAllText($StockLtx, "[level_info]`nname = atp`n")
+    $StockInputs = @{ CookedRoot = $Editor; GameDataRoot = $Game; NavigationPacker = $NavigationPacker; StockBotMap = $true }
+    $BeforeStock = @(Get-ChildItem -LiteralPath $StockMap | Sort-Object Name | Get-FileHash).Hash -join ','
+    try { $StockReportPath = & $Prepare @StockInputs }
+    catch { Assert-Result $false "A stock map could not be prepared with one command: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $StockTarget) {
+        $Report = Get-Content -Raw -LiteralPath $StockReportPath | ConvertFrom-Json
+        $Package = Get-Content -Raw -LiteralPath (Join-Path $StockTarget 'level.navlinks')
+        $StockGrid = Join-Path $StockTarget 'level.ai'
+        $Hash = (Get-FileHash -LiteralPath $StockGrid).Hash.ToLowerInvariant()
+        Assert-Result ($Report.map -ceq 'mp_atp' -and $Report.deathmatchSpawnCount -eq 2 -and
+            $Package.Contains("level.spawn -`n") -and $Package.Contains("level.ai $Hash`n")) 'Stock prep bakes and binds a fresh grid without an SDK grid or authored stalker.'
+        $Audit = & $NavigationPacker --check-walk-grid $StockGrid 0.65 --seed 0 0 0 --require 2 0 0 2>&1
+        Assert-Result ($LASTEXITCODE -eq 0) "The staged native grid connects the stock player starts: $($Audit -join ', ')"
+        $StagedLtx = Get-Content -Raw -LiteralPath (Join-Path $StockTarget 'level.ltx')
+        Assert-Result ($StagedLtx -match '(?m)^\[map_usage\]\s*$' -and $StagedLtx -match '(?m)^ver=1\.0\s*$' -and
+            $StagedLtx -match '(?m)^deathmatch\s*$') 'The loose prepared map is discoverable in the Deathmatch menu.'
+        $Replaced = $false
+        try { $null = & $Prepare @StockInputs; $Replaced = $true } catch {}
+        Assert-Result (!$Replaced -and (Get-FileHash -LiteralPath $StockGrid).Hash.ToLowerInvariant() -ceq $Hash) 'Stock prep refuses to replace an installed map.'
+        Remove-Item -LiteralPath $StockTarget -Recurse
+    }
+    $AfterStock = @(Get-ChildItem -LiteralPath $StockMap | Sort-Object Name | Get-FileHash).Hash -join ','
+    Assert-Result ($BeforeStock -ceq $AfterStock) 'Stock preparation leaves all original files intact.'
+    $StockSpawn = Join-Path $StockMap 'level.spawn'
+    Copy-Item -LiteralPath $CookedSpawn -Destination $StockSpawn
+    $ExistingUsage = "[map_usage]`r`nver = 1.0`r`nteamdeathmatch`r`n[weather]`r`nclear = on`r`n"
+    [IO.File]::WriteAllText($StockLtx, $ExistingUsage, [Text.UTF8Encoding]::new($true))
+    try { $null = & $Prepare @StockInputs }
+    catch { Assert-Result $false "A stock map with native spawn data failed to prepare: $($_.Exception.Message)" }
+    if (Test-Path -LiteralPath $StockTarget) {
+        $StockHash = (Get-FileHash -LiteralPath $StockSpawn).Hash.ToLowerInvariant()
+        $Package = Get-Content -Raw -LiteralPath (Join-Path $StockTarget 'level.navlinks')
+        Assert-Result ($Package.Contains("level.spawn $StockHash`n") -and
+            (Get-FileHash -LiteralPath (Join-Path $StockTarget 'level.spawn')).Hash.ToLowerInvariant() -ceq $StockHash) 'Stock prep preserves and binds optional native map entities.'
+        $StagedLtxPath = Join-Path $StockTarget 'level.ltx'
+        $LtxBytes = [IO.File]::ReadAllBytes($StagedLtxPath)
+        $StagedLtx = [IO.File]::ReadAllText($StagedLtxPath)
+        Assert-Result (($LtxBytes[0..2] -join ',') -ceq '239,187,191' -and
+            [regex]::Matches($StagedLtx, '(?m)^\[map_usage\]').Count -eq 1 -and $StagedLtx.Contains('teamdeathmatch') -and
+            $StagedLtx.Contains('clear = on') -and $StagedLtx -match '(?m)^deathmatch\s*$') 'The staged map merges Deathmatch metadata into the existing section and preserves other modes and the encoding.'
+        Remove-Item -LiteralPath $StockTarget -Recurse
+    }
+    [IO.File]::WriteAllText($StockLtx, ($ExistingUsage -replace '1\.0','2.0'))
+    $WrongVersion = ''
+    try { $null = & $Prepare @StockInputs } catch { $WrongVersion = $_.Exception.Message }
+    Assert-Result ($WrongVersion -like '*differs from preset version*' -and !(Test-Path -LiteralPath $StockTarget)) 'A differently versioned stock map is not staged under a misleading identity.'
+    [IO.File]::WriteAllText($StockLtx, $ExistingUsage)
+    Set-RespawnPoints 0 2 9
+    Copy-Item -LiteralPath (Join-Path $Source 'level.game') -Destination $StockMap -Force
+    $StockFailure = ''
+    try { $null = & $Prepare @StockInputs } catch { $StockFailure = $_.Exception.Message }
+    Assert-Result ($StockFailure -like '*required point*' -and !(Test-Path -LiteralPath $StockTarget) -and
+        @(Get-ChildItem -LiteralPath (Split-Path -Parent $StockTarget) -Filter '.w1-*' -Force).Count -eq 0) 'An unreachable stock player start leaves no staged or partial map.'
+    $NoPreset = ''
+    try { $null = & $Prepare @StockInputs -Map w1_arena } catch { $NoPreset = $_.Exception.Message }
+    Assert-Result ($NoPreset -like '*preset*') 'Stock preparation requires a checked-in preset for the selected map.'
+    $Overrides = ''
+    try { $null = & $Prepare @StockInputs -BakeCellSize 1 } catch { $Overrides = $_.Exception.Message }
+    Assert-Result ($Overrides -like '*preset without manual*') 'The stock preset cannot silently be overridden by manual staging options.'
+    Set-RespawnPoints 0 2 12
+
     $StepDirectory = Join-Path $Temp 'steps'
     $null = New-Item -ItemType Directory -Path $StepDirectory
     $StepCform = Join-Path $StepDirectory 'level.cform'

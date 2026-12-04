@@ -147,6 +147,9 @@
 	<string id="st_local_bots_navigation">
 		<text>Локальный сервер отклонил пакет навигации карты.</text>
 	</string>
+	<string id="st_local_bots_profile_unavailable">
+		<text>Не удалось загрузить профиль или снаряжение сетевого сталкера. Проверьте установленные игровые данные.</text>
+	</string>
 	<string id="st_local_bots_no_stalker">
 		<text>На карте нет живого сталкера для режима «Каждый за себя».</text>
 	</string>

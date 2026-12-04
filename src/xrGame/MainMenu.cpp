@@ -588,6 +588,7 @@ void CMainMenu::UpdateLocalBotMatch()
 		{
 		case Error::Navigation: Message = "st_local_bots_navigation"; break;
 		case Error::NoStalker: Message = "st_local_bots_no_stalker"; break;
+		case Error::ProfileUnavailable: Message = "st_local_bots_profile_unavailable"; break;
 		case Error::NoSpawnSpace: Message = "st_local_bots_no_spawn_space"; break;
 		case Error::RosterMismatch: Message = "st_local_bots_roster_mismatch"; break;
 		case Error::DifficultyMismatch: Message = "st_local_bots_difficulty_mismatch"; break;

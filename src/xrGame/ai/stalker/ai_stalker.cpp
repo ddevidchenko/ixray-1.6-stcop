@@ -10,6 +10,7 @@
 #include "pch_script.h"
 #include "ai_stalker.h"
 #include "../../Multiplayer/StalkerAuthority.h"
+#include "../../Multiplayer/LocalBotProfile.h"
 #include "../ai_monsters_misc.h"
 #include "../../Weapon.h"
 #include "../../Hit.h"
@@ -1157,7 +1158,10 @@ float CAI_Stalker::Radius() const
 
 void CAI_Stalker::spawn_supplies	()
 {
-	inherited::spawn_supplies			();
+	if (Multiplayer::LocalBotMatch::SpawnsStalkerSupplies(*cNameSect(), Multiplayer::ResolveStalkerRole(OnServer(), Local())))
+	{
+		inherited::spawn_supplies();
+	}
 	CObjectHandler::spawn_supplies	();
 }
 

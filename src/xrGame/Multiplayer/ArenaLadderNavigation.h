@@ -6,6 +6,7 @@
 #include "../../xrCore/LocatorAPI.h"
 
 class CClimableObject;
+class CPHMovementControl;
 class CRestrictedObject;
 class ILevelGraph;
 
@@ -50,7 +51,8 @@ public:
 	bool Acquire(u32 Index, u16 Owner);
 	void Release(u32 Index, u16 Owner);
 	bool SameLadder(u32 First, u32 Second) const;
-	bool Plan(const CRestrictedObject& Restrictions, u16 Owner, const ArenaNavigation::RouteRequest& Request, u32 Budget,
+	bool Plan(const CRestrictedObject& Restrictions, const CPHMovementControl& Physics, u16 Owner,
+		const ArenaNavigation::RouteRequest& Request, u32 Budget,
 		const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<ArenaNavigation::RouteStep>& Path) const;
 	u32 ProjectWalkVertex(const Fvector& Feet) const;
 	bool AtLanding(u32 Node, const Fvector& Position) const;

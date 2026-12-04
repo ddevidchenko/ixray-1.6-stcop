@@ -99,7 +99,7 @@ void CMovementManager::ProcessArenaLevelPath()
 	// This motor executes standing walking segments and ladders.
 	const RouteRequest Request{Start, Goal};
 	xr_vector<RouteStep> Route;
-	if (!Links.Plan(restrictions(), object().ID(), Request, ArenaPathNodes, ArenaRecovery, Now, Route))
+	if (!Links.Plan(restrictions(), *Physics, object().ID(), Request, ArenaPathNodes, ArenaRecovery, Now, Route))
 	{
 		ArenaRecovery.Reject(Now, {});
 		return;

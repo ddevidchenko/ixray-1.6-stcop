@@ -464,6 +464,24 @@ void CPHMovementControl::DriveLadder(const Fvector& Velocity)
 	DriveArenaCharacter(Velocity);
 }
 
+std::optional<NPCStance::BodyProfile> CPHMovementControl::ArenaStanceBody() const
+{
+	if (!CanDriveArenaCharacter())
+	{
+		return {};
+	}
+	const auto Current = ReadNPCStanceShape(m_character);
+	if (!Current)
+	{
+		return {};
+	}
+	const auto Extents = [](const Fbox& Box)
+	{
+		return NPCStance::Dimensions{Box.x2 - Box.x1, Box.y2 - Box.y1, Box.z2 - Box.z1};
+	};
+	return NPCStance::BodyProfile{Extents(boxes[0]), Extents(boxes[1]), *Current};
+}
+
 void CPHMovementControl::DriveArenaCharacter(const Fvector& Velocity)
 {
 	m_character->IPosition(vPosition);

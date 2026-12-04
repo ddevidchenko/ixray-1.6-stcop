@@ -205,6 +205,12 @@ NPCStance::Result CPHAICharacter::TryChangeStance(NPCStance::Dimensions Target)
 	return StanceChange.TryChange(Sample, Target, {m_radius, m_cyl_hight}, ProbeShape, CommitShape);
 }
 
+std::optional<NPCStance::Shape> ReadNPCStanceShape(CPHCharacter* Character)
+{
+	auto* NPC = Character && Character->b_exist ? Character->CastAICharacter() : nullptr;
+	return NPC ? std::optional{NPC->ActiveStanceShape()} : std::nullopt;
+}
+
 NPCStance::Result TryChangeNPCStance(CPHCharacter* Character, NPCStance::Dimensions Target)
 {
 	auto* NPC = Character ? Character->CastAICharacter() : nullptr;

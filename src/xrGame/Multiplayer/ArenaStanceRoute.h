@@ -2,6 +2,7 @@
 
 #include "ArenaLadderRoute.h"
 #include "ArenaNavigationPackage.h"
+#include "../../xrPhysics/PHNPCStance.h"
 
 namespace Multiplayer::ArenaNavigation
 {
@@ -28,6 +29,38 @@ struct RouteRequest
 	std::optional<RoutePose> GoalPose{};
 	bool CanCrouch = false;
 };
+
+// Bind the admitted pose to the live body, then restrict crouch use to a baked
+// envelope that contains the configured NPC collision shape for that pose.
+inline std::optional<RouteRequest> BindStanceRequest(RouteRequest Request, const std::optional<StanceProfile>& Baked,
+	const std::optional<NPCStance::BodyProfile>& Body)
+{
+	using enum RoutePose;
+	const bool NeedsCrouch = Request.StartPose == Crouching || Request.GoalPose == Crouching;
+	if (!Baked)
+	{
+		Request.CanCrouch = false;
+		return NeedsCrouch ? std::nullopt : std::optional{Request};
+	}
+	if (!Body || !ValidStanceProfile(*Baked))
+	{
+		return {};
+	}
+	const auto Fits = [](NPCStance::Dimensions Dimensions, const NPCStance::Shape& Shape, const StanceClearance& Clearance)
+	{
+		return NPCStance::ValidDimensions(Dimensions, Shape) &&
+			Shape.WheelRadius <= Clearance.HalfWidth && Shape.ClearanceHeight() <= Clearance.Height;
+	};
+	const auto StandShape = NPCStance::CharacterShape(Body->Standing);
+	const auto CrouchShape = NPCStance::CharacterShape(Body->Crouching);
+	if (!Fits(Body->Standing, StandShape, Baked->Standing) ||
+		Body->Current != (Request.StartPose == Standing ? StandShape : CrouchShape))
+	{
+		return {};
+	}
+	Request.CanCrouch = Request.CanCrouch && Fits(Body->Crouching, CrouchShape, Baked->Crouching);
+	return NeedsCrouch && !Request.CanCrouch ? std::nullopt : std::optional{Request};
+}
 
 struct RouteStep
 {

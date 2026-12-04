@@ -30,8 +30,10 @@ Digest Sha256(Bytes Data)
 namespace
 {
 constexpr xr_array<u8, 4> StanceMagic{'A', 'N', 'S', 'T'};
-constexpr u32 StanceVersion = 1;
+constexpr u32 StanceLegacyVersion = 1;
+constexpr u32 StanceProfileVersion = 2;
 constexpr std::size_t StanceHeaderSize = 28;
+constexpr std::size_t StanceProfileSize = 4 * sizeof(u32);
 constexpr std::size_t StanceLinkCount = StanceNode{}.Links.size();
 constexpr std::size_t StanceRecordSize = 1 + StanceLinkCount * sizeof(u32);
 
@@ -66,15 +68,34 @@ u32 CrouchLinkAt(Bytes Records, u32 Node, std::size_t Slot)
 }
 }
 
-std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes)
+bool ValidStanceProfile(const StanceProfile& Profile)
+{
+	const auto Valid = [](const StanceClearance& Clearance)
+	{
+		return std::isfinite(Clearance.HalfWidth) && Clearance.HalfWidth > 0.f &&
+			std::isfinite(Clearance.Height) && Clearance.Height > 0.f;
+	};
+	const auto& [Standing, Crouching] = Profile;
+	return Valid(Standing) && Valid(Crouching) && Crouching.HalfWidth <= Standing.HalfWidth && Crouching.Height <= Standing.Height;
+}
+
+std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes, std::optional<StanceProfile> Profile)
 {
 	std::vector<u8> Data;
-	Data.reserve(StanceHeaderSize + StanceRecordSize * Nodes.size());
+	Data.reserve(StanceHeaderSize + (Profile ? StanceProfileSize : 0) + StanceRecordSize * Nodes.size());
 	Data.insert(Data.end(), StanceMagic.begin(), StanceMagic.end());
-	AppendLittleEndian(Data, StanceVersion);
+	AppendLittleEndian(Data, Profile ? StanceProfileVersion : StanceLegacyVersion);
 	AppendLittleEndian(Data, Guid[0]);
 	AppendLittleEndian(Data, Guid[1]);
 	AppendLittleEndian(Data, u32(Nodes.size()));
+	if (Profile)
+	{
+		for (const auto& Clearance : {Profile->Standing, Profile->Crouching})
+		{
+			AppendLittleEndian(Data, std::bit_cast<u32>(Clearance.HalfWidth));
+			AppendLittleEndian(Data, std::bit_cast<u32>(Clearance.Height));
+		}
+	}
 	for (const auto& Node : Nodes)
 	{
 		Data.push_back(static_cast<u8>(Node.Pose));
@@ -86,22 +107,42 @@ std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode
 	return Data;
 }
 
-u64 StanceTable::ByteSize(u32 Nodes)
+bool StanceTable::SizeFits(std::size_t Size, u32 Nodes)
 {
-	return StanceHeaderSize + u64(StanceRecordSize) * Nodes;
+	const u64 LegacySize = StanceHeaderSize + u64(StanceRecordSize) * Nodes;
+	return Nodes != 0 && (Size == LegacySize || Size == LegacySize + StanceProfileSize);
 }
 
 std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Grid)
 {
-	if (!Grid.Nodes || Data.size() != ByteSize(Grid.Nodes) ||
+	if (!SizeFits(Data.size(), Grid.Nodes) ||
 		!std::ranges::equal(Data.first(StanceMagic.size()), StanceMagic) ||
-		ReadLittleEndian<u32>(Data, 4) != StanceVersion ||
 		ReadLittleEndian<u64>(Data, 8) != Grid.Guid[0] || ReadLittleEndian<u64>(Data, 16) != Grid.Guid[1] ||
 		ReadLittleEndian<u32>(Data, 24) != Grid.Nodes)
 	{
 		return {};
 	}
-	const Bytes Records = Data.subspan(StanceHeaderSize);
+	const u32 Version = ReadLittleEndian<u32>(Data, 4);
+	const bool HasProfile = Version == StanceProfileVersion;
+	const std::size_t HeaderBytes = StanceHeaderSize + (HasProfile ? StanceProfileSize : 0);
+	if ((!HasProfile && Version != StanceLegacyVersion) || Data.size() != HeaderBytes + u64(StanceRecordSize) * Grid.Nodes)
+	{
+		return {};
+	}
+	std::optional<StanceProfile> Profile;
+	if (HasProfile)
+	{
+		const auto ReadExtent = [&](std::size_t Index)
+		{
+			return std::bit_cast<f32>(ReadLittleEndian<u32>(Data, StanceHeaderSize + Index * sizeof(u32)));
+		};
+		Profile = StanceProfile{{ReadExtent(0), ReadExtent(1)}, {ReadExtent(2), ReadExtent(3)}};
+		if (!ValidStanceProfile(*Profile))
+		{
+			return {};
+		}
+	}
+	const Bytes Records = Data.subspan(HeaderBytes);
 	for (u32 Node = 0; Node < Grid.Nodes; ++Node)
 	{
 		const auto Pose = PoseAt(Records, Node);
@@ -119,7 +160,7 @@ std::optional<StanceTable> StanceTable::Read(Bytes Data, const GridIdentity& Gri
 			}
 		}
 	}
-	return StanceTable(Records);
+	return StanceTable(Records, Profile);
 }
 
 bool StanceTable::AllowsStanding(u32 Node) const

@@ -42,21 +42,40 @@ struct StanceNode
 	xr_array<u32, 4> Links{NoCrouchLink, NoCrouchLink, NoCrouchLink, NoCrouchLink};
 };
 
-[[nodiscard]] std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes);
+struct StanceClearance
+{
+	f32 HalfWidth;
+	f32 Height;
+
+	bool operator==(const StanceClearance&) const = default;
+};
+
+struct StanceProfile
+{
+	StanceClearance Standing;
+	StanceClearance Crouching;
+
+	bool operator==(const StanceProfile&) const = default;
+};
+
+[[nodiscard]] bool ValidStanceProfile(const StanceProfile& Profile);
+[[nodiscard]] std::vector<u8> SerializeStances(xr_array<u64, 2> Guid, xr_span<const StanceNode> Nodes, std::optional<StanceProfile> Profile = {});
 
 // A validated view borrowing the stance attachment for the supplied native grid.
 class StanceTable
 {
 public:
-	[[nodiscard]] static u64 ByteSize(u32 Nodes);
+	[[nodiscard]] static bool SizeFits(std::size_t Size, u32 Nodes);
 	[[nodiscard]] static std::optional<StanceTable> Read(Bytes Data, const GridIdentity& Grid);
 	[[nodiscard]] bool AllowsStanding(u32 Node) const;
 	[[nodiscard]] bool AllowsCrouching(u32 Node) const;
 	[[nodiscard]] u32 CrouchLink(u32 Node, u8 Slot) const;
+	[[nodiscard]] std::optional<StanceProfile> Profile() const { return BakeProfile; }
 
 private:
-	explicit StanceTable(Bytes Records) : Records(Records) {}
+	StanceTable(Bytes Records, std::optional<StanceProfile> Profile) : Records(Records), BakeProfile(Profile) {}
 	Bytes Records;
+	std::optional<StanceProfile> BakeProfile;
 };
 
 enum class AssetState { Missing, Unreadable, Present };
@@ -299,7 +318,7 @@ Result ReadPackage(xr_string_view Package, const Identity& Expected, Records& Ou
 		{
 			return Issue(Status::UnreadableAsset, StanceName);
 		}
-		if (Asset->Data.size() != StanceTable::ByteSize(Expected.Grid.Nodes))
+		if (!StanceTable::SizeFits(Asset->Data.size(), Expected.Grid.Nodes))
 		{
 			return Issue(Status::InvalidStance, StanceName);
 		}

@@ -674,15 +674,16 @@ arena_baked_nodes 2 42 ab $GridHash
     finally { $Writer.Dispose() }
     $CrouchNodes = Join-Path $Temp 'crouch-nodes.txt'
     $CrouchGrid = Join-Path $CrouchDirectory 'level.ai'
-    $CrouchOptions = @(1, 0.125, '--bounds', -1,-1,-1, 5,4,1, '--standing', 0.25,1.8,30)
+    $CrouchOptions = @(1, 0.125, '--bounds', -1,-1,-1, 5,4,1, '--standing', 0.25,1.75,30)
     $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --seed 4 0 0 --require 0 0 0 2>&1
     Assert-Result ($LASTEXITCODE -eq 1 -and !(Test-Path -LiteralPath $CrouchNodes)) 'The low corridor is unreachable in standing-only generation.'
-    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --crouch 0.15 1.1 --seed 4 0 0 --require 0 0 0 2>&1
+    $Generated = & $NavigationPacker --generate-walk-grid $CrouchDirectory $Materials $CrouchNodes @CrouchOptions --crouch 0.125 1.125 --seed 4 0 0 --require 0 0 0 2>&1
     $CrouchReady = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $CrouchNodes)
     Assert-Result $CrouchReady "The real packer finds the opted-in crouch route. Output: $($Generated -join ', ')"
     if ($CrouchReady) {
         $Recipe = Get-Content -Raw -LiteralPath $CrouchNodes
-        Assert-Result ($Recipe.StartsWith("arena_baked_nodes 2 0 0 -`n") -and $Recipe.Contains("1 0 0 126 0 0 - - - - crouching 4 - 2 -`n")) 'The portable recipe records crouch links without a standing route.'
+        $ProfileHeader = 'arena_baked_nodes 3 0 0 - profile 0.25 1.75 0.125 1.125'
+        Assert-Result ($Recipe.StartsWith("$ProfileHeader`n") -and $Recipe.Contains("1 0 0 126 0 0 - - - - crouching 4 - 2 -`n")) 'The portable recipe records crouch links without a standing route.'
         $Rejected = & $NavigationPacker --write-walk-grid $CrouchNodes $CrouchGrid 11 1 46 ab 2>&1
         Assert-Result ($LASTEXITCODE -eq 1 -and ($Rejected -join ' ') -cmatch 'native level[.]ai.*crouch stance' -and
             !(Test-Path -LiteralPath $CrouchGrid)) 'Native writing refuses stance recipes without creating level.ai.'
@@ -700,6 +701,11 @@ arena_baked_nodes 2 42 ab $GridHash
             @{ Recipe = $Recipe.Replace('2 0 0 126 0 0 - - - - crouching', '2 0 0 126 0 0 - - 1 - crouching'); Diagnostic = 'standing link.*crouch-only' }
             @{ Recipe = $Recipe.Replace('3 0 0 126 0 0 - - 0 - both', '3 0 0 126 0 0 2 - 0 - both'); Diagnostic = 'standing link.*crouch-only' }
         )
+        if ($Recipe.StartsWith("$ProfileHeader`n")) {
+            foreach ($Profile in 'profile 0.25 1.75 0.26 1.125', 'profile NaN 1.75 0.125 1.125', 'profile 0.25 1.75 0.125') {
+                $InvalidRecipes += @{ Recipe = $Recipe.Replace($ProfileHeader, "arena_baked_nodes 3 0 0 - $Profile"); Diagnostic = 'invalid baked stance profile' }
+            }
+        }
         foreach ($InvalidRecipe in $InvalidRecipes) {
             Assert-Result ($InvalidRecipe.Recipe -cne $Recipe) 'The invalid-recipe mutation must change the source.'
             [IO.File]::WriteAllText($InvalidNodes, $InvalidRecipe.Recipe)
@@ -724,13 +730,15 @@ arena_baked_nodes 2 42 ab $GridHash
             $StanceHash = (Get-FileHash -LiteralPath $StancePath).Hash.ToLowerInvariant()
             Assert-Result ($Package.StartsWith("arena_navlinks 3`n") -and $Package.Contains("level.ai $GridHash`n") -and
                 $Package.Contains("level.navstance $StanceHash`n")) 'The manifest binds the exact native grid and stance bytes.'
-            $HasStanceRows = $Stance.Length -eq 113 -and [Text.Encoding]::ASCII.GetString($Stance, 0, 4) -ceq 'ANST' -and
-                [BitConverter]::ToUInt32($Stance, 4) -eq 1 -and [BitConverter]::ToUInt32($Stance, 24) -eq 5
+            $HasStanceRows = $Stance.Length -eq 129 -and [Text.Encoding]::ASCII.GetString($Stance, 0, 4) -ceq 'ANST' -and
+                [BitConverter]::ToUInt32($Stance, 4) -eq 2 -and [BitConverter]::ToUInt32($Stance, 24) -eq 5
             Assert-Result ($HasStanceRows -and [BitConverter]::ToUInt64($Stance, 8) -eq [BitConverter]::ToUInt64($Native, 40) -and
                 [BitConverter]::ToUInt64($Stance, 16) -eq [BitConverter]::ToUInt64($Native, 48)) 'The companion names the generated native grid.'
             if ($HasStanceRows) {
+                Assert-Result ([BitConverter]::ToSingle($Stance, 28) -eq 0.25 -and [BitConverter]::ToSingle($Stance, 32) -eq 1.75 -and
+                    [BitConverter]::ToSingle($Stance, 36) -eq 0.125 -and [BitConverter]::ToSingle($Stance, 40) -eq 1.125) 'The companion preserves the original standing and crouch clearance dimensions.'
                 for ($Node = 0; $Node -lt 5; $Node++) {
-                    $Offset = 28 + 17 * $Node
+                    $Offset = 44 + 17 * $Node
                     $Left = if ($Node -eq 0) { [uint32]::MaxValue } else { $Node - 1 }
                     $Right = if ($Node -eq 4) { [uint32]::MaxValue } else { $Node + 1 }
                     $Pose = if ($Node -in 1, 2) { 1 } else { 2 }
@@ -764,7 +772,7 @@ arena_baked_nodes 2 42 ab $GridHash
             $Stamp = @($Report.files | Where-Object name -ceq $StanceName)
             $Published = Join-Path $Target $StanceName
             Assert-Result ($Stamp.Count -eq 1 -and (Test-Path -LiteralPath $Published) -and
-                $Stamp[0].sha256 -ceq (Get-FileHash -LiteralPath $Published).Hash -and (Get-Item -LiteralPath $Published).Length -eq 113) 'W1 installs and records the freshly generated companion.'
+                $Stamp[0].sha256 -ceq (Get-FileHash -LiteralPath $Published).Hash -and (Get-Item -LiteralPath $Published).Length -eq 129) 'W1 installs and records the freshly generated companion.'
             Remove-Item -LiteralPath $Target -Recurse
         }
     }

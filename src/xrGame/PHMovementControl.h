@@ -7,6 +7,7 @@
 #include "../xrPhysics/PhysicsExternalCommon.h"
 #include "../xrPhysics/MathUtils.h"
 #include "../xrPhysics/MovementBoxDynamicActivate.h"
+#include "../xrPhysics/PHNPCStance.h"
 namespace ALife {
 	enum EHitType;
 };
@@ -227,6 +228,7 @@ public:
 												);
 	void DriveLadder(const Fvector& Velocity);
 	bool CanDriveArenaCharacter() const { return CharacterExist() && !bNonInteractiveMode; }
+	[[nodiscard]] std::optional<NPCStance::BodyProfile> ArenaStanceBody() const;
 	void DriveArenaCharacter(const Fvector& Velocity);
 	void				AddControlVel			(const Fvector& vel);
 	void				SetVelocityLimit		(float val);

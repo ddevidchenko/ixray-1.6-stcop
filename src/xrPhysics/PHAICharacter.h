@@ -14,6 +14,7 @@ class CPHAICharacter :
 public:
 	CPHAICharacter();
 	NPCStance::Result TryChangeStance(NPCStance::Dimensions Target);
+	NPCStance::Shape ActiveStanceShape() const { return {m_radius, m_cyl_hight}; }
 	u16 RecentContact() const;
 	void AllowPassage(u16 ObjectId);
 	bool AllowsPassage(const CPHAICharacter& Other) const;

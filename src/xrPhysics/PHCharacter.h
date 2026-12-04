@@ -211,6 +211,7 @@ virtual		~CPHCharacter									(void)														;
 };
 
 XRPHYSICS_API void			virtual_move_collide_callback( bool& do_collide, bool bo1, dContact& c, SGameMtl* material_1, SGameMtl* material_2 );
+[[nodiscard]] XRPHYSICS_API std::optional<NPCStance::Shape> ReadNPCStanceShape(CPHCharacter* Character);
 // Call from the physics owner's thread between fixed steps. A blocked change
 // leaves the current body and position intact.
 [[nodiscard]] XRPHYSICS_API NPCStance::Result TryChangeNPCStance(CPHCharacter* Character, NPCStance::Dimensions Target);

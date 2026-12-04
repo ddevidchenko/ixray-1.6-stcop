@@ -598,8 +598,7 @@ std::optional<Cell> LastCell(const GenerateSettings& Settings)
 	const auto& Crouch = Settings.Crouching;
 	if (!ValidBox(Settings.Arena) || !std::isfinite(Settings.CellSize) || Settings.CellSize <= 0.f ||
 		!(std::isfinite(Profile.HalfWidth) && Profile.HalfWidth > 0.f && std::isfinite(Profile.Height) && Profile.Height > 0.f) ||
-		(Crouch && !(Crouch->HalfWidth > 0.f && Crouch->HalfWidth <= Profile.HalfWidth &&
-					 Crouch->Height > 0.f && Crouch->Height <= Profile.Height)) ||
+		(Crouch && !ArenaNavigation::ValidStanceProfile({{Profile.HalfWidth, Profile.Height}, *Crouch})) ||
 		!(Profile.MaxSlopeDegrees >= 0.f && Profile.MaxSlopeDegrees < 90.f) ||
 		!std::isfinite(Settings.Steps.MaxUp) || Settings.Steps.MaxUp < 0.f ||
 		!std::isfinite(Settings.Steps.MaxDown) || Settings.Steps.MaxDown < 0.f ||
@@ -988,13 +987,20 @@ std::expected<std::vector<BakedNode>, GenerateIssue> Generate(
 	return SeedFlood(*Mesh, Settings, Excluded, *Last).Run(Seeds, Required);
 }
 
-std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes)
+std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes, std::optional<ArenaNavigation::StanceProfile> Profile)
 {
 	std::ostringstream Output;
 	Output.imbue(std::locale::classic());
-	const bool HasCrouch = std::ranges::any_of(Nodes, [](const BakedNode& Node)
+	const bool HasCrouch = Profile || std::ranges::any_of(Nodes, [](const BakedNode& Node)
 											   { return Node.Crouch.has_value(); });
-	Output << std::setprecision(std::numeric_limits<f32>::max_digits10) << "arena_baked_nodes " << (HasCrouch ? '2' : '1') << " 0 0 -\n";
+	const char Version = Profile ? '3' : (HasCrouch ? '2' : '1');
+	Output << std::setprecision(std::numeric_limits<f32>::max_digits10) << "arena_baked_nodes " << Version << " 0 0 -";
+	if (Profile)
+	{
+		const auto& [Standing, Crouching] = *Profile;
+		Output << " profile " << Standing.HalfWidth << ' ' << Standing.Height << ' ' << Crouching.HalfWidth << ' ' << Crouching.Height;
+	}
+	Output << '\n';
 	const auto WriteLinks = [&](const xr_array<u32, 4>& Links)
 	{
 		for (u32 Link : Links)

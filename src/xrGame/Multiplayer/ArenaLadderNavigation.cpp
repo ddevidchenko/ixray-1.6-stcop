@@ -4,6 +4,7 @@
 #include "ArenaStanceRoute.h"
 #include "../ClimableObject.h"
 #include "../Level.h"
+#include "../PHMovementControl.h"
 #include "../restricted_object.h"
 
 namespace Multiplayer
@@ -228,7 +229,8 @@ u32 ArenaLadderNavigation::ProjectWalkVertex(const Fvector& Feet) const
 	return HeightError(Closest) <= ArenaMovement::WalkVerticalTolerance ? Closest : ArenaMovement::Segment::Invalid;
 }
 
-bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owner, const ArenaNavigation::RouteRequest& Request, u32 Budget,
+bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, const CPHMovementControl& Physics, u16 Owner,
+	const ArenaNavigation::RouteRequest& Request, u32 Budget,
 	const ArenaMovement::Recovery& Recovery, u32 Now, xr_vector<ArenaNavigation::RouteStep>& Path) const
 {
 	const u32 Start = Request.Start, Goal = Request.Goal;
@@ -238,6 +240,12 @@ bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owne
 		return false;
 	}
 
+	const auto Profile = Stances ? Stances->Profile() : std::nullopt;
+	const auto Bound = ArenaNavigation::BindStanceRequest(Request, Profile, Profile ? Physics.ArenaStanceBody() : std::nullopt);
+	if (!Bound)
+	{
+		return false;
+	}
 	const auto Target = Grid.vertex_position(Goal);
 	// Scope the native masks for static/dynamic obstacles to this synchronous query.
 	Restrictions.add_border(Start, Goal);
@@ -270,7 +278,7 @@ bool ArenaLadderNavigation::Plan(const CRestrictedObject& Restrictions, u16 Owne
 		}
 	};
 	// A transition costs one cell of route distance. The motor owns its actual timing.
-	return ArenaNavigation::FindStanceRoute(Stances ? &*Stances : nullptr, Request, Budget, Path, CellSize,
+	return ArenaNavigation::FindStanceRoute(Stances ? &*Stances : nullptr, *Bound, Budget, Path, CellSize,
 		[&](u32 From, u8 Slot) { return Grid.vertex(From)->link(Slot); }, WalkCost, LadderEdges, Estimate) == RouteResult::Found;
 }
 }

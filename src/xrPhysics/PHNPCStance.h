@@ -25,6 +25,9 @@ struct Shape
 	f32 ShellLength() const { return CylinderHeight + ShellOverlap(); }
 	f32 ShellOffset() const { return CylinderHeight / 2.f - ShellOverlap(); }
 
+	// The wheel and the top sphere bound the solid body vertically.
+	f32 ClearanceHeight() const { return std::max(2.f * WheelRadius, WheelRadius + CylinderHeight + UpperRadius()); }
+
 	bool operator==(const Shape&) const = default;
 
 private:
@@ -34,6 +37,13 @@ private:
 	{
 		return WheelRadius * std::sqrt(1.f - 1.f / ShellScale / ShellScale) / 2.f;
 	}
+};
+
+struct BodyProfile
+{
+	Dimensions Standing;
+	Dimensions Crouching;
+	Shape Current;
 };
 
 inline Shape CharacterShape(Dimensions Size)

@@ -14,11 +14,7 @@ struct WorldBox
 	Point Maximum;
 };
 
-struct BodyDimensions
-{
-	f32 HalfWidth;
-	f32 Height;
-};
+using BodyDimensions = ArenaNavigation::StanceClearance;
 
 struct StandingProfile
 {
@@ -68,7 +64,7 @@ struct GenerateIssue
 [[nodiscard]] std::expected<std::vector<BakedNode>, GenerateIssue> Generate(
 	xr_span<const ArenaCollision::Triangle> Triangles, const ArenaCollision::MaterialTable& Materials, const GenerateSettings& Settings, xr_span<const Point> Seeds, xr_span<const Point> Required = {}, xr_span<const WorldBox> Excluded = {}
 );
-[[nodiscard]] std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes);
+[[nodiscard]] std::string SerializeGeneratedNodes(xr_span<const BakedNode> Nodes, std::optional<ArenaNavigation::StanceProfile> Profile = {});
 const char* Describe(GenerateError Code);
 } // namespace Multiplayer::ArenaWalkGrid
 

@@ -446,6 +446,7 @@ struct BakedRecipe
 {
 	std::vector<WalkGrid::BakedNode> Nodes;
 	bool HasStances;
+	std::optional<StanceProfile> Profile;
 };
 
 BakedRecipe ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Options, BakeDestination Destination)
@@ -464,7 +465,8 @@ BakedRecipe ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Optio
 	xr_string_view Header = Line;
 	const auto Format = Token(Header);
 	const auto Version = Token(Header);
-	const bool HasStances = Version == "2";
+	const bool HasProfile = Version == "3";
+	const bool HasStances = HasProfile || Version == "2";
 	if (Format == "arena_baked_nodes" && HasStances && Destination == BakeDestination::NativeGrid)
 	{
 		throw std::runtime_error(Source.string() + ":1: " + WalkGrid::Describe(WalkGrid::WriteError::UnsupportedStance));
@@ -475,13 +477,26 @@ BakedRecipe ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Optio
 		throw std::runtime_error(Source.string() + ":1: invalid baked node header");
 	}
 	const auto Hash = Token(Header);
-	if (!Token(Header).empty() || (Hash != "-" && !IsDigest(Hash)))
+	if ((!HasProfile && !Token(Header).empty()) || (Hash != "-" && !IsDigest(Hash)))
 	{
 		throw std::runtime_error(Source.string() + ":1: invalid baked node source hash");
 	}
 	if (Hash != "-")
 	{
 		std::ranges::copy(Hash, Options.SourceHash.begin());
+	}
+	std::optional<StanceProfile> Profile;
+	if (HasProfile)
+	{
+		StanceProfile Extents{};
+		if (Token(Header) != "profile" ||
+			!Number(Token(Header), Extents.Standing.HalfWidth) || !Number(Token(Header), Extents.Standing.Height) ||
+			!Number(Token(Header), Extents.Crouching.HalfWidth) || !Number(Token(Header), Extents.Crouching.Height) ||
+			!Token(Header).empty() || !ValidStanceProfile(Extents))
+		{
+			throw std::runtime_error(Source.string() + ":1: invalid baked stance profile");
+		}
+		Profile = Extents;
 	}
 	std::vector<WalkGrid::BakedNode> Nodes;
 	std::size_t LineNumber = 1;
@@ -510,7 +525,7 @@ BakedRecipe ReadBakedNodes(const fs::path& Source, WalkGrid::WriteOptions& Optio
 		throw std::runtime_error("could not read baked nodes: " + Source.string());
 	}
 
-	return {std::move(Nodes), HasStances};
+	return {std::move(Nodes), HasStances, Profile};
 }
 
 std::vector<StanceNode> TakeStances(const fs::path& Source, xr_span<WalkGrid::BakedNode> Nodes)
@@ -553,7 +568,7 @@ std::vector<StanceNode> TakeStances(const fs::path& Source, xr_span<WalkGrid::Ba
 	return Stances;
 }
 
-std::vector<u8> RemapStances(xr_span<const StanceNode> Stances, const WalkGrid::SerializedGrid& Grid)
+std::vector<u8> RemapStances(xr_span<const StanceNode> Stances, const WalkGrid::SerializedGrid& Grid, std::optional<StanceProfile> Profile)
 {
 	if (Stances.empty())
 	{
@@ -573,7 +588,7 @@ std::vector<u8> RemapStances(xr_span<const StanceNode> Stances, const WalkGrid::
 			}
 		}
 	}
-	return SerializeStances(Grid.GetGuid(), Remapped);
+	return SerializeStances(Grid.GetGuid(), Remapped, Profile);
 }
 
 WalkGrid::SerializedGrid BakeGrid(const fs::path& Source, xr_span<const WalkGrid::BakedNode> Nodes, const WalkGrid::WriteOptions& Options, const WalkGrid::CoverSampler& SampleCover)
@@ -726,7 +741,8 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 		}
 		throw std::runtime_error(Message);
 	}
-	const auto Recipe = WalkGrid::SerializeGeneratedNodes(*Nodes);
+	const auto Profile = Crouch ? std::optional{StanceProfile{{Standing->HalfWidth, Standing->Height}, *Crouch}} : std::nullopt;
+	const auto Recipe = WalkGrid::SerializeGeneratedNodes(*Nodes, Profile);
 	WriteNewFile(Destination, AsBytes(Recipe));
 	std::cout << "generated nodes=" << Nodes->size() << '\n';
 }
@@ -930,7 +946,7 @@ void BakePackage(const CoverInputs& Cover, xr_string_view Map, xr_string_view Ve
 	const auto Stances = Recipe.HasStances ? TakeStances(BakedSource, Recipe.Nodes) : std::vector<StanceNode>{};
 	MapAssets Assets(Cover.Directory);
 	const auto Candidate = BakeGrid(BakedSource, Recipe.Nodes, Options, ReadCoverSampler(Assets, Cover));
-	const auto StanceData = RemapStances(Stances, Candidate);
+	const auto StanceData = RemapStances(Stances, Candidate, Recipe.Profile);
 	const auto [Grid, GridHash] = Assets.BindGrid(Candidate.GetBytes());
 	std::ostringstream Payload;
 	Payload.imbue(std::locale::classic());

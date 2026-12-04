@@ -276,6 +276,97 @@ static bool StanceManifest()
 	return Ok;
 }
 
+static bool StanceProfileBinding()
+{
+	using enum RoutePose;
+	Fixture Map;
+	Map.Payload = "arena_ladders 1 42 ab\n";
+	const xr_array<StanceNode, 8> Nodes{};
+	constexpr StanceProfile Baked{{.40f, 1.80f}, {.40f, 1.20f}};
+	const auto Data = SerializeStances(Map.Expected.Grid.Guid, Nodes, Baked);
+	const auto Package = Map.Package(Bytes(Data));
+	bool Ok = Expect("v2 stance bytes carry all four bake dimensions beside the node records",
+		Data.size() == 44 + 17 * Nodes.size() && Data[4] == 2 &&
+		Map.OpenRoutes(Package, {AssetState::Present, Data}).Code == Status::Ready && Map.PublishedStances &&
+		Map.PublishedStances->Profile() == Baked);
+	constexpr RouteRequest Mixed{0, 7, Standing, Standing, true};
+	constexpr NPCStance::Dimensions Stand{.70f, 1.80f, .80f}, Crouch{.80f, 1.20f, .80f};
+	const NPCStance::BodyProfile Live{Stand, Crouch, NPCStance::CharacterShape(Stand)};
+	const auto Profile = Map.PublishedStances ? Map.PublishedStances->Profile() : std::nullopt;
+	const auto Bound = BindStanceRequest(Mixed, Profile, Live);
+	Ok &= Expect("the shared width admits the actual wider crouch body and preserves route endpoints",
+		Bound && Bound->CanCrouch && Bound->Start == 0 && Bound->Goal == 7 && Bound->GoalPose == Standing);
+	constexpr StanceProfile Tight{{.40f, 1.75f}, {.40f, 1.15f}};
+	const auto ActualFits = BindStanceRequest(Mixed, Tight, Live);
+	Ok &= Expect("binding uses the wheel and head height of the actual collision shape", ActualFits && ActualFits->CanCrouch);
+	auto FlatCrouch = Live;
+	FlatCrouch.Crouching.Height = .80f;
+	constexpr StanceProfile BelowWheel{{.40f, 1.75f}, {.40f, .79f}};
+	const auto Short = BindStanceRequest(Mixed, BelowWheel, FlatCrouch);
+	Ok &= Expect("the wheel diameter bounds the height of a short collision shape", Short && !Short->CanCrouch);
+	auto Changed = Live;
+	Changed.Crouching.Width = Changed.Crouching.Depth = .82f;
+	const auto Fallback = BindStanceRequest(Mixed, Baked, Changed);
+	Ok &= Expect("a wider configured crouch pose can fall back to the admitted standing route", Fallback && !Fallback->CanCrouch);
+	Changed.Current = NPCStance::CharacterShape(Changed.Crouching);
+	Ok &= Expect("an oversized live crouched body cannot start a route on standing-only fallback",
+		!BindStanceRequest({0, 7, Crouching, Standing, true}, Baked, Changed));
+	Changed.Current = Live.Current;
+	Ok &= Expect("a crouch-only destination is refused when the crouch shape exceeds the envelope",
+		!BindStanceRequest({0, 7, Standing, Crouching, true}, Baked, Changed));
+	Changed = Live;
+	Changed.Crouching.Height = 1.3f;
+	const auto TallCrouch = BindStanceRequest(Mixed, Baked, Changed);
+	Ok &= Expect("the crouch height limit applies independently of width", TallCrouch && !TallCrouch->CanCrouch);
+
+	Changed = Live;
+	Changed.Standing = {.90f, 1.90f, .90f};
+	Changed.Current = NPCStance::CharacterShape(Changed.Standing);
+	Ok &= Expect("a live standing body outside the baked profile cannot use its native standing links",
+		!BindStanceRequest({0, 7}, Baked, Changed));
+	Changed = Live;
+	Changed.Current = NPCStance::CharacterShape({.72f, 1.80f, .72f});
+	Ok &= Expect("a live body with different dimensions cannot claim the configured standing pose",
+		!BindStanceRequest(Mixed, Baked, Changed));
+	Changed.Current = NPCStance::CharacterShape(Crouch);
+	Ok &= Expect("a crouched start needs a matching live body and an enabled crouch consumer",
+		BindStanceRequest({0, 7, Crouching, Standing, true}, Baked, Changed).has_value() &&
+		!BindStanceRequest({0, 7, Crouching}, Baked, Changed) &&
+		!BindStanceRequest({0, 7, Crouching, Standing, true}, Baked, Live));
+	Ok &= Expect("profile binding requires a live NPC collision body", !BindStanceRequest(Mixed, Baked, std::nullopt));
+	const auto Legacy = BindStanceRequest(Mixed, std::nullopt, Live);
+	Ok &= Expect("profile-less packages stay usable for standing routes only", Legacy && !Legacy->CanCrouch);
+	Ok &= Expect("an explicit standing-only request never gains crouch behavior",
+		BindStanceRequest({0, 7}, Baked, Live) && !BindStanceRequest({0, 7}, Baked, Live)->CanCrouch);
+
+	if (Data.size() == 44 + 17 * Nodes.size())
+	{
+		auto ChangedBytes = Data;
+		ChangedBytes[32] ^= 1;
+		Ok &= Expect("the package hash covers the standing envelope",
+			Map.OpenRoutes(Package, {AssetState::Present, ChangedBytes}).Code == Status::StaleAsset && !Map.PublishedStances);
+		const auto Denies = [&](Bytes Invalid)
+		{
+			return Map.OpenRoutes(Map.Package(Invalid), {AssetState::Present, Invalid}).Code == Status::InvalidStance &&
+				!Map.PublishedStances && Map.Links.empty();
+		};
+		constexpr StanceProfile TooWide{{.40f, 1.80f}, {.41f, 1.20f}};
+		ChangedBytes = SerializeStances(Map.Expected.Grid.Guid, Nodes, TooWide);
+		Ok &= Expect("a freshly hashed non-nested profile cannot be loaded", Denies(ChangedBytes));
+		constexpr StanceProfile Nonfinite{{.40f, 1.80f}, {.40f, std::numeric_limits<f32>::quiet_NaN()}};
+		ChangedBytes = SerializeStances(Map.Expected.Grid.Guid, Nodes, Nonfinite);
+		Ok &= Expect("a nonfinite profile cannot enter the runtime table", Denies(ChangedBytes));
+		ChangedBytes = Data;
+		ChangedBytes.erase(ChangedBytes.begin() + 28, ChangedBytes.begin() + 44);
+		Ok &= Expect("a profiled header with the legacy record size cannot load", Denies(ChangedBytes));
+	}
+	const auto OldBytes = SerializeStances(Map.Expected.Grid.Guid, Nodes);
+	Ok &= Expect("loading an older stance attachment keeps its records and leaves the profile absent",
+		Map.OpenRoutes(Map.Package(Bytes(OldBytes)), {AssetState::Present, OldBytes}).Code == Status::Ready &&
+		Map.PublishedStances && !Map.PublishedStances->Profile());
+	return Ok;
+}
+
 static bool StanceRouting()
 {
 	Fixture Map;
@@ -285,7 +376,8 @@ static bool StanceRouting()
 	Nodes[2].Pose = Stance::Crouching;
 	Nodes[1].Links[2] = 2;
 	Nodes[2].Links[2] = 3;
-	const auto Data = SerializeStances(Map.Expected.Grid.Guid, Nodes);
+	constexpr StanceProfile Baked{{.40f, 1.80f}, {.40f, 1.20f}};
+	const auto Data = SerializeStances(Map.Expected.Grid.Guid, Nodes, Baked);
 	const StanceAsset Sidecar{AssetState::Present, Data};
 	const auto Package = Map.Package(Bytes(Data));
 	bool Ok = Expect("legacy loading keeps its ladder and skips the stance file",
@@ -339,9 +431,17 @@ static bool StanceRouting()
 	bool LadderAvailable = true;
 	f32 ChangeCost = 1.f;
 	u32 Blocked = None;
+	NPCStance::BodyProfile Body{{.70f, 1.80f, .70f}, {.80f, 1.20f, .80f}, {}};
 	const auto Find = [&](RouteRequest Request, u32 Budget = 32, bool Legacy = false)
 	{
-		return FindStanceRoute(Legacy ? nullptr : &*Table, Request, Budget, Path, ChangeCost,
+		Body.Current = NPCStance::CharacterShape(Request.StartPose == RoutePose::Standing ? Body.Standing : Body.Crouching);
+		const auto Bound = BindStanceRequest(Request, Legacy ? std::nullopt : Table->Profile(), Body);
+		if (!Bound)
+		{
+			Path.clear();
+			return RouteResult::Unreachable;
+		}
+		return FindStanceRoute(Legacy ? nullptr : &*Table, *Bound, Budget, Path, ChangeCost,
 			[&](u32 From, u8 Slot) { return Native[From][Slot]; },
 			[&](u32 From, u32 To) -> std::optional<f32>
 			{
@@ -377,6 +477,10 @@ static bool StanceRouting()
 		Find(Mixed) == RouteResult::Found && Path == StandingPath);
 	ChangeCost = 1.f;
 	Ok &= Expect("the standing-only motor gets the standing detour", Find({0, 7}) == RouteResult::Found && Path == StandingPath);
+	Body.Crouching.Width = Body.Crouching.Depth = .82f;
+	Ok &= Expect("the loaded profile prevents the wider crouch body from taking its shortcut",
+		Find(Mixed) == RouteResult::Found && Path == StandingPath);
+	Body.Crouching.Width = Body.Crouching.Depth = .80f;
 	Ok &= Expect("a controller without crouch support cannot request a crouched start",
 		Find({2, 3, Crouching}) == RouteResult::Unreachable && Path.empty());
 	Ok &= Expect("a v2 graph offers no crouch transitions even to a capable controller",
@@ -455,7 +559,8 @@ bool Run()
 	const bool Native = NativeMetadata();
 	const bool Stance = StanceManifest();
 	const bool Routing = StanceRouting();
-	if (Identity && Package && Native && Stance && Routing)
+	const bool Profile = StanceProfileBinding();
+	if (Identity && Package && Native && Stance && Routing && Profile)
 	{
 		std::puts("Arena navigation package checks passed");
 		return true;

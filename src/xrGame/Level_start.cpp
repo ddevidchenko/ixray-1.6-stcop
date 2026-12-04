@@ -39,6 +39,7 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 	object_factory();
 
 	net_start_result_total				= true;
+	MapProbeTicks = 0;
 
 	pApp->LoadBegin				();
 
@@ -107,6 +108,7 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 
 	g_loading_events.push_back	(LOADING_EVENT(this,&CLevel::net_start1));
 	g_loading_events.push_back	(LOADING_EVENT(this,&CLevel::net_start2));
+	g_loading_events.emplace_back(this, &CLevel::OpenServerAdmission);
 	g_loading_events.push_back	(LOADING_EVENT(this,&CLevel::net_start3));
 	g_loading_events.push_back	(LOADING_EVENT(this,&CLevel::net_start4));
 	g_loading_events.push_back	(LOADING_EVENT(this,&CLevel::net_start5));
@@ -161,26 +163,65 @@ bool CLevel::net_start1				()
 	return true;
 }
 
-bool CLevel::net_start2				()
+bool CLevel::net_start2()
 {
 	PROF_EVENT("CLevel::net_start2");
-	if (net_start_result_total && m_caServerOptions.size())
+	if (!net_start_result_total || !Server)
 	{
-		GameDescriptionData game_descr;
-		m_connect_server_err = Server->Connect(m_caServerOptions, game_descr);
-		if (m_connect_server_err != xrServer::ErrNoError || !Server->SLS_Default())
-		{
-			net_start_result_total = false;
-			Server->Disconnect();
-			xr_delete(Server);
-			Msg				("! Failed to start server.");
-			return true;
-		}
-		map_data.m_name			= Server->level_name(m_caServerOptions);
-		if (!g_dedicated_server)
-			g_pGamePersistent->LoadTitle(true, map_data.m_name);
+		return true;
+	}
+
+	m_connect_server_err = Server->InitializeMap(m_caServerOptions);
+	if (m_connect_server_err != xrServer::ErrNoError)
+	{
+		FailServerStartup();
+		return true;
+	}
+	map_data.m_name = Server->level_name(m_caServerOptions);
+	if (!g_dedicated_server)
+	{
+		g_pGamePersistent->LoadTitle(true, map_data.m_name);
 	}
 	return true;
+}
+
+bool CLevel::OpenServerAdmission()
+{
+	PROF_EVENT("CLevel::OpenServerAdmission");
+	if (!net_start_result_total || !Server)
+	{
+		return true;
+	}
+
+	constexpr u32 ProbeTicks = 3;
+	if (g_dedicated_server && Server->game->Type() == eGameIDDeathmatch && MapProbeTicks < ProbeTicks &&
+		Multiplayer::MapLifecycleProbeRequested(m_caServerOptions.c_str()))
+	{
+		if (Server->GetClientsCount() != 0 || !Server->TickAuthoritativeMap() || Server->GetClientsCount() != 0)
+		{
+			Msg("! COOP-003 map tick failed: map=%s", map_data.m_name.c_str());
+			m_connect_server_err = xrServer::ErrConnect;
+			FailServerStartup();
+			return true;
+		}
+		Msg("COOP-003 map tick: map=%s tick=%u clients=0 admission=closed", map_data.m_name.c_str(), ++MapProbeTicks);
+		return false;
+	}
+
+	m_connect_server_err = Server->OpenClientAdmission();
+	if (m_connect_server_err != xrServer::ErrNoError)
+	{
+		FailServerStartup();
+	}
+	return true;
+}
+
+void CLevel::FailServerStartup()
+{
+	net_start_result_total = false;
+	Server->Disconnect();
+	xr_delete(Server);
+	Msg("! Failed to start server.");
 }
 
 bool CLevel::net_start3				()

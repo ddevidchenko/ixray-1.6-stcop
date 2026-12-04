@@ -54,6 +54,7 @@ private:
 	int							iGameSpyBasePort;
 
 protected:
+	void OnClientAdmissionOpened(const shared_str& Options) override;
 	virtual bool					NeedToCheckClient_GameSpy_CDKey	(IClient* CL);
 	virtual bool				Check_ServerAccess( IClient* CL, string512& reason );
 
@@ -85,7 +86,6 @@ public:
 	xrGameSpyServer					();
 	virtual ~xrGameSpyServer		();
 
-	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Update				();
 
 //	virtual void			OnCL_Connected		(IClient* C);

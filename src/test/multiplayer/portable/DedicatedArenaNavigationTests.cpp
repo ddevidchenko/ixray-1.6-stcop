@@ -1,7 +1,6 @@
 #include "../../../xrGame/Multiplayer/DedicatedArenaNavigation.h"
 
 #include <cstdio>
-#include <string>
 #include <vector>
 
 namespace DedicatedArenaNavigationTests
@@ -42,31 +41,19 @@ static bool CheckMode()
 
 static bool CheckStartup()
 {
-	std::string Calls;
-	const auto Start = [&](Mode Requested, bool Valid, bool Listener)
-	{
-		Calls.clear();
-		return StartServer(Requested, [&]
-		{
-			Calls += 'N';
-			return Valid;
-		}, [&]
-		{
-			Calls += 'L';
-			return Listener;
-		});
+	int Calls = 0;
+	const auto Prepare = [&](bool Ready) {
+		++Calls;
+		return Ready;
 	};
-
-	bool Ok = Expect("authoritative arena validation runs before the network can accept peers",
-		Start(Mode::Bots, true, true) == Startup::Started && Calls == "NL");
-	Ok &= Expect("missing or corrupt nav cannot start the listener",
-		Start(Mode::Bots, false, true) == Startup::NavigationRejected && Calls == "N");
-	Ok &= Expect("human-only DM never consults its optional arena data",
-		Start(Mode::HumanOnly, false, true) == Startup::Started && Calls == "L");
-	Ok &= Expect("malformed options leave both navigation and listener untouched",
-		Start(Mode::Invalid, true, true) == Startup::InvalidOptions && Calls.empty());
-	Ok &= Expect("listener failure remains distinguishable after valid navigation",
-		Start(Mode::Bots, true, false) == Startup::TransportRejected && Calls == "NL");
+	bool Ok = Expect("dedicated bot startup requires its authored navigation",
+		PrepareNavigation(Mode::Bots, [&] { return Prepare(true); }) == Startup::Ready && Calls == 1);
+	Ok &= Expect("missing or corrupt navigation cannot publish the arena",
+		PrepareNavigation(Mode::Bots, [&] { return Prepare(false); }) == Startup::NavigationRejected && Calls == 2);
+	Ok &= Expect("human-only DM never consults its optional arena navigation",
+		PrepareNavigation(Mode::HumanOnly, [&] { return Prepare(false); }) == Startup::Ready && Calls == 2);
+	Ok &= Expect("malformed options leave navigation untouched",
+		PrepareNavigation(Mode::Invalid, [&] { return Prepare(true); }) == Startup::InvalidOptions && Calls == 2);
 	return Ok;
 }
 
@@ -126,3 +113,4 @@ bool Run()
 	return false;
 }
 }
+

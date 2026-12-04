@@ -53,11 +53,8 @@ xrGameSpyClientData::~xrGameSpyClientData()
 	m_iCDKeyReauthHint = 0;
 }
 //-------------------------------------------------------
-xrGameSpyServer::EConnect xrGameSpyServer::Connect(shared_str &session_name, GameDescriptionData & game_descr)
+void xrGameSpyServer::OnClientAdmissionOpened(const shared_str& session_name)
 {
-	EConnect res = inherited::Connect(session_name, game_descr);
-	if (res!=ErrNoError) return res;
-
 	if ( 0 == *(game->get_option_s		(*session_name,"hname",nullptr)))
 	{
 		std::string CompName = Platform::GetCompName();
@@ -109,7 +106,6 @@ xrGameSpyServer::EConnect xrGameSpyServer::Connect(shared_str &session_name, Gam
 #endif // DEBUG
 	};
 
-	return res;
 }
 
 void			xrGameSpyServer::Update				()
@@ -264,3 +260,4 @@ void xrGameSpyServer::GetServerInfo( CServerInfo* si )
 	si->AddItem( "GameSpy port", _itoa( iGameSpyBasePort, tmp, 10 ), RGB(200,5,155) );
 	inherited::GetServerInfo( si );
 }
+

@@ -124,14 +124,15 @@ bool BaseServer::CreateConnection(GameDescriptionData& game_descr, ServerConnect
 }
 
 
+void BaseServer::SetSessionOptions(const char* Options)
+{
+	connect_options = Options;
+	psNET_direct_connect = strstr(Options, "/single") != nullptr;
+}
+
 BaseServer::EConnect BaseServer::Connect(const char* options, GameDescriptionData & game_descr)
 {
-	connect_options = options;
-	psNET_direct_connect = false;
-
-	if (strstr(options, "/single"))
-		psNET_direct_connect = true;
-
+	SetSessionOptions(options);
 
 	// Parse options
 	ServerConnectionOptions connectOpt;

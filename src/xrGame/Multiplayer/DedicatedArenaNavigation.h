@@ -6,7 +6,7 @@
 namespace Multiplayer::DedicatedArena
 {
 enum class Mode { HumanOnly, Bots, Invalid };
-enum class Startup { Started, InvalidOptions, NavigationRejected, TransportRejected };
+enum class Startup { Ready, InvalidOptions, NavigationRejected };
 
 constexpr Mode ParseMode(bool DedicatedDeathmatch, xr_string_view Options)
 {
@@ -36,8 +36,8 @@ constexpr Mode ParseMode(bool DedicatedDeathmatch, xr_string_view Options)
 	return Requested;
 }
 
-template <class Prepare, class Connect>
-Startup StartServer(Mode Requested, Prepare PrepareArena, Connect OpenListener)
+template <class Prepare>
+Startup PrepareNavigation(Mode Requested, Prepare PrepareArena)
 {
 	if (Requested == Mode::Invalid)
 	{
@@ -47,7 +47,7 @@ Startup StartServer(Mode Requested, Prepare PrepareArena, Connect OpenListener)
 	{
 		return Startup::NavigationRejected;
 	}
-	return OpenListener() ? Startup::Started : Startup::TransportRejected;
+	return Startup::Ready;
 }
 
 // The engine drains its game-thread tasks between frames. Stopping closes
@@ -90,3 +90,4 @@ public:
 	}
 };
 }
+

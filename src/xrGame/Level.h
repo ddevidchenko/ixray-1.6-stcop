@@ -147,6 +147,7 @@ protected:
 	xr_unique_ptr<IReader> MultiplayerGraphChunk;
 	[[nodiscard]] const char* LoadMultiplayerGraph();
 	friend class xrServer;
+	[[nodiscard]] bool PrepareServerCollision(const GameDescriptionData& Description);
 	[[nodiscard]] bool PrepareDedicatedArena(const GameDescriptionData& Description);
 
 	xr_deque<NET_Packet>		script_client_events;
@@ -280,6 +281,9 @@ protected:
 
 	bool				net_start1				();
 	bool				net_start2				();
+	bool OpenServerAdmission();
+	void FailServerStartup();
+	u32 MapProbeTicks = 0;
 	bool				net_start3				();
 	bool				net_start4				();
 	bool				net_start5				();
@@ -548,3 +552,4 @@ bool IsGameTypeSingleCompatible();
 extern bool						g_bDebugEvents;
 
 // -------------------------------------------------------------------------------------------------
+

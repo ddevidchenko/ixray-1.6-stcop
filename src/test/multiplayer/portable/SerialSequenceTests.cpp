@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace AuthoritativeMapTests
+{
+bool Run();
+}
+
 namespace CoopWorkerIpcTests
 {
 bool Run();
@@ -294,6 +299,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--authoritative-map") == 0)
+	{
+		return AuthoritativeMapTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-worker-ipc") == 0)
 	{
 		return CoopWorkerIpcTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;

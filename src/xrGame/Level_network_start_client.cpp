@@ -111,18 +111,18 @@ bool	CLevel::net_start_client3				()
 			level_ver		= get_net_DescriptionData().map_version;
 			download_url	= get_net_DescriptionData().download_url;
 		}
-		// The authoritative arena already resolved its assets before the listener opened.
-		// The local handshake must use that same map and version.
+		// Dedicated DM already mounted the map and loaded its collision. A rescan here
+		// could change the map index after the server prepared it.
 		const auto* ServerGame = Server && Server->game ? Server->game->cast_game_sv_mp() : nullptr;
-		const bool PreparedArena = ServerGame && ServerGame->RequiresBotNavigation();
-		if (PreparedArena && (xr_strcmp(level_name, map_data.m_name.c_str()) ||
-			xr_strcmp(level_ver, map_data.m_map_version.c_str()) || !ai().ArenaNavigationReady()))
+		const bool PreparedMap = g_dedicated_server && ServerGame && ServerGame->Type() == eGameIDDeathmatch;
+		if (PreparedMap && (xr_strcmp(level_name, map_data.m_name.c_str()) ||
+			xr_strcmp(level_ver, map_data.m_map_version.c_str()) || (ServerGame->RequiresBotNavigation() && !ai().ArenaNavigationReady())))
 		{
-			Msg("! The local client description does not match the prepared dedicated arena");
+			Msg("! The local client description does not match the prepared dedicated map");
 			StopClientStartup();
 			return true;
 		}
-		if (!PreparedArena && !psNET_direct_connect)
+		if (!PreparedMap && !psNET_direct_connect)
 		{
 			rescan_mp_archives();
 		}

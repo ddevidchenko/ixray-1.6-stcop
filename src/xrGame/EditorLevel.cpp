@@ -43,12 +43,9 @@ bool CLevelEditor::net_Start(const char* op_server, const char* op_client)
 	GameDescriptionData game_descr;
 	if ((Server->Connect(m_caServerOptions, game_descr)) != xrServer::ErrNoError)
 	{
-		net_start_result_total = false;
-		Msg("! Failed to start server.");
+		FailServerStartup();
 		return false;
 	}
-
-	Server->SLS_Default();
 
 	BeginClientConnection();
 	while (!PollLoadingConnection())

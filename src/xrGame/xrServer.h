@@ -6,6 +6,7 @@
 #include "id_generator.h"
 #include "secure_messaging.h"
 #include "xrServer_updates_compressor.h"
+#include "Multiplayer/AuthoritativeMap.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -79,6 +80,12 @@ class xrServer :
 	public IPureServer  
 {
 private:
+	Multiplayer::AuthoritativeMap MapLifecycle;
+	GameDescriptionData PreparedMapDescription{};
+	bool InitializeMapState(shared_str& Options);
+	void AdvanceMapRules();
+	void PublishClientUpdates();
+
 	xrS_entities				entities;
 	xr_multiset<svs_respawn>	q_respawn;
 	xr_unique_ptr<Multiplayer::LocalBotMatch::Spawns> LocalBots;
@@ -159,10 +166,11 @@ private:
 	secure_messaging::seed_generator	m_seed_generator;
 
 protected:
+	virtual void OnClientAdmissionOpened(const shared_str&) {}
 	void					Server_Client_Check				(IClient* CL);
 	void					PerformCheckClientsForMaxPing	();
 public:
-	game_sv_GameState*		game;
+	game_sv_GameState*		game = nullptr;
 
 	void					Export_game_type		(IClient* CL);
 	void					Perform_game_export		();
@@ -260,6 +268,9 @@ public:
 	CSE_Abstract*			ID_to_entity		(u16 ID);
 
 	// main
+	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
+	[[nodiscard]] EConnect OpenClientAdmission();
+	[[nodiscard]] bool TickAuthoritativeMap();
 	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Disconnect			();
 	virtual void			Update				();
@@ -324,3 +335,4 @@ enum MapSyncResponse
 	InvalidChecksum = 1,		// in this case, client has corrupted map geometry (checksum error)
 	YouHaveOtherMap = 2			// in this case, client has other map
 }; //enum MapSyncResponse
+

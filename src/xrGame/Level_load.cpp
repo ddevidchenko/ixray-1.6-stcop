@@ -47,12 +47,23 @@ const char* CLevel::LoadMultiplayerGraph()
 	return nullptr;
 }
 
+bool CLevel::PrepareServerCollision(const GameDescriptionData& Description)
+{
+	const int LevelId = pApp->Level_ID(Description.map_name, Description.map_version, true);
+	if (LevelId < 0 || !PrepareLevelCollision(u32(LevelId)))
+	{
+		return false;
+	}
+	map_data.m_name = Description.map_name;
+	map_data.m_map_version = Description.map_version;
+	return true;
+}
+
 bool CLevel::PrepareDedicatedArena(const GameDescriptionData& Description)
 {
 	const char* Map = Description.map_name;
 	const char* Version = Description.map_version;
-	const int LevelId = pApp->Level_ID(Map, Version, true);
-	if (LevelId < 0 || !PrepareLevelCollision(u32(LevelId)))
+	if (!PrepareServerCollision(Description))
 	{
 		Msg("W1 navigation: status=failed map=%s reason=unable to prepare arena collision", Map);
 		return false;
@@ -66,8 +77,6 @@ bool CLevel::PrepareDedicatedArena(const GameDescriptionData& Description)
 		return false;
 	}
 
-	map_data.m_name = Map;
-	map_data.m_map_version = Version;
 	Msg("Arena navigation generation: map=%s ready=%llu", Map, static_cast<unsigned long long>(ai().ArenaWorkGeneration()));
 	Msg("W1 navigation: status=ready map=%s", Map);
 	return true;
@@ -266,3 +275,4 @@ void CLevel::BlockCheatLoad()
 	if( game && (!IsGameTypeSingle()) ) phTimefactor=1.f;
 #endif
 }
+

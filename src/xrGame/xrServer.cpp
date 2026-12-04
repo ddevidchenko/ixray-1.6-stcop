@@ -236,53 +236,65 @@ void xrServer::Update()
 {
 	if (Level().IsDemoPlayStarted() || Level().IsDemoPlayFinished())
 	{
-		return; // diabling server when demo is playing
+		return;
 	}
 
-	ProcessMessagesQueue();
+	MapLifecycle.TickWithClients([this] {
+		ProcessMessagesQueue();
+		VERIFY(verify_entities());
+		ProceedDelayedPackets();
+	}, [this] {
+		AdvanceMapRules();
+	}, [this] {
+		PublishClientUpdates();
+	});
+}
 
-	NET_Packet Packet;
+bool xrServer::TickAuthoritativeMap()
+{
+	return MapLifecycle.Tick([this] {
+		VERIFY(verify_entities());
+		AdvanceMapRules();
+		VERIFY(verify_entities());
+	});
+}
 
-	VERIFY(verify_entities());
-
-	ProceedDelayedPackets();
-	// game update
+void xrServer::AdvanceMapRules()
+{
 	game->ProcessDelayedEvent();
 	game->Update();
 
-	// spawn queue
-	u32 svT = Device.TimerAsync();
-	while (!(q_respawn.empty() || (svT < q_respawn.begin()->timestamp)))
+	const u32 Time = Device.TimerAsync();
+	while (!q_respawn.empty() && Time >= q_respawn.begin()->timestamp)
 	{
-		// get
-		svs_respawn R = *q_respawn.begin();
+		const svs_respawn Respawn = *q_respawn.begin();
 		q_respawn.erase(q_respawn.begin());
 
-		//
-		CSE_Abstract* E = ID_to_entity(R.phantom);
-		E->Spawn_Write(Packet, false);
-		u16 ID;
-		Packet.r_begin(ID);
-		R_ASSERT(M_SPAWN == ID);
-		ClientID clientID;
-		clientID.set(0xffff);
-		Process_spawn(Packet, clientID);
+		NET_Packet Packet;
+		CSE_Abstract* Entity = ID_to_entity(Respawn.phantom);
+		Entity->Spawn_Write(Packet, false);
+		u16 Message;
+		Packet.r_begin(Message);
+		R_ASSERT(M_SPAWN == Message);
+		ClientID Sender;
+		Sender.set(0xffff);
+		Process_spawn(Packet, Sender);
 	}
+}
 
+void xrServer::PublishClientUpdates()
+{
 	SendUpdatesToAll();
-
 	if (game->sv_force_sync)
 	{
 		Perform_game_export();
 	}
 
 	VERIFY(verify_entities());
-	//-----------------------------------------------------
-
 	PerformCheckClientsForMaxPing();
 	Flush_Clients_Buffers();
 
-	if (0 == (Device.dwFrame % 100)) // once per 100 frames
+	if (0 == (Device.dwFrame % 100))
 	{
 		UpdateBannedList();
 	}
@@ -2248,105 +2260,126 @@ const char* xrServer::get_map_download_url(const char* level_name, const char* l
 	return ret_url;
 }
 
-xrServer::EConnect xrServer::Connect(shared_str& session_name, GameDescriptionData& game_descr)
+xrServer::EConnect xrServer::Connect(shared_str& Options, GameDescriptionData& Description)
 {
-#ifdef DEBUG
-	Msg("* sv_Connect: %s", *session_name);
-#endif
-	PROF_EVENT("xrServer::Connect");
-	// Parse options and create game
-	if (0 == strchr(*session_name, '/'))
+	if (InitializeMap(Options) != ErrNoError)
 	{
 		return ErrConnect;
 	}
+	Description = PreparedMapDescription;
+	return OpenClientAdmission();
+}
 
-	string1024 options;
-	R_ASSERT2(xr_strlen(session_name) <= sizeof(options), "session_name too BIIIGGG!!!");
-	xr_strcpy(options, strchr(*session_name, '/') + 1);
+xrServer::EConnect xrServer::InitializeMap(shared_str& Options)
+{
+	PROF_EVENT("xrServer::InitializeMap");
+	return MapLifecycle.Initialize([&] { return InitializeMapState(Options); }) ? ErrNoError : ErrConnect;
+}
 
-	// Parse game type
-	string1024 type;
-	R_ASSERT2(xr_strlen(options) <= sizeof(type), "session_name too BIIIGGG!!!");
-	xr_strcpy(type, options);
-	if (strchr(type, '/'))
+bool xrServer::InitializeMapState(shared_str& Options)
+{
+	const char* ModeStart = Options.size() ? strchr(Options.c_str(), '/') : nullptr;
+	if (!ModeStart || Options.size() >= sizeof(string1024))
 	{
-		*strchr(type, '/') = 0;
+		return false;
 	}
-	game = nullptr;
 
-	CLASS_ID clsid = game_GameState::getCLASS_ID(type, true);
-	game = smart_cast<game_sv_GameState*>(NEW_INSTANCE(clsid));
-
-	// Options
-	if (0 == game)
+	string1024 ModeName;
+	xr_strcpy(ModeName, ModeStart + 1);
+	if (char* Separator = strchr(ModeName, '/'))
 	{
-		return ErrConnect;
+		*Separator = 0;
+	}
+	game = smart_cast<game_sv_GameState*>(NEW_INSTANCE(game_GameState::getCLASS_ID(ModeName, true)));
+	if (!game)
+	{
+		return false;
 	}
 
 #ifdef DEBUG
 	Msg("* Created server_game %s", game->type_name());
 #endif
 
-	ZeroMemory(&game_descr, sizeof(game_descr));
-	xr_strcpy(game_descr.map_name, game->level_name(session_name.c_str()).c_str());
-	xr_strcpy(game_descr.map_version, game_sv_GameState::parse_level_version(session_name.c_str()).c_str());
-	xr_strcpy(game_descr.download_url, get_map_download_url(game_descr.map_name, game_descr.map_version));
+	auto& Description = PreparedMapDescription;
+	xr_strcpy(Description.map_name, game->level_name(Options.c_str()).c_str());
+	xr_strcpy(Description.map_version, game_sv_GameState::parse_level_version(Options.c_str()).c_str());
+	xr_strcpy(Description.download_url, get_map_download_url(Description.map_name, Description.map_version));
 
 	using namespace Multiplayer::DedicatedArena;
 	auto* ServerGame = game->cast_game_sv_mp();
-	const auto Navigation = ParseMode(g_dedicated_server && ServerGame && game->Type() == eGameIDDeathmatch,
-		*session_name);
+	const bool DedicatedDeathmatch = g_dedicated_server && ServerGame && game->Type() == eGameIDDeathmatch;
+	const auto Navigation = ParseMode(DedicatedDeathmatch, *Options);
 	using namespace Multiplayer::LocalBotMatch;
-	const auto BotOptions = ParseBotSettings(*session_name, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*session_name));
+	const auto BotOptions = ParseBotSettings(*Options, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*Options));
 	if (!BotOptions)
 	{
 		Msg("! Invalid local bot options. Use bot_count=1 through %u and optional bot_difficulty=easy, normal or hard on loopback dedicated Deathmatch with bots=1.", MaxBotCount);
-		return ErrConnect;
+		return false;
 	}
 	if (ServerGame)
 	{
 		ServerGame->BotNavigationRequired = Navigation == Mode::Bots;
 	}
 
-	const auto Started = StartServer(Navigation, [&]
+	const auto Prepared = PrepareNavigation(Navigation, [&] { return Level().PrepareDedicatedArena(Description); });
+	if (Prepared == Startup::InvalidOptions)
 	{
-		return Level().PrepareDedicatedArena(game_descr);
-	}, [&]
+		Msg("W1 navigation: status=failed map=%s reason=invalid bot option for this server mode", Description.map_name);
+	}
+	if (Prepared != Startup::Ready)
 	{
+		return false;
+	}
+	if (DedicatedDeathmatch && Navigation == Mode::HumanOnly && !Level().PrepareServerCollision(Description))
+	{
+		Msg("! Could not prepare authoritative collision for %s.", Description.map_name);
+		return false;
+	}
+
+	game->Create(Options);
+	if (BotOptions->Count)
+	{
+		auto Bots = xr_make_unique<Spawns>();
+		const auto Failure = Bots->Prepare(*this, *BotOptions);
+		if (Failure != Error::None)
+		{
+			const auto Record = Failure == Error::NoStalker ? MissingStalkerRecord :
+				Failure == Error::NoSpawnSpace ? NoSpawnSpaceRecord :
+				Failure == Error::ProfileUnavailable ? ProfileUnavailableRecord : IncompleteRosterRecord;
+			Msg("%s", Record.data());
+			return false;
+		}
+		LocalBots = std::move(Bots);
+	}
+
+	// Direct-connect state is available to the default spawn before any client exists.
+	SetSessionOptions(Options.c_str());
+	return SLS_Default();
+}
+
+xrServer::EConnect xrServer::OpenClientAdmission()
+{
+	PROF_EVENT("xrServer::OpenClientAdmission");
+	return MapLifecycle.OpenAdmission([this] {
+		const shared_str Options = GetConnectOptions();
+		auto Description = PreparedMapDescription;
+		if (IPureServer::Connect(Options.c_str(), Description) != ErrNoError)
+		{
+			return false;
+		}
 		if (game->Type() != eGameIDSingle)
 		{
 			m_file_transfers = new file_transfer::server_site();
 			initialize_screenshot_proxies();
 			LoadServerInfo();
-			xr_auth_strings_t tmp_ignore;
-			xr_auth_strings_t tmp_check;
-			fill_auth_check_params(tmp_ignore, tmp_check);
-			FS.auth_generate(tmp_ignore, tmp_check);
+			xr_auth_strings_t Ignore;
+			xr_auth_strings_t Check;
+			fill_auth_check_params(Ignore, Check);
+			FS.auth_generate(Ignore, Check);
 		}
-
-		game->Create(session_name);
-		if (BotOptions->Count)
-		{
-			auto Prepared = xr_make_unique<Spawns>();
-			const auto Failure = Prepared->Prepare(*this, *BotOptions);
-			if (Failure != Error::None)
-			{
-				const auto Record = Failure == Error::NoStalker ? MissingStalkerRecord :
-					Failure == Error::NoSpawnSpace ? NoSpawnSpaceRecord :
-					Failure == Error::ProfileUnavailable ? ProfileUnavailableRecord : IncompleteRosterRecord;
-				Msg("%s", Record.data());
-				return false;
-			}
-			LocalBots = std::move(Prepared);
-		}
-		return IPureServer::Connect(*session_name, game_descr) == ErrNoError;
-	});
-
-	if (Started == Startup::InvalidOptions)
-	{
-		Msg("W1 navigation: status=failed map=%s reason=invalid bot option for this server mode", game_descr.map_name);
-	}
-	return Started == Startup::Started ? ErrNoError : ErrConnect;
+		OnClientAdmissionOpened(Options);
+		return true;
+	}) ? ErrNoError : ErrConnect;
 }
 
 
@@ -2447,6 +2480,7 @@ void xrServer::ProcessClientDigest(xrClientData* xrCL, NET_Packet* P)
 
 void xrServer::Disconnect()
 {
+	MapLifecycle.Stop();
 	if (m_file_transfers)
 	{
 		deinitialize_screenshot_proxies();
@@ -3662,3 +3696,4 @@ void xrServer::Process_save(NET_Packet& P, ClientID sender)
 		}
 	}
 }
+

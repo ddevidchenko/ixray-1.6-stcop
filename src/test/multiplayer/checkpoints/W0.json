@@ -20,6 +20,11 @@
                 "step": "coop-map-transfer"
             },
             {
+                "name": "Multiplayer.AuthoritativeMap",
+                "successMessage": "Authoritative map lifecycle checks passed",
+                "step": "authoritative-map"
+            },
+            {
                 "name": "Multiplayer.CoopWorkerIpc",
                 "successMessage": "Co-op worker IPC checks passed",
                 "step": "coop-worker-ipc"

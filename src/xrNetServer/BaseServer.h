@@ -116,6 +116,7 @@ protected:
 
 	void					UpdateBannedList();
 
+	void SetSessionOptions(const char* Options);
 	void					ParseConnectionOptions(const char* options, ServerConnectionOptions& out);
 
 	virtual bool			CreateConnection(GameDescriptionData& game_descr, ServerConnectionOptions& opt);

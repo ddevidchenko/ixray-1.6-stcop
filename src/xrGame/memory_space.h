@@ -9,6 +9,7 @@
 #pragma once
 
 #include "../xrSound/ai_sounds.h"
+#include "Multiplayer/PerceptionClock.h"
 #include "xrServer_Space.h"
 #include "alife_space.h"
 #include "../xrScripts/script_export_space.h"
@@ -24,7 +25,7 @@ namespace MemorySpace
 	{
 		const CGameObject* m_object;
 		float m_value;
-		u32   m_update_time;
+		u64   m_update_time;
 		u32   m_prev_time;
 	};
 
@@ -42,6 +43,7 @@ namespace MemorySpace
 
 	struct SMemoryObject
 	{
+		// Lua compares these frame timestamps with time_global().
 		u32  m_level_time;
 		u32  m_last_level_time;
 		bool m_enabled;
@@ -53,10 +55,26 @@ namespace MemorySpace
 		{
 		}
 
-		IC void fill()
+		[[nodiscard]] Multiplayer::PerceptionStamp Observation() const noexcept { return {ObservedAt, m_level_time}; }
+		[[nodiscard]] Multiplayer::PerceptionStamp PreviousObservation() const noexcept { return {PreviouslyObservedAt, m_last_level_time}; }
+
+		void SetObservations(Multiplayer::PerceptionStamp Current, Multiplayer::PerceptionStamp Previous) noexcept
 		{
+			ObservedAt = Current.Time;
+			PreviouslyObservedAt = Previous.Time;
+			m_level_time = Current.FrameTime;
+			m_last_level_time = Previous.FrameTime;
+		}
+
+		void Observe(Multiplayer::PerceptionStamp Now) noexcept
+		{
+			SetObservations(Now, Observation());
 			m_enabled = true;
 		}
+
+	private:
+		u64 ObservedAt = 0;
+		u64 PreviouslyObservedAt = 0;
 	};
 
 	struct CMemoryObject :
@@ -70,7 +88,7 @@ namespace MemorySpace
 		IC			CMemoryObject();
 		    bool	operator==(u16 id) const; 
 	 static u16		object_id(const CObject* object);
-		IC	void	fill(const CGameObject* game_object, const CGameObject* self, const u64& mask);
+		IC	void	fill(const CGameObject* game_object, const CGameObject* self, const u64& mask, Multiplayer::PerceptionStamp Now);
 	};
 
 	struct CVisibleObject : 
@@ -95,9 +113,9 @@ namespace MemorySpace
 			m_visible.set(mask, value ? true : false);
 		}
 
-		IC void fill(const CGameObject* game_object, const CGameObject* self, const u64& mask, const u64& visibility_mask)
+		IC void fill(const CGameObject* game_object, const CGameObject* self, const u64& mask, const u64& visibility_mask, Multiplayer::PerceptionStamp Now)
 		{
-			inherited::fill(game_object, self, mask);
+			inherited::fill(game_object, self, mask, Now);
 			m_visible.set(visibility_mask, true);
 		}
 	};
@@ -116,9 +134,9 @@ namespace MemorySpace
 		ESoundTypes m_sound_type;
 		float       m_power;
 
-		IC void fill(const CGameObject* game_object, const CGameObject* self, const ESoundTypes sound_type, const float sound_power, const u64& mask)
+		IC void fill(const CGameObject* game_object, const CGameObject* self, const ESoundTypes sound_type, const float sound_power, const u64& mask, Multiplayer::PerceptionStamp Now)
 		{
-			CMemoryObject::fill(game_object, self, mask);
+			CMemoryObject::fill(game_object, self, mask, Now);
 			m_sound_type = sound_type;
 			m_power = sound_power;
 		}
@@ -149,7 +167,7 @@ namespace MemorySpace
 	{
 		bool operator()(const CMemoryObject& object1, const CMemoryObject& object2) const
 		{
-			return (object1.m_level_time < object2.m_level_time);
+			return object1.Observation().Time < object2.Observation().Time;
 		}
 	};
 };

@@ -45,6 +45,7 @@ class	CSE_Abstract;
 class	CSpaceRestrictionManager;
 class	CSeniorityHierarchyHolder;
 class	CClientSpawnManager;
+namespace Multiplayer { class PerceptionClock; }
 namespace Multiplayer::Wire { struct PublicCombatantState; }
 
 class CActor;
@@ -468,6 +469,7 @@ public:
 	//возвращает время в милисекундах относительно начала игры
 	game_GameState* SimulationGame() const;
 	bool IsStandaloneMapWorker() const { return MapWorkerStartup; }
+	[[nodiscard]] Multiplayer::PerceptionClock WorkerPerceptionClock() const noexcept;
 	bool UsesFixedTickSoundDispatch() const noexcept override { return IsStandaloneMapWorker(); }
 	ALife::_TIME_ID GetStartGameTime();
 	virtual ALife::_TIME_ID GetGameTime();

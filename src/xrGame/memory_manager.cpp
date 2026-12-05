@@ -9,6 +9,7 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "memory_manager.h"
+#include "Level.h"
 #include "visual_memory_manager.h"
 #include "sound_memory_manager.h"
 #include "hit_memory_manager.h"
@@ -41,6 +42,15 @@ CMemoryManager::CMemoryManager		(CEntityAlive *entity_alive, CSound_UserDataVisi
 	m_enemy				= new CEnemyManager			(m_object);
 	m_item				= new CItemManager			(m_object);
 	m_danger			= new CDangerManager		(m_object);
+}
+
+Multiplayer::PerceptionClock CMemoryManager::Perception() const noexcept
+{
+	if (m_stalker && g_pGameLevel)
+	{
+		return Level().WorkerPerceptionClock();
+	}
+	return Multiplayer::PerceptionClock(Device.dwTimeGlobal);
 }
 
 CMemoryManager::~CMemoryManager		()
@@ -204,7 +214,7 @@ CMemoryInfo CMemoryManager::memory(const CObject* object) const
 	if (!this->object().g_Alive())
 		return						(result);
 
-	u32								level_time = 0;
+	u64 level_time = 0;
 	const CGameObject* game_object = object ? const_cast<CObject*>(object)->cast_game_object() : nullptr;
 	VERIFY(game_object);
 	u64 mask = m_stalker ? m_stalker->agent_manager().member().mask(m_stalker) : u64(-1);
@@ -215,24 +225,24 @@ CMemoryInfo CMemoryManager::memory(const CObject* object) const
 			(CMemoryObject&)result = (CMemoryObject&)(*I);
 			result.visible((*I).visible(mask));
 			result.m_visual_info				= true;
-			level_time							= (*I).m_level_time;
+			level_time							= I->Observation().Time;
 			VERIFY(result.m_object);
 		}
 	}
 
 	{
 		xr_vector<CSoundObject>::const_iterator	I = std::find(sound().objects().begin(), sound().objects().end(), CMemoryObject::object_id(object));
-		if ((sound().objects().end() != I) && (level_time < (*I).m_level_time)) {
+		if ((sound().objects().end() != I) && (level_time < I->Observation().Time)) {
 			(CMemoryObject&)result = (CMemoryObject&)(*I);
 			result.m_sound_info						= true;
-			level_time								= (*I).m_level_time;
+			level_time								= I->Observation().Time;
 			VERIFY(result.m_object);
 		}
 	}
 	
 	{
 		xr_vector<CHitObject>::const_iterator	I = std::find(hit().objects().begin(), hit().objects().end(), CMemoryObject::object_id(object));
-		if ((hit().objects().end() != I) && (level_time < (*I).m_level_time)) {
+		if ((hit().objects().end() != I) && (level_time < I->Observation().Time)) {
 			(CMemoryObject&)result = (CMemoryObject&)(*I);
 			result.m_object							= game_object;
 			result.m_hit_info						= true;
@@ -243,39 +253,32 @@ CMemoryInfo CMemoryManager::memory(const CObject* object) const
 	return		(result);
 }
 
-u32 CMemoryManager::memory_time(const CObject *object) const
+u32 CMemoryManager::memory_time(const CObject* Object) const
 {
-	u32					result = 0;
-	if (!this->object().g_Alive())
-		return			(0);
-
-	const CGameObject	*game_object = object ? const_cast<CObject*>(object)->cast_game_object() : NULL;
-	VERIFY				(game_object);
-
+	if (!object().g_Alive())
 	{
-		xr_vector<CVisibleObject>::const_iterator	I = std::find(visual().objects().begin(),visual().objects().end(), CMemoryObject::object_id(object));
-		if (visual().objects().end() != I)
-			result		= (*I).m_level_time;
+		return 0;
 	}
 
-	{
-		xr_vector<CSoundObject>::const_iterator	I = std::find(sound().objects().begin(),sound().objects().end(), CMemoryObject::object_id(object));
-		if ((sound().objects().end() != I) && (result < (*I).m_level_time))
-			result		= (*I).m_level_time;
-	}
-	
-	{
-		xr_vector<CHitObject>::const_iterator	I = std::find(hit().objects().begin(),hit().objects().end(), CMemoryObject::object_id(object));
-		if ((hit().objects().end() != I) && (result < (*I).m_level_time))
-			result		= (*I).m_level_time;
-	}
+	const u16 Id = CMemoryObject::object_id(Object);
+	Multiplayer::PerceptionStamp Latest{};
+	const auto Consider = [&](const auto& Observations) {
+		const auto Entry = std::find(Observations.begin(), Observations.end(), Id);
+		if (Entry != Observations.end() && Entry->Observation().Time > Latest.Time)
+		{
+			Latest = Entry->Observation();
+		}
+	};
 
-	return				(result);
+	Consider(visual().objects());
+	Consider(sound().objects());
+	Consider(hit().objects());
+	return Latest.FrameTime;
 }
 
 Fvector CMemoryManager::memory_position	(const CObject *object) const
 {
-	u32					time = 0;
+	u64 time = 0;
 	Fvector				result = Fvector().set(0.f,0.f,0.f);
 	if (!this->object().g_Alive())
 		return			(result);
@@ -286,23 +289,23 @@ Fvector CMemoryManager::memory_position	(const CObject *object) const
 	{
 		xr_vector<CVisibleObject>::const_iterator	I = std::find(visual().objects().begin(),visual().objects().end(), CMemoryObject::object_id(object));
 		if (visual().objects().end() != I) {
-			time		= (*I).m_level_time;
+			time		= I->Observation().Time;
 			result		= (*I).m_object_params.m_position;
 		}
 	}
 
 	{
 		xr_vector<CSoundObject>::const_iterator	I = std::find(sound().objects().begin(),sound().objects().end(), CMemoryObject::object_id(object));
-		if ((sound().objects().end() != I) && (time < (*I).m_level_time)) {
-			time		= (*I).m_level_time;
+		if ((sound().objects().end() != I) && (time < I->Observation().Time)) {
+			time		= I->Observation().Time;
 			result		= (*I).m_object_params.m_position;
 		}
 	}
 	
 	{
 		xr_vector<CHitObject>::const_iterator	I = std::find(hit().objects().begin(),hit().objects().end(), CMemoryObject::object_id(object));
-		if ((hit().objects().end() != I) && (time < (*I).m_level_time)) {
-			time		= (*I).m_level_time;
+		if ((hit().objects().end() != I) && (time < I->Observation().Time)) {
+			time		= I->Observation().Time;
 			result		= (*I).m_object_params.m_position;
 		}
 	}

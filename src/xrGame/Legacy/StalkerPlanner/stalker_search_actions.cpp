@@ -60,7 +60,7 @@ void CStalkerActionReachEnemyLocation::initialize		()
 	if (!hit)
 		m_last_hit_time					= 0;
 	else
-		m_last_hit_time					= hit->m_level_time;
+		m_last_hit_time					= hit->Observation().Time;
 
 //	object().sniper_update_rate			(true);
 }
@@ -86,7 +86,7 @@ void CStalkerActionReachEnemyLocation::execute			()
 		return;
 
 	const MemorySpace::CHitObject		*hit = object().memory().hit().hit(object().memory().enemy().selected());
-	if (hit && hit->m_level_time > m_last_hit_time) {
+	if (hit && hit->Observation().Time > m_last_hit_time) {
 		m_combat_storage->set_property	(eWorldPropertyLookedOut,		false);
 		m_combat_storage->set_property	(eWorldPropertyPositionHolded,	false);
 		m_combat_storage->set_property	(eWorldPropertyEnemyDetoured,	false);
@@ -168,7 +168,7 @@ void CStalkerActionReachAmbushLocation::initialize					()
 	if (!hit)
 		m_last_hit_time					= 0;
 	else
-		m_last_hit_time					= hit->m_level_time;
+		m_last_hit_time					= hit->Observation().Time;
 }
 
 void CStalkerActionReachAmbushLocation::finalize					()
@@ -186,7 +186,7 @@ void CStalkerActionReachAmbushLocation::execute						()
 		return;
 
 	const MemorySpace::CHitObject		*hit = object().memory().hit().hit(object().memory().enemy().selected());
-	if (hit && hit->m_level_time > m_last_hit_time) {
+	if (hit && hit->Observation().Time > m_last_hit_time) {
 		m_combat_storage->set_property	(eWorldPropertyLookedOut,		false);
 		m_combat_storage->set_property	(eWorldPropertyPositionHolded,	false);
 		m_combat_storage->set_property	(eWorldPropertyEnemyDetoured,	false);
@@ -235,7 +235,7 @@ void CStalkerActionHoldAmbushLocation::initialize					()
 	if (!hit)
 		m_last_hit_time					= 0;
 	else
-		m_last_hit_time					= hit->m_level_time;
+		m_last_hit_time					= hit->Observation().Time;
 
 	object().movement().set_body_state	(eBodyStateCrouch);
 	object().sight().setup				(CSightAction(SightManager::eSightTypeCoverLookOver,true));
@@ -257,7 +257,7 @@ void CStalkerActionHoldAmbushLocation::execute						()
 		return;
 
 	const MemorySpace::CHitObject		*hit = object().memory().hit().hit(object().memory().enemy().selected());
-	if (hit && hit->m_level_time > m_last_hit_time) {
+	if (hit && hit->Observation().Time > m_last_hit_time) {
 		m_combat_storage->set_property	(eWorldPropertyLookedOut,		false);
 		m_combat_storage->set_property	(eWorldPropertyPositionHolded,	false);
 		m_combat_storage->set_property	(eWorldPropertyEnemyDetoured,	false);
@@ -267,7 +267,7 @@ void CStalkerActionHoldAmbushLocation::execute						()
 	if (!completed())
 		return;
 
-	if (mem_object.m_last_level_time + 60000 < Device.dwTimeGlobal)
+	if (object().memory().Perception().Elapsed(mem_object.PreviousObservation().Time) > 60000)
 		return;
 
 	object().memory().enable			( object().memory().enemy().selected(), false);

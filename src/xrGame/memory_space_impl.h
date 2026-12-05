@@ -35,14 +35,12 @@ IC CMemoryObject::CMemoryObject()
 	m_object = 0;
 }
 
-IC void CMemoryObject::fill(const CGameObject* game_object, const CGameObject* self, const u64& mask)
+IC void CMemoryObject::fill(const CGameObject* game_object, const CGameObject* self, const u64& mask, Multiplayer::PerceptionStamp Now)
 {
-	m_last_level_time = m_level_time;
-	m_level_time = Device.dwTimeGlobal;
+	Observe(Now);
 
 	m_object = game_object;
 	m_object_params.fill(game_object);
 	m_self_params.fill(self);
 	m_squad_mask.assign(mask);
-	SMemoryObject::fill();
 }

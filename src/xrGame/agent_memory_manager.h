@@ -56,7 +56,7 @@ public:
 	IC		void			update_memory_masks	(const u64 &mask, T &objects);
 	IC		void			update_memory_mask	(const u64 &mask, u64 &current);
 			void			update_memory_masks	(const u64 &mask);
-			void			object_information	(const CObject *object, u32 &level_time, Fvector &position);
+			void			object_information	(const CObject *object, u64 &level_time, Fvector &position);
 };
 
 #include "agent_memory_manager_inline.h"

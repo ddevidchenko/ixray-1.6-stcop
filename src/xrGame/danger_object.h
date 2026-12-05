@@ -9,6 +9,7 @@
 #pragma once
 
 #include "entity_alive.h"
+#include "Multiplayer/PerceptionClock.h"
 
 class CDangerObject {
 public:
@@ -35,16 +36,17 @@ private:
 	const CEntityAlive					*m_object;
 	const CObject						*m_dependent_object;
 	Fvector								m_position;
-	u32									m_time;
+	Multiplayer::PerceptionStamp Stamp;
 	EDangerType							m_type;
 	EDangerPerceiveType					m_perceive_type;
 
 public:
-	IC									CDangerObject			(const CEntityAlive	*object, const Fvector &position, u32 time, const EDangerType &type, const EDangerPerceiveType &perceive_type, const CObject *dependent_object = 0);
+	IC									CDangerObject			(const CEntityAlive	*object, const Fvector &position, Multiplayer::PerceptionStamp Time, const EDangerType &type, const EDangerPerceiveType &perceive_type, const CObject *dependent_object = 0);
 	virtual								~CDangerObject			();
 	IC		const CEntityAlive			*object					() const;
 	IC		const Fvector				&position				() const;
 	IC		u32							time					() const;
+	[[nodiscard]] u64 PerceivedAt() const noexcept { return Stamp.Time; }
 	IC		EDangerType					type					() const;
 	IC		EDangerPerceiveType			perceive_type			() const;
 	IC		const CObject				*dependent_object		() const;

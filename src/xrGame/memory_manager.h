@@ -15,6 +15,8 @@ class CEnemyManager;
 class CItemManager;
 class CDangerManager;
 class CCreature;
+namespace Multiplayer { class PerceptionClock; }
+
 class CAI_Stalker;
 class CEntityAlive;
 class CSound_UserDataVisitor;
@@ -77,6 +79,7 @@ public:
 	IC		CItemManager		&item						() const;
 	IC		CDangerManager		&danger						() const;
 	IC		CCreature		&object						() const;
+	[[nodiscard]] Multiplayer::PerceptionClock Perception() const noexcept;
 	IC		CAI_Stalker			&stalker					() const;
 
 public:

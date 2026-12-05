@@ -34,7 +34,7 @@ private:
 	CEntityAlive const			*m_smart_cover_enemy;
 
 private:
-	u32							m_last_enemy_change;
+	u64							m_last_enemy_change;
 
 private:
 	IC		bool				enemy_inertia		(const CEntityAlive *previous_enemy) const;

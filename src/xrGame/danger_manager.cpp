@@ -45,10 +45,10 @@ struct CFindPredicate {
 };
 
 struct CRemoveByTimePredicate {
-	u32						m_time_line;
+	u64						m_time_line;
 	CDangerManager			*m_manager;
 
-	IC			CRemoveByTimePredicate	(u32 time_line, CDangerManager *manager)
+	IC			CRemoveByTimePredicate	(u64 time_line, CDangerManager *manager)
 	{
 		m_time_line			= time_line;
 		VERIFY				(manager);
@@ -57,7 +57,7 @@ struct CRemoveByTimePredicate {
 
 	IC	bool	operator()				(const CDangerObject &object) const
 	{
-		if (object.time() < m_time_line) {
+		if (object.PerceivedAt() < m_time_line) {
 			if (object.object() && (object.type() == CDangerObject::eDangerTypeFreshEntityCorpse))
 				m_manager->ignore	(object.object());
 
@@ -96,6 +96,11 @@ void CDangerManager::reinit()
 
 void CDangerManager::reload(const char* section)
 {
+}
+
+void CDangerManager::SetCutoffFromNow(u32 Delay)
+{
+	m_time_line = m_object->memory().Perception().Now().Time + Delay;
 }
 
 void CDangerManager::update()
@@ -188,7 +193,7 @@ bool CDangerManager::useful			(const CDangerObject &object) const
 			return				(false);
 	}
 
-	if (object.time() >= time_line())
+	if (object.PerceivedAt() >= time_line())
 		return				(true);
 
 	return					(false);
@@ -244,7 +249,7 @@ float CDangerManager::do_evaluate	(const CDangerObject &object) const
 	}
 
 	result					*= 10.f;
-	result					+= float(Device.dwTimeGlobal - object.time());
+	result += static_cast<float>(m_object->memory().Perception().Elapsed(object.PerceivedAt()));
 
 	return					(result);
 }
@@ -258,7 +263,7 @@ void CDangerManager::add			(const CVisibleObject &object)
 	CGameObject* GO = const_cast<CGameObject*>(object.m_object);
 	const CEntityAlive		*obj = GO->cast_entity_alive();
 	if (obj && !obj->g_Alive() && (obj->killer_id() != ALife::_OBJECT_ID(-1))) {
-		add					(CDangerObject(obj,obj->Position(),object.m_level_time,CDangerObject::eDangerTypeFreshEntityCorpse,CDangerObject::eDangerPerceiveTypeVisual));
+		add					(CDangerObject(obj,obj->Position(),object.Observation(),CDangerObject::eDangerTypeFreshEntityCorpse,CDangerObject::eDangerPerceiveTypeVisual));
 		return;
 	}
 }
@@ -274,12 +279,12 @@ void CDangerManager::add			(const CSoundObject &object)
 	const CEntityAlive		*obj = GO->cast_entity_alive();
 	
 	if ((object.m_sound_type & SOUND_TYPE_BULLET_HIT) == SOUND_TYPE_BULLET_HIT) {
-		add					(CDangerObject(obj,object.m_object_params.m_position,object.m_level_time,CDangerObject::eDangerTypeBulletRicochet,CDangerObject::eDangerPerceiveTypeSound));
+		add					(CDangerObject(obj,object.m_object_params.m_position,object.Observation(),CDangerObject::eDangerTypeBulletRicochet,CDangerObject::eDangerPerceiveTypeSound));
 		return;
 	}
 
 	if ((object.m_sound_type & SOUND_TYPE_WEAPON_SHOOTING) == SOUND_TYPE_WEAPON_SHOOTING) {
-		add					(CDangerObject(obj,object.m_object_params.m_position,object.m_level_time,CDangerObject::eDangerTypeAttackSound,CDangerObject::eDangerPerceiveTypeSound));
+		add					(CDangerObject(obj,object.m_object_params.m_position,object.Observation(),CDangerObject::eDangerTypeAttackSound,CDangerObject::eDangerPerceiveTypeSound));
 		return;
 	}
 
@@ -291,17 +296,17 @@ void CDangerManager::add			(const CSoundObject &object)
 				do_add		= false;
 		}
 		if (do_add)
-			add				(CDangerObject(obj,object.m_object_params.m_position,object.m_level_time,CDangerObject::eDangerTypeEntityAttacked,CDangerObject::eDangerPerceiveTypeSound));
+			add				(CDangerObject(obj,object.m_object_params.m_position,object.Observation(),CDangerObject::eDangerTypeEntityAttacked,CDangerObject::eDangerPerceiveTypeSound));
 		return;
 	}
 
 	if ((object.m_sound_type & SOUND_TYPE_DYING) == SOUND_TYPE_DYING) {
-		add					(CDangerObject(obj,object.m_object_params.m_position,object.m_level_time,CDangerObject::eDangerTypeEntityDeath,CDangerObject::eDangerPerceiveTypeSound));
+		add					(CDangerObject(obj,object.m_object_params.m_position,object.Observation(),CDangerObject::eDangerTypeEntityDeath,CDangerObject::eDangerPerceiveTypeSound));
 		return;
 	}
 
 	if (obj && m_object->is_relation_enemy(obj)) {
-		add					(CDangerObject(obj,object.m_object_params.m_position,object.m_level_time,CDangerObject::eDangerTypeEnemySound,CDangerObject::eDangerPerceiveTypeSound));
+		add					(CDangerObject(obj,object.m_object_params.m_position,object.Observation(),CDangerObject::eDangerTypeEnemySound,CDangerObject::eDangerPerceiveTypeSound));
 		return;
 	}
 }
@@ -320,7 +325,7 @@ void CDangerManager::add(const CHitObject &object)
 	PROF_EVENT("DangerManager::add_HitObject");
 
 	CEntityAlive* obj = const_cast<CGameObject*>(object.m_object)->cast_entity_alive();
-	add(CDangerObject(obj,obj->Position(),object.m_level_time,CDangerObject::eDangerTypeAttacked,CDangerObject::eDangerPerceiveTypeHit));
+	add(CDangerObject(obj,obj->Position(),object.Observation(),CDangerObject::eDangerTypeAttacked,CDangerObject::eDangerPerceiveTypeHit));
 }
 
 void CDangerManager::add			(const CDangerObject &object)

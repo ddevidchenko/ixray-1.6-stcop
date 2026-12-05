@@ -32,12 +32,8 @@ IC	const CDangerManager::OBJECTS &CDangerManager::objects	() const
 	return			(m_objects);
 }
 
-IC	u32	CDangerManager::time_line							() const
+IC	u64	CDangerManager::time_line							() const
 {
 	return			(m_time_line);
 }
 
-IC	void CDangerManager::time_line							(u32 value)
-{
-	m_time_line		= value;
-}

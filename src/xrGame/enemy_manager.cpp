@@ -262,18 +262,18 @@ bool CEnemyManager::change_from_wounded					(const CEntityAlive *current, const 
 	return						(true);
 }
 
-IC	bool CEnemyManager::enemy_inertia					(const CEntityAlive *previous_enemy) const
+IC bool CEnemyManager::enemy_inertia(const CEntityAlive* PreviousEnemy) const
 {
-	CEntityAlive* EAC = const_cast<CEntityAlive*>(m_selected);
-
-	if (EAC->cast_actor())
-		return					(Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_TO_ACTOR));
-
-	CEntityAlive* EAP = const_cast<CEntityAlive*>(previous_enemy);
-	if (previous_enemy && EAP->cast_actor())
-		return					(Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_FROM_ACTOR));
-
-	return						(Device.dwTimeGlobal <= (m_last_enemy_change + ENEMY_INERTIA_TIME_TO_SOMEBODY));
+	const u64 Elapsed = m_object->memory().Perception().Elapsed(m_last_enemy_change);
+	if (const_cast<CEntityAlive*>(m_selected)->cast_actor())
+	{
+		return Elapsed <= ENEMY_INERTIA_TIME_TO_ACTOR;
+	}
+	if (PreviousEnemy && const_cast<CEntityAlive*>(PreviousEnemy)->cast_actor())
+	{
+		return Elapsed <= ENEMY_INERTIA_TIME_FROM_ACTOR;
+	}
+	return Elapsed <= ENEMY_INERTIA_TIME_TO_SOMEBODY;
 }
 
 void CEnemyManager::on_enemy_change						(const CEntityAlive *previous_enemy)
@@ -282,12 +282,12 @@ void CEnemyManager::on_enemy_change						(const CEntityAlive *previous_enemy)
 	VERIFY						(selected());
 
 	if (!previous_enemy->g_Alive()) {
-		m_last_enemy_change		= Device.dwTimeGlobal;
+		m_last_enemy_change = m_object->memory().Perception().Now().Time;
 		return;
 	}
 
 	if (change_from_wounded(selected(),previous_enemy)) {
-		m_last_enemy_change		= Device.dwTimeGlobal;
+		m_last_enemy_change = m_object->memory().Perception().Now().Time;
 		return;
 	}
 
@@ -297,11 +297,11 @@ void CEnemyManager::on_enemy_change						(const CEntityAlive *previous_enemy)
 	}
 
 	if (!m_object->memory().visual().visible_now(previous_enemy) && m_object->memory().visual().visible_now(selected())) {
-		m_last_enemy_change		= Device.dwTimeGlobal;
+		m_last_enemy_change = m_object->memory().Perception().Now().Time;
 		return;
 	}
 
-	m_last_enemy_change			= Device.dwTimeGlobal;
+	m_last_enemy_change = m_object->memory().Perception().Now().Time;
 }
 
 void CEnemyManager::remove_wounded			()
@@ -378,7 +378,7 @@ bool CEnemyManager::need_update				(const bool &only_wounded) const
 	if (stalker && stalker->wounded())
 		return					(true);
 
-	u32	last_hit_time			= m_object->memory().hit().last_hit_time();
+	const u64 last_hit_time = m_object->memory().hit().last_hit_time();
 	if (last_hit_time && (last_hit_time > m_last_enemy_change) ) {
 		ALife::_OBJECT_ID		enemy_id	= m_object->memory().hit().last_hit_object_id();
 		VERIFY					( enemy_id != ALife::_OBJECT_ID(-1) );
@@ -410,7 +410,7 @@ void CEnemyManager::try_change_enemy		()
 		if (selected() && previous_selected)
 			on_enemy_change		(previous_selected);
 		else
-			m_last_enemy_change	= Device.dwTimeGlobal;
+			m_last_enemy_change = m_object->memory().Perception().Now().Time;
 	}
 
 	if (selected() != previous_selected)

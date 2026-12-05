@@ -11,7 +11,7 @@
 IC	CDangerObject::CDangerObject											(
 	const CEntityAlive	*object,
 	const Fvector &position,
-	u32 time,
+	Multiplayer::PerceptionStamp Time,
 	const EDangerType &type,
 	const EDangerPerceiveType &perceive_type,
 	const CObject *dependent_object
@@ -20,7 +20,7 @@ IC	CDangerObject::CDangerObject											(
 	m_object			= object;
 	m_dependent_object	= dependent_object;
 	m_position			= position;
-	m_time				= time;
+	Stamp = Time;
 	m_type				= type;
 	m_perceive_type		= perceive_type;
 }
@@ -37,7 +37,7 @@ IC	const Fvector &CDangerObject::position									() const
 
 IC	u32	CDangerObject::time													() const
 {
-	return				(m_time);
+	return Stamp.FrameTime;
 }
 
 IC	CDangerObject::EDangerType CDangerObject::type							() const

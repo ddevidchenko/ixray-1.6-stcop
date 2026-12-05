@@ -347,13 +347,7 @@ void CAI_Stalker::Hit(SHit* pHDS)
 				movement().set_mental_state(eMentalStateDanger);
 				if (!memory().visual().visible_now(entity_alive))
 				{
-					CNotYetVisibleObject		new_object;
-					new_object.m_object			= pHDS->who->cast_game_object();
-					new_object.m_value			= 1.0f;
-					new_object.m_prev_time		= Device.dwTimeGlobal-1;
-					new_object.m_update_time	= Device.dwTimeGlobal;
-					memory().visual().add_not_yet_visible_object(new_object);
-					memory().visual().add_visible_object(pHDS->initiator(), Device.fTimeDelta);
+					memory().visual().RevealThreat(pHDS->initiator());
 				}
 			}
 		}
@@ -943,12 +937,11 @@ bool CAI_Stalker::fire_make_sense		()
 	if (memory().visual().visible_right_now(enemy))
 		return				(true);
 
-	u32						last_time_seen = memory().visual().visible_object_time_last_seen(enemy);
-	if (last_time_seen == u32(-1))
-		return				(false);
-
-	if (Device.dwTimeGlobal > last_time_seen + FIRE_MAKE_SENSE_INTERVAL)
-		return				(false);
+	const auto LastSeen = memory().visual().visible_object_time_last_seen(enemy);
+	if (!LastSeen || memory().Perception().Elapsed(*LastSeen) > FIRE_MAKE_SENSE_INTERVAL)
+	{
+		return false;
+	}
 
 	// if we do not have a weapon
 	if (!best_weapon())

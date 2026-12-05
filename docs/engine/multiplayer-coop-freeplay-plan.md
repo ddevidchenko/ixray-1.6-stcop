@@ -208,6 +208,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 device-independent worker sound playback wired to fixed ticks.** Worker startup loads clip duration and hearing metadata with audio output disabled. Existing `ref_sound` calls create logical voices. In `Decisions`, each due voice emits its first pulse and then repeats every 500 ms of simulation time while active. A short clip can reach listeners even when several ticks run in one outer frame. Stop, rewind, source release and map teardown retire the appropriate voices or pending pulses. [Logical emitter](../../src/xrSound/WorkerSoundEmitter.cpp) [Playback timing](../../src/xrSound/WorkerSoundTimeline.h) [Portable tests](../../src/test/multiplayer/portable/WorkerSoundPlaybackTests.cpp)
 
+**COOP-004 worker stalker perception uses one simulation clock.** Sight, sound, hit and danger records use the active or last completed tick for native recency and age checks. Hearing thresholds decay between sounds in simulation time and apply the configured multiplier to each cue. Save packets retain their 32-bit elapsed ages, and Lua keeps stable frame timestamps for comparisons with `time_global()`. [Perception clock](../../src/xrGame/Multiplayer/PerceptionClock.h) [Memory integration](../../src/xrGame/memory_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

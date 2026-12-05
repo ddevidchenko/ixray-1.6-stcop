@@ -31,7 +31,7 @@ private:
 	DANGERS				m_objects;
 	IGNORED				m_ignored;
 	ptrdiff_t			m_selected_index;
-	u32					m_time_line;
+	u64					m_time_line;
 
 private:
 	CCreature		*m_object;
@@ -60,8 +60,8 @@ public:
 			void		ignore				(const CGameObject *object);
 
 public:
-	IC		u32			time_line			() const;
-	IC		void		time_line			(u32 value);
+	IC		u64			time_line			() const;
+	void SetCutoffFromNow(u32 Delay = 0);
 
 public:
 	IC		const CDangerObject	*selected	() const;

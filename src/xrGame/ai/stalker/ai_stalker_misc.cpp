@@ -54,7 +54,7 @@ bool CAI_Stalker::useful		(const CItemManager *manager, const CGameObject *objec
 		if(CObject* O = Level().Objects.net_Find(explosive->CurrentParentID()))
 		{
 			if (CEntityAlive* entity_alive = O->cast_entity_alive())
-				memory().danger().add(CDangerObject(entity_alive, object->Position(), Device.dwTimeGlobal, CDangerObject::eDangerTypeGrenade, CDangerObject::eDangerPerceiveTypeVisual, object));
+				memory().danger().add(CDangerObject(entity_alive, object->Position(), memory().Perception().Now(), CDangerObject::eDangerTypeGrenade, CDangerObject::eDangerPerceiveTypeVisual, object));
 		}
 	}
 

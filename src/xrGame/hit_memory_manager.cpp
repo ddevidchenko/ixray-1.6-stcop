@@ -107,9 +107,10 @@ void CHitMemoryManager::add					(float amount, const Fvector &vLocalDir, const C
 
 	PROF_EVENT("HitMemory::add");
 
+	const auto Now = m_object->memory().Perception().Now();
 	if (who && !fis_zero(amount)) {
 		m_last_hit_object_id	= who->ID();
-		m_last_hit_time			= Device.dwTimeGlobal;
+		m_last_hit_time = Now.Time;
 	}
 
 	object().callback(GameObject::eHit)(
@@ -132,7 +133,7 @@ void CHitMemoryManager::add					(float amount, const Fvector &vLocalDir, const C
 	{
 		CHitObject hit_object;
 
-		hit_object.fill(entity_alive,m_object,!m_stalker ? u64(-1) : m_stalker->agent_manager().member().mask(m_stalker));
+		hit_object.fill(entity_alive, m_object, !m_stalker ? u64(-1) : m_stalker->agent_manager().member().mask(m_stalker), Now);
 		hit_object.m_amount				= amount;
 
 		if (m_max_hit_count <= m_hits->size()) {
@@ -144,7 +145,7 @@ void CHitMemoryManager::add					(float amount, const Fvector &vLocalDir, const C
 			m_hits->push_back	(hit_object);
 	}
 	else {
-		(*J).fill				(entity_alive,m_object,(!m_stalker ? (*J).m_squad_mask.get() : ((*J).m_squad_mask.get() | m_stalker->agent_manager().member().mask(m_stalker))));
+		J->fill(entity_alive, m_object, !m_stalker ? J->m_squad_mask.get() : (J->m_squad_mask.get() | m_stalker->agent_manager().member().mask(m_stalker)), Now);
 		(*J).m_amount			= std::max(amount,(*J).m_amount);
 	}
 }
@@ -209,14 +210,14 @@ void CHitMemoryManager::update()
 
 #ifdef USE_SELECTED_HIT
 	xr_delete					(m_selected_hit);
-	u32							level_time = 0;
+	u64							level_time = 0;
 	HITS::const_iterator		I = m_hits->begin();
 	HITS::const_iterator		E = m_hits->end();
 	for ( ; I != E; ++I) {
-		if ((*I).m_level_time > level_time) {
+		if (I->Observation().Time > level_time) {
 			xr_delete			(m_selected_hit);
 			m_selected_hit		= new CHitObject(*I);
-			level_time			= (*I).m_level_time;
+			level_time = I->Observation().Time;
 		}
 	}
 #endif
@@ -277,6 +278,7 @@ void CHitMemoryManager::remove(const MemorySpace::CHitObject* hit_object)
 
 void CHitMemoryManager::save	(NET_Packet &packet) const
 {
+	const auto Clock = m_object->memory().Perception();
 	if (!m_object->g_Alive())
 		return;
 
@@ -294,8 +296,8 @@ void CHitMemoryManager::save	(NET_Packet &packet) const
 		packet.w_u32			((*I).m_self_params.m_level_vertex_id);
 		packet.w_vec3			((*I).m_self_params.m_position);
 
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_level_time) : 0);
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_last_level_time) : 0);
+		packet.w_u32(Clock.SaveAge(I->Observation().Time));
+		packet.w_u32(Clock.SaveAge(I->PreviousObservation().Time));
 
 		packet.w_vec3			((*I).m_direction);
 		packet.w_u16			((*I).m_bone_index);
@@ -305,6 +307,7 @@ void CHitMemoryManager::save	(NET_Packet &packet) const
 
 void CHitMemoryManager::load	(IReader &packet)
 {
+	const auto Clock = m_object->memory().Perception();
 	if (!m_object->g_Alive())
 		return;
 
@@ -328,13 +331,9 @@ void CHitMemoryManager::load	(IReader &packet)
 		object.m_self_params.m_level_vertex_id	= packet.r_u32();
 		packet.r_fvector3			(object.m_self_params.m_position);
 
-		VERIFY						(Device.dwTimeGlobal >= object.m_level_time);
-		object.m_level_time			= packet.r_u32();
-		object.m_level_time			= Device.dwTimeGlobal - object.m_level_time;
-
-		VERIFY						(Device.dwTimeGlobal >= object.m_last_level_time);
-		object.m_last_level_time	= packet.r_u32();
-		object.m_last_level_time	= Device.dwTimeGlobal - object.m_last_level_time;
+		const auto Last = Clock.RestoreAge(packet.r_u32());
+		const auto Previous = Clock.RestoreAge(packet.r_u32());
+		object.SetObservations(Last, Previous);
 
 		packet.r_fvector3			(object.m_direction);
 		object.m_bone_index			= packet.r_u16();

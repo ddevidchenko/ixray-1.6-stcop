@@ -11,6 +11,8 @@
 #include "visual_memory_params.h"
 #include "memory_space.h"
 
+#include <optional>
+
 class CCreature;
 class CAI_Stalker;
 class vision_client;
@@ -55,7 +57,7 @@ private:
 private:
 	u32					m_max_object_count;
 	bool				m_enabled;
-	u32					m_last_update_time;
+	u64					m_last_update_time;
 	const char* m_onGetVisibleValue = {};
 	bool m_isGetVisibleValue = {};
 
@@ -73,7 +75,8 @@ protected:
 			u32		get_prev_time			(const CGameObject *game_object) const;
 
 public:
-			u32		visible_object_time_last_seen			(const CObject *object) const;
+	[[nodiscard]] std::optional<u64> visible_object_time_last_seen(const CObject* Object) const;
+	void RevealThreat(const CObject* Object);
 
 
 			void	add_not_yet_visible_object				(const CNotYetVisibleObject &not_yet_visible_object);
@@ -81,6 +84,7 @@ public:
 
 private:
 			void	initialize				();
+	[[nodiscard]] Multiplayer::PerceptionClock Perception() const noexcept;
 
 public:
 					CVisualMemoryManager	(CCreature *object);

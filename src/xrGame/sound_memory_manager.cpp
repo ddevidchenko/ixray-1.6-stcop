@@ -85,25 +85,17 @@ void CSoundMemoryManager::reload				(const char* section)
 	m_world_factor			= READ_IF_EXISTS(pSettings,r_float,sound_perceive_section,"world",1.f);
 }
 
-IC	void CSoundMemoryManager::update_sound_threshold			()
+IC void CSoundMemoryManager::update_sound_threshold(const Multiplayer::PerceptionClock& Clock)
 {
-	VERIFY		(_valid(m_self_sound_factor));
-	VERIFY		(_valid(m_sound_threshold));
-	VERIFY		(_valid(m_min_sound_threshold));
-	VERIFY		(!fis_zero(m_decrease_factor));
-	VERIFY		(m_sound_decrease_quant);
-	// t = max(t*f^((tc - tl)/tq),min_threshold)
-	m_sound_threshold		= std::max(
-		m_self_sound_factor*
-		m_sound_threshold*
-		exp(
-			float(Device.dwTimeGlobal - m_last_sound_time)/
-			float(m_sound_decrease_quant)*
-			log(m_decrease_factor)
-		),
-		m_min_sound_threshold
-	);
-	VERIFY		(_valid(m_sound_threshold));
+	VERIFY(_valid(m_self_sound_factor));
+	VERIFY(_valid(m_sound_threshold));
+	VERIFY(_valid(m_min_sound_threshold));
+	VERIFY(!fis_zero(m_decrease_factor));
+	VERIFY(m_sound_decrease_quant);
+
+	m_sound_threshold = Multiplayer::DecayHearingThreshold(m_sound_threshold, m_min_sound_threshold, m_self_sound_factor,
+		m_decrease_factor, m_sound_decrease_quant, Clock.Elapsed(m_last_sound_time));
+	VERIFY(_valid(m_sound_threshold));
 }
 
 IC	u32	 CSoundMemoryManager::priority	(const MemorySpace::CSoundObject &sound) const
@@ -154,7 +146,9 @@ void CSoundMemoryManager::feel_sound_new(CObject* object, int sound_type, CSound
 	m_object->sound_callback(object, sound_type, position, sound_power);
 	VERIFY(_valid(m_sound_threshold));
 
-	update_sound_threshold();
+	const auto Clock = m_object->memory().Perception();
+	const auto Now = Clock.Now();
+	update_sound_threshold(Clock);
 
 	CEntityAlive* entity_alive = m_object;
 	if (!entity_alive->g_Alive())
@@ -189,16 +183,16 @@ void CSoundMemoryManager::feel_sound_new(CObject* object, int sound_type, CSound
 				m_object->memory().hit().add(_entity_alive);
 		}
 		if (!m_stalker || !m_stalker->memory().enemy().selected())
-			add(object, sound_type, position, sound_power);
+			add(object, sound_type, position, sound_power, Now);
 		else {
 			if (object)
 			{
-				add(object, sound_type, position, sound_power);
+				add(object, sound_type, position, sound_power, Now);
 			}
 		}
 	}
 
-	m_last_sound_time = Device.dwTimeGlobal;
+	m_last_sound_time = Now.Time;
 	VERIFY(_valid(m_sound_threshold));
 	m_sound_threshold = std::max(m_sound_threshold, sound_power);
 	VERIFY(_valid(m_sound_threshold));
@@ -221,7 +215,7 @@ void CSoundMemoryManager::add			(const CSoundObject &sound_object, bool check_fo
 		m_sounds->push_back	(sound_object);
 }
 
-void CSoundMemoryManager::add(const CObject* O, int sound_type, const Fvector& position, float sound_power)
+void CSoundMemoryManager::add(const CObject* O, int sound_type, const Fvector& position, float sound_power, Multiplayer::PerceptionStamp Now)
 {
 	CObject* object = const_cast<CObject*>(O);
 	PROF_EVENT("SoundMemory::add");
@@ -269,13 +263,7 @@ void CSoundMemoryManager::add(const CObject* O, int sound_type, const Fvector& p
 			if (who_entity_alive && who_entity_alive->g_Alive() && !m_object->memory().visual().visible_now(who_entity_alive))
 			{
 				stalker->movement().set_mental_state(eMentalStateDanger);
-				CNotYetVisibleObject		new_object;
-				new_object.m_object = game_object;
-				new_object.m_value = 1.0f;
-				new_object.m_prev_time = Device.dwTimeGlobal - 1;
-				new_object.m_update_time = Device.dwTimeGlobal;
-				m_object->memory().visual().add_not_yet_visible_object(new_object);
-				m_object->memory().visual().add_visible_object(object, Device.fTimeDelta);
+				m_object->memory().visual().RevealThreat(object);
 				//Msg("sound_power %f", sound_power);
 			}
 		}
@@ -287,14 +275,14 @@ void CSoundMemoryManager::add(const CObject* O, int sound_type, const Fvector& p
 	if (m_sounds->end() == J) {
 		CSoundObject			sound_object;
 
-		sound_object.fill(game_object, self, ESoundTypes(sound_type), sound_power, !m_stalker ? u64(-1) : m_stalker->agent_manager().member().mask(m_stalker));
+		sound_object.fill(game_object, self, ESoundTypes(sound_type), sound_power, !m_stalker ? u64(-1) : m_stalker->agent_manager().member().mask(m_stalker), Now);
 		if (!game_object)
 			sound_object.m_object_params.m_position = position;
 
 		add(sound_object);
 	}
 	else {
-		(*J).fill(game_object, self, ESoundTypes(sound_type), sound_power, (!m_stalker ? (*J).m_squad_mask.get() : ((*J).m_squad_mask.get() | m_stalker->agent_manager().member().mask(m_stalker))));
+		(*J).fill(game_object, self, ESoundTypes(sound_type), sound_power, !m_stalker ? J->m_squad_mask.get() : (J->m_squad_mask.get() | m_stalker->agent_manager().member().mask(m_stalker)), Now);
 		if (!game_object)
 			(*J).m_object_params.m_position = position;
 	}
@@ -403,6 +391,7 @@ void CSoundMemoryManager::remove(const MemorySpace::CSoundObject* sound_object)
 
 void CSoundMemoryManager::save	(NET_Packet &packet) const
 {
+	const auto Clock = m_object->memory().Perception();
 	if (!m_object->g_Alive())
 		return;
 
@@ -420,8 +409,8 @@ void CSoundMemoryManager::save	(NET_Packet &packet) const
 		packet.w_u32			((*I).m_self_params.m_level_vertex_id);
 		packet.w_vec3			((*I).m_self_params.m_position);
 
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_level_time) : 0);
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_last_level_time) : 0);
+		packet.w_u32(Clock.SaveAge(I->Observation().Time));
+		packet.w_u32(Clock.SaveAge(I->PreviousObservation().Time));
 
 		packet.w_u32			((*I).m_sound_type);
 		packet.w_float			((*I).m_power);
@@ -430,6 +419,7 @@ void CSoundMemoryManager::save	(NET_Packet &packet) const
 
 void CSoundMemoryManager::load	(IReader &packet)
 {
+	const auto Clock = m_object->memory().Perception();
 	if (!m_object->g_Alive())
 		return;
 
@@ -459,13 +449,9 @@ void CSoundMemoryManager::load	(IReader &packet)
 		object.m_self_params.m_level_vertex_id	= packet.r_u32();
 		packet.r_fvector3			(object.m_self_params.m_position);
 
-		VERIFY						(Device.dwTimeGlobal >= object.m_level_time);
-		object.m_level_time			= packet.r_u32();
-		object.m_level_time			= Device.dwTimeGlobal - object.m_level_time;
-
-		VERIFY						(Device.dwTimeGlobal >= object.m_last_level_time);
-		object.m_last_level_time	= packet.r_u32();
-		object.m_last_level_time	= Device.dwTimeGlobal - object.m_last_level_time;
+		const auto Last = Clock.RestoreAge(packet.r_u32());
+		const auto Previous = Clock.RestoreAge(packet.r_u32());
+		object.SetObservations(Last, Previous);
 
 		object.m_sound_type			= (ESoundTypes)packet.r_u32();
 		object.m_power				= packet.r_float();

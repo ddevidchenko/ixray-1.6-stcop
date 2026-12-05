@@ -68,28 +68,28 @@ void CAgentMemoryManager::update_memory_masks		(const u64 &mask)
 	}
 }
 
-void CAgentMemoryManager::object_information		(const CObject *object, u32 &level_time, Fvector &position)
+void CAgentMemoryManager::object_information		(const CObject *object, u64 &level_time, Fvector &position)
 {
 	{
 		VISIBLES::const_iterator	I = std::find(visibles().begin(),visibles().end(), CMemoryObject::object_id(object));
 		if (visibles().end() != I) {
-			level_time		= (*I).m_last_level_time;
+			level_time		= I->PreviousObservation().Time;
 			position		= (*I).m_object_params.m_position;
 		}
 	}
 
 	{
 		SOUNDS::const_iterator		I = std::find(sounds().begin(),sounds().end(), CMemoryObject::object_id(object));
-		if ((sounds().end() != I) && (level_time < (*I).m_last_level_time)) {
-			level_time		= (*I).m_last_level_time;
+		if ((sounds().end() != I) && (level_time < I->PreviousObservation().Time)) {
+			level_time		= I->PreviousObservation().Time;
 			position		= (*I).m_object_params.m_position;
 		}
 	}
 	
 	{
 		HITS::const_iterator		I = std::find(hits().begin(),hits().end(), CMemoryObject::object_id(object));
-		if ((hits().end() != I) && (level_time < (*I).m_last_level_time)) {
-			level_time		= (*I).m_last_level_time;
+		if ((hits().end() != I) && (level_time < I->PreviousObservation().Time)) {
+			level_time		= I->PreviousObservation().Time;
 			position		= (*I).m_object_params.m_position;
 		}
 	}

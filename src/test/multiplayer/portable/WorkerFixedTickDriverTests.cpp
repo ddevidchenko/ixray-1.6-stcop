@@ -1,6 +1,7 @@
 #include "../../../xrEngine/SchedulerUpdateClock.h"
 #include "../../../xrEngine/SoundEventDispatch.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
+#include "../../../xrGame/Multiplayer/PerceptionClock.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 #include "../../../xrSound/SoundEventQueue.h"
 
@@ -186,6 +187,101 @@ bool CheckWeaponDecisionOwnership()
 		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, false, false) &&
 		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, true, true));
 	return Passed;
+}
+
+bool CheckPerceptionSavedAges()
+{
+	const PerceptionClock Ordinary(800);
+	const auto Fixed = PerceptionClock::Worker(800, nullptr);
+	const auto Sight = Fixed.RestoreAge(250);
+	const auto PreviousSight = Fixed.RestoreAge(1500);
+	const auto OldHit = Fixed.RestoreAge(u32(-1));
+	return Expect("perception keeps frame timestamps for scripts and restores packed ages across worker startup",
+		Ordinary.Now().Time == 800 && Ordinary.RestoreAge(250).Time == 550 &&
+		Ordinary.RestoreAge(1500).Time == 0 &&
+		Fixed.Now().FrameTime == 800 && Sight.FrameTime == 550 && PreviousSight.FrameTime == 0 &&
+		PreviousSight.Time < Sight.Time && OldHit.Time < PreviousSight.Time &&
+		Fixed.SaveAge(Sight.Time) == 250 && Fixed.SaveAge(PreviousSight.Time) == 1500 &&
+		Fixed.SaveAge(OldHit.Time) == u32(-1) && Fixed.Elapsed(Fixed.Now().Time + 20) == 0);
+}
+
+bool CheckWorkerPerceptionCadence()
+{
+	struct Observations
+	{
+		u64 Sight = 0;
+		u64 Sound = 0;
+		u64 Hit = 0;
+		u64 DangerAge = 0;
+		bool SoundAfterCutoff = false;
+		bool operator==(const Observations&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](const std::vector<std::pair<std::chrono::milliseconds, bool>>& Frames) {
+		WorkerFixedTickDriver Driver{Start};
+		const auto& Authority = Driver.Authority();
+		const u64 Origin = PerceptionClock::Worker(3900, &Authority).Now().Time;
+		Observations Result;
+		u64 Cutoff = 0;
+		PerceptionStamp SoundStamp{};
+		for (const auto& [Frame, Paused] : Frames)
+		{
+			const auto FrameTime = static_cast<u32>(3900 + Frame.count());
+			const auto Advance = Driver.Advance(Start + Frame, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+				if (Tick == 2)
+				{
+					SoundStamp = Clock.Now();
+					Result.Sound = SoundStamp.Time;
+					Result.SoundAfterCutoff = Result.Sound >= Cutoff;
+					Valid &= SoundStamp.FrameTime == FrameTime && Clock.Elapsed(Result.Sound) == 0;
+				}
+				else if (Tick == 3)
+				{
+					Result.DangerAge = Clock.Elapsed(Result.Sound);
+					Valid &= SoundStamp.FrameTime <= FrameTime && Clock.SaveAge(Result.Sound) == Result.DangerAge;
+				}
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, [&](u64 Tick) {
+				if (Tick == 1)
+				{
+					const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+					Result.Sight = Clock.Now().Time;
+					Cutoff = Result.Sight;
+				}
+				return true;
+			}, NoOpPhase, [&](u64 Tick) {
+				if (Tick == 3)
+				{
+					Result.Hit = PerceptionClock::Worker(FrameTime, &Authority).Now().Time;
+				}
+				return true;
+			}, [](u64) {});
+			Valid &= Advance.has_value();
+			Valid &= PerceptionClock::Worker(FrameTime, &Authority).Now().Time == Origin + Driver.CompletedTick() * 20;
+		}
+		Driver.Stop();
+		Valid &= PerceptionClock::Worker(50000, &Authority).Now().Time == Origin + Driver.CompletedTick() * 20;
+		Result.Sight -= Origin;
+		Result.Sound -= Origin;
+		Result.Hit -= Origin;
+		return Result;
+	};
+	const auto Partitioned = Sample({{20ms, false}, {40ms, false}, {60ms, false}});
+	const auto Combined = Sample({{60ms, false}});
+	const auto Paused = Sample({{20ms, false}, {5s, true}, {9s, false}, {9040ms, false}});
+	return Expect("fresh sound outranks earlier sight, survives the danger cutoff and ages on simulation time",
+		Valid && Partitioned == Observations{20, 40, 60, 20, true} && Combined == Partitioned && Paused == Partitioned);
+}
+
+bool CheckHearingDecay()
+{
+	const float SameTick = DecayHearingThreshold(0.8f, 0.1f, 0.5f, 0.5f, 20, 0);
+	const float AfterTick = DecayHearingThreshold(0.8f, 0.1f, 0.5f, 0.5f, 20, 20);
+	const float Floor = DecayHearingThreshold(0.8f, 0.1f, 0.5f, 0.5f, 20, 200);
+	return Expect("hearing applies the per-sound multiplier at zero elapsed time and decays to the configured floor",
+		SameTick == 0.4f && AfterTick > 0.199f && AfterTick < 0.201f && Floor == 0.1f);
 }
 
 bool CheckSoundDispatchOwnership()
@@ -406,11 +502,14 @@ bool Run()
 	const bool Ownership = CheckWeaponDecisionOwnership();
 	const bool Decisions = CheckWorkerWeaponDecisions();
 	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
+	const bool PerceptionCadence = CheckWorkerPerceptionCadence();
+	const bool PerceptionAges = CheckPerceptionSavedAges();
+	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
-		SoundRegistration && BoundaryFailure && SchedulerFailure;
+		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing;
 }
 }
 

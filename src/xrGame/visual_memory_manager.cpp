@@ -146,7 +146,7 @@ void CVisualMemoryManager::reinit					()
 	if (m_object)
 		m_object->feel_vision_clear		();
 
-	m_last_update_time					= u32(-1);
+	m_last_update_time = u64(-1);
 }
 
 void CVisualMemoryManager::reload				(const char* section)
@@ -179,13 +179,30 @@ const CVisionParameters &CVisualMemoryManager::current_state() const
 	}
 }
 
-u32	CVisualMemoryManager::visible_object_time_last_seen	(const CObject *object) const
+Multiplayer::PerceptionClock CVisualMemoryManager::Perception() const noexcept
 {
-	VISIBLES::iterator	I = std::find(m_objects->begin(),m_objects->end(), CMemoryObject::object_id(object));
-	if (I != m_objects->end()) 
-		return (I->m_level_time);	
-	else 
-		return u32(-1);
+	return m_stalker ? m_stalker->memory().Perception() : Multiplayer::PerceptionClock(Device.dwTimeGlobal);
+}
+
+std::optional<u64> CVisualMemoryManager::visible_object_time_last_seen(const CObject* Object) const
+{
+	const auto& Seen = objects();
+	const auto Entry = std::find(Seen.begin(), Seen.end(), CMemoryObject::object_id(Object));
+	return Entry == Seen.end() ? std::nullopt : std::optional(Entry->Observation().Time);
+}
+
+void CVisualMemoryManager::RevealThreat(const CObject* Object)
+{
+	auto* Source = const_cast<CObject*>(Object)->cast_game_object();
+	if (!Source)
+	{
+		return;
+	}
+
+	const auto Clock = Perception();
+	// The previous sample is a position-history cursor, which uses frame timestamps.
+	add_not_yet_visible_object({Source, 1.f, Clock.Now().Time, Clock.Now().FrameTime - 1});
+	add_visible_object(Object, Clock.CueDelta(Device.fTimeDelta));
 }
 
 bool CVisualMemoryManager::visible_right_now	(const CGameObject *game_object) const
@@ -208,7 +225,7 @@ bool CVisualMemoryManager::visible_right_now	(const CGameObject *game_object) co
 	if (!(*I).visible(mask()))
 		return						(false);
 
-	if ((*I).m_level_time < m_last_update_time)
+	if (I->Observation().Time < m_last_update_time)
 		return						(false);
 
 	return							(true);
@@ -410,6 +427,7 @@ bool CVisualMemoryManager::visible				(const CGameObject *game_object, float tim
 
 	float						object_distance, distance = object_visible_distance(game_object,object_distance);
 
+	const u64 Now = Perception().Now().Time;
 	CNotYetVisibleObject		*object = not_yet_visible_object(game_object);
 
 	if (distance < object_distance) {
@@ -418,7 +436,7 @@ bool CVisualMemoryManager::visible				(const CGameObject *game_object, float tim
 			if (object->m_value < 0.f)
 				object->m_value	= 0.f;
 			else
-				object->m_update_time	= Device.dwTimeGlobal;
+				object->m_update_time	= Now;
 			return				(object->m_value >= current_state().m_visibility_threshold);
 		}
 		return					(false);
@@ -430,13 +448,13 @@ bool CVisualMemoryManager::visible				(const CGameObject *game_object, float tim
 		new_object.m_prev_time		= 0;
 		new_object.m_value			= get_visible_value(game_object,distance,object_distance,time_delta,get_object_velocity(game_object,new_object),object_luminocity(game_object));
 		clamp						(new_object.m_value,0.f,current_state().m_visibility_threshold + EPS_L);
-		new_object.m_update_time	= Device.dwTimeGlobal;
+		new_object.m_update_time	= Now;
 		new_object.m_prev_time		= get_prev_time(game_object);
 		add_not_yet_visible_object	(new_object);
 		return						(new_object.m_value >= current_state().m_visibility_threshold);
 	}
 
-	object->m_update_time		= Device.dwTimeGlobal;
+	object->m_update_time		= Now;
 	object->m_value				+= get_visible_value(game_object,distance,object_distance,time_delta,get_object_velocity(game_object,*object),object_luminocity(game_object));
 	clamp						(object->m_value,0.f,current_state().m_visibility_threshold + EPS_L);
 	object->m_prev_time			= get_prev_time(game_object);
@@ -489,18 +507,19 @@ void CVisualMemoryManager::add_visible_object(const CObject* object, float time_
 		return;
 
 	self = m_object;
+	const auto Now = Perception().Now();
 	J = std::find(m_objects->begin(), m_objects->end(), CMemoryObject::object_id(game_object));
 
 	if (m_objects->end() == J)
 	{
 		CVisibleObject			visible_object;
 
-		visible_object.fill(game_object, self, mask(), mask());
+		visible_object.fill(game_object, self, mask(), mask(), Now);
 #ifdef USE_FIRST_GAME_TIME
 		visible_object.m_first_game_time = Level().GetGameTime();
 #endif
 #ifdef USE_FIRST_LEVEL_TIME
-		visible_object.m_first_level_time = Device.dwTimeGlobal;
+		visible_object.m_first_level_time = Now.Time;
 #endif
 
 		if (m_max_object_count <= m_objects->size()) {
@@ -513,7 +532,7 @@ void CVisualMemoryManager::add_visible_object(const CObject* object, float time_
 	}
 	else {
 		if (!fictitious)
-			(*J).fill(game_object, self, (*J).m_squad_mask.get() | mask(), (*J).m_visible.get() | mask());
+			J->fill(game_object, self, J->m_squad_mask.get() | mask(), J->m_visible.get() | mask(), Now);
 		else {
 			(*J).m_visible.assign((*J).m_visible.get() | mask());
 			(*J).m_squad_mask.assign((*J).m_squad_mask.get() | mask());
@@ -658,7 +677,8 @@ void CVisualMemoryManager::update				(float time_delta)
 	if (!enabled())
 		return;
 
-	m_last_update_time					= Device.dwTimeGlobal;
+	const auto Clock = Perception();
+	m_last_update_time = Clock.Now().Time;
 
 	u64						mask = this->mask();
 	VERIFY								(m_objects);
@@ -676,7 +696,7 @@ void CVisualMemoryManager::update				(float time_delta)
 		xr_vector<CVisibleObject>::iterator	I = m_objects->begin();
 		xr_vector<CVisibleObject>::iterator	E = m_objects->end();
 		for (; I != E; ++I)
-			if ((*I).m_level_time + current_state().m_still_visible_time < Device.dwTimeGlobal)
+			if (Clock.Elapsed(I->Observation().Time) > current_state().m_still_visible_time)
 				(*I).visible(mask, false);
 	}
 
@@ -693,7 +713,7 @@ void CVisualMemoryManager::update				(float time_delta)
 		xr_vector<CNotYetVisibleObject>::iterator	I = m_not_yet_visible_objects.begin();
 		xr_vector<CNotYetVisibleObject>::iterator	E = m_not_yet_visible_objects.end();
 		for ( ; I != E; ++I)
-			if ((*I).m_update_time < Device.dwTimeGlobal)
+			if (I->m_update_time < m_last_update_time)
 				(*I).m_value			= 0.f;
 	}
 
@@ -759,6 +779,7 @@ static inline bool is_object_valuable_to_save ( CCreature const* const self, Mem
 
 void CVisualMemoryManager::save	(NET_Packet &packet) const
 {
+	const auto Clock = Perception();
 	if (m_client)
 		return;
 
@@ -793,8 +814,8 @@ void CVisualMemoryManager::save	(NET_Packet &packet) const
 		packet.w_u32			((*I).m_self_params.m_level_vertex_id);
 		packet.w_vec3			((*I).m_self_params.m_position);
 
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_level_time) : 0);
-		packet.w_u32			((Device.dwTimeGlobal >= (*I).m_level_time) ? (Device.dwTimeGlobal - (*I).m_last_level_time) : 0);
+		packet.w_u32(Clock.SaveAge(I->Observation().Time));
+		packet.w_u32(Clock.SaveAge(I->PreviousObservation().Time));
 
 		packet.w_u64			((*I).m_visible.flags);
 	}
@@ -804,6 +825,7 @@ void CVisualMemoryManager::save	(NET_Packet &packet) const
 
 void CVisualMemoryManager::load	(IReader &packet)
 {
+	const auto Clock = Perception();
 	if (m_client)
 		return;
 
@@ -830,13 +852,9 @@ void CVisualMemoryManager::load	(IReader &packet)
 		object.m_self_params.m_level_vertex_id	= packet.r_u32();
 		packet.r_fvector3			(object.m_self_params.m_position);
 
-		VERIFY						(Device.dwTimeGlobal >= object.m_level_time);
-		object.m_level_time			= packet.r_u32();
-		object.m_level_time			= Device.dwTimeGlobal - object.m_level_time;
-
-		VERIFY						(Device.dwTimeGlobal >= object.m_last_level_time);
-		object.m_last_level_time	= packet.r_u32();
-		object.m_last_level_time	= Device.dwTimeGlobal - object.m_last_level_time;
+		const auto Last = Clock.RestoreAge(packet.r_u32());
+		const auto Previous = Clock.RestoreAge(packet.r_u32());
+		object.SetObservations(Last, Previous);
 
 		object.m_visible.assign		(packet.r_u64());
 

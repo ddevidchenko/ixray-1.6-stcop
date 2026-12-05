@@ -49,7 +49,7 @@ private:
 	u32							m_max_sound_count;
 	
 private:
-	u32							m_last_sound_time;
+	u64							m_last_sound_time;
 	u32							m_sound_decrease_quant;
 	float						m_decrease_factor;
 	float						m_min_sound_threshold;
@@ -69,10 +69,10 @@ private:
 #endif
 
 private:
-	IC		void				update_sound_threshold	();
+	IC		void				update_sound_threshold	(const Multiplayer::PerceptionClock& Clock);
 	IC		u32					priority				(const CSoundObject &sound) const;
 			void				add						(const CSoundObject &sound_object, bool check_for_existance = false);
-			void				add						(const CObject *object, int sound_type, const Fvector &position, float sound_power);
+			void				add						(const CObject *object, int sound_type, const Fvector &position, float sound_power, Multiplayer::PerceptionStamp Now);
 
 protected:
 	IC		void				priority				(const ESoundTypes &sound_type, u32 priority);

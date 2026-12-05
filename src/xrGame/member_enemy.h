@@ -21,7 +21,7 @@ public:
 	Flags64				m_distribute_mask;
 	float				m_probability;
 	Fvector				m_enemy_position;
-	u32					m_level_time;
+	u64					m_level_time = 0;
 
 public:
 	IC					CMemberEnemy		(const CEntityAlive *object, u64 mask);

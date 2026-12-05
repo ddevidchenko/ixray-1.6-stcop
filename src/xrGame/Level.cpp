@@ -7,6 +7,7 @@
 #include "../xrEngine/Engine.h"
 #include "ParticlesObject.h"
 #include "Level.h"
+#include "Multiplayer/PerceptionClock.h"
 #ifdef XR_MP_BUILD
 #include "GamePersistent.h"
 #endif
@@ -628,6 +629,15 @@ void CLevel::MakeReconnect()
 		}
 		g_pEventManager->Event.Defer	("KERNEL:start", size_t(server_options), size_t(client_options));
 	}
+}
+
+Multiplayer::PerceptionClock CLevel::WorkerPerceptionClock() const noexcept
+{
+	if (MapWorkerStartup)
+	{
+		return Multiplayer::PerceptionClock::Worker(Device.dwTimeGlobal, WorkerTicks ? &WorkerTicks->Authority() : nullptr);
+	}
+	return Multiplayer::PerceptionClock(Device.dwTimeGlobal);
 }
 
 bool CLevel::AdvanceWorkerFrame()

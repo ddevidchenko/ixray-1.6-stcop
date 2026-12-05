@@ -506,8 +506,8 @@ void CStalkerActionTakeCover::execute()
 	}
 
 	//Fix CAIStalker shooting at walls or aiming at ceiling or floor during this action
-	u32	last_time_seen = object().memory().visual().visible_object_time_last_seen(enemy);
-	if (last_time_seen != u32(-1) && Device.dwTimeGlobal - last_time_seen <= 2000 && fire_make_sense()) {
+	const auto LastSeen = object().memory().visual().visible_object_time_last_seen(enemy);
+	if (LastSeen && object().memory().Perception().Elapsed(*LastSeen) <= 2000 && fire_make_sense()) {
 		fire();
 	}
 	else 
@@ -1342,9 +1342,11 @@ void CStalkerCombatActionSmartCover::execute					()
 	if ( !enemy )
 		return;
 
-	u32 const level_time			= object().memory().visual().visible_object_time_last_seen(enemy);
-	if ( level_time + s_wait_enemy_in_smart_cover_time >= Device.dwTimeGlobal )
+	const auto LastSeen = object().memory().visual().visible_object_time_last_seen(enemy);
+	if (LastSeen && object().memory().Perception().Elapsed(*LastSeen) <= s_wait_enemy_in_smart_cover_time)
+	{
 		return;
+	}
 
 	if	(
 			object().agent_manager().member().can_detour() ||

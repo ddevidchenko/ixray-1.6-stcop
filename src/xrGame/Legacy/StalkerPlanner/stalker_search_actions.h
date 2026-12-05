@@ -20,7 +20,7 @@ class CCoverPoint;
 class CStalkerActionReachEnemyLocation : public CStalkerActionCombatBase {
 private:
 	CPropertyStorage	*m_combat_storage;
-	u32					m_last_hit_time;
+	u64					m_last_hit_time;
 
 protected:
 	typedef CStalkerActionCombatBase inherited;
@@ -39,7 +39,7 @@ public:
 class CStalkerActionReachAmbushLocation : public CStalkerActionCombatBase {
 private:
 	CPropertyStorage	*m_combat_storage;
-	u32					m_last_hit_time;
+	u64					m_last_hit_time;
 
 protected:
 	typedef CStalkerActionCombatBase inherited;
@@ -58,7 +58,7 @@ public:
 class CStalkerActionHoldAmbushLocation : public CStalkerActionCombatBase {
 private:
 	CPropertyStorage	*m_combat_storage;
-	u32					m_last_hit_time;
+	u64					m_last_hit_time;
 
 protected:
 	typedef CStalkerActionCombatBase inherited;

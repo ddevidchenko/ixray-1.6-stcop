@@ -8,7 +8,6 @@
 #include "xrMessages.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "Level.h"
-#include "Level_Bullet_Manager.h"
 #include "game_cl_base.h"
 #include "game_sv_mp.h"
 #include "game_cl_base_weapon_usage_statistic.h"
@@ -275,8 +274,6 @@ bool xrServer::PrepareWorkerFrame()
 	{
 		return false;
 	}
-	// Legacy object updates and bullet travel still use frame time.
-	Level().BulletManager().Update(Device.fTimeDelta);
 	Level().UpdateLiveObjects();
 	return TickWorkerProbe();
 }

@@ -250,6 +250,7 @@ void CLevel::StopMapPhysics()
 {
 	if (WorkerTicks)
 	{
+		BulletManager().EndWorkerSimulation();
 		WorkerTicks.reset();
 		Engine.Sheduler.EndFixedStep();
 	}
@@ -641,7 +642,10 @@ bool CLevel::AdvanceWorkerFrame()
 		[this](u64) { Server->PrepareWorkerMovement(); return true; },
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },
 		[this](u64 Tick) { Server->CaptureWorkerPoses(Tick); return true; },
-		[this](u64) { Server->RunWorkerWeapons(); return true; },
+		[this](u64) {
+			Server->RunWorkerWeapons();
+			return BulletManager().AdvanceWorkerTick(WorkerTicks->Authority());
+		},
 		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
 }
 

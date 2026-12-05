@@ -245,6 +245,7 @@ bool CLevel::FinishMapWorkerStartup()
 
 	BulletManager().Clear();
 	BulletManager().Load();
+	BulletManager().BeginWorkerSimulation();
 	WorkerTicks.emplace(Multiplayer::WorkerFixedTickDriver::Clock::now());
 	bReady = true;
 	Device.seqFrame.Add(this);

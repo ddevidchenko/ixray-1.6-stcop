@@ -4,6 +4,9 @@
 
 #pragma once
 #include "WeaponAmmo.h"
+#include "Multiplayer/WorkerBulletAdvance.h"
+
+#include <optional>
 
 #include "../xrUI/ui_defs.h"
 
@@ -112,6 +115,15 @@ class CBulletManager : public pureFrame
 	using BulletVecIt = BulletVec::iterator;
 
 	float accumulated_delta = 0.f;
+	std::optional<Multiplayer::WorkerBulletAdvance> WorkerAdvance;
+	BulletVec WorkerLaunches;
+
+	void BeginWorkerSimulation() noexcept;
+	void EndWorkerSimulation() noexcept;
+	[[nodiscard]] bool AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority) noexcept;
+	void UpdateWind(float Seconds, bool ShowDebug);
+	void DispatchEvents();
+	void SimulateStep(float Seconds, bool KeepDebugTrails);
 
 	friend CLevel;
 

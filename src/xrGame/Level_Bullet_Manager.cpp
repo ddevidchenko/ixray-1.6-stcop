@@ -155,19 +155,20 @@ void CBulletManager::Step()
 {
 	PROF_EVENT(__FUNCTION__);
 
-	if (Device.Paused())
+	if (Device.Paused() || bullet_manager_simulation_stop)
 	{
 		return;
 	}
 
-	if (bullet_manager_simulation_stop)
-	{
-		return;
-	}
+	DispatchEvents();
+	SimulateStep(1.f / static_cast<float>(bullet_manager_frequency), true);
+}
 
+void CBulletManager::DispatchEvents()
+{
 	if (m_Events.size() > 1000)
 	{
-		Msg("! Too many bullets during single frame: %zu. m_Events.size() > 1000", m_Events.size());
+		Msg("! Too many pending bullet events: %zu", m_Events.size());
 	}
 
 	for (_event& e : m_Events)
@@ -198,7 +199,10 @@ void CBulletManager::Step()
 	}
 
 	m_Events.clear();
+}
 
+void CBulletManager::SimulateStep(float Seconds, bool KeepDebugTrails)
+{
 	if (m_Bullets.empty())
 	{
 		return;
@@ -209,16 +213,14 @@ void CBulletManager::Step()
 	BulletVec::reverse_iterator begin = m_Bullets.rbegin();
 	BulletVec::reverse_iterator end = m_Bullets.rend();
 
-	float fixed_step = 1.f / (float)bullet_manager_frequency;
-
 	for (auto& it = begin; it < end; ++it)
 	{
-		if (process_bullet(rq_storage, *it, fixed_step))
+		if (process_bullet(rq_storage, *it, Seconds))
 		{
 			continue;
 		}
 
-		if (bullet_manager_debug_trajectory && Device.dwTimeGlobal < it->born_time + 10000u)
+		if (KeepDebugTrails && bullet_manager_debug_trajectory && Device.dwTimeGlobal < it->born_time + 10000u)
 		{
 			continue;
 		}
@@ -234,9 +236,46 @@ void CBulletManager::Step()
 	}
 }
 
+void CBulletManager::BeginWorkerSimulation() noexcept
+{
+	WorkerAdvance.emplace();
+}
+
+void CBulletManager::EndWorkerSimulation() noexcept
+{
+	WorkerLaunches.clear();
+	WorkerAdvance.reset();
+}
+
+bool CBulletManager::AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority) noexcept
+{
+	PROF_EVENT(__FUNCTION__);
+	using Multiplayer::WorkerBulletBudget;
+	if (!WorkerAdvance)
+	{
+		return false;
+	}
+	const auto Budget = bullet_manager_simulation_stop ? WorkerBulletBudget{} :
+		WorkerBulletBudget::ForTick(bullet_manager_frequency, bullet_manager_time_factor);
+	return WorkerAdvance->Run(Authority, Budget, [this](float Seconds) {
+		SimulateStep(Seconds, false);
+	}, [this] {
+		DispatchEvents();
+	}, [this] {
+		// Flights and hit dispatch are complete before this tick's launches become eligible.
+		m_Bullets.insert(m_Bullets.end(), WorkerLaunches.begin(), WorkerLaunches.end());
+		WorkerLaunches.clear();
+		UpdateWind(Multiplayer::WorkerFixedTickDriver::TickSeconds, false);
+	});
+}
+
 void CBulletManager::Update(float dt)
 {
 	PROF_EVENT(__FUNCTION__);
+	if (WorkerAdvance)
+	{
+		return;
+	}
 	
 	dt *= bullet_manager_time_factor;
 	accumulated_delta += dt;
@@ -349,6 +388,7 @@ void CBulletManager::Load()
 
 void CBulletManager::Clear()
 {
+	WorkerLaunches.clear();
 	m_Bullets.clear();
 	m_Events.clear();
 	m_Bullets_Tracers.clear();
@@ -376,7 +416,8 @@ void CBulletManager::AddBullet(
 	
 	VERIFY(u16(-1) != cartridge.bullet_material_idx);
 
-	SBullet& bullet = m_Bullets.emplace_back();
+	auto& Bullets = WorkerAdvance ? WorkerLaunches : m_Bullets;
+	SBullet& bullet = Bullets.emplace_back();
 	if (bullet_manager_debug_trajectory)
 	{
 		bullet.lines.reserve(256);
@@ -1562,12 +1603,18 @@ void CBulletManager::Render()
 
 void CBulletManager::OnFrame()
 {
+	if (!WorkerAdvance)
+	{
+		UpdateWind(Device.fTimeDelta, true);
+	}
+}
+
+void CBulletManager::UpdateWind(float Seconds, bool ShowDebug)
+{
 	static bool EnableWindEffectOnABullet = EngineExternal()[EEngineExternalGame::EnableWindEffectOnABullet];
 
 	if (EnableWindEffectOnABullet)
 	{
-		static CGameFont* F = g_FontManager->CloneFont("stat_font");
-
 		static float velocity = 0.f;
 		static float direction = 0.f;
 
@@ -1575,7 +1622,6 @@ void CBulletManager::OnFrame()
 		static float target_dir = 0.f;
 
 		constexpr float cmp_threshold = 0.1f;
-		constexpr bool debug_draw = true;
 		
 		float max_wind_rnd_velocity = CCC_Float::FastCommand("bullet_manager_max_wind_rnd_velocity", 2.5f, EPS_S, FLT_MAX);
 		float max_wind_rnd_direction = CCC_Float::FastCommand("bullet_manager_max_wind_rnd_direction", 360.f, EPS_S, FLT_MAX);
@@ -1589,10 +1635,10 @@ void CBulletManager::OnFrame()
 		}
 
 		float lerp_factor = CCC_Float::FastCommand("bullet_manager_wind_lerp_factor", .1f, EPS_S, .99f);
-		float lerp_scale = lerp_factor * Device.fTimeDelta;
+		float lerp_scale = lerp_factor * Seconds;
 
 		velocity += (target_velocity - velocity) * lerp_scale;
-		direction = angle_inertion(direction, target_dir, .1f, M_PI, Device.fTimeDelta);
+		direction = angle_inertion(direction, target_dir, .1f, M_PI, Seconds);
 		direction = angle_normalize(direction);
 		
 		if (w_horizontal)
@@ -1606,8 +1652,9 @@ void CBulletManager::OnFrame()
 			wind.set(cosf(direction), sinf(direction), 0.f).mul(velocity);
 		}
 
-		if (debug_draw)
+		if (ShowDebug)
 		{
+			static CGameFont* F = g_FontManager->CloneFont("stat_font");
 			F->SetColor(color_rgba(255, 255, 255, 255));
 			F->OutSet(400, 300);
 

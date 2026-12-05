@@ -39,9 +39,10 @@ enum class StalkerWeaponPlannerPass { Frame, Scheduler, FixedTick };
 	return Role == StalkerRole::Authority && Ready && !Retiring;
 }
 
-template <class Dispatch, class Schedule, class Decide>
-[[nodiscard]] bool RunWorkerStalkerDecisions(Dispatch DispatchSounds, Schedule RunScheduler, Decide DecideWeapons)
+template <class Register, class Dispatch, class Schedule, class Decide>
+[[nodiscard]] bool RunWorkerStalkerDecisions(Register RegisterSounds, Dispatch DispatchSounds, Schedule RunScheduler, Decide DecideWeapons)
 {
+	RegisterSounds();
 	DispatchSounds();
 	if (!RunScheduler())
 	{

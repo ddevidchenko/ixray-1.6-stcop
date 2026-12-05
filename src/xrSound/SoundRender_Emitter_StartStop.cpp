@@ -52,6 +52,7 @@ void CSoundRender_Emitter::stop	(bool bDeffered)
 
 void CSoundRender_Emitter::rewind()
 {
+	Event_ReleaseOwner();
 	bStopping					=  false;
 
 	float fTime					=  SoundRender->Timer.GetElapsed_sec();

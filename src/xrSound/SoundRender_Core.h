@@ -1,5 +1,6 @@
 #pragma once
-                                          
+
+#include "SoundEventQueue.h"
 #include "SoundRender.h"
 #include "SoundRender_Environment.h"
 #include "SoundRender_Cache.h"
@@ -20,9 +21,6 @@ protected:
 	CSoundRender_Environment			e_current;
 	CSoundRender_Environment			e_target;
 public:
-	typedef	std::pair<ref_sound_data_ptr,float>	event;                                               
-	xr_vector<event>					s_events;
-public:
 	bool								bPresent;
 	bool								bUserEnvironment;
     bool								bReady;
@@ -32,7 +30,17 @@ public:
 	CTimerFactored						Timer;
 	float								fTimer_Value;
 	float								fTimer_Delta;
-	sound_event*						Handler;
+private:
+	struct SoundPulse
+	{
+		ref_sound_data_ptr Source;
+		float Range;
+	};
+
+	SoundEventQueue<xr_vector<SoundPulse>> SoundPulses;
+	sound_event* Handler = nullptr;
+	u32 RegisteredSoundEventCount = 0;
+
 protected:
 	// Collider
 	CDB::COLLIDER						geom_DB;
@@ -82,7 +90,11 @@ public:
 	virtual void						set_geometry_env		( IReader*		I );
 	virtual void						set_geometry_som		( IReader*		I );
 	virtual void						set_geometry_occ		( CDB::MODEL*	M );
-	virtual void						set_handler				( sound_event*	E );
+	void set_handler(sound_event* NewHandler, SoundEventDispatchPass Pass) override;
+	void RegisterPendingSoundEvents(SoundEventDispatchPass Pass) override;
+
+	void QueueSoundEvent(const ref_sound_data_ptr& Source, float Range);
+	void CancelSoundEvents(const ref_sound_data_ptr& Source);
 
 	virtual CDB::COLLIDER* get_geometry_db();
 	virtual CDB::MODEL* get_geometry_env();
@@ -90,7 +102,6 @@ public:
 	virtual CDB::MODEL* get_geometry_occ();
 
 	virtual void						update					( const Fvector& P, const Fvector& D, const Fvector& N );
-	virtual void						update_events			( );
 	virtual void						statistic				( CSound_stats*  dest, CSound_stats_ext*  ext );
 
 	virtual void						time_factor				(float time_factor);

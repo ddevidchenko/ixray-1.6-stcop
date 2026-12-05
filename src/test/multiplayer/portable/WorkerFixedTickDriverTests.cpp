@@ -2,6 +2,7 @@
 #include "../../../xrEngine/SoundEventDispatch.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
+#include "../../../xrSound/SoundEventQueue.h"
 
 #include <cstdio>
 #include <vector>
@@ -197,9 +198,81 @@ bool CheckSoundDispatchOwnership()
 		!CanDispatchSoundEvents(false, true, Frame) && !CanDispatchSoundEvents(false, true, FixedTick));
 }
 
+struct SoundPulse
+{
+	u64 Source;
+	float Range;
+
+	bool operator==(const SoundPulse&) const = default;
+};
+
+bool CheckSoundPulseRegistration()
+{
+	using enum SoundEventDispatchPass;
+	SoundEventQueue<std::vector<SoundPulse>> Pulses;
+	std::vector<SoundPulse> Registered;
+	u32 RegistrationPasses = 0;
+	const auto Register = [&](const std::vector<SoundPulse>& Batch) {
+		++RegistrationPasses;
+		Registered.insert(Registered.end(), Batch.begin(), Batch.end());
+	};
+
+	Pulses.Push({1, 21.f});
+	Pulses.Drain(FixedTick, Register);
+	bool Passed = Expect("ordinary sound pulses wait for the audio frame", RegistrationPasses == 0 && Registered.empty());
+	Pulses.Drain(Frame, Register);
+	Passed &= Expect("the ordinary audio frame registers pulses", RegistrationPasses == 1 && Registered == std::vector<SoundPulse>{{1, 21.f}});
+
+	Registered.clear();
+	Pulses.Reset(FixedTick);
+	Pulses.Push({3, 30.f});
+	Pulses.Push({4, 45.f});
+	Pulses.Push({3, 31.f});
+	Pulses.Drain(Frame, Register);
+	Pulses.Push({4, 46.f});
+	Pulses.Drain(Frame, Register);
+	Passed &= Expect("worker audio frames leave pending pulses for the tick", RegistrationPasses == 1 && Registered.empty());
+	Registered.clear();
+	Pulses.CancelSource(3);
+	Pulses.Push({3, 36.f});
+	Pulses.Drain(FixedTick, Register);
+	Pulses.Drain(FixedTick, Register);
+	Passed &= Expect("cancellation removes every old pulse for a source and the tick consumes the remaining pulses once",
+		Registered == std::vector<SoundPulse>{{4, 45.f}, {4, 46.f}, {3, 36.f}});
+
+	Registered.clear();
+	Pulses.Push({3, 12.f});
+	Pulses.Reset(FixedTick);
+	Pulses.Drain(FixedTick, Register);
+	Passed &= Expect("replacing a worker handler discards pending pulses even when the pass stays the same", Registered.empty());
+	Registered.clear();
+	Pulses.Push({3, 18.f});
+	Pulses.Reset(Frame);
+	Pulses.Push({5, 23.f});
+	Pulses.Drain(FixedTick, Register);
+	Pulses.Drain(Frame, Register);
+	Passed &= Expect("changing the sound handler discards old pulses and restores frame ownership", Registered == std::vector<SoundPulse>{{5, 23.f}});
+	return Passed;
+}
+
 class WorkerDecisionsFixture
 {
 public:
+	WorkerDecisionsFixture()
+	{
+		AudioPulses.Reset(SoundEventDispatchPass::FixedTick);
+	}
+
+	void RegisterSounds(SoundEventDispatchPass Pass)
+	{
+		AudioPulses.Drain(Pass, [this](const std::vector<SoundPulse>& Batch) {
+			for (const SoundPulse& Pulse : Batch)
+			{
+				PendingSounds.push_back(Pulse.Source);
+			}
+		});
+	}
+
 	void DispatchSounds(SoundEventDispatchPass Pass)
 	{
 		if (CanDispatchSoundEvents(true, true, Pass))
@@ -219,9 +292,14 @@ public:
 				const auto Phase = Driver.Authority().ActiveTickPhase();
 				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick};
 				Visits.push_back({Tick, 1});
+				RegisterSounds(SoundEventDispatchPass::FixedTick);
+			}, [&] {
+				const auto Phase = Driver.Authority().ActiveTickPhase();
+				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick};
+				Visits.push_back({Tick, 2});
 				DispatchSounds(SoundEventDispatchPass::FixedTick);
 			}, [&] {
-				Visits.push_back({Tick, 2});
+				Visits.push_back({Tick, 3});
 				SchedulerSounds.push_back(HeardSounds);
 				HeardSounds.clear();
 				ScheduledGoal = Tick;
@@ -229,22 +307,23 @@ public:
 			}, [&] {
 				const auto Phase = Driver.Authority().ActiveTickPhase();
 				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick} && ScheduledGoal == Tick;
-				Visits.push_back({Tick, 3});
+				Visits.push_back({Tick, 4});
 				WeaponGoal = ScheduledGoal;
 			});
 		}, [this](u64 Tick) {
 			PreparedGoals.push_back(WeaponGoal);
-			Visits.push_back({Tick, 4});
+			Visits.push_back({Tick, 5});
 			return true;
 		}, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [this](u64 Tick) {
 			Ordered &= Driver.CompletedTick() == Tick;
-			Visits.push_back({Tick, 5});
+			Visits.push_back({Tick, 6});
 		});
 	}
 
 	WorkerFixedTickDriver Driver{Start};
 	std::vector<TickVisit> Visits;
 	std::vector<u64> PreparedGoals;
+	SoundEventQueue<std::vector<SoundPulse>> AudioPulses;
 	std::vector<u64> PendingSounds;
 	std::vector<std::vector<u64>> SchedulerSounds;
 	u64 FailBoundaryAt = 0;
@@ -262,21 +341,29 @@ bool CheckWorkerWeaponDecisions()
 	WorkerDecisionsFixture Combined;
 	WorkerDecisionsFixture Partitioned;
 	const std::vector<u64> QueuedSounds{41, 43};
-	Combined.PendingSounds = Partitioned.PendingSounds = QueuedSounds;
+	for (u64 Source : QueuedSounds)
+	{
+		Combined.AudioPulses.Push({Source, 10.f});
+		Partitioned.AudioPulses.Push({Source, 10.f});
+	}
+	Combined.RegisterSounds(SoundEventDispatchPass::Frame);
 	Combined.DispatchSounds(SoundEventDispatchPass::Frame);
-	bool Idle = Combined.PendingSounds == QueuedSounds && Combined.Advance(Start + 19ms).has_value() &&
+	bool Idle = Combined.PendingSounds.empty() && Combined.Advance(Start + 19ms).has_value() &&
 		Combined.Advance(Start + 1s, true).has_value();
+	Combined.RegisterSounds(SoundEventDispatchPass::Frame);
 	Combined.DispatchSounds(SoundEventDispatchPass::Frame);
-	Idle &= Combined.Advance(Start + 2s).has_value() && Combined.PendingSounds == QueuedSounds && Combined.Visits.empty();
+	Idle &= Combined.Advance(Start + 2s).has_value() && Combined.PendingSounds.empty() && Combined.Visits.empty();
 	const auto CatchUp = Combined.Advance(Start + 2060ms);
 	bool Stepped = true;
 	for (u64 Tick = 1; Tick <= 3; ++Tick)
 	{
 		Stepped &= Partitioned.Advance(Start + 20ms * Tick).has_value();
 	}
-	const std::vector<TickVisit> Expected{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5},
-		{2, 0}, {2, 1}, {2, 2}, {2, 3}, {2, 4}, {2, 5}, {3, 0}, {3, 1}, {3, 2}, {3, 3}, {3, 4}, {3, 5}};
-	const bool DecisionsOrdered = Expect("sound dispatch precedes scheduling and NPC weapon decisions on every due tick",
+	const std::vector<TickVisit> Expected{
+		{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6},
+		{2, 0}, {2, 1}, {2, 2}, {2, 3}, {2, 4}, {2, 5}, {2, 6},
+		{3, 0}, {3, 1}, {3, 2}, {3, 3}, {3, 4}, {3, 5}, {3, 6}};
+	const bool DecisionsOrdered = Expect("every due tick registers and dispatches sound before scheduling and weapon decisions",
 		Idle && Stepped && CatchUp == FixedStepClock::Update{3, 3} && Combined.Ordered && Partitioned.Ordered &&
 		Combined.Visits == Expected && Partitioned.Visits == Expected && Combined.PreparedGoals == std::vector<u64>{1, 2, 3} &&
 		Partitioned.PreparedGoals == Combined.PreparedGoals);
@@ -289,11 +376,11 @@ bool CheckWorkerWeaponDecisions()
 bool CheckSoundDispatchAfterBoundaryFailure()
 {
 	WorkerDecisionsFixture Host;
-	Host.PendingSounds = {41};
+	Host.AudioPulses.Push({41, 10.f});
 	Host.FailBoundaryAt = 1;
-	return Expect("a failed boundary prevents sound dispatch and scheduling",
+	return Expect("a failed boundary prevents sound registration, dispatch and scheduling",
 		!Host.Advance(Start + 20ms) && !Host.Driver.IsReady() && Host.Driver.CompletedTick() == 0 &&
-		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.PendingSounds == std::vector<u64>{41} && Host.SchedulerSounds.empty());
+		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.PendingSounds.empty() && Host.SchedulerSounds.empty());
 }
 
 bool CheckWeaponDecisionsAfterSchedulerFailure()
@@ -301,11 +388,11 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 	WorkerDecisionsFixture Host;
 	Host.FailSchedulerAt = 2;
 	const bool FirstCommitted = Host.Advance(Start + 20ms) == FixedStepClock::Update{1, 1};
-	Host.PendingSounds = {41};
-	return Expect("scheduler failure follows sound dispatch and prevents NPC decisions and publication for that tick",
+	Host.AudioPulses.Push({41, 10.f});
+	return Expect("scheduler failure follows sound registration and dispatch and prevents NPC decisions and publication",
 		FirstCommitted && !Host.Advance(Start + 60ms) && !Host.Driver.IsReady() && Host.Driver.CompletedTick() == 1 &&
 		!Host.Advance(Start + 80ms) &&
-		Host.Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {2, 0}, {2, 1}, {2, 2}} &&
+		Host.Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}, {2, 0}, {2, 1}, {2, 2}, {2, 3}} &&
 		Host.PreparedGoals == std::vector<u64>{1} && Host.PendingSounds.empty() &&
 		Host.SchedulerSounds == std::vector<std::vector<u64>>{{}, {41}});
 }
@@ -320,9 +407,10 @@ bool Run()
 	const bool Decisions = CheckWorkerWeaponDecisions();
 	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
+	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
-		BoundaryFailure && SchedulerFailure;
+		SoundRegistration && BoundaryFailure && SchedulerFailure;
 }
 }
 

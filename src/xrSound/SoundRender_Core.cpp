@@ -42,7 +42,6 @@ CSoundRender_Core::CSoundRender_Core	()
 	geom_ENV					= nullptr;
 	geom_SOM					= nullptr;
 	s_environment				= nullptr;
-	Handler						= nullptr;
 	s_targets_pu				= 0;
 	s_emitters_u				= 0;
     e_current.set_identity		();
@@ -90,6 +89,7 @@ extern xr_vector<u8> g_target_temp_data;
 void CSoundRender_Core::_clear()
 {
 	bReady = false;
+	set_handler(nullptr, SoundEventDispatchPass::Frame);
 	cache.destroy();
 	env_unload();
 
@@ -175,9 +175,24 @@ CDB::MODEL* CSoundRender_Core::get_geometry_occ()
 	return geom_MODEL;
 }
 
-void CSoundRender_Core::set_handler(sound_event* E)
+void CSoundRender_Core::set_handler(sound_event* NewHandler, SoundEventDispatchPass Pass)
 {
-	Handler			= E;
+	SoundPulses.Reset(Pass);
+	RegisteredSoundEventCount = 0;
+	Handler = NewHandler;
+}
+
+void CSoundRender_Core::QueueSoundEvent(const ref_sound_data_ptr& Source, float Range)
+{
+	if (Handler)
+	{
+		SoundPulses.Push({Source, Range});
+	}
+}
+
+void CSoundRender_Core::CancelSoundEvents(const ref_sound_data_ptr& Source)
+{
+	SoundPulses.CancelSource(Source);
 }
 
 void CSoundRender_Core::set_geometry_occ(CDB::MODEL* M)
@@ -506,14 +521,21 @@ void CSoundRender_Core::update_listener( const Fvector& P, const Fvector& D, con
 {
 }
 
-void CSoundRender_Core::object_relcase( CObject* obj )
+void CSoundRender_Core::object_relcase(CObject* Object)
 {
-	if (obj){
-		for (u32 eit=0; eit<s_emitters.size(); eit++){
-        	if (s_emitters[eit] && s_emitters[eit]->owner_data && (obj == s_emitters[eit]->owner_data->g_object))
-	            s_emitters[eit]->owner_data->g_object	= 0;
-        }
-    }
+	if (!Object)
+	{
+		return;
+	}
+
+	for (CSoundRender_Emitter* Emitter : s_emitters)
+	{
+		if (Emitter && Emitter->owner_data && Emitter->owner_data->g_object == Object)
+		{
+			CancelSoundEvents(Emitter->owner_data);
+			Emitter->owner_data->g_object = nullptr;
+		}
+	}
 }
 
 void CSoundRender_Core::set_user_env( CSound_environment* E)

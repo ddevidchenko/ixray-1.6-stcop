@@ -132,23 +132,26 @@ void CSoundRender_Core::update	( const Fvector& P, const Fvector& D, const Fvect
 		}
 	}
 
-	// Events
-	update_events					();
+	RegisterPendingSoundEvents(SoundEventDispatchPass::Frame);
 
     bLocked							= false;
 }
 
-static	u32	g_saved_event_count		= 0;
-void	CSoundRender_Core::update_events		()
+void CSoundRender_Core::RegisterPendingSoundEvents(SoundEventDispatchPass Pass)
 {
-	PROF_EVENT("Sound: Update Events");
-	g_saved_event_count				= (u32)s_events.size();
-	for (u32 it=0; it<s_events.size(); it++)
+	if (!Handler)
 	{
-		event&	E	= s_events[it];
-		Handler		(E.first,E.second);
+		return;
 	}
-	s_events.resize(0);
+
+	SoundPulses.Drain(Pass, [this](const xr_vector<SoundPulse>& Batch) {
+		PROF_EVENT("Sound: Update Events");
+		RegisteredSoundEventCount = static_cast<u32>(Batch.size());
+		for (const SoundPulse& Pulse : Batch)
+		{
+			Handler(Pulse.Source, Pulse.Range);
+		}
+	});
 }
 
 void	CSoundRender_Core::statistic			(CSound_stats*  dest, CSound_stats_ext*  ext )
@@ -162,7 +165,7 @@ void	CSoundRender_Core::statistic			(CSound_stats*  dest, CSound_stats_ext*  ext
 		dest->_simulated	= (u32)s_emitters.size();
 		dest->_cache_hits	= cache._stat_hit;
 		dest->_cache_misses	= cache._stat_miss;
-		dest->_events		= g_saved_event_count;
+		dest->_events		= RegisteredSoundEventCount;
 		cache.stats_clear	();
 	}
 	if (ext){

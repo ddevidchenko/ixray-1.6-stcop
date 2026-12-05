@@ -147,6 +147,7 @@ void CLevel::net_Stop()
 	{
 		Device.seqFrame.Remove(this);
 		bReady = false;
+		::Sound->set_handler(nullptr);
 		BulletManager().Clear();
 		if (Server)
 		{

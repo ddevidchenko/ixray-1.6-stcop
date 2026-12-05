@@ -81,7 +81,10 @@ void IGame_Level::CloseLevelRuntime()
 //extern CStatTimer				tscreate;
 void  _sound_event		(ref_sound_data_ptr S, float range)
 {
-	if ( g_pGameLevel && S && S->feedback )	g_pGameLevel->SoundEvent_Register	(S,range);
+	if (g_pGameLevel && S && S->feedback && S->g_object)
+	{
+		g_pGameLevel->SoundEvent_Register(S, range);
+	}
 }
 
 void IGame_Level::Load_GameSpecific_CFORM(CDB::TRI* tris, size_t count)
@@ -245,7 +248,8 @@ IReader* IGame_Level::OpenCompiledMap(u32 LevelId)
 	}
 
 	Sound->set_geometry_occ(ObjectSpace.GetStaticModel());
-	Sound->set_handler(_sound_event);
+	const SoundEventDispatchPass SoundPass = UsesFixedTickSoundDispatch() ? SoundEventDispatchPass::FixedTick : SoundEventDispatchPass::Frame;
+	Sound->set_handler(_sound_event, SoundPass);
 	pApp->LoadSwitch();
 	CloseOnFailure.release();
 	return Stream;

@@ -643,6 +643,7 @@ bool CLevel::AdvanceWorkerFrame()
 		[this](u64) { return Server->ApplyWorkerBoundary(); },
 		[this](u64) {
 			return Multiplayer::RunWorkerStalkerDecisions(
+				[] { ::Sound->RegisterPendingSoundEvents(SoundEventDispatchPass::FixedTick); },
 				[this] { SoundEvent_Dispatch(SoundEventDispatchPass::FixedTick); },
 				[] { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
 				[this] { Server->DecideWorkerStalkerWeapons(); });

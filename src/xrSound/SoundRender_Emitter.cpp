@@ -65,13 +65,9 @@ CSoundRender_Emitter::~CSoundRender_Emitter(void)
 //////////////////////////////////////////////////////////////////////
 void CSoundRender_Emitter::Event_ReleaseOwner()
 {
-	if	(!(owner_data))			return;
-
-	for (u32 it=0; it<SoundRender->s_events.size(); it++){
-		if (owner_data == SoundRender->s_events[it].first){
-			SoundRender->s_events.erase(SoundRender->s_events.begin()+it);
-			it	--;
-		}
+	if (owner_data)
+	{
+		SoundRender->CancelSoundEvents(owner_data);
 	}
 }
 
@@ -81,7 +77,6 @@ void CSoundRender_Emitter::Event_Propagade	()
 	if (!(owner_data))			return;
 	if (0==owner_data->g_type)	return;
 	if (0==owner_data->g_object)return;
-	if (0==SoundRender->Handler)return;
 
 	VERIFY						(_valid(p_source.volume));
 	// Calculate range
@@ -90,7 +85,7 @@ void CSoundRender_Emitter::Event_Propagade	()
 	if (range<0.1f)				return;
 
 	// Inform objects
-	SoundRender->s_events.push_back	(std::make_pair(owner_data,range));
+	SoundRender->QueueSoundEvent(owner_data, range);
 }
 
 void CSoundRender_Emitter::switch_to_2D()

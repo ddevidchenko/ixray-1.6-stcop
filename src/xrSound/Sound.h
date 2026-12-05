@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SoundEventDispatchPass.h"
+
 #ifdef XRSOUND_EXPORTS
 	#define XRSOUND_API __declspec(dllexport)
 #else
@@ -289,7 +291,8 @@ public:
 	virtual void					set_geometry_env		( IReader* I )																			= 0;
 	virtual void					set_geometry_som		( IReader* I )																			= 0;
 	virtual void					set_geometry_occ		( CDB::MODEL* M )																		= 0;
-	virtual void					set_handler				( sound_event* E )																		= 0;
+	virtual void set_handler(sound_event* Handler, SoundEventDispatchPass Pass = SoundEventDispatchPass::Frame) = 0;
+	virtual void RegisterPendingSoundEvents(SoundEventDispatchPass Pass) = 0;
 
 	virtual CDB::COLLIDER* get_geometry_db() = 0;
 	virtual CDB::MODEL* get_geometry_env() = 0;

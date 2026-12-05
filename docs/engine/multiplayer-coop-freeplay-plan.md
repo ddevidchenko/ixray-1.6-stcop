@@ -204,6 +204,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker sound notifications wired to fixed ticks.** The worker dispatches queued sound notifications at the start of `Decisions`. The scheduler and stalker weapon planner can use the updated hearing state on that tick. Frames without a due tick leave dispatch pending, including paused frames. Ordinary levels dispatch their notifications from the frame loop. [Worker Decisions](../../src/xrGame/Level.cpp) [Native queue](../../src/xrEngine/IGame_Level.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 worker sound-event registration wired to fixed ticks.** The audio backend queues emitter pulses. In `Decisions`, the worker registers those pulses against the current listeners and occlusion after `Boundary`, then dispatches the notifications before scheduling. Stopping or rewinding an emitter, releasing its source object, or replacing the level handler cancels stale pulses. Ordinary levels register pulses in the audio frame. [Audio queue](../../src/xrSound/SoundEventQueue.h) [Worker Decisions](../../src/xrGame/Level.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

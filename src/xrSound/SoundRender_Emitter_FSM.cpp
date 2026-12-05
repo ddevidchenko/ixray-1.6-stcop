@@ -226,12 +226,10 @@ void CSoundRender_Emitter::update(float dt)
 	{
 		if (fTime	>=	fTimeToPropagade)		
 			Event_Propagade					();
-	}else 
-	if (owner_data)	
+	}
+	else if (owner_data)
 	{
-		VERIFY(this==owner_data->feedback);
-		owner_data->feedback				= 0; 
-		owner_data							= 0; 
+		i_stop();
 	}
 }
 

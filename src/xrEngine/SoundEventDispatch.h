@@ -1,10 +1,6 @@
 #pragma once
 
-enum class SoundEventDispatchPass
-{
-	Frame,
-	FixedTick,
-};
+#include "../xrSound/SoundEventDispatchPass.h"
 
 [[nodiscard]] constexpr bool CanDispatchSoundEvents(bool Ready, bool WorkerOwnsDispatch, SoundEventDispatchPass Pass) noexcept
 {

@@ -187,6 +187,29 @@ function Get-CoopTravelIpcEvidence {
     return $Timings
 }
 
+function Get-CoopTravelWorkerStartupEvidence {
+    param([string] $WorkerLog, $Worker, [string] $Map)
+
+    $Records = [regex]::Matches($WorkerLog, '(?m)^COOP-003 map worker resources:[^\r\n]*')
+    if ($Records.Count -ne 1 -or $Records[0].Value -cnotmatch '^COOP-003 map worker resources: map=([a-z0-9_-]+) pid=([1-9][0-9]*) startup_ms=([1-9][0-9]*) working_set_bytes=([1-9][0-9]*) peak_working_set_bytes=([1-9][0-9]*)$' -or
+        $Matches[1] -cne $Map -or $Matches[2] -cne [string] $Worker.pid) { return }
+    [uint64] $StartupMs = 0
+    [uint64] $WorkingSetBytes = 0
+    [uint64] $PeakWorkingSetBytes = 0
+    if (![uint64]::TryParse($Matches[3], [ref] $StartupMs) -or
+        ![uint64]::TryParse($Matches[4], [ref] $WorkingSetBytes) -or
+        ![uint64]::TryParse($Matches[5], [ref] $PeakWorkingSetBytes) -or
+        $PeakWorkingSetBytes -lt $WorkingSetBytes) { return }
+    [ordered] @{
+        map = $Worker.map
+        incarnation = $Worker.incarnation
+        pid = $Worker.pid
+        startupMs = $StartupMs
+        workingSetBytes = $WorkingSetBytes
+        peakWorkingSetBytes = $PeakWorkingSetBytes
+    }
+}
+
 function New-CoopTravelCoordinatorArguments {
     param([string] $Server, [string[]] $Maps, [uint32[]] $Arrivals, [ValidateSet('Reunion', 'Rollback', 'Recovery')][string] $Scenario = 'Reunion')
     @('--listen', '127.0.0.1', '0', '--run-for-ms', '360000', '--map-version', '1.0')
@@ -313,7 +336,8 @@ function Invoke-CoopRenderedTravelCheckpoint {
         $Timing = @(Get-CoopTravelIpcEvidence $FinalLog $Evidence)
         if ($Timing.Count -ne $Evidence.workers.Count) { throw 'Expected map gameplay IPC timing for each worker incarnation.' }
         $Evidence.mapGameplayIpc = $Timing
-        foreach ($Worker in $Evidence.workers) {
+        $Report.runtime.stage = 'collecting native worker startup and working set'
+        $Evidence.workerStartup = @(foreach ($Worker in $Evidence.workers) {
             $Overlay = "coop-native-coordinator-$($A.world)-$($Worker.map)"
             if ($Worker.incarnation -ne 1) { $Overlay += "-$($Worker.incarnation)" }
             $Path = Get-W0EngineLog $Runtime $Overlay
@@ -323,7 +347,10 @@ function Invoke-CoopRenderedTravelCheckpoint {
                 $WorkerLog -cmatch '\[SteamNetServer\] created on port|\[SteamNetClient\] Connecting to server at') {
                 throw "Expected a native worker with no network peers in $Overlay."
             }
-        }
+            $Startup = Get-CoopTravelWorkerStartupEvidence $WorkerLog $Worker $Maps[$Worker.map]
+            if (!$Startup) { throw "Expected startup and working set for worker PID $($Worker.pid) in $Overlay." }
+            $Startup
+        })
         $Evidence.clientlessWorkers = $true
         $Journal = "coop-survivors-$($A.world)"
         foreach ($Survivor in @($Evidence.traveller[0], $Evidence.stayer)) {

@@ -246,7 +246,14 @@ bool CLevel::FinishMapWorkerStartup()
 	BulletManager().Load();
 	bReady = true;
 	Device.seqFrame.Add(this);
+	const auto Startup = Multiplayer::Coop::Ipc::ReadNativeWorkerStartupMetrics();
 	Msg("COOP-003 map worker ready: map=%s clients=%u", map_data.m_name.c_str(), Server->GetClientsCount());
+	if (Startup)
+	{
+		Msg("COOP-003 map worker resources: map=%s pid=%u startup_ms=%llu working_set_bytes=%llu peak_working_set_bytes=%llu",
+			map_data.m_name.c_str(), Startup->ProcessId, static_cast<unsigned long long>(Startup->StartupMs),
+			static_cast<unsigned long long>(Startup->WorkingSetBytes), static_cast<unsigned long long>(Startup->PeakWorkingSetBytes));
+	}
 	xrLogger::FlushLog();
 	return true;
 }

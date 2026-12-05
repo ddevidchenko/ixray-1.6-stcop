@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <io.h>
+#include <psapi.h>
 #endif
 
 namespace Multiplayer::Coop::Ipc
@@ -112,6 +113,11 @@ private:
 };
 
 std::optional<NativeWorkerTransport> g_NativeWorkerTransport;
+
+u64 FileTimeTicks(FILETIME Time) noexcept
+{
+	return (static_cast<u64>(Time.dwHighDateTime) << 32) | Time.dwLowDateTime;
+}
 }
 #endif
 
@@ -137,6 +143,40 @@ bool NativeWorkerTransportOpen() noexcept
 	return g_NativeWorkerTransport.has_value();
 #else
 	return false;
+#endif
+}
+
+std::optional<NativeWorkerStartupMetrics> ReadNativeWorkerStartupMetrics() noexcept
+{
+#if defined(IXR_WINDOWS) && defined(XR_MP_BUILD)
+	if (!NativeWorkerTransportOpen())
+	{
+		return {};
+	}
+	FILETIME ReadyTime;
+	GetSystemTimeAsFileTime(&ReadyTime);
+	const auto Process = GetCurrentProcess();
+	FILETIME CreationTime;
+	FILETIME ExitTime;
+	FILETIME KernelTime;
+	FILETIME UserTime;
+	PROCESS_MEMORY_COUNTERS Memory{.cb = sizeof(PROCESS_MEMORY_COUNTERS)};
+	if (!GetProcessTimes(Process, &CreationTime, &ExitTime, &KernelTime, &UserTime) ||
+		!GetProcessMemoryInfo(Process, &Memory, Memory.cb))
+	{
+		return {};
+	}
+	const u64 Started = FileTimeTicks(CreationTime);
+	const u64 Ready = FileTimeTicks(ReadyTime);
+	constexpr u64 TicksPerMillisecond = 10000;
+	if (Ready <= Started || Ready - Started < TicksPerMillisecond)
+	{
+		return {};
+	}
+	return NativeWorkerStartupMetrics{GetCurrentProcessId(), (Ready - Started) / TicksPerMillisecond,
+		Memory.WorkingSetSize, Memory.PeakWorkingSetSize};
+#else
+	return {};
 #endif
 }
 

@@ -156,9 +156,10 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
 & {
     $Temp = Join-Path ([IO.Path]::GetTempPath()) "coop-rendered-travel-$([guid]::NewGuid().ToString('N'))"
     try {
-        foreach ($Scenario in @('Reunion', 'Rollback', 'Recovery')) {
-            $Runtime = Join-Path $Temp "runtime-$Scenario"
-            $Bundle = Join-Path $Temp "bundle-$Scenario"
+        foreach ($Case in @('Reunion', 'Rollback', 'Recovery', 'MissingReplacementSample')) {
+            $Scenario = if ($Case -eq 'MissingReplacementSample') { 'Recovery' } else { $Case }
+            $Runtime = Join-Path $Temp "runtime-$Case"
+            $Bundle = Join-Path $Temp "bundle-$Case"
             $DestLog = if ($Scenario -eq 'Recovery') { $RecoveredTarget } else { $Target }
             $FinalTraveller = switch ($Scenario) { 'Rollback' { $RollbackClient } 'Recovery' { $RecoveryClient } default { $ReunionClient } }
             $FinalHost = switch ($Scenario) { 'Rollback' { $RollbackHost } 'Recovery' { $RecoveryHost } default { $ReunionHost } }
@@ -167,6 +168,11 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
                 'Reunion' { 'COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=80 total_ns=240000000 max_ns=7000000' }
                 'Recovery' { "COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=0 total_ns=0 max_ns=0`nCOOP-003 coordinator phase=map-ipc map=1 incarnation=2 samples=80 total_ns=240000000 max_ns=7000000" }
                 default { 'COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=0 total_ns=0 max_ns=0' }
+            }
+            $WorkerResources = @{
+                'coop-native-coordinator-45-0' = 'COOP-003 map worker resources: map=mp_coop_source pid=101 startup_ms=1473 working_set_bytes=4294967296 peak_working_set_bytes=5368709120'
+                'coop-native-coordinator-45-1' = 'COOP-003 map worker resources: map=mp_coop_target pid=102 startup_ms=2711 working_set_bytes=450887680 peak_working_set_bytes=469762048'
+                'coop-native-coordinator-45-1-2' = 'COOP-003 map worker resources: map=mp_coop_target pid=103 startup_ms=1817 working_set_bytes=335544320 peak_working_set_bytes=369098752'
             }
             $Journal = New-Item -ItemType Directory -Path (Join-Path $Runtime 'coop-survivors-45') -Force
             Set-Content -LiteralPath (Join-Path $Journal.FullName '1-1.ctj') -Value 'fixture'
@@ -197,7 +203,7 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
                     }
                     default {
                         if ($Path -cmatch '^coop-native-coordinator-45-([01])(?:-2)?$') {
-                            return "COOP-003 map worker ready: map=$($Maps[[int] $Matches[1]]) clients=0"
+                            return "COOP-003 map worker ready: map=$($Maps[[int] $Matches[1]]) clients=0`r`n$($WorkerResources[$Path])`r`n"
                         }
                         if ($State.children[0].process.HasExited) { return "$FinalHost`n$DestTiming`n$SourceTiming`nCOOP-003 coordinator phase=stopped" }
                         return $FinalHost
@@ -226,10 +232,49 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
                 Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-native-coordinator-fixture.log') -Value 'worker log fixture'
             }
             $Config = @{ serverTimeoutSeconds = 120; clientTimeoutSeconds = 180 }
+            if ($Case -eq 'MissingReplacementSample') {
+                $WorkerResources.Remove('coop-native-coordinator-45-1-2')
+                $Failure = try {
+                    $null = Invoke-CoopRenderedTravelCheckpoint $Runtime $Maps @(2, 3) $Temp $Config -Scenario $Scenario
+                }
+                catch { $_.Exception.Message }
+                Assert-Result ($Failure -clike '*startup and working set*coop-native-coordinator-45-1-2*' -and $State.cleaned -and
+                    (Test-Path -LiteralPath (Join-Path $Bundle 'logs/coop-native-coordinator-fixture.log'))) 'Missing replacement data must identify the failed worker and retain the collected logs.'
+                continue
+            }
             $Actual = Invoke-CoopRenderedTravelCheckpoint $Runtime $Maps @(2, 3) $Temp $Config -Scenario $Scenario
             $Expected = "coop_rendered_$($Scenario.ToLowerInvariant())_passed"
             Assert-Result ($Actual -ceq $Expected -and $State.cleaned -and $Report.runtime.evidence.landmarksObserved) 'The runner must finish the selected path and collect its three owned processes.'
             Assert-Result (Test-Path -LiteralPath (Join-Path $Bundle 'coop-survivors-45/1-1.ctj')) 'The runner must retain the traveller journal in the results bundle.'
+            Assert-Result ($Report.runtime.evidence.Contains('workerStartup')) 'The runner must collect native startup and working set for each worker incarnation.'
+            $Startup = $Report.runtime.evidence.workerStartup
+            Assert-Result ($Startup.Count -eq $Report.runtime.evidence.workers.Count -and $Startup[0].map -eq 0 -and
+                $Startup[0].incarnation -eq 1 -and $Startup[0].pid -eq 101 -and $Startup[0].startupMs -eq 1473 -and
+                $Startup[0].workingSetBytes -eq 4294967296 -and $Startup[0].peakWorkingSetBytes -eq 5368709120) 'The source record must preserve the identity, duration and 64-bit memory counts.'
+            Assert-Result ($Startup[1].map -eq 1 -and $Startup[1].incarnation -eq 1 -and $Startup[1].pid -eq 102 -and
+                $Startup[1].startupMs -eq 2711 -and $Startup[1].workingSetBytes -eq 450887680 -and
+                $Startup[1].peakWorkingSetBytes -eq 469762048) 'Even a destination that was stopped before serving clients must retain its startup sample.'
+            if ($Scenario -eq 'Recovery') {
+                Assert-Result ($Startup[2].map -eq 1 -and $Startup[2].incarnation -eq 2 -and $Startup[2].pid -eq 103 -and
+                    $Startup[2].startupMs -eq 1817 -and $Startup[2].workingSetBytes -eq 335544320 -and
+                    $Startup[2].peakWorkingSetBytes -eq 369098752) 'The replacement must retain its own startup sample.'
+
+                $Replacement = $Report.runtime.evidence.workers[2]
+                $Line = $WorkerResources['coop-native-coordinator-45-1-2']
+                foreach ($BadLog in @(
+                    '',
+                    $WorkerResources['coop-native-coordinator-45-1'],
+                    $Line.Replace('map=mp_coop_target', 'map=mp_coop_source'),
+                    $Line.Replace('startup_ms=1817', 'startup_ms=0'),
+                    $Line.Replace('working_set_bytes=335544320', 'working_set_bytes=0'),
+                    $Line.Replace('peak_working_set_bytes=369098752', 'peak_working_set_bytes=335544319'),
+                    $Line.Replace('peak_working_set_bytes=369098752', 'peak_working_set_bytes=18446744073709551616'),
+                    "$Line`r`n$Line",
+                    "$Line`r`nCOOP-003 map worker resources: truncated"
+                )) {
+                    Assert-Result (!(Get-CoopTravelWorkerStartupEvidence $BadLog $Replacement $Maps[1])) 'A startup sample must be complete, unique, in range and for the exact worker.'
+                }
+            }
             Assert-Result ($Report.runtime.evidence.Contains('mapGameplayIpc')) 'The runner must collect map gameplay IPC timing after coordinator shutdown.'
             $Timing = $Report.runtime.evidence.mapGameplayIpc
             Assert-Result ($Timing.Count -eq $Report.runtime.evidence.workers.Count -and $Timing[0].map -eq 0 -and

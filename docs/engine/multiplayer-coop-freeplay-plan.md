@@ -248,6 +248,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker weather managers run in Boundary without an actor.** An accepted boundary applies world events, advances the map clocks and samples the native weather timeline before calling the map’s Lua weather manager. Its cycle changes are visible to same-tick decisions. All four bundled asset packs supply a per-map callback. LuaJIT fixtures cover startup, map changes, indoor cycles and active effects. Native verification remains pending at W3. [Worker boundary](../../src/xrGame/Multiplayer/WorkerBoundary.h) [LuaJIT fixtures](../../src/test/multiplayer/portable/WorkerWeatherManagerTests.lua)
 
+**COOP-004 recurring worker emissions run in Boundary without an actor.** Call of Pripyat and Call of Chernobyl supply eligible maps, game-time delay ranges and authored weather effects. The worker starts one due emission after the weather update and waits for its own effect to finish before starting the next countdown. Portable tests cover pauses, catch-up, clock jumps, occupied weather and asset policy. Native verification remains pending at W3. [Emission scheduler](../../src/xrGame/Multiplayer/WorkerEmissionScheduler.h) [Boundary order](../../src/xrGame/Multiplayer/WorkerBoundary.h)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

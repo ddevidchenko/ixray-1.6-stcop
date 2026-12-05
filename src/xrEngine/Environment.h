@@ -340,6 +340,8 @@ public:
 	bool BeginWorkerWeather(u64 EnvironmentTime, f32 TimeFactor);
 	void AdvanceWorkerWeather(u64 EnvironmentTime, f32 TimeFactor);
 	void EndWorkerWeather();
+	[[nodiscard]] bool HasWorkerWeatherEffect(shared_str Name) const;
+	[[nodiscard]] u64 WorkerWeatherEffectId() const;
 	f32 WeatherKeyframeTime(u32 Index) const;
 
 	void					OnFrame				();

@@ -620,6 +620,31 @@ function WeatherManager:save(F)
 	set_save_marker(F, "save", true, "WeatherManager")
 end
 
+function get_worker_emission_policy()
+	local map = level.name()
+	if map == "l11_hospital" or map == "l13_generators" or
+		GetRegistryValue("ixray_global_options", "disable_emissions", false) == true then
+		return nil
+	end
+	local maps = ini_file("game.ltx")
+	if not maps:line_exist(map, "weathers") or maps:r_string(map, "weathers") ~= "atmosfear" then
+		return nil
+	end
+	local options = ini_file("atmosfear_default_settings.ltx")
+	local section = "atmosfear_default_parameters"
+	if options:line_exist(section, "opt_enable_blowout") and options:r_u32(section, "opt_enable_blowout") == 0 then
+		return nil
+	end
+	local frequency = options:line_exist(section, "opt_blowout_freq") and options:r_u32(section, "opt_blowout_freq") or 48
+	local minimum = math.floor(frequency / 2) * 3600
+	local maximum = frequency * 3600
+	return {
+		initial_min = minimum, initial_max = maximum,
+		repeat_min = minimum, repeat_max = maximum,
+		day_effect = "fx_blowout_day", night_effect = "fx_blowout_night",
+	}
+end
+
 function create_worker_update()
 	local manager
 	return function()

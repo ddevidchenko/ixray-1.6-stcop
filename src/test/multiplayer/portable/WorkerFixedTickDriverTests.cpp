@@ -193,7 +193,7 @@ bool CheckWeatherFixedTickCadence()
 									 { Clocks.Advance(Tick); },
 									 [&]
 									 { Weather.Advance(Clocks.Environment().Time()); },
-									 UpdateWeather);
+									 UpdateWeather, [] {});
 		};
 		const auto Plan = [&](u64)
 		{
@@ -259,7 +259,7 @@ bool CheckWeatherRejectedBoundary()
 																  [&]
 																  { Weather.Advance(Clocks.Environment().Time()); },
 																  [&]
-																  { ScriptTicks.push_back(Tick); }); },
+																  { ScriptTicks.push_back(Tick); }, [] {}); },
 									   [&](u64 Tick)
 									   {
 		Decisions.push_back(Tick);

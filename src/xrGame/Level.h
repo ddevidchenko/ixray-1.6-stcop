@@ -16,6 +16,7 @@
 #include "Multiplayer/LegacyClientStartup.h"
 #include "Multiplayer/ClientMapLifecycle.h"
 #include "Multiplayer/WorkerFixedTickDriver.h"
+#include "Multiplayer/WorkerEmissionScheduler.h"
 #include "Multiplayer/CoopActorInput.h"
 
 #include <limits>
@@ -327,6 +328,15 @@ protected:
 	bool MapWorkerStartup = false;
 	std::optional<Multiplayer::WorkerFixedTickDriver> WorkerTicks;
 	luabind::functor<void> UpdateWorkerWeather;
+	struct WorkerEmission
+	{
+		Multiplayer::WorkerEmissionScheduler Scheduler;
+		shared_str DayEffect;
+		shared_str NightEffect;
+	};
+	std::optional<WorkerEmission> Emission;
+	bool PrepareWorkerEmission();
+	void AdvanceWorkerEmission();
 	[[nodiscard]] bool AdvanceWorkerFrame();
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();

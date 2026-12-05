@@ -191,6 +191,10 @@ public:
 			return false;
 		}
 		Effect = EffectPlayback{std::move(Requested), Fade, Duration, Remaining ? Duration - std::min(Duration, *Remaining) : 0};
+		if (++EffectId == 0)
+		{
+			++EffectId;
+		}
 		return true;
 	}
 
@@ -198,6 +202,8 @@ public:
 	{
 		Effect.reset();
 	}
+
+	[[nodiscard]] u64 ActiveEffectId() const { return Effect ? EffectId : 0; }
 
 	const TrackId& CycleName() const { return Cycle.Name; }
 
@@ -308,5 +314,6 @@ private:
 	u64 Now;
 	std::optional<CycleChange> Pending;
 	std::optional<EffectPlayback> Effect;
+	u64 EffectId = 0;
 };
 } // namespace WorkerWeather

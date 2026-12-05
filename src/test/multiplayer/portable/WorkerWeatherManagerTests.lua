@@ -16,13 +16,16 @@ local function forbidden()
 end
 
 local function fixture()
-	local clock = {tick = 1, hour = 6, minute = 0, day = 1, map = "checkpoint", effect = false}
+	local clock = {tick = 1, hour = 6, minute = 0, day = 1, map = "checkpoint", effect = false, emissions_disabled = false}
 	local choices = {}
 	local maps = {checkpoint = {weathers = coc and "atmosfear" or soc and "default" or "dynamic_default"},
-		underground = {weathers = "indoor"}, story_map = {weathers = "story_only"}}
+		underground = {weathers = "indoor"}, story_map = {weathers = "story_only"},
+		zaton = {weathers = coc and "atmosfear" or "dynamic_default"},
+		l13_generators = {weathers = "atmosfear"}}
 	local graphs = {dynamic_default = {clear = 1}, atmosfear_clear = {clear = 1}}
 	local options = {atmosfear_default_parameters = {opt_night_brightness = "dark", opt_moon_phase = "8days",
-		opt_checkpoint_period_good = "clear", opt_checkpoint_period_good_length = 4}}
+		opt_checkpoint_period_good = "clear", opt_checkpoint_period_good_length = 4,
+		opt_enable_blowout = 1, opt_blowout_freq = 48}}
 	local function ini(data)
 		return {data = data, section_exist = function(_, name) return data[name] ~= nil end,
 			line_exist = function(_, name, key) return data[name] ~= nil and data[name][key] ~= nil end,
@@ -81,6 +84,10 @@ local function fixture()
 		end,
 		IXRLog = function() end, IXRLogUseFileLog = forbidden, IXRLogUseConsoleLog = forbidden,
 		printf = function() end,
+		GetRegistryValue = function(_, key)
+			expect(key, "disable_emissions", "worker policy reads the emission setting")
+			return clock.emissions_disabled
+		end,
 		time_global = forbidden, GetStorageVar = forbidden, SetStorageVar = forbidden,
 		ini_file_ex = forbidden, particles_object = forbidden, sound_object = forbidden,
 	}, {__index = _G})
@@ -93,10 +100,10 @@ local function fixture()
 		end})
 	end
 	setfenv(assert(loadfile(script)), env)()
-	return clock, choices, env
+	return clock, choices, env, options.atmosfear_default_parameters
 end
 
-local clock, choices, env = fixture()
+local clock, choices, env, defaults = fixture()
 local factory = assert(env.create_worker_update, variant .. ": missing worker weather factory")
 local update = factory()
 expect(type(update), "function", "the factory returns the map update callback")
@@ -145,4 +152,31 @@ if cs or soc then
 	local story_map_update = factory()
 	story_map_update()
 	expect(#choices, 4, "actor-only weather rules leave the native cycle in charge")
+end
+
+if cop or coc then
+	clock.map = "zaton"
+	local policy = assert(env.get_worker_emission_policy(), "outdoor map should supply an emission policy")
+	expect(policy.initial_min, (coc and 24 or 2) * 3600, "initial game-time delay")
+	expect(policy.initial_max, (coc and 48 or 4) * 3600, "maximum initial delay")
+	expect(policy.repeat_min, (coc and 24 or 12) * 3600, "minimum recurring delay")
+	expect(policy.repeat_max, (coc and 48 or 24) * 3600, "maximum recurring delay")
+	expect(policy.day_effect, coc and "fx_blowout_day" or "fx_surge_day_3", "authored day emission")
+	expect(policy.night_effect, coc and "fx_blowout_night" or policy.day_effect, "authored night emission")
+	clock.emissions_disabled = true
+	expect(env.get_worker_emission_policy(), nil, "the session emission setting disables automatic starts")
+	clock.emissions_disabled = false
+	if coc then
+		defaults.opt_enable_blowout = 0
+		expect(env.get_worker_emission_policy(), nil, "the AtmosFear defaults can disable automatic starts")
+		defaults.opt_enable_blowout = 1
+		defaults.opt_blowout_freq = 12
+		expect(env.get_worker_emission_policy().repeat_min, 6 * 3600, "configured blowout frequency sets the delay range")
+	end
+	clock.map = "underground"
+	expect(env.get_worker_emission_policy(), nil, "indoor maps have no recurring emissions")
+	clock.map = "l13_generators"
+	expect(env.get_worker_emission_policy(), nil, "excluded maps have no recurring emissions")
+else
+	expect(env.get_worker_emission_policy, nil, "story-driven packs have no default worker schedule")
 end

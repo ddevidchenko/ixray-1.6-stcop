@@ -19,6 +19,8 @@
 #include "ElectronicsProblemsManager.h"
 #include "ParticlesObject.h"
 
+#include <cmath>
+
 const char* CLevel::LoadMultiplayerGraph()
 {
 	if (ai().get_game_graph())
@@ -111,7 +113,62 @@ bool CLevel::PrepareMapWorkerLevel()
 		}
 		UpdateWorkerWeather = luabind::object_cast<luabind::functor<void>>(Update);
 	}
+	if (!PrepareWorkerEmission())
+	{
+		Msg("! Invalid worker emission policy");
+		return false;
+	}
 	Objects.Load();
+	return true;
+}
+
+namespace
+{
+u32 ReadEmissionDelay(const luabind::object& Policy, const char* Field)
+{
+	const luabind::object Value = Policy[Field];
+	const f64 Seconds = luabind::object_cast_nothrow<f64>(Value).value_or(0.0);
+	if (Seconds >= 1 && Seconds <= (std::numeric_limits<u32>::max)() && std::floor(Seconds) == Seconds)
+	{
+		return static_cast<u32>(Seconds);
+	}
+	return 0;
+}
+}
+
+bool CLevel::PrepareWorkerEmission()
+{
+	luabind::functor<luabind::object> ReadPolicy;
+	if (!ai().script_engine().functor("level_weathers.get_worker_emission_policy", ReadPolicy))
+	{
+		return true;
+	}
+	const luabind::object Policy = ReadPolicy();
+	if (Policy.type() == LUA_TNIL)
+	{
+		return true;
+	}
+	if (Policy.type() != LUA_TTABLE)
+	{
+		return false;
+	}
+
+	const Multiplayer::WorkerEmissionInterval Initial{ReadEmissionDelay(Policy, "initial_min"), ReadEmissionDelay(Policy, "initial_max")};
+	const Multiplayer::WorkerEmissionInterval Repeat{ReadEmissionDelay(Policy, "repeat_min"), ReadEmissionDelay(Policy, "repeat_max")};
+	const u64 GameTime = GetGameTime();
+	const u32 Seed = crc32(map_data.m_name.c_str(), map_data.m_name.size()) ^ static_cast<u32>(GameTime);
+	auto Scheduler = Multiplayer::WorkerEmissionScheduler::Start(GameTime, Initial, Repeat, Seed);
+	const luabind::object Day = Policy["day_effect"];
+	const luabind::object Night = Policy["night_effect"];
+	const auto DayEffect = luabind::object_cast_nothrow<const char*>(Day).value_or(nullptr);
+	const auto NightEffect = luabind::object_cast_nothrow<const char*>(Night).value_or(nullptr);
+	const auto& Environment = g_pGamePersistent->Environment();
+	if (!Scheduler || !DayEffect || !NightEffect ||
+		!Environment.HasWorkerWeatherEffect(DayEffect) || !Environment.HasWorkerWeatherEffect(NightEffect))
+	{
+		return false;
+	}
+	Emission.emplace(WorkerEmission{std::move(*Scheduler), DayEffect, NightEffect});
 	return true;
 }
 

@@ -9,6 +9,7 @@ namespace FixedTickPlayerInputTests { bool Run(); }
 namespace FixedTickPlayerActionTests { bool Run(); }
 namespace ActionResultDeliveryTests { bool Run(); }
 namespace WorkerFixedTickDriverTests { bool Run(); }
+namespace WorkerEmissionSchedulerTests { bool Run(); }
 namespace WorkerMovementTests { bool Run(); }
 namespace WorkerBulletAdvanceTests { bool Run(); }
 namespace WorkerFirearmExecutionTests { bool Run(); }
@@ -470,6 +471,7 @@ bool Run()
 	Passed &= FixedTickPlayerActionTests::Run();
 	Passed &= ActionResultDeliveryTests::Run();
 	Passed &= WorkerFixedTickDriverTests::Run();
+	Passed &= WorkerEmissionSchedulerTests::Run();
 	Passed &= WorkerMovementTests::Run();
 	Passed &= WorkerBulletAdvanceTests::Run();
 	Passed &= WorkerFirearmExecutionTests::Run();

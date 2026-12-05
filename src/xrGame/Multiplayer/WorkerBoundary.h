@@ -2,8 +2,8 @@
 
 namespace Multiplayer
 {
-template <class World, class Clocks, class Environment, class Weather>
-bool RunWorkerBoundary(World ApplyWorld, Clocks AdvanceClocks, Environment SampleWeather, Weather UpdateWeather)
+template <class World, class Clocks, class Environment, class Weather, class Emission>
+bool RunWorkerBoundary(World ApplyWorld, Clocks AdvanceClocks, Environment SampleWeather, Weather UpdateWeather, Emission UpdateEmission)
 {
 	if (!ApplyWorld())
 	{
@@ -12,6 +12,7 @@ bool RunWorkerBoundary(World ApplyWorld, Clocks AdvanceClocks, Environment Sampl
 	AdvanceClocks();
 	SampleWeather();
 	UpdateWeather();
+	UpdateEmission();
 	return true;
 }
 } // namespace Multiplayer

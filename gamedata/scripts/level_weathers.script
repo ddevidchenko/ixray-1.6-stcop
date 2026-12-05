@@ -327,6 +327,23 @@ function WeatherManager:advance_weather_minute()
 	end
 end
 
+function get_worker_emission_policy()
+	local map = level.name()
+	if map ~= "zaton" and map ~= "jupiter" and map ~= "pripyat" then
+		return nil
+	end
+	local weather = get_weather_for_level()
+	if (weather and string.find(weather, "indoor", 1, true)) or
+		GetRegistryValue("ixray_global_options", "disable_emissions", false) == true then
+		return nil
+	end
+	return {
+		initial_min = 2 * 3600, initial_max = 4 * 3600,
+		repeat_min = 12 * 3600, repeat_max = 24 * 3600,
+		day_effect = "fx_surge_day_3", night_effect = "fx_surge_day_3",
+	}
+end
+
 function create_worker_update()
 	local manager
 	return function()

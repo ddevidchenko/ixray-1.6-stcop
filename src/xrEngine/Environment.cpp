@@ -331,16 +331,21 @@ u64 WorkerWeatherMilliseconds(f64 Seconds)
 	return Milliseconds >= static_cast<f64>(Maximum) ? Maximum : static_cast<u64>(Milliseconds);
 }
 
+bool IsWorkerWeatherKeyframe(const CEnvDescriptor& Descriptor)
+{
+	const float Time = Descriptor.exec_time_loaded;
+	return !Descriptor.WeatherEffectPlaceholder && Time >= 0.f && Time <= DAY_LENGTH;
+}
+
 NativeWeatherTrack MakeWorkerWeatherTrack(shared_str Name, const CEnvironment::EnvVec& Descriptors)
 {
 	NativeWeatherTrack Track{std::move(Name), {}};
 	Track.Frames.reserve(Descriptors.size());
 	for (auto* Descriptor : Descriptors)
 	{
-		const float Time = Descriptor->exec_time_loaded;
-		if (!Descriptor->WeatherEffectPlaceholder && Time >= 0.f && Time <= DAY_LENGTH)
+		if (IsWorkerWeatherKeyframe(*Descriptor))
 		{
-			Track.Frames.push_back({WorkerWeatherMilliseconds(Time), Descriptor});
+			Track.Frames.push_back({WorkerWeatherMilliseconds(Descriptor->exec_time_loaded), Descriptor});
 		}
 	}
 	return Track;
@@ -389,6 +394,22 @@ void CEnvironment::EndWorkerWeather()
 	Current[0] = Current[1] = nullptr;
 	bWFX = false;
 	wfx_time = 0.f;
+}
+
+bool CEnvironment::HasWorkerWeatherEffect(shared_str Name) const
+{
+	if (!Name.size())
+	{
+		return false;
+	}
+	const auto Effect = WeatherFXs.find(Name);
+	return Effect != WeatherFXs.end() && std::any_of(Effect->second.begin(), Effect->second.end(),
+		[](const CEnvDescriptor* Descriptor) { return IsWorkerWeatherKeyframe(*Descriptor); });
+}
+
+u64 CEnvironment::WorkerWeatherEffectId() const
+{
+	return WorkerWeatherTimeline ? WorkerWeatherTimeline->ActiveEffectId() : 0;
 }
 
 bool CEnvironment::StartWorkerWeatherEffect(shared_str Name, std::optional<u64> Remaining)

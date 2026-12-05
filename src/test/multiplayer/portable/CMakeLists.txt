@@ -50,6 +50,7 @@ add_executable(TestMultiplayerUnit
     CoopLanAdmissionTests.cpp
     AuthoritativeMapTests.cpp
     WorkerFixedTickDriverTests.cpp
+    WorkerEmissionSchedulerTests.cpp
     StalkerFiringCycleTests.cpp
     WorkerStalkerFirearmTests.cpp
     WorkerStalkerSteeringTests.cpp

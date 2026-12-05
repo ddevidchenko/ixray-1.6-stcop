@@ -160,6 +160,19 @@ bool CheckCoordinator(const fs::path& Directory)
 		ReadTransferJournal(File, Survivor) == TransferJournalRecord{Fenced, {}, Frozen.Payload} &&
 		Active.Commit() && Active.LastCommit() == Committed &&
 		ReadTransferJournal(File, Survivor) == TransferJournalRecord{Arriving, Committed, Frozen.Payload});
+	const auto Arrive = Transfer.NextCommand();
+	const MapWorker Replacement{Destination.Worker.Map, Destination.Worker.Incarnation + 1};
+	if (!Arrive || !Active.Accept(Destination.Worker, {{*Arrive, true, 0}, {}}) ||
+		!Transfer.Begin(Fenced.Transfer + 1, Source.Worker, 3) || !Transfer.WorkerStopped(Destination.Worker) ||
+		!Transfer.RestoreOn(Replacement))
+	{
+		return false;
+	}
+	const auto Recovery = Transfer.RecoveryState();
+	Passed &= Expect("a worker lost during the next prepare restores the last durable commit with a fresh lease",
+		Recovery && Active.SaveLease() && ReadTransferJournal(File, Survivor) == TransferJournalRecord{
+			{Survivor, Committed.Transfer, Recovery->Owner, Recovery->LastGeneration, Committed.Arrival, Committed.Snapshot},
+			Committed, Frozen.Payload});
 	return Passed;
 }
 

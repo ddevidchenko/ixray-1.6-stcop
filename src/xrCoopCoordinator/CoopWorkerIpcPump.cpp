@@ -86,6 +86,12 @@ void WorkerIpcPump::RequestStop() noexcept
 	Process.RequestStop();
 }
 
+std::optional<int> WorkerIpcPump::Terminate() noexcept
+{
+	RequestStop();
+	return Process.ForceStop(0);
+}
+
 std::optional<int> WorkerIpcPump::Stop() noexcept
 {
 	Pending = Operation::None;

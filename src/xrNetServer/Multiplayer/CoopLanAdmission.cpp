@@ -3,7 +3,9 @@
 #include "WireEndian.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <limits>
+#include <string>
 #include <utility>
 
 namespace Multiplayer::Coop
@@ -70,14 +72,15 @@ std::optional<LanGrant> DecodeLanGrant(xr_span<const u8> Bytes) noexcept
 	return Detail::ValidGrant(Grant) ? std::optional(Grant) : std::nullopt;
 }
 
-LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot)
-	: World(World), InitialMap(InitialMap), InitialSnapshot(std::move(InitialSnapshot))
+LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot,
+	std::filesystem::path JournalDirectory)
+	: World(World), InitialMap(InitialMap), InitialSnapshot(std::move(InitialSnapshot)), JournalDirectory(std::move(JournalDirectory))
 {
 }
 
 LanAdmissions::Resident::Resident(LanJoinKey Key, TransportPeer Peer, u32 Sequence, TransferSubject Survivor,
-	MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot)
-	: Key(Key), Peer(Peer), Sequence(Sequence), Transfer(Survivor, Lease, InitialSnapshotReference, InitialSnapshot)
+	MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot, std::filesystem::path Journal)
+	: Key(Key), Peer(Peer), Sequence(Sequence), Transfer(Survivor, Lease, InitialSnapshotReference, InitialSnapshot, std::move(Journal))
 {
 }
 
@@ -91,10 +94,6 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 	const auto Reject = [&](Wire::AdmissionRejectReason Reason) {
 		return LanReply{Peer, Wire::AdmissionReject{Hello->MessageSequence, Reason}};
 	};
-	if (!InitialMapAvailable)
-	{
-		return Reject(Wire::AdmissionRejectReason::ServerBusy);
-	}
 	if (Hello->Rules != LanAdmissionRules)
 	{
 		return Reject(Wire::AdmissionRejectReason::IncompatibleRules);
@@ -129,6 +128,11 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 	}
 	if (MatchingKey)
 	{
+		const auto Recovery = MatchingKey->Transfer.State().RecoveryState();
+		if (MatchingKey->Quarantined || !Recovery || (!InitialMapAvailable && Recovery->Owner.Worker == InitialMap))
+		{
+			return Reject(Wire::AdmissionRejectReason::ServerBusy);
+		}
 		if (MatchingKey->Peer.Handle && MatchingKey->Peer != Peer)
 		{
 			return Reject(Wire::AdmissionRejectReason::CredentialsRejected);
@@ -137,14 +141,20 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 		MatchingKey->Sequence = Hello->MessageSequence;
 		return Grant(*MatchingKey);
 	}
+	if (!InitialMapAvailable)
+	{
+		return Reject(Wire::AdmissionRejectReason::ServerBusy);
+	}
 	if (!Free || LastProfile == std::numeric_limits<u64>::max())
 	{
 		return Reject(Wire::AdmissionRejectReason::ServerFull);
 	}
 	try
 	{
-		Free->emplace(Key, Peer, Hello->MessageSequence, TransferSubject{World, LastProfile + 1, 1},
-			MapLease{InitialMap, 1}, InitialSnapshot);
+		const TransferSubject Survivor{World, LastProfile + 1, 1};
+		const auto Journal = JournalDirectory.empty() ? std::filesystem::path{} :
+			JournalDirectory / (std::to_string(Survivor.Profile) + "-" + std::to_string(Survivor.Life) + ".ctj");
+		Free->emplace(Key, Peer, Hello->MessageSequence, Survivor, MapLease{InitialMap, 1}, InitialSnapshot, Journal);
 		++LastProfile;
 	}
 	catch (...)
@@ -164,7 +174,9 @@ void LanAdmissions::Disconnect(TransportPeer Peer) noexcept
 	{
 		if (Slot && Slot->Peer == Peer)
 		{
-			if (&*Slot != InFlight && Slot->Transfer.State().Phase() == TransferPhase::Activating)
+			const auto Recovery = Slot->Transfer.State().RecoveryState();
+			if (!Slot->InFlight && Recovery && Recovery->Owner.Generation == 1 &&
+				Slot->Transfer.State().Phase() == TransferPhase::Activating)
 			{
 				Slot.reset(); // Nothing reached the worker, so there is no body to retain.
 			}
@@ -177,31 +189,91 @@ void LanAdmissions::Disconnect(TransportPeer Peer) noexcept
 	}
 }
 
-std::size_t LanAdmissions::DisableInitialMap(xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept
+std::size_t LanAdmissions::DisableWorker(MapWorker Worker, xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept
 {
-	InitialMapAvailable = false;
-	InFlight = nullptr;
+	if (Worker == InitialMap)
+	{
+		InitialMapAvailable = false;
+	}
 	std::size_t Count = 0;
 	for (auto& Entry : Residents)
 	{
-		if (Entry && Entry->Peer.Handle)
+		const auto Recovery = Entry ? Entry->Transfer.State().RecoveryState() : std::nullopt;
+		if (Recovery && Recovery->Owner.Worker == Worker && Entry->Peer.Handle)
 		{
-			Peers[Count++] = std::exchange(Entry->Peer, {});
+			const auto Peer = Entry->Peer;
+			Peers[Count++] = Peer;
+			Disconnect(Peer);
 		}
 	}
 	return Count;
 }
 
+void LanAdmissions::WorkerStopped(MapWorker Worker) noexcept
+{
+	for (auto& Entry : Residents)
+	{
+		if (!Entry || Entry->Quarantined)
+		{
+			continue;
+		}
+		if (Entry->InFlight && Entry->InFlight->Lease.Worker == Worker)
+		{
+			Entry->InFlight.reset();
+		}
+		(void)Entry->Transfer.State().WorkerStopped(Worker);
+	}
+}
+
+bool LanAdmissions::NeedsReplacement(MapWorker Worker) const noexcept
+{
+	return std::ranges::any_of(Residents, [&](const auto& Entry) {
+		if (!Entry || Entry->Quarantined || Entry->Transfer.State().Phase() != TransferPhase::WaitingForWorker)
+		{
+			return false;
+		}
+		const auto Recovery = Entry->Transfer.State().RecoveryState();
+		return Recovery && Recovery->Owner.Worker == Worker;
+	});
+}
+
+void LanAdmissions::WorkerReplaced(MapWorker Worker) noexcept
+{
+	if (Worker.Map == InitialMap.Map && Worker.Incarnation > InitialMap.Incarnation)
+	{
+		InitialMap = Worker;
+		InitialMapAvailable = true;
+	}
+	for (auto& Entry : Residents)
+	{
+		if (Entry && !Entry->Quarantined)
+		{
+			(void)Entry->Transfer.State().RestoreOn(Worker);
+		}
+	}
+}
+
 std::optional<EntityRef> LanAdmissions::BodyFor(TransportPeer Peer) const noexcept
 {
-	if (Peer.Handle)
+	for (const auto& Entry : Residents)
 	{
-		for (const auto& Entry : Residents)
+		if (Entry && Peer.Handle && Entry->Peer == Peer && Grant(*Entry))
 		{
-			if (Entry && Entry->Peer == Peer)
-			{
-				return Entry->Body;
-			}
+			return Entry->Body;
+		}
+	}
+	return {};
+}
+
+std::optional<MapWorker> LanAdmissions::WorkerFor(TransportPeer Peer) const noexcept
+{
+	for (const auto& Entry : Residents)
+	{
+		if (Entry && !Entry->Quarantined && Peer.Handle && Entry->Peer == Peer)
+		{
+			// During handoff, the current authoritative map still receives its scope's packets.
+			const auto Recovery = Entry->Transfer.State().RecoveryState();
+			return Recovery ? std::optional(Recovery->Owner.Worker) : std::nullopt;
 		}
 	}
 	return {};
@@ -211,53 +283,132 @@ std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexce
 {
 	const auto& State = Entry.Transfer.State();
 	const auto Lease = State.RecoveryState();
-	if (!Entry.Peer.Handle || !Lease || !State.CanPublish(Lease->Subject, Lease->Owner))
+	if (!Entry.Peer.Handle || Entry.Quarantined || !Lease || !State.CanPublish(Lease->Subject, Lease->Owner))
 	{
 		return {};
 	}
 	return LanReply{Entry.Peer, LanGrant{Lease->Subject, Lease->Owner, static_cast<u32>(Entry.Peer.Generation), Entry.Sequence}};
 }
 
-std::optional<WorkerCommand> LanAdmissions::BeginActivation() noexcept
+bool LanAdmissions::BeginTransfer(TransferSubject Survivor, MapLease Source, EntityRef Body, u64 TransferId,
+	MapWorker Destination, u32 Arrival) noexcept
 {
-	if (!InitialMapAvailable || InFlight)
+	for (auto& Entry : Residents)
+	{
+		if (Entry && !Entry->Quarantined && Entry->Body == Body && Entry->Transfer.State().CanPublish(Survivor, Source))
+		{
+			return !JournalDirectory.empty() && Entry->Transfer.State().Begin(TransferId, Destination, Arrival);
+		}
+	}
+	return false;
+}
+
+void LanAdmissions::CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept
+{
+	for (auto& Entry : Residents)
+	{
+		if (!Entry || Entry->Quarantined || Entry->Transfer.State().Phase() != TransferPhase::AwaitingCommit)
+		{
+			continue;
+		}
+		const auto Destination = Entry->Transfer.State().DestinationWorker();
+		if (Destination && std::ranges::find(Available, *Destination) != Available.end())
+		{
+			if (!Entry->Transfer.Commit() && Entry->Transfer.State().Phase() == TransferPhase::RecoveryRequired)
+			{
+				Entry->Quarantined = true;
+				std::fprintf(stderr, "COOP-003 coordinator phase=transfer-journal-indeterminate\n");
+			}
+		}
+	}
+}
+
+std::optional<LanWorkerCommand> LanAdmissions::BeginWorkerCommand(MapWorker Worker) noexcept
+{
+	if ((Worker == InitialMap && !InitialMapAvailable) || std::ranges::any_of(Residents, [&](const auto& Entry) {
+		return Entry && Entry->InFlight && Entry->InFlight->Lease.Worker == Worker;
+	}))
 	{
 		return {};
 	}
 	std::optional<WorkerCommand> Next;
-	for (auto& Slot : Residents)
+	Resident* Selected = nullptr;
+	for (auto& Entry : Residents)
 	{
-		if (!Slot)
+		if (!Entry || Entry->InFlight || Entry->Quarantined)
 		{
 			continue;
 		}
-		const auto Candidate = Slot->Transfer.State().NextCommand();
-		if (Candidate && Candidate->Operation == WorkerOperation::Activate &&
-			(!Next || Candidate->Subject.Profile < Next->Subject.Profile))
+		const auto Candidate = Entry->Transfer.State().NextCommand();
+		if (Candidate && Candidate->Lease.Worker == Worker && (!Next || Candidate->Subject.Profile < Next->Subject.Profile))
 		{
 			Next = Candidate;
-			InFlight = &*Slot;
+			Selected = &*Entry;
 		}
 	}
-	return Next;
+	if (!Selected)
+	{
+		return {};
+	}
+	xr_span<const u8> Snapshot;
+	if (Next->Operation == WorkerOperation::Activate)
+	{
+		if (!Selected->Transfer.SaveLease())
+		{
+			Selected->Quarantined = true;
+			std::fprintf(stderr, "COOP-003 coordinator phase=transfer-lease-write-failed profile=%llu\n",
+				static_cast<unsigned long long>(Next->Subject.Profile));
+			return {};
+		}
+		Snapshot = Selected->Transfer.Snapshot();
+	}
+	Selected->InFlight = Next;
+	return LanWorkerCommand{*Next, Snapshot};
 }
 
-xr_span<const u8> LanAdmissions::ActivationSnapshot() const noexcept
-{
-	return InFlight ? InFlight->Transfer.Snapshot() : xr_span<const u8>{};
-}
-
-std::expected<std::optional<LanReply>, LanActivationError> LanAdmissions::CompleteActivation(
+std::expected<std::optional<LanReply>, LanTransferError> LanAdmissions::CompleteWorkerCommand(
 	MapWorker Worker, const Ipc::WorkerExchange& Result)
 {
-	const auto& Body = Result.Reply.Body;
-	if (!InFlight || Result.Reply.Command.Operation != WorkerOperation::Activate ||
-		(Body && (!Body->IsAssigned() || Body->LifeId != Result.Reply.Command.Subject.Life)) ||
-		!InFlight->Transfer.Accept(Worker, Result))
+	const auto& Reply = Result.Reply;
+	for (auto& Entry : Residents)
 	{
-		return std::unexpected(LanActivationError::UnexpectedWorkerReply);
+		if (!Entry || Entry->InFlight != Reply.Command || Reply.Command.Lease.Worker != Worker)
+		{
+			continue;
+		}
+		if (Entry->Transfer.State().NextCommand() != Reply.Command)
+		{
+			Entry->InFlight.reset(); // The other worker stopped while this validated reply was in transit.
+			return std::nullopt;
+		}
+		if (Reply.Body && (!Reply.Body->IsAssigned() || Reply.Body->LifeId != Reply.Command.Subject.Life))
+		{
+			return std::unexpected(LanTransferError::UnexpectedWorkerReply);
+		}
+		if (!Entry->Transfer.Accept(Worker, Result))
+		{
+			if (Entry->Transfer.HasJournalError())
+			{
+				Entry->InFlight.reset();
+				Entry->Quarantined = true;
+				std::fprintf(stderr, "COOP-003 coordinator phase=transfer-fence-write-failed profile=%llu\n",
+					static_cast<unsigned long long>(Reply.Command.Subject.Profile));
+				return std::nullopt;
+			}
+			return std::unexpected(LanTransferError::UnexpectedWorkerReply);
+		}
+		Entry->InFlight.reset();
+		if (Reply.Command.Operation == WorkerOperation::Activate)
+		{
+			Entry->Body = Reply.Body;
+			return Grant(*Entry);
+		}
+		if (Reply.Command.Operation == WorkerOperation::Fence)
+		{
+			Entry->Body.reset();
+		}
+		return std::nullopt;
 	}
-	InFlight->Body = Body;
-	return Grant(*std::exchange(InFlight, nullptr));
+	return std::unexpected(LanTransferError::UnexpectedWorkerReply);
 }
 }

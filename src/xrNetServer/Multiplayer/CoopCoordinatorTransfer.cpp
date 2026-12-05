@@ -17,7 +17,12 @@ CoordinatorTransfer::CoordinatorTransfer(TransferJournalRecord Saved, std::files
 
 bool CoordinatorTransfer::SaveLease() const noexcept
 {
-	const auto Recovery = Transfer.RecoveryState();
+	auto Recovery = Transfer.RecoveryState();
+	if (Recovery && Committed)
+	{
+		// A later prepare can advance the in-memory transfer ID without changing the saved snapshot.
+		Recovery->Transfer = Committed->Transfer;
+	}
 	return Recovery && (Journal.empty() ||
 		WriteTransferJournal(Journal, *Recovery, Committed, Retained) == TransferWriteResult::Stored);
 }
@@ -45,6 +50,7 @@ bool CoordinatorTransfer::Accept(MapWorker Worker, const Ipc::WorkerExchange& Ex
 	auto Captured = Exchange.Payload;
 	if (!Journal.empty() && WriteTransferJournal(Journal, *Frozen, {}, Captured) != TransferWriteResult::Stored)
 	{
+		JournalFailed = true;
 		return false;
 	}
 	if (!Transfer.AcceptReply(Reply))

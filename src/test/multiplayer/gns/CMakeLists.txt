@@ -36,7 +36,7 @@ add_test(NAME Multiplayer.GnsOutgoingTrafficPressure COMMAND TestMultiplayerGns 
 set_tests_properties(Multiplayer.GnsOutgoingTrafficPressure PROPERTIES LABELS multiplayer TIMEOUT 12)
 
 if(TARGET CoopCoordinatorRuntime)
-    add_executable(TestCoopCoordinator CoopCoordinatorTests.cpp CoopMapReplicationTests.cpp
+    add_executable(TestCoopCoordinator CoopCoordinatorTests.cpp CoopMapReplicationTests.cpp CoopDurableTransferTests.cpp
         ../../../xrGame/Multiplayer/CoopRenderedSession.cpp)
     target_link_libraries(TestCoopCoordinator PRIVATE CoopCoordinatorRuntime)
     add_dependencies(TestCoopCoordinator CoopCoordinator)
@@ -44,6 +44,7 @@ if(TARGET CoopCoordinatorRuntime)
     add_test(NAME Multiplayer.CoopCoordinatorReplication COMMAND TestCoopCoordinator --replication-state)
     add_test(NAME Multiplayer.CoopCoordinatorReplicationProcess COMMAND TestCoopCoordinator --fixture-replication $<TARGET_FILE:CoopCoordinator>)
     add_test(NAME Multiplayer.CoopRenderedSessionsGns COMMAND TestCoopCoordinator --fixture-rendered-session $<TARGET_FILE:CoopCoordinator>)
+    add_test(NAME Multiplayer.CoopCoordinatorDurableTransfers COMMAND TestCoopCoordinator --fixture-durable-transfers)
     add_test(NAME Multiplayer.CoopWorkerIpcIsolation COMMAND TestCoopCoordinator --fixture-worker-ipc-isolation)
     add_test(NAME Multiplayer.CoopCoordinatorFailedWorker COMMAND TestCoopCoordinator --fixture-failed-worker $<TARGET_FILE:CoopCoordinator>)
     add_test(NAME Multiplayer.CoopRenderedReplacementGns COMMAND TestCoopCoordinator --fixture-rendered-replacement)
@@ -51,5 +52,5 @@ if(TARGET CoopCoordinatorRuntime)
     add_test(NAME Multiplayer.CoopCoordinatorProcess COMMAND TestCoopCoordinator --fixture-coordinator $<TARGET_FILE:CoopCoordinator>)
     add_test(NAME Multiplayer.CoopCoordinatorAdmission COMMAND TestCoopCoordinator --fixture-admission $<TARGET_FILE:CoopCoordinator>)
     set_tests_properties(Multiplayer.CoopCoordinatorProcess Multiplayer.CoopCoordinatorAdmission Multiplayer.CoopCoordinatorReplicationProcess Multiplayer.CoopRenderedSessionsGns Multiplayer.CoopCoordinatorFailedWorker PROPERTIES LABELS multiplayer TIMEOUT 20)
-    set_tests_properties(Multiplayer.CoopCoordinatorListener Multiplayer.CoopCoordinatorReplication Multiplayer.CoopRenderedReplacementGns Multiplayer.CoopWorkerIpcIsolation PROPERTIES LABELS multiplayer TIMEOUT 20)
+    set_tests_properties(Multiplayer.CoopCoordinatorListener Multiplayer.CoopCoordinatorReplication Multiplayer.CoopRenderedReplacementGns Multiplayer.CoopWorkerIpcIsolation Multiplayer.CoopCoordinatorDurableTransfers PROPERTIES LABELS multiplayer TIMEOUT 20)
 endif()

@@ -24,6 +24,8 @@ public:
 	[[nodiscard]] bool BeginGameplay(const Ipc::GameplayRequest&, u32 TimeoutMs) noexcept;
 	[[nodiscard]] bool BeginMapGameplay(Ipc::MapGameplayKey, xr_span<const Ipc::MapGameplayInput>, u32 TimeoutMs) noexcept;
 	[[nodiscard]] std::optional<WorkerIpcUpdate> Poll() noexcept;
+	[[nodiscard]] std::optional<int> PollExit() noexcept { return Process.PollExit(); }
+	[[nodiscard]] std::optional<int> Terminate() noexcept;
 	void RequestStop() noexcept;
 	[[nodiscard]] std::optional<int> Stop() noexcept;
 

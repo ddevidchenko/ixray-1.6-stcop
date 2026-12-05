@@ -109,6 +109,10 @@ struct CoordinatorMap
 	u64 NextCapture = 0;
 	u32 LastRequest = 0;
 	bool Failed = false;
+	bool ExitConfirmed = false;
+	bool TerminationRequested = false;
+	bool CanReplace = true;
+	u64 FailedAt = 0;
 };
 
 class Coordinator : private IMapReplicationTransport
@@ -124,13 +128,21 @@ public:
 		int Result = 1;
 		auto Snapshot = EncodeSurvivorSnapshot({});
 		World = {std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
-		if (Snapshot && StartWorkers(Settings))
+		RunPrefix = "coop-native-coordinator-" + std::to_string(World.ServerSession) + "-";
+		const auto Journal = fs::path("coop-survivors-" + std::to_string(World.ServerSession));
+		std::error_code Error;
+		const bool JournalReady = fs::create_directory(Journal, Error);
+		if (Snapshot && JournalReady && StartWorkers(Settings))
 		{
-			Admissions.emplace(World, Workers.front()->Pipe.Identity(), std::move(*Snapshot));
+			Admissions.emplace(World, Workers.front()->Pipe.Identity(), std::move(*Snapshot), Journal);
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
-			Result = Pump(Settings.RunTimeMs);
+			Result = Pump(Settings);
+		}
+		if (!JournalReady)
+		{
+			std::fprintf(stderr, "Could not create survivor journal directory %s\n", Journal.string().c_str());
 		}
 		Listener.Close();
 		for (const auto& Worker : Workers)
@@ -146,35 +158,44 @@ public:
 				std::fprintf(stderr, "COOP-003 coordinator phase=worker-stop-failed map=%u\n", Worker->Pipe.Identity().Map);
 				Stopped = false;
 			}
-			if (Worker->Failed)
-			{
-				Result = 1;
-			}
 		}
 		Workers.clear();
 		std::puts(Stopped ? "COOP-003 coordinator phase=stopped" : "COOP-003 coordinator phase=stop-failed");
-		return Stopped ? Result : 1;
+		return Stopped && !HadWorkerFailure ? Result : 1;
 	}
 
 private:
+	std::unique_ptr<CoordinatorMap> StartWorker(const Options& Settings, MapWorker Identity)
+	{
+		const auto& Map = Settings.Maps[Identity.Map];
+		auto Overlay = RunPrefix + std::to_string(Identity.Map);
+		if (Identity.Incarnation != 1)
+		{
+			Overlay += "-" + std::to_string(Identity.Incarnation);
+		}
+		std::error_code Error;
+		if (!fs::create_directory(Overlay, Error))
+		{
+			std::fprintf(stderr, "Could not create worker overlay %s\n", Overlay.c_str());
+			return {};
+		}
+		const NativeWorkerLaunch Launch(Settings.Engine, Identity, Map, Overlay.c_str());
+		auto Worker = std::make_unique<CoordinatorMap>(World, Identity, Launch.Get(), Map, Settings.MapVersion);
+		if (!Worker->Pipe.IsOpen())
+		{
+			std::fprintf(stderr, "Could not start worker for %s. %s\n", Map.c_str(), SDL_GetError());
+			return {};
+		}
+		return Worker;
+	}
+
 	bool StartWorkers(const Options& Settings)
 	{
-		const auto Prefix = "coop-native-coordinator-" + std::to_string(SDL_GetPerformanceCounter()) + "-";
-		for (const auto& Map : Settings.Maps)
+		for (std::size_t Index = 0; Index < Settings.Maps.size(); ++Index)
 		{
-			const MapWorker Identity{static_cast<u32>(Workers.size()), 1};
-			const auto Overlay = Prefix + std::to_string(Identity.Map);
-			std::error_code Error;
-			if (!fs::create_directory(Overlay, Error))
+			auto Worker = StartWorker(Settings, {static_cast<u32>(Index), 1});
+			if (!Worker)
 			{
-				std::fprintf(stderr, "Could not create worker overlay %s\n", Overlay.c_str());
-				return false;
-			}
-			const NativeWorkerLaunch Launch(Settings.Engine, Identity, Map, Overlay.c_str());
-			auto Worker = std::make_unique<CoordinatorMap>(World, Identity, Launch.Get(), Map, Settings.MapVersion);
-			if (!Worker->Pipe.IsOpen())
-			{
-				std::fprintf(stderr, "Could not start worker for %s. %s\n", Map.c_str(), SDL_GetError());
 				return false;
 			}
 			Workers.push_back(std::move(Worker));
@@ -182,15 +203,30 @@ private:
 		return true;
 	}
 
+	CoordinatorMap* FindWorker(MapWorker Worker) noexcept
+	{
+		if (Worker.Map < Workers.size())
+		{
+			auto& Map = Workers[Worker.Map];
+			if (!Map->Failed && Map->Pipe.Identity() == Worker)
+			{
+				return Map.get();
+			}
+		}
+		return nullptr;
+	}
+
 	static void Dispatch(void* Context, const TransportEvent& Event) noexcept
 	{
 		auto& Host = *static_cast<Coordinator*>(Context);
-		auto& Replication = Host.Workers.front()->Replication;
 		if (Event.Kind == TransportEventKind::Disconnected)
 		{
-			if (Replication)
+			for (const auto& Worker : Host.Workers)
 			{
-				Replication->Disconnect(Event.Peer);
+				if (Worker->Replication)
+				{
+					Worker->Replication->Disconnect(Event.Peer);
+				}
 			}
 			Host.Admissions->Disconnect(Event.Peer);
 			return;
@@ -201,12 +237,22 @@ private:
 		}
 		const auto Packet = Event.GetPayload();
 		const auto Envelope = Wire::DecodeEnvelope(Packet);
-		if (Replication && Envelope && Envelope->Header.Type != Wire::MessageType::ClientHello)
+		if (!Envelope)
 		{
-			Replication->Receive(Event.Peer, Packet, SDL_GetTicks());
 			return;
 		}
-		Host.Reply(Host.Admissions->Receive(Event.Peer, Packet));
+		if (Envelope->Header.Type == Wire::MessageType::ClientHello)
+		{
+			Host.Reply(Host.Admissions->Receive(Event.Peer, Packet));
+			return;
+		}
+		if (const auto Identity = Host.Admissions->WorkerFor(Event.Peer))
+		{
+			if (auto* Map = Host.FindWorker(*Identity); Map && Map->Replication)
+			{
+				Map->Replication->Receive(Event.Peer, Packet, SDL_GetTicks());
+			}
+		}
 	}
 
 	ReliableSendAttempt SendReliable(TransportPeer Peer, xr_span<const u8> Packet) noexcept override
@@ -235,13 +281,17 @@ private:
 		std::size_t Length = 0;
 		if (const auto* Grant = std::get_if<LanGrant>(&Response->Message))
 		{
-			// Initial admissions still originate on the first configured map.
-			if (auto& Replication = Workers.front()->Replication)
+			auto* Map = FindWorker(Grant->Lease.Worker);
+			if (!Map)
+			{
+				return;
+			}
+			if (Map->Replication)
 			{
 				const auto Body = Admissions->BodyFor(Response->Peer);
-				if (!Body || !Replication->Admit(Response->Peer, *Grant, *Body, SDL_GetTicks()))
+				if (!Body || !Map->Replication->Admit(Response->Peer, *Grant, *Body, SDL_GetTicks()))
 				{
-					Replication->Disconnect(Response->Peer);
+					Map->Replication->Disconnect(Response->Peer);
 					ClosePeer(Response->Peer);
 				}
 				return;
@@ -262,6 +312,8 @@ private:
 	void DisableWorker(CoordinatorMap& Map, std::optional<int> ExitCode = {}) noexcept
 	{
 		Map.Failed = true;
+		Map.FailedAt = SDL_GetTicks();
+		HadWorkerFailure = true;
 		Map.Pipe.RequestStop();
 		const auto Identity = Map.Pipe.Identity();
 		if (ExitCode)
@@ -280,29 +332,79 @@ private:
 			Map.Replication->ClosePeers(*this);
 			Map.Replication.reset();
 		}
-		if (&Map == Workers.front().get())
+		xr_array<TransportPeer, MaxLanSurvivors> Peers;
+		const auto Count = Admissions->DisableWorker(Identity, Peers);
+		for (const auto& Peer : xr_span(Peers).first(Count))
 		{
-			xr_array<TransportPeer, MaxLanSurvivors> Peers;
-			const auto Count = Admissions->DisableInitialMap(Peers);
-			for (const auto& Peer : xr_span(Peers).first(Count))
+			Listener.Disconnect(Peer);
+		}
+		if (ExitCode)
+		{
+			ConfirmExit(Map);
+		}
+	}
+
+	void ConfirmExit(CoordinatorMap& Map) noexcept
+	{
+		Map.ExitConfirmed = true;
+		Admissions->WorkerStopped(Map.Pipe.Identity());
+	}
+
+	void PollQuarantinedWorker(CoordinatorMap& Map, u64 Now) noexcept
+	{
+		if (Map.ExitConfirmed)
+		{
+			return;
+		}
+		if (Map.Pipe.PollExit())
+		{
+			ConfirmExit(Map);
+			return;
+		}
+		constexpr u64 StopGraceMs = 5000;
+		if (!Map.TerminationRequested && Now - Map.FailedAt >= StopGraceMs)
+		{
+			Map.TerminationRequested = true;
+			if (Map.Pipe.Terminate())
 			{
-				Listener.Disconnect(Peer);
+				ConfirmExit(Map);
 			}
+		}
+	}
+
+	void ReplaceWorker(const Options& Settings, std::unique_ptr<CoordinatorMap>& Map)
+	{
+		const auto Previous = Map->Pipe.Identity();
+		if (!Map->ExitConfirmed || !Map->CanReplace || !Admissions->NeedsReplacement(Previous) || Previous.Incarnation == u64(-1))
+		{
+			return;
+		}
+		Map->CanReplace = false;
+		const MapWorker Next{Previous.Map, Previous.Incarnation + 1};
+		if (auto Replacement = StartWorker(Settings, Next))
+		{
+			// A replacement must acknowledge a restored life before another automatic restart.
+			Replacement->CanReplace = false;
+			Map = std::move(Replacement);
+			Admissions->WorkerReplaced(Next);
+			std::printf("COOP-003 coordinator phase=worker-replaced map=%u incarnation=%llu\n",
+				Next.Map, static_cast<unsigned long long>(Next.Incarnation));
+			std::fflush(stdout);
 		}
 	}
 
 	bool ApplyUpdate(CoordinatorMap& Map, const WorkerIpcUpdate& Update, u64 Now)
 	{
-		if (const auto* Activation = std::get_if<WorkerExchange>(&Update))
+		if (const auto* Exchange = std::get_if<WorkerExchange>(&Update))
 		{
-			if (&Map != Workers.front().get())
-			{
-				return false;
-			}
-			const auto Response = Admissions->CompleteActivation(Map.Pipe.Identity(), *Activation);
+			const auto Response = Admissions->CompleteWorkerCommand(Map.Pipe.Identity(), *Exchange);
 			if (!Response)
 			{
 				return false;
+			}
+			if (Exchange->Reply.Command.Operation == WorkerOperation::Activate && Exchange->Reply.Accepted)
+			{
+				Map.CanReplace = true;
 			}
 			Reply(*Response);
 			return true;
@@ -323,13 +425,10 @@ private:
 
 	bool BeginWorkerRequest(CoordinatorMap& Map, u64 Now)
 	{
-		if (&Map == Workers.front().get())
+		if (const auto Request = Admissions->BeginWorkerCommand(Map.Pipe.Identity()))
 		{
-			constexpr u32 ActivationTimeoutMs = 90000;
-			if (const auto Command = Admissions->BeginActivation())
-			{
-				return Map.Pipe.BeginExchange(*Command, ActivationTimeoutMs, Admissions->ActivationSnapshot());
-			}
+			constexpr u32 TransferTimeoutMs = 90000;
+			return Map.Pipe.BeginExchange(Request->Command, TransferTimeoutMs, Request->Snapshot);
 		}
 		if (!Map.Replication)
 		{
@@ -352,10 +451,11 @@ private:
 		return true;
 	}
 
-	void PumpWorker(CoordinatorMap& Map, u64 Now)
+	void PollWorker(CoordinatorMap& Map, u64 Now)
 	{
 		if (Map.Failed)
 		{
+			PollQuarantinedWorker(Map, Now);
 			return;
 		}
 		if (const auto Update = Map.Pipe.Poll())
@@ -371,6 +471,14 @@ private:
 				return;
 			}
 		}
+	}
+
+	void ScheduleWorker(CoordinatorMap& Map, u64 Now)
+	{
+		if (Map.Failed)
+		{
+			return;
+		}
 		if (Map.Replication)
 		{
 			Map.Replication->Pump(*this, Now);
@@ -381,10 +489,12 @@ private:
 		}
 	}
 
-	int Pump(u32 RunTimeMs)
+	int Pump(const Options& Settings)
 	{
 		const auto Started = SDL_GetTicks();
-		while (!g_StopRequested && (!RunTimeMs || SDL_GetTicks() - Started < RunTimeMs))
+		std::vector<MapWorker> Available;
+		Available.reserve(Workers.size());
+		while (!g_StopRequested && (!Settings.RunTimeMs || SDL_GetTicks() - Started < Settings.RunTimeMs))
 		{
 			if (!Listener.Poll(Dispatch, this))
 			{
@@ -392,13 +502,25 @@ private:
 				return 1;
 			}
 			const auto Now = SDL_GetTicks();
-			bool AnyAvailable = false;
+			// Collect failures from every worker before moving the durable ownership boundary.
+			Available.clear();
 			for (const auto& Worker : Workers)
 			{
-				PumpWorker(*Worker, Now);
-				AnyAvailable |= !Worker->Failed;
+				PollWorker(*Worker, Now);
+				if (!Worker->Failed)
+				{
+					Available.push_back(Worker->Pipe.Identity());
+				}
 			}
-			if (!AnyAvailable)
+			Admissions->CommitReadyTransfers(Available);
+			bool CanProgress = false;
+			for (auto& Worker : Workers)
+			{
+				ReplaceWorker(Settings, Worker);
+				ScheduleWorker(*Worker, Now);
+				CanProgress |= !Worker->Failed || !Worker->ExitConfirmed;
+			}
+			if (!CanProgress)
 			{
 				return 1;
 			}
@@ -412,6 +534,8 @@ private:
 	LanListener Listener{Runtime};
 	std::optional<LanAdmissions> Admissions;
 	WorldIdentity World;
+	std::string RunPrefix;
+	bool HadWorkerFailure = false;
 };
 }
 

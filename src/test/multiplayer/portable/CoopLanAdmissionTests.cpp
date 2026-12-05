@@ -46,6 +46,12 @@ bool Granted(const std::optional<LanReply>& Reply, TransportPeer Peer, const Lan
 	return Reply && Reply->Peer == Peer && Reply->Message == decltype(Reply->Message){Grant};
 }
 
+std::optional<WorkerCommand> BeginInitial(LanAdmissions& Admissions)
+{
+	const auto Request = Admissions.BeginWorkerCommand(Source);
+	return Request ? std::optional(Request->Command) : std::nullopt;
+}
+
 bool CheckBinding()
 {
 	LanAdmissions Admissions(World, Source, Snapshot);
@@ -53,52 +59,53 @@ bool CheckBinding()
 	bool Ok = Expect("the co-op rules tag and a nonzero run key are required before reserving a life",
 		Rejected(Join(Admissions, A, {1}, 6, false), A, 6, AdmissionRejectReason::IncompatibleRules) &&
 		Rejected(Join(Admissions, A, {}, 7), A, 7, AdmissionRejectReason::CredentialsRejected) &&
-		!Admissions.BeginActivation());
+		!BeginInitial(Admissions));
 
 	Ok &= Expect("a hello reserves the life but cannot grant it before the worker reply", !Join(Admissions, A, {1}));
-	const auto Command = Admissions.BeginActivation();
+	const auto Request = Admissions.BeginWorkerCommand(Source);
+	const auto Command = Request ? std::optional(Request->Command) : std::nullopt;
 	if (!Expect("the coordinator dispatches one initial activation with a server-owned life, map lease, and snapshot",
 		Command && Command->Subject == First && Command->Lease == Lease && Command->Operation == WorkerOperation::Activate &&
-		!Command->Transfer && !Command->Arrival && Command->Snapshot && std::ranges::equal(Admissions.ActivationSnapshot(), Snapshot)))
+		!Command->Transfer && !Command->Arrival && Command->Snapshot && std::ranges::equal(Request->Snapshot, Snapshot)))
 	{
 		return false;
 	}
 	Ok &= Expect("repeating hello before activation does not start another worker request",
-		!Join(Admissions, A, {1}, 2) && !Admissions.BeginActivation());
+		!Join(Admissions, A, {1}, 2) && !BeginInitial(Admissions));
 	Ok &= Expect("the same peer cannot reserve a second profile",
 		Rejected(Join(Admissions, A, {2}, 3), A, 3, AdmissionRejectReason::InvalidState));
 	Ok &= Expect("a second peer cannot claim the pending life",
 		Rejected(Join(Admissions, B, {1}, 6), B, 6, AdmissionRejectReason::CredentialsRejected));
 	Ok &= Expect("a distinct profile can reserve an activation without waiting for the current worker reply",
-		!Join(Admissions, B, {2}) && !Admissions.BeginActivation());
+		!Join(Admissions, B, {2}) && !BeginInitial(Admissions));
 	auto Wrong = *Command;
 	++Wrong.Lease.Generation;
 	Ok &= Expect("a stale lease or another worker cannot grant the reserved life",
-		!Admissions.CompleteActivation({Source.Map, Source.Incarnation + 1}, {{*Command, true, 0}, {}}) &&
-		!Admissions.CompleteActivation(Source, {{Wrong, true, 0}, {}}) &&
-		!Admissions.CompleteActivation(Source, {{*Command, false, 0}, {}}) &&
-		!Admissions.CompleteActivation(Source, {{*Command, true, 0}, {42}}) && !Admissions.BeginActivation());
+		!Admissions.CompleteWorkerCommand({Source.Map, Source.Incarnation + 1}, {{*Command, true, 0}, {}}) &&
+		!Admissions.CompleteWorkerCommand(Source, {{Wrong, true, 0}, {}}) &&
+		!Admissions.CompleteWorkerCommand(Source, {{*Command, false, 0}, {}}) &&
+		!Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0}, {42}}) && !BeginInitial(Admissions));
 
-	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}});
+	const auto Confirmed = Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0}, {}});
 	Ok &= Expect("the acknowledgement grants the intended life on the original connection",
 		Confirmed && Granted(*Confirmed, A, {First, Lease, 11, 2}));
 	Ok &= Expect("the exact original request after activation returns the same binding",
 		Granted(Join(Admissions, A, {1}), A, {First, Lease, 11, 1}));
-	const auto Other = Admissions.BeginActivation();
+	const auto Other = BeginInitial(Admissions);
 	if (!Expect("only the distinct profile is scheduled next", Other && Other->Subject == Second && Other->Lease == Lease))
 	{
 		return false;
 	}
-	const auto OtherConfirmed = Admissions.CompleteActivation(Source, {{*Other, true, 0}, {}});
+	const auto OtherConfirmed = Admissions.CompleteWorkerCommand(Source, {{*Other, true, 0}, {}});
 	Ok &= Expect("two different profiles have distinct lives and both finish on the worker",
-		OtherConfirmed && Granted(*OtherConfirmed, B, {Second, Lease, 12, 1}) && !Admissions.BeginActivation());
+		OtherConfirmed && Granted(*OtherConfirmed, B, {Second, Lease, 12, 1}) && !BeginInitial(Admissions));
 	Ok &= Expect("the second peer still cannot claim the first live survivor",
 		Rejected(Join(Admissions, B, {1}), B, 1, AdmissionRejectReason::InvalidState) &&
 		Rejected(Join(Admissions, {99, 14}, {1}), {99, 14}, 1, AdmissionRejectReason::CredentialsRejected));
 
 	Admissions.Disconnect(A);
 	Ok &= Expect("a reconnect gets a fresh connection epoch with the same live survivor and lease",
-		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {First, Lease, 13, 1}) && !Admissions.BeginActivation());
+		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {First, Lease, 13, 1}) && !BeginInitial(Admissions));
 	Admissions.Disconnect(A);
 	Ok &= Expect("disconnect from a stale transport generation cannot release the current binding",
 		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {First, Lease, 13, 1}) &&
@@ -110,16 +117,16 @@ bool CheckDisconnectAndCapacity()
 {
 	LanAdmissions Admissions(World, Source, Snapshot);
 	(void)Join(Admissions, A, {1});
-	const auto Command = Admissions.BeginActivation();
+	const auto Command = BeginInitial(Admissions);
 	if (!Command)
 	{
 		return false;
 	}
 	Admissions.Disconnect(A);
-	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}});
+	const auto Confirmed = Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0}, {}});
 	bool Ok = Expect("an activation completed after disconnect is retained without sending to the departed peer",
 		Confirmed && !*Confirmed &&
-		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {Command->Subject, Lease, 13, 1}) && !Admissions.BeginActivation());
+		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {Command->Subject, Lease, 13, 1}) && !BeginInitial(Admissions));
 	for (u32 Index = 2; Index <= MaxLanSurvivors; ++Index)
 	{
 		Ok &= !Join(Admissions, {100 + Index, 100 + Index}, {static_cast<u8>(Index)});
@@ -130,7 +137,7 @@ bool CheckDisconnectAndCapacity()
 	Admissions.Disconnect({102, 102});
 	Ok &= Expect("a disconnected request that never reached the pipe releases its reservation",
 		!Join(Admissions, Overflow, {99}));
-	const auto Next = Admissions.BeginActivation();
+	const auto Next = BeginInitial(Admissions);
 	Ok &= Expect("reusing a released slot cannot put the newest profile ahead of other queued peers",
 		Next && Next->Subject.Profile == 3);
 	return Ok;
@@ -140,25 +147,25 @@ bool CheckReconnectDuringActivation()
 {
 	LanAdmissions Admissions(World, Source, Snapshot);
 	(void)Join(Admissions, A, {1});
-	const auto Command = Admissions.BeginActivation();
+	const auto Command = BeginInitial(Admissions);
 	if (!Command)
 	{
 		return false;
 	}
 	Admissions.Disconnect(A);
 	bool Ok = Expect("a returning peer can attach to the same in-flight activation",
-		!Join(Admissions, ReusedA, {1}, 9) && !Admissions.BeginActivation());
+		!Join(Admissions, ReusedA, {1}, 9) && !BeginInitial(Admissions));
 	Admissions.Disconnect(A);
 	const EntityRef Body{14, 15, Command->Subject.Life};
 	const EntityRef WrongLife{14, 15, Command->Subject.Life + 1};
 	Ok &= Expect("a worker receipt for a different life cannot provide the playable body",
-		!Admissions.CompleteActivation(Source, {{*Command, true, 0, WrongLife}, {}}) &&
-		!Admissions.BodyFor(ReusedA) && Admissions.AwaitingWorker());
-	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0, Body}, {}});
+		!Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0, WrongLife}, {}}) &&
+		!Admissions.BodyFor(ReusedA) && !BeginInitial(Admissions));
+	const auto Confirmed = Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0, Body}, {}});
 	Ok &= Expect("a delayed worker receipt grants only the current connection generation",
 		Confirmed && Granted(*Confirmed, ReusedA, {Command->Subject, Lease, 13, 9}) &&
 		Admissions.BodyFor(ReusedA) == Body && !Admissions.BodyFor(A) &&
-		!Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}}) && !Admissions.BeginActivation());
+		!Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0}, {}}) && !BeginInitial(Admissions));
 	return Ok;
 }
 
@@ -166,24 +173,25 @@ bool CheckWorkerUnavailable()
 {
 	LanAdmissions Admissions(World, Source, Snapshot);
 	(void)Join(Admissions, A, {1});
-	const auto First = Admissions.BeginActivation();
-	if (!First || !Admissions.CompleteActivation(Source, {{*First, true, 0, EntityRef{14, 15, 1}}, {}}))
+	const auto First = BeginInitial(Admissions);
+	if (!First || !Admissions.CompleteWorkerCommand(Source, {{*First, true, 0, EntityRef{14, 15, 1}}, {}}))
 	{
 		return false;
 	}
 	(void)Join(Admissions, B, {2});
-	const auto Pending = Admissions.BeginActivation();
+	const auto Pending = BeginInitial(Admissions);
 	if (!Pending)
 	{
 		return false;
 	}
 	xr_array<TransportPeer, MaxLanSurvivors> Peers;
-	const auto Count = Admissions.DisableInitialMap(Peers);
+	const auto Count = Admissions.DisableWorker(Source, Peers);
+	Admissions.WorkerStopped(Source);
 	return Expect("the unavailable map releases its live and queued peers and rejects late activations and rejoin attempts",
-		Count == 2 && Peers[0] == A && Peers[1] == B && !Admissions.BodyFor(A) && !Admissions.AwaitingWorker() &&
-		!Admissions.CompleteActivation(Source, {{*Pending, true, 0, EntityRef{16, 17, 1}}, {}}) &&
+		Count == 2 && Peers[0] == A && Peers[1] == B && !Admissions.BodyFor(A) && !BeginInitial(Admissions) &&
+		!Admissions.CompleteWorkerCommand(Source, {{*Pending, true, 0, EntityRef{16, 17, 1}}, {}}) &&
 		Rejected(Join(Admissions, ReusedA, {1}, 9), ReusedA, 9, AdmissionRejectReason::ServerBusy) &&
-		!Admissions.BeginActivation() && Admissions.DisableInitialMap(Peers) == 0);
+		!BeginInitial(Admissions) && Admissions.DisableWorker(Source, Peers) == 0);
 }
 
 bool CheckGrantCodec()

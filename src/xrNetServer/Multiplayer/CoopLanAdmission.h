@@ -41,37 +41,52 @@ struct LanReply
 	std::variant<LanGrant, Wire::AdmissionReject> Message;
 };
 
-enum class LanActivationError { UnexpectedWorkerReply };
+enum class LanTransferError { UnexpectedWorkerReply };
 
-// One serialized coordinator owns the reservations and the first map's activation lane.
+struct LanWorkerCommand
+{
+	WorkerCommand Command;
+	xr_span<const u8> Snapshot; // Borrowed until the next transfer update for this life.
+};
+
+// Owns each admitted life, its live body, transfer and retained journal on the coordinator lane.
 class LanAdmissions
 {
 public:
-	LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot);
+	LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot,
+		std::filesystem::path JournalDirectory = {});
 	LanAdmissions(const LanAdmissions&) = delete;
 	LanAdmissions& operator=(const LanAdmissions&) = delete;
 
 	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
-	[[nodiscard]] std::size_t DisableInitialMap(xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept;
+	[[nodiscard]] std::size_t DisableWorker(MapWorker Worker, xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept;
+	void WorkerStopped(MapWorker Worker) noexcept;
+	[[nodiscard]] bool NeedsReplacement(MapWorker Worker) const noexcept;
+	void WorkerReplaced(MapWorker Worker) noexcept;
 	[[nodiscard]] std::optional<EntityRef> BodyFor(TransportPeer Peer) const noexcept;
-	[[nodiscard]] std::optional<WorkerCommand> BeginActivation() noexcept;
-	[[nodiscard]] bool AwaitingWorker() const noexcept { return InFlight != nullptr; }
-	[[nodiscard]] xr_span<const u8> ActivationSnapshot() const noexcept;
-	[[nodiscard]] std::expected<std::optional<LanReply>, LanActivationError> CompleteActivation(
+	[[nodiscard]] std::optional<MapWorker> WorkerFor(TransportPeer Peer) const noexcept;
+	// The caller resolves the destination from the live worker roster and an authored route.
+	[[nodiscard]] bool BeginTransfer(TransferSubject, MapLease Source, EntityRef Body, u64 TransferId,
+		MapWorker Destination, u32 Arrival) noexcept;
+	void CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept;
+	[[nodiscard]] std::optional<LanWorkerCommand> BeginWorkerCommand(MapWorker Worker) noexcept;
+	[[nodiscard]] std::expected<std::optional<LanReply>, LanTransferError> CompleteWorkerCommand(
 		MapWorker Worker, const Ipc::WorkerExchange& Result);
 
 private:
 	struct Resident
 	{
 		Resident(LanJoinKey Key, TransportPeer Peer, u32 Sequence, TransferSubject Survivor,
-			MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot);
+			MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot, std::filesystem::path Journal);
 
 		LanJoinKey Key;
 		TransportPeer Peer;
 		u32 Sequence;
 		CoordinatorTransfer Transfer;
 		std::optional<EntityRef> Body;
+		std::optional<WorkerCommand> InFlight;
+		bool Quarantined = false;
 	};
 
 	[[nodiscard]] std::optional<LanReply> Grant(const Resident& Entry) const noexcept;
@@ -79,9 +94,9 @@ private:
 	WorldIdentity World;
 	MapWorker InitialMap;
 	Ipc::SnapshotPayload InitialSnapshot;
+	std::filesystem::path JournalDirectory;
 	u64 LastProfile = 0;
 	xr_array<std::optional<Resident>, MaxLanSurvivors> Residents{};
-	Resident* InFlight = nullptr;
 	bool InitialMapAvailable = true;
 };
 }

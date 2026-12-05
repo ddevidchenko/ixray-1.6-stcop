@@ -17,6 +17,7 @@ public:
 	[[nodiscard]] xr_span<const u8> Snapshot() const noexcept { return Retained; }
 	[[nodiscard]] const std::optional<TransferCommit>& LastCommit() const noexcept { return Committed; }
 	[[nodiscard]] bool SaveLease() const noexcept;
+	[[nodiscard]] bool HasJournalError() const noexcept { return JournalFailed; }
 	[[nodiscard]] bool Accept(MapWorker Worker, const Ipc::WorkerExchange& Exchange);
 	[[nodiscard]] bool Commit() noexcept;
 
@@ -27,5 +28,6 @@ private:
 	Ipc::SnapshotPayload Retained;
 	std::filesystem::path Journal;
 	std::optional<TransferCommit> Committed;
+	bool JournalFailed = false;
 };
 }

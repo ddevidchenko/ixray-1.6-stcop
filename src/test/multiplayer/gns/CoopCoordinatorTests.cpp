@@ -1018,9 +1018,14 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 }
 
 namespace CoopMapReplicationTests { bool Run(); }
+namespace CoopDurableTransferTests { int Child(const char*); bool Run(const char*); }
 
 int main(int Count, char** Args)
 {
+	if (Count == 3 && std::strcmp(Args[1], "--transfer-test-child") == 0)
+	{
+		return CoopDurableTransferTests::Child(Args[2]);
+	}
 	if (Count == 2 && std::strcmp(Args[1], "--replication-state") == 0)
 	{
 		return CoopMapReplicationTests::Run() ? 0 : 1;
@@ -1068,6 +1073,10 @@ int main(int Count, char** Args)
 		return 1;
 	}
 	const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;
+	if (Count == 2 && std::strcmp(Args[1], "--fixture-durable-transfers") == 0)
+	{
+		return CoopDurableTransferTests::Run(Args[0]) ? 0 : 1;
+	}
 	if (Count == 2 && std::strcmp(Args[1], "--fixture-worker-ipc-isolation") == 0)
 	{
 		return CheckWorkerIpcIsolation(Args[0]) ? 0 : 1;

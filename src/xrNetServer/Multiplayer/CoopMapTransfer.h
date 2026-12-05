@@ -150,6 +150,7 @@ public:
 	[[nodiscard]] bool WorkerStopped(MapWorker Stopped) noexcept;
 	[[nodiscard]] bool RestoreOn(MapWorker Replacement) noexcept;
 	[[nodiscard]] bool CanPublish(TransferSubject SendingSubject, MapLease SendingLease) const noexcept;
+	[[nodiscard]] std::optional<MapWorker> DestinationWorker() const noexcept { return Candidate ? std::optional(Candidate->Lease.Worker) : std::nullopt; }
 	[[nodiscard]] TransferPhase Phase() const noexcept { return State; }
 	[[nodiscard]] u32 CommittedMap() const noexcept { return Owner.Worker.Map; }
 

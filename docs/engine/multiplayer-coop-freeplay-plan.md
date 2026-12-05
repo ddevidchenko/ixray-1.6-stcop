@@ -240,6 +240,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker door game-time deadlines use a tick-driven game clock.** The worker advances its game calendar once after each accepted boundary, before script decisions. Each tick contributes 20 milliseconds scaled by the current game-time factor. Rate changes preserve fractional milliseconds, and paused frames contribute no time. The worker starts its calendar in 2001 at the configured map time of day so door timestamps fit the existing Lua save format. Portable tests cover catch-up, pauses, rejected boundaries, rate changes and saved door timers. Native verification remains pending at W3. [Worker game clock](../../src/xrGame/Multiplayer/WorkerGameClock.h) [Tick integration](../../src/xrGame/Level.cpp)
 
+**COOP-004 worker environment time advances on fixed ticks.** The worker advances the environment clock alongside the game clock after each accepted boundary. Environment time uses its own factor and fractional milliseconds, with the existing `estime` and `etimef` setup. A weather-time script read returns the worker environment time of day. Portable tests cover midnight rollover, pause and catch-up, and separate rate changes and time jumps. Native verification remains pending at W3. [Worker clocks](../../src/xrGame/Multiplayer/WorkerGameClock.h) [Environment clock integration](../../src/xrGame/game_base.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

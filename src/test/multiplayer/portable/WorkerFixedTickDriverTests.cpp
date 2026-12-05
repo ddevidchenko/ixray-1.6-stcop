@@ -38,31 +38,35 @@ bool Expect(const char* Detail, bool Passed)
 	return Passed;
 }
 
-bool CheckWorkerGameClockCadence()
+bool CheckWorkerClockCadence()
 {
-	constexpr u64 CalendarStart = 63113936400000;
+	constexpr u64 Day = 86400000;
+	constexpr u64 StartEnvironmentTime = Day - 120;
+	constexpr u64 StartGameTime = 63113936400000;
 	bool Valid = true;
 	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
 		WorkerFixedTickDriver Driver(Start);
-		WorkerGameClock Clock(CalendarStart, 10.f);
+		WorkerMapClocks Clocks(StartGameTime, 10.f, StartEnvironmentTime, 3.f);
 		std::chrono::milliseconds Wall{};
-		std::vector<u64> Times;
+		std::vector<u64> EnvironmentTimes;
 		u64 DeadlineTick = 0;
 		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
 			Wall += Delta;
 			return Driver.Advance(Start + Wall, Paused, [&](u64 Tick) {
-				Valid &= Clock.Time() == CalendarStart + (Tick - 1) * 200;
-				Clock.Advance(Tick);
+				Valid &= Clocks.Game().Time() == StartGameTime + (Tick - 1) * 200;
+				Valid &= Clocks.Environment().Time() == StartEnvironmentTime + (Tick - 1) * 60;
+				Clocks.Advance(Tick);
 				return true;
 			}, [&](u64 Tick) {
-				Times.push_back(Clock.Time());
-				if (!DeadlineTick && Clock.Time() - CalendarStart >= 1000)
+				EnvironmentTimes.push_back(Clocks.Environment().Time());
+				if (!DeadlineTick && Clocks.Game().Time() - StartGameTime >= 1000)
 				{
 					DeadlineTick = Tick;
 				}
 				return true;
 			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [&](u64 Tick) {
-				Valid &= Clock.Time() == CalendarStart + Tick * 200;
+				Valid &= Clocks.Game().Time() == StartGameTime + Tick * 200;
+				Valid &= Clocks.Environment().Time() == StartEnvironmentTime + Tick * 60;
 			}).has_value();
 		};
 
@@ -73,19 +77,60 @@ bool CheckWorkerGameClockCadence()
 			{
 				Valid &= Advance(3000ms, true);
 				Valid &= Advance(2000ms, false);
-				Valid &= Clock.Time() == CalendarStart + 800 && Times.size() == 4;
+				Valid &= Clocks.Game().Time() == StartGameTime + 800 &&
+					Clocks.Environment().Time() == Day + 120 && EnvironmentTimes.size() == 4;
 			}
 			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
 		}
 		Valid &= DeadlineTick == 5;
-		return Times;
+		return EnvironmentTimes;
 	};
 
 	const auto Regular = Sample(20ms, false);
 	const auto CatchUp = Sample(80ms, false);
 	const auto Paused = Sample(80ms, true);
-	return Expect("scaled game time reaches the same door deadline on tick five through catch-up and pauses",
-		Valid && Regular == CatchUp && Regular == Paused && Regular.size() == 8);
+	const std::vector<u64> Expected{Day - 60, Day, Day + 60, Day + 120, Day + 180, Day + 240, Day + 300, Day + 360};
+	return Expect("both clocks keep their own rates and the same tick times through midnight, catch-up and pauses",
+		Valid && Regular == Expected && Regular == CatchUp && Regular == Paused);
+}
+
+bool CheckWorkerEnvironmentClockChanges()
+{
+	WorkerMapClocks Clocks(100000, .125f, 20000, .375f);
+	auto& Game = Clocks.Game();
+	auto& Environment = Clocks.Environment();
+	Clocks.Advance(1);
+	bool Passed = Expect("game and environment clocks keep separate anchors and factors",
+		Game.StartTime() == 100000 && Environment.StartTime() == 20000 &&
+		Game.Time() == 100002 && Environment.Time() == 20007 && Game.Factor() == .125f && Environment.Factor() == .375f);
+
+	Environment.SetFactor(.125f);
+	Passed &= Expect("an environment factor change preserves its time and the game factor",
+		Environment.Time() == 20007 && Game.Time() == 100002 && Game.Factor() == .125f);
+	Clocks.Advance(2);
+	Passed &= Expect("the environment carries its own fraction across a rate change",
+		Environment.Time() == 20010 && Game.Time() == 100005);
+	Game.SetFactor(.375f);
+	Clocks.Advance(3);
+	Passed &= Expect("a game factor change leaves the environment clock's rate in effect",
+		Environment.Time() == 20012 && Environment.Factor() == .125f && Game.Time() == 100012);
+
+	Environment.SetTime(40000, 0.f);
+	Clocks.Advance(4);
+	Clocks.Advance(4);
+	Clocks.Advance(3);
+	Passed &= Expect("an explicit environment time and zero rate freeze only that clock",
+		Environment.Time() == 40000 && Game.Time() == 100020);
+	Game.SetTime(150000, 10.f);
+	Environment.SetFactor(.125f);
+	Clocks.Advance(5);
+	Passed &= Expect("either clock can resume or jump without resetting the other's tick baseline",
+		Environment.Time() == 40002 && Game.Time() == 150200);
+	Game.SetTime(130000, 0.f);
+	Clocks.Advance(6);
+	Passed &= Expect("a frozen game clock leaves the environment running and keeps its fraction",
+		Game.Time() == 130000 && Environment.Time() == 40005);
+	return Passed;
 }
 
 bool CheckWorkerGameClockFactorChanges()
@@ -143,7 +188,7 @@ bool CheckWorkerGameClockLimits()
 bool CheckWorkerGameClockFailedBoundary()
 {
 	WorkerFixedTickDriver Driver(Start);
-	WorkerGameClock Clock(32000, 10.f);
+	WorkerMapClocks Clocks(32000, 10.f, 18000, 3.f);
 	bool SawFailure = false;
 	const auto Update = Driver.Advance(Start + 80ms, false, [&](u64 Tick) {
 		if (Tick == 2)
@@ -151,11 +196,12 @@ bool CheckWorkerGameClockFailedBoundary()
 			SawFailure = true;
 			return false;
 		}
-		Clock.Advance(Tick);
+		Clocks.Advance(Tick);
 		return true;
 	}, NoOpPhase, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {});
-	return Expect("a refused boundary does not spend game time or publish the rejected tick",
-		SawFailure && !Update && Driver.CompletedTick() == 1 && Clock.Time() == 32200);
+	return Expect("a refused boundary spends neither game time nor environment time",
+		SawFailure && !Update && Driver.CompletedTick() == 1 && Clocks.Game().Time() == 32200 &&
+		Clocks.Environment().Time() == 18060);
 }
 
 bool CheckSchedulerHandoff()
@@ -1328,8 +1374,9 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 
 bool Run()
 {
-	const bool GameClockCadence = CheckWorkerGameClockCadence();
+	const bool ClockCadence = CheckWorkerClockCadence();
 	const bool GameClockChanges = CheckWorkerGameClockFactorChanges();
+	const bool EnvironmentClockChanges = CheckWorkerEnvironmentClockChanges();
 	const bool GameClockBoundary = CheckWorkerGameClockFailedBoundary();
 	const bool GameClockLimits = CheckWorkerGameClockLimits();
 	const bool Handoff = CheckSchedulerHandoff();
@@ -1359,7 +1406,8 @@ bool Run()
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
-	return CheckExclusiveExecution() && GameClockCadence && GameClockChanges && GameClockBoundary && GameClockLimits &&
+	return CheckExclusiveExecution() && ClockCadence && GameClockChanges && GameClockBoundary && GameClockLimits &&
+		EnvironmentClockChanges &&
 		Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&

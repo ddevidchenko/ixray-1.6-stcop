@@ -83,4 +83,25 @@ private:
 	u64 LastTick = 0;
 	f64 Fraction = 0.0;
 };
+
+class WorkerMapClocks
+{
+public:
+	WorkerMapClocks(u64 GameTime, f32 GameFactor, u64 EnvironmentTime, f32 EnvironmentFactor) noexcept :
+		GameClock(GameTime, GameFactor), EnvironmentClock(EnvironmentTime, EnvironmentFactor)
+	{}
+
+	[[nodiscard]] WorkerGameClock& Game() noexcept { return GameClock; }
+	[[nodiscard]] WorkerGameClock& Environment() noexcept { return EnvironmentClock; }
+
+	void Advance(u64 Tick) noexcept
+	{
+		GameClock.Advance(Tick);
+		EnvironmentClock.Advance(Tick);
+	}
+
+private:
+	WorkerGameClock GameClock;
+	WorkerGameClock EnvironmentClock;
+};
 }

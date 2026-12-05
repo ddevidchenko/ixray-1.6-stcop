@@ -273,6 +273,10 @@ float get_next_wdesc_execution_time()
 
 float get_weather_game_time()
 {
+	if (g_pGameLevel && Level().IsStandaloneMapWorker() && Level().SimulationGame())
+	{
+		return Level().GetEnvironmentGameDayTimeSec();
+	}
 	return (g_pGamePersistent->Environment().GetGameTime());
 }
 

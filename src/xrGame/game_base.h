@@ -208,7 +208,7 @@ public:
 //moved from game_sv_base (time routines)
 private:
 	// scripts
-	std::optional<Multiplayer::WorkerGameClock> WorkerClock;
+	std::optional<Multiplayer::WorkerMapClocks> WorkerClocks;
 	u64								m_qwStartProcessorTime;
 	u64								m_qwStartGameTime;
 	float							m_fTimeFactor;
@@ -219,9 +219,10 @@ private:
 	//-------------------------------------------------------
 public:
 
+	// The accepted worker tick drives both clocks at their respective rates.
 	void EnableWorkerGameClock() noexcept;
 	void AdvanceWorkerGameClock(u64 Tick) noexcept;
-	[[nodiscard]] bool UsesWorkerGameClock() const noexcept { return WorkerClock.has_value(); }
+	[[nodiscard]] bool UsesWorkerGameClock() const noexcept { return WorkerClocks.has_value(); }
 
 	virtual		ALife::_TIME_ID		GetStartGameTime		();
 	virtual		ALife::_TIME_ID		GetGameTime				();	

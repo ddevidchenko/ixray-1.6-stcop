@@ -226,6 +226,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker route retries run in `Prepare`.** The worker builds routes synchronously and checks that the request is current before steering uses the result. A committed failure starts a one-second simulation cooldown. New goals and restriction changes supersede the old request, and speculative detours leave the cooldown alone. Native route builds and retry timing remain pending at W3. [Route retry policy](../../src/xrGame/Multiplayer/WorkerRouteRetry.h) [Native route preparation](../../src/xrGame/movement_manager_physic.cpp)
 
+**COOP-004 worker blocker contact and passage expiry use physics substeps.** Contacts from the owned collision pass become visible when the substep completes. At 150 Hz a contact expires after 38 elapsed substeps, and a passage grant covers the next 180 substeps. Portable tests cover probes, catch-up and pauses. Native collision behavior remains pending at W3. [Physics timing](../../src/xrPhysics/PHCharacterAvoidanceTiming.h) [Native step ownership](../../src/xrPhysics/PHWorld.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

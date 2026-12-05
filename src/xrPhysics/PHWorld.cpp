@@ -111,6 +111,7 @@ public IPHWorldUpdateCallbck
 
 CPHWorld::CPHWorld(std::optional<float> WorkerSubstep) :
 	WorkerSubstep(WorkerSubstep),
+	WorkerBlockerClock(WorkerSubstep ? std::optional{PHCharacterAvoidance::WorkerBlockerClock(*WorkerSubstep)} : std::nullopt),
 	m_update_callback(&empty_update_callback),
 	m_default_contact_shotmark(0),
 	m_default_character_contact_shotmark(0),
@@ -233,6 +234,11 @@ void CPHWorld::OnFrame()
 //////////////////////////////////////////////////////////////////////////////
 void CPHWorld::Step()
 {
+	StepInternal(false);
+}
+
+void CPHWorld::StepInternal(bool WorkerStep)
+{
 	PROF_EVENT("CPHWorld::Step");
 #ifdef DEBUG
 	debug_output().dbg_reused_queries_per_step()	=0			;
@@ -260,7 +266,10 @@ void CPHWorld::Step()
 	++m_steps_num;
 	++m_steps_short_num;
 	Device.StatPhysics()->ph_collision.Begin	();
-
+	if (WorkerStep)
+	{
+		WorkerBlockerClock->BeginContacts();
+	}
 
 	for(i_object=m_objects.begin();m_objects.end() != i_object;)
 	{
@@ -275,8 +284,10 @@ void CPHWorld::Step()
 		++i_object;
 	}
 
-
-
+	if (WorkerStep)
+	{
+		WorkerBlockerClock->EndContacts();
+	}
 	Device.StatPhysics()->ph_collision.End	();
 
 #ifdef DEBUG
@@ -430,10 +441,14 @@ u32 CPHWorld::CalcNumSteps(u32 dTime)
 	return res;
 }
 
-void CPHWorld::AdvanceFixedSubstep()
+void CPHWorld::AdvanceFixedSubstep(bool WorkerStep)
 {
-	Step();
+	StepInternal(WorkerStep);
 	CompletedFixedStep = m_steps_num;
+	if (WorkerStep)
+	{
+		WorkerBlockerClock->CompleteSubstep();
+	}
 }
 
 bool CPHWorld::RunWorkerSubstep()
@@ -443,7 +458,7 @@ bool CPHWorld::RunWorkerSubstep()
 		return false;
 	}
 	b_processing = true;
-	AdvanceFixedSubstep();
+	AdvanceFixedSubstep(true);
 	b_processing = false;
 	return true;
 }

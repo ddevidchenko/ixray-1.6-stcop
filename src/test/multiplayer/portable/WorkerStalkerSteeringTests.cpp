@@ -1,5 +1,6 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
+#include "../../../xrPhysics/PHCharacterAvoidanceTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
 #include "../../../xrGame/Multiplayer/ArenaMovement.h"
 
@@ -184,6 +185,162 @@ bool CheckArenaRetryOwnership()
 		!Policy.CanPlan(220) && Policy.CanPlan(220, false) && Policy.AvoidsWalk(220, 1, 2));
 }
 
+bool CheckWorkerBlockerLifetimes()
+{
+	using namespace PHCharacterAvoidance;
+	WorkerBlockerClock Clock(WorkerFixedTickDriver::PhysicsSubstepSeconds);
+	BlockerTiming Blocker;
+	constexpr u16 Object = 37;
+	constexpr u32 FrameTime = 100;
+	Clock.BeginContacts();
+	Blocker.RecordContact(Object, FrameTime, &Clock);
+	Clock.EndContacts();
+	Clock.CompleteSubstep();
+	Blocker.AllowPassage(Object, FrameTime, &Clock);
+
+	bool Passed = Expect("a worker block and its passage grant survive a frame clock jump",
+		Blocker.RecentContact(20000, &Clock) == Object && Blocker.AllowsPassage(Object, 20000, &Clock) &&
+		!Blocker.AllowsPassage(38, FrameTime, &Clock));
+
+	for (u32 Step = 1; Step <= 180; ++Step)
+	{
+		Clock.BeginContacts();
+		if (Step == 38)
+		{
+			Passed &= Expect("a worker contact is recent at 37 completed substeps", Blocker.RecentContact(FrameTime, &Clock) == Object);
+		}
+		if (Step == 180)
+		{
+			Passed &= Expect("worker passage covers the last collision of its 180-substep window",
+				Blocker.AllowsPassage(Object, FrameTime, &Clock));
+		}
+		Clock.EndContacts();
+		Clock.CompleteSubstep();
+		if (Step == 38)
+		{
+			Passed &= Expect("a worker contact expires at 38 completed substeps",
+				Blocker.RecentContact(FrameTime, &Clock) == BlockerTiming::InvalidObject);
+			Blocker.AllowPassage(Object, FrameTime, &Clock);
+		}
+	}
+	Passed &= Expect("an expired contact cannot refresh passage at the end of 180 substeps",
+		!Blocker.AllowsPassage(Object, FrameTime, &Clock));
+	return Passed;
+}
+
+bool CheckWorkerBlockerProbes()
+{
+	using namespace PHCharacterAvoidance;
+	WorkerBlockerClock Clock(WorkerFixedTickDriver::PhysicsSubstepSeconds);
+	BlockerTiming Blocker;
+	Blocker.RecordContact(37, 100, &Clock);
+	bool Passed = Expect("a probe outside a worker substep cannot create a blocker",
+		Blocker.RecentContact(100, &Clock) == BlockerTiming::InvalidObject);
+	Clock.BeginContacts();
+	Blocker.RecordContact(41, 100, &Clock);
+	Clock.EndContacts();
+	Passed &= Expect("worker contact is visible when the substep completes",
+		Blocker.RecentContact(100, &Clock) == BlockerTiming::InvalidObject);
+	Clock.CompleteSubstep();
+	Blocker.RecordContact(42, 100, &Clock);
+	Blocker.AllowPassage(42, 100, &Clock);
+	Passed &= Expect("a probe cannot overwrite a committed worker contact or grant passage",
+		Blocker.RecentContact(100, &Clock) == 41 && !Blocker.AllowsPassage(42, 100, &Clock));
+	Blocker.AllowPassage(41, 100, &Clock);
+	Blocker = {};
+	Passed &= Expect("a reset clears both the contact and passage",
+		Blocker.RecentContact(100, &Clock) == BlockerTiming::InvalidObject && !Blocker.AllowsPassage(41, 100, &Clock));
+	return Passed;
+}
+
+bool CheckPartitionedBlockerExpiry()
+{
+	using namespace PHCharacterAvoidance;
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	struct Expiry
+	{
+		u64 Contact = 0;
+		u64 Passage = 0;
+		bool operator==(const Expiry&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		Driver TickDriver(Start);
+		WorkerBlockerClock Clock(Driver::PhysicsSubstepSeconds);
+		BlockerTiming Blocker;
+		constexpr u16 Object = 41;
+		u64 Completed = 0;
+		Expiry Expired;
+		std::chrono::milliseconds Wall{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(Wall.count());
+			return TickDriver.Advance(Start + Wall, Paused, NoOp, NoOp, [&](u64 Tick) {
+				if (Tick == 2)
+				{
+					Blocker.AllowPassage(Object, FrameTime, &Clock);
+				}
+				return true;
+			}, [&](u64, u32) {
+				if (Completed && !Expired.Contact && Blocker.RecentContact(FrameTime, &Clock) == BlockerTiming::InvalidObject)
+				{
+					Expired.Contact = Completed;
+				}
+				if (Completed > 3 && !Expired.Passage && !Blocker.AllowsPassage(Object, FrameTime, &Clock))
+				{
+					Expired.Passage = Completed;
+				}
+				Clock.BeginContacts();
+				if (Completed == 0)
+				{
+					Blocker.RecordContact(Object, FrameTime, &Clock);
+				}
+				Clock.EndContacts();
+				Clock.CompleteSubstep();
+				++Completed;
+				return true;
+			}, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+		};
+		constexpr auto Duration = 1280ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 400ms)
+			{
+				const u64 Before = Completed;
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(5000ms, false);
+				Valid &= Completed == Before && Blocker.AllowsPassage(Object, static_cast<u32>(Wall.count()), &Clock);
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Expired;
+	};
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(80ms, true);
+	return Expect("contacts and passage expire on the same worker substep through catch-up and pauses",
+		Valid && Regular == Expiry{39, 183} && CatchUp == Regular && Paused == Regular);
+}
+
+bool CheckLegacyBlockerLifetimes()
+{
+	using namespace PHCharacterAvoidance;
+	constexpr u16 Object = 37;
+	constexpr u32 Start = u32(-100);
+	BlockerTiming Blocker;
+	Blocker.RecordContact(Object, Start, nullptr);
+	Blocker.AllowPassage(Object, Start + 25, nullptr);
+	Blocker.AllowPassage(Object, Start + 250, nullptr);
+	return Expect("ordinary worlds keep strict frame-time deadlines through timestamp wrap",
+		Blocker.RecentContact(Start + 249, nullptr) == Object &&
+		Blocker.RecentContact(Start + 250, nullptr) == BlockerTiming::InvalidObject &&
+		Blocker.AllowsPassage(Object, Start + 1224, nullptr) &&
+		!Blocker.AllowsPassage(Object, Start + 1225, nullptr));
+}
+
 bool CheckSolvedRoute()
 {
 	constexpr std::array Path{
@@ -340,6 +497,10 @@ bool CheckPartitionedFrames()
 bool Run()
 {
 	bool Passed = CheckSolvedRoute();
+	Passed &= CheckWorkerBlockerLifetimes();
+	Passed &= CheckWorkerBlockerProbes();
+	Passed &= CheckPartitionedBlockerExpiry();
+	Passed &= CheckLegacyBlockerLifetimes();
 	Passed &= CheckRouteRetryCadence();
 	Passed &= CheckRouteRequestOwnership();
 	Passed &= CheckRoutePublicationLifetime();

@@ -1,15 +1,13 @@
 #pragma once
 #include "PHSimpleCharacter.h"
+#include "PHCharacterAvoidanceTiming.h"
 class CPHAICharacter : 
 	public CPHSimpleCharacter
 {
 	using inherited = CPHSimpleCharacter;
 
 	bool	m_forced_physics_control;
-	u16		ContactObjectId = u16(-1);
-	u32		ContactTime = 0;
-	u16		PassageObjectId = u16(-1);
-	u32		PassageTime = 0;
+	PHCharacterAvoidance::BlockerTiming Blocker;
 	NPCStance::Transition StanceChange;
 public:
 	CPHAICharacter();

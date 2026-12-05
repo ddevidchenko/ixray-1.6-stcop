@@ -1,6 +1,7 @@
 #pragma once
 #include "Physics.h"
 #include "PHUpdateObject.h"
+#include "PHCharacterAvoidanceTiming.h"
 #include "IPHWorld.h"
 #include "physics_scripted.h"
 #include "../xrEngine/pure.h"
@@ -42,6 +43,7 @@ class CPHWorld	:	public	pureFrame,
 	bool						b_processing;
 	bool						b_exist;
 	const std::optional<float> WorkerSubstep;
+	std::optional<PHCharacterAvoidance::WorkerBlockerClock> WorkerBlockerClock;
 	u64 CompletedFixedStep = 0;
 	static const u32			update_delay = 1;
 
@@ -112,6 +114,10 @@ IC	bool						Processing						()							{return b_processing;}
 	u16							ObjectsNumber					(bool UpdateOnly = false)	;
 IC	u16							StepsShortCnt					()							{return m_steps_short_num;}
 	[[nodiscard]] bool RunWorkerSubstep();
+	[[nodiscard]] const PHCharacterAvoidance::WorkerBlockerClock* WorkerBlockerTime() const noexcept
+	{
+		return WorkerBlockerClock ? &*WorkerBlockerClock : nullptr;
+	}
 	// Only owned simulation substeps publish this stamp. Legacy solver probes can advance StepsNum.
 	u64 LastCompletedFixedStep() const { return CompletedFixedStep; }
 	u64							&StepsNum						()							{return m_steps_num;}
@@ -130,7 +136,8 @@ ContactCallbackFun				*default_character_contact_shotmark()						{ return m_defa
 #endif
 	virtual void	_BCL		OnFrame							()							;
 private:
-	void AdvanceFixedSubstep();
+	void StepInternal(bool WorkerStep);
+	void AdvanceFixedSubstep(bool WorkerStep = false);
 	void						StepNumIterations				( int num_it )				;
 	iphysics_scripted			&get_scripted					()							{ return *this; }
 	void						set_update_callback				( IPHWorldUpdateCallbck* cb ){ VERIFY( cb ); m_update_callback	= cb; }

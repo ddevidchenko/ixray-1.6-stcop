@@ -8,12 +8,28 @@
 
 #include "PHAICharacter.h"
 #include "PHCharacterAvoidance.h"
+#include "PHWorld.h"
 #include "IPhysicsShellHolder.h"
 #include "../xrEngine/device.h"
 
 #ifdef DEBUG
 #	include "debug_output.h"
 #endif
+
+namespace
+{
+struct BlockerTime
+{
+	const PHCharacterAvoidance::WorkerBlockerClock* Worker;
+	u32 FrameTime;
+};
+
+BlockerTime CurrentBlockerTime() noexcept
+{
+	const auto* Worker = ph_world ? ph_world->WorkerBlockerTime() : nullptr;
+	return {Worker, Worker ? 0u : Device.dwTimeGlobal};
+}
+}
 
 CPHAICharacter::CPHAICharacter()
 {
@@ -28,30 +44,25 @@ void CPHAICharacter::Create(dVector3 sizes)
 	}
 	inherited::Create(sizes);
 	m_forced_physics_control=false;
-	ContactObjectId = u16(-1);
-	PassageObjectId = u16(-1);
+	Blocker = {};
 }
 
 u16 CPHAICharacter::RecentContact() const
 {
-	constexpr u32 ContactLifetime = 250;
-	return Device.dwTimeGlobal - ContactTime < ContactLifetime ? ContactObjectId : u16(-1);
+	const auto [Worker, FrameTime] = CurrentBlockerTime();
+	return Blocker.RecentContact(FrameTime, Worker);
 }
 
 void CPHAICharacter::AllowPassage(u16 ObjectId)
 {
-	if (ObjectId == RecentContact())
-	{
-		PassageObjectId = ObjectId;
-		PassageTime = Device.dwTimeGlobal;
-	}
+	const auto [Worker, FrameTime] = CurrentBlockerTime();
+	Blocker.AllowPassage(ObjectId, FrameTime, Worker);
 }
 
 bool CPHAICharacter::AllowsPassage(const CPHAICharacter& Other) const
 {
-	constexpr u32 PassageDuration = 1200;
-	return PassageObjectId != u16(-1) && Device.dwTimeGlobal - PassageTime < PassageDuration &&
-		Other.m_phys_ref_object && Other.m_phys_ref_object->ObjectID() == PassageObjectId;
+	const auto [Worker, FrameTime] = CurrentBlockerTime();
+	return Other.m_phys_ref_object && Blocker.AllowsPassage(Other.m_phys_ref_object->ObjectID(), FrameTime, Worker);
 }
 
 u16 RecentAICharacterContact(CPHCharacter* Character)
@@ -175,8 +186,11 @@ void CPHAICharacter::InitContact(dContact* c, bool& do_collide, u16 material_idx
 			auto* Holder = Other->PhysicsRefObject();
 			if (Holder && Holder->IsStalker())
 			{
-				ContactObjectId = Holder->ObjectID();
-				ContactTime = Device.dwTimeGlobal;
+				const auto [Worker, FrameTime] = CurrentBlockerTime();
+				if (!Worker || !ph_world->IsFreezed())
+				{
+					Blocker.RecordContact(Holder->ObjectID(), FrameTime, Worker);
+				}
 			}
 		}
 	}

@@ -107,9 +107,9 @@ bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& 
 	return true;
 }
 
-void xrServer::WorkerSurvivors::AdvanceTick() noexcept
+void xrServer::WorkerSurvivors::PublishTick(u64 Completed) noexcept
 {
-	++Tick;
+	Tick = static_cast<u32>(Completed);
 	for (auto& Entry : Residents)
 	{
 		CSE_ALifeCreatureActor* Record = nullptr;

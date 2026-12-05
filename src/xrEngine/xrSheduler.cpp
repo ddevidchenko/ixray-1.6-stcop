@@ -10,13 +10,14 @@ bool			g_bSheduleInProgress	= false	;
 //-------------------------------------------------------------------------------------
 void CSheduler::Initialize		()
 {
+	UpdateClock = {};
 	m_current_step_obj	= nullptr;
 	m_processing_now	= false;
 }
 
 void CSheduler::Destroy			()
 {
-	internal_Registration		();
+	internal_Registration		(UpdateClock.CurrentTime(Device.dwTimeGlobal));
 
 	for (u32 it=0; it<Items.size(); it++)
 	{
@@ -42,7 +43,7 @@ void CSheduler::Destroy			()
 	Registration.clear	();
 }
 
-void	CSheduler::internal_Registration()
+void	CSheduler::internal_Registration(u32 Now)
 {
 	for (u32 it=0; it<Registration.size(); it++)
 	{
@@ -64,7 +65,7 @@ void	CSheduler::internal_Registration()
 			// register if non-paired
 			if (!bFoundAndErased)
 			{
-				internal_Register		(R.Object,R.RT);
+				internal_Register		(R.Object,R.RT,Now);
 			}
 		}
 		else		{
@@ -75,15 +76,15 @@ void	CSheduler::internal_Registration()
 	Registration.clear	();
 }
 
-void CSheduler::internal_Register	(ISheduled* O, bool RT)
+void CSheduler::internal_Register	(ISheduled* O, bool RT, u32 Now)
 {
 	VERIFY	(!O->shedule.b_locked)	;
 	if (RT)
 	{
 		// Fill item structure
 		Item						TNext;
-		TNext.dwTimeForExecute		= Device.dwTimeGlobal;
-		TNext.dwTimeOfLastExecute	= Device.dwTimeGlobal;
+		TNext.dwTimeForExecute		= Now;
+		TNext.dwTimeOfLastExecute	= Now;
 		TNext.Object				= O;
 		TNext.scheduled_name		= O->shedule_Name();
 		O->shedule.b_RT				= true;
@@ -92,8 +93,8 @@ void CSheduler::internal_Register	(ISheduled* O, bool RT)
 	} else {
 		// Fill item structure
 		Item						TNext;
-		TNext.dwTimeForExecute		= Device.dwTimeGlobal;
-		TNext.dwTimeOfLastExecute	= Device.dwTimeGlobal;
+		TNext.dwTimeForExecute		= Now;
+		TNext.dwTimeOfLastExecute	= Now;
 		TNext.Object				= O;
 		TNext.scheduled_name		= O->shedule_Name();
 		O->shedule.b_RT				= false;
@@ -272,17 +273,39 @@ void CSheduler::Pop					()
 	Items.pop_back	();
 }
 
-void CSheduler::ProcessStep			()
+void CSheduler::ProcessStep()
+{
+	if (const auto Now = UpdateClock.FrameUpdateTime(Device.dwTimeGlobal))
+	{
+#ifdef DEBUG
+		AdvanceUpdatePass();
+#endif
+		ProcessStep(*Now);
+	}
+}
+
+#ifdef DEBUG
+void CSheduler::AdvanceUpdatePass() noexcept
+{
+	// Each scheduler pass has its own stamp, including multiple worker ticks in one frame.
+	++UpdatePass;
+	if (!UpdatePass)
+	{
+		++UpdatePass;
+	}
+}
+#endif
+
+void CSheduler::ProcessStep			(u32 Now)
 {
 	// Normal priority
-	u32		dwTime					= Device.dwTimeGlobal;
 	CTimer							eTimer;
-	for (int i=0;!Items.empty() && Top().dwTimeForExecute < dwTime; ++i) {
-		u32		delta_ms			= dwTime - Top().dwTimeForExecute;
+	for (int i=0;!Items.empty() && Top().dwTimeForExecute < Now; ++i) {
+		u32		delta_ms			= Now - Top().dwTimeForExecute;
 
 		// Update
 		Item	T					= Top	();
-		u32		Elapsed				= dwTime-T.dwTimeOfLastExecute;
+		u32		Elapsed				= Now-T.dwTimeOfLastExecute;
 		bool	condition;
 		
 		condition					= (nullptr==T.Object || !T.Object->shedule_Needed());
@@ -298,7 +321,7 @@ void CSheduler::ProcessStep			()
 
 		// Real update call
 #ifdef DEBUG
-		T.Object->dbg_startframe	= Device.dwFrame;
+		T.Object->dbg_startframe	= UpdatePass;
 		eTimer.Start				();
 #endif // DEBUG
 
@@ -323,8 +346,8 @@ void CSheduler::ProcessStep			()
 
 		// Fill item structure
 		Item						TNext;
-		TNext.dwTimeForExecute		= dwTime+dwUpdate;
-		TNext.dwTimeOfLastExecute	= dwTime;
+		TNext.dwTimeForExecute		= Now+dwUpdate;
+		TNext.dwTimeOfLastExecute	= Now;
 		TNext.Object				= T.Object;
 		TNext.scheduled_name		= T.Object->shedule_Name();
 		ItemsProcessed.push_back	(TNext);
@@ -352,18 +375,54 @@ void CSheduler::ProcessStep			()
 
 void CSheduler::Update()
 {
+	if (const auto Now = UpdateClock.FrameUpdateTime(Device.dwTimeGlobal))
+	{
+		UpdateAt(*Now);
+	}
+}
+
+bool CSheduler::BeginFixedStep() noexcept
+{
+	return !m_processing_now && UpdateClock.BeginFixedStep(Device.dwTimeGlobal);
+}
+
+bool CSheduler::UpdateFixedStep(u32 Elapsed)
+{
+	if (m_processing_now)
+	{
+		return false;
+	}
+	const auto Now = UpdateClock.AdvanceFixedStep(Elapsed);
+	if (!Now)
+	{
+		return false;
+	}
+	UpdateAt(*Now);
+	return true;
+}
+
+void CSheduler::EndFixedStep() noexcept
+{
+	UpdateClock.EndFixedStep(Device.dwTimeGlobal);
+}
+
+void CSheduler::UpdateAt(u32 Now)
+{
 	PROF_EVENT("CSheduler: Update")
 	R_ASSERT						(Device.Statistic);
 	// Initialize
 	Device.Statistic->Sheduler.Begin();
 	cycles_start					= CPU::QPC			();
 	cycles_limit					= CPU::qpc_freq * u64 (iCeil(psShedulerCurrent)) / 1000i64 + cycles_start;
-	internal_Registration			();
+	internal_Registration			(Now);
 	g_bSheduleInProgress			= true;
+
+#ifdef DEBUG
+	AdvanceUpdatePass();
+#endif
 
 	// Realtime priority
 	m_processing_now				= true;
-	u32	dwTime						= Device.dwTimeGlobal;
 	for (u32 it=0; it<ItemsRT.size(); it++)
 	{
 		Item&	T					= ItemsRT[it];
@@ -371,21 +430,21 @@ void CSheduler::Update()
 
 		if(!T.Object->shedule_Needed())
 		{
-			T.dwTimeOfLastExecute	= dwTime;
+			T.dwTimeOfLastExecute	= Now;
 			continue;
 		}
 
-		u32	Elapsed					= dwTime-T.dwTimeOfLastExecute;
+		u32	Elapsed					= Now-T.dwTimeOfLastExecute;
 #ifdef DEBUG
-		VERIFY						(T.Object->dbg_startframe != Device.dwFrame);
-		T.Object->dbg_startframe	= Device.dwFrame;
+		VERIFY						(T.Object->dbg_startframe != UpdatePass);
+		T.Object->dbg_startframe	= UpdatePass;
 #endif
 		T.Object->shedule_Update	(Elapsed);
-		T.dwTimeOfLastExecute		= dwTime;
+		T.dwTimeOfLastExecute		= Now;
 	}
 
 	// Normal (sheduled)
-	ProcessStep						();
+	ProcessStep						(Now);
 	m_processing_now				= false;
 
 	clamp							(psShedulerTarget,3.f,66.f);
@@ -394,6 +453,6 @@ void CSheduler::Update()
 
 	// Finalize
 	g_bSheduleInProgress			= false;
-	internal_Registration			();
+	internal_Registration			(Now);
 	Device.Statistic->Sheduler.End	();
 }

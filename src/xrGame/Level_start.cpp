@@ -8,6 +8,7 @@
 #include "xrGameSpyServer.h"
 #include "../xrEngine/x_ray.h"
 #include "../xrEngine/device.h"
+#include "../xrEngine/Engine.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/XR_IOConsole.h"
 #include "../xrPhysics/IPHWorld.h"
@@ -228,7 +229,7 @@ bool CLevel::net_start2()
 bool CLevel::FinishMapWorkerStartup()
 {
 	pApp->LoadEnd();
-	if (!net_start_result_total || !Server)
+	if (!net_start_result_total || !Server || !Engine.Sheduler.BeginFixedStep())
 	{
 		Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
 		if (Multiplayer::Coop::Ipc::NativeWorkerTransportOpen())
@@ -244,6 +245,7 @@ bool CLevel::FinishMapWorkerStartup()
 
 	BulletManager().Clear();
 	BulletManager().Load();
+	WorkerTicks.emplace(Multiplayer::WorkerFixedTickDriver::Clock::now());
 	bReady = true;
 	Device.seqFrame.Add(this);
 	const auto Startup = Multiplayer::Coop::Ipc::ReadNativeWorkerStartupMetrics();

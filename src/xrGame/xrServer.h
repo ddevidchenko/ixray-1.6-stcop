@@ -140,7 +140,7 @@ private:
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 		std::optional<Multiplayer::Coop::PortalName> TakePortalEntry(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
-		void AdvanceTick() noexcept;
+		void PublishTick(u64 Completed) noexcept;
 
 	private:
 		struct Resident
@@ -399,6 +399,8 @@ public:
 	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
+	[[nodiscard]] bool PrepareWorkerFrame();
+	void PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "AuthoritativeMap.h"
+
+namespace Multiplayer
+{
+// The level owns calls to this driver and supplies a monotonic outer timestamp.
+class WorkerFixedTickDriver
+{
+public:
+	using Clock = std::chrono::steady_clock;
+	using TimePoint = Clock::time_point;
+	static constexpr u32 TickMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(FixedStepClock::Period).count();
+	static constexpr float PhysicsSubstepSeconds =
+		static_cast<float>(std::chrono::duration<double>(FixedStepClock::Period).count() / PhysicsSubsteps);
+
+	explicit WorkerFixedTickDriver(TimePoint Start) noexcept : LastUpdate(Start)
+	{
+		(void)Map.Initialize([] { return true; });
+	}
+
+	WorkerFixedTickDriver(const WorkerFixedTickDriver&) = delete;
+	WorkerFixedTickDriver& operator=(const WorkerFixedTickDriver&) = delete;
+
+	void Stop() noexcept { Map.Stop(); }
+	[[nodiscard]] bool IsReady() const noexcept { return Map.IsFixedStepReady(); }
+	[[nodiscard]] u64 CompletedTick() const noexcept { return Map.CompletedFixedTick(); }
+
+	template <class Schedule, class Physics, class Publish>
+	[[nodiscard]] std::optional<FixedStepClock::Update> Advance(TimePoint Now, bool Paused, Schedule ScheduleTick,
+		Physics PhysicsStep, Publish PublishTick) noexcept
+	{
+		if (Now < LastUpdate || !IsReady())
+		{
+			return {};
+		}
+		if (Paused || WasPaused)
+		{
+			if (!Map.ResetFixedStepClock())
+			{
+				return {};
+			}
+			WasPaused = Paused;
+			LastUpdate = Now;
+			return FixedStepClock::Update{0, CompletedTick()};
+		}
+
+		const auto Elapsed = std::chrono::duration_cast<FixedStepClock::Duration>(Now - LastUpdate);
+		const auto Update = Map.TickFixedPhases(Elapsed, [&](TickPhaseContext Phase) {
+			switch (Phase.Phase)
+			{
+			case TickPhase::Decisions: return ScheduleTick(Phase.Tick);
+			case TickPhase::Physics: return PhysicsStep(Phase.Tick, Phase.PhysicsSubstep);
+			default: return true;
+			}
+		}, PublishTick);
+		if (!Update || !IsReady())
+		{
+			return {};
+		}
+		LastUpdate = Now;
+		return Update;
+	}
+
+private:
+	AuthoritativeMap Map{AuthoritativeMap::TickMode::FixedStep};
+	TimePoint LastUpdate;
+	bool WasPaused = false;
+};
+}
+

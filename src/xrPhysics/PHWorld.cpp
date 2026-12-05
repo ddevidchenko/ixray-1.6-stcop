@@ -37,6 +37,18 @@ void  create_physics_world(bool mt, CObjectSpace* os, CObjectList* lo)
 	ph_world->Create(mt, os, lo);
 }
 
+void CreateWorkerPhysicsWorld(CObjectSpace* ObjectSpace, CObjectList* Objects, float SubstepSeconds)
+{
+	VERIFY(ObjectSpace);
+	ph_world = new CPHWorld(SubstepSeconds);
+	ph_world->Create(false, ObjectSpace, Objects);
+}
+
+bool AdvanceWorkerPhysicsSubstep()
+{
+	return ph_world && ph_world->RunWorkerSubstep();
+}
+
 void  destroy_physics_world()
 {
 	ph_world->Destroy();
@@ -97,7 +109,8 @@ public IPHWorldUpdateCallbck
 	void		phys_shell_relcase	(CPhysicsShell* sh){};
 } empty_update_callback;
 
-CPHWorld::CPHWorld() :
+CPHWorld::CPHWorld(std::optional<float> WorkerSubstep) :
+	WorkerSubstep(WorkerSubstep),
 	m_update_callback(&empty_update_callback),
 	m_default_contact_shotmark(0),
 	m_default_character_contact_shotmark(0),
@@ -126,13 +139,13 @@ CPHWorld::CPHWorld() :
 
 void CPHWorld::SetStep(float s)
 {
-	fixed_step		= s;
+	fixed_step		= WorkerSubstep.value_or(s);
 	world_cfm		= Cfm(Spring(base_cfm,base_erp,base_fixed_step), Damping(base_cfm,base_erp));
 	world_erp		= Erp(Spring(base_cfm,base_erp,base_fixed_step), Damping(base_cfm,base_erp));
 	world_spring	= 1.0f* Spring(world_cfm,world_erp);
 	world_damping	= 1.0f* Damping(world_cfm,world_erp);
 
-	if(ph_world&&ph_world->Exist())
+	if (!WorkerSubstep && ph_world && ph_world->Exist())
 	{
 		float	frame_time					=	Device.fTimeDelta;
 		u32		it_number					=	iFloor	(frame_time /fixed_step);
@@ -148,7 +161,10 @@ void CPHWorld::Create(bool mt, CObjectSpace* os, CObjectList* lo)
 	m_object_space = os;
 	m_level_objects = lo;
 
-	Device.AddSeqFrame(this, mt);
+	if (!WorkerSubstep)
+	{
+		Device.AddSeqFrame(this, mt);
+	}
 
 #ifndef ODE_SLOW_SOLVER
 	dWorldSetAutoEnableDepthSF1(phWorld, 100000000);
@@ -194,7 +210,10 @@ void CPHWorld::Destroy()
 	dCylinderClassUser=-1;
 	dRayMotionsClassUser=-1;
 
-	Device.RemoveSeqFrame( this );
+	if (!WorkerSubstep)
+	{
+		Device.RemoveSeqFrame(this);
+	}
 	b_exist=false;
 }
 
@@ -411,9 +430,27 @@ u32 CPHWorld::CalcNumSteps(u32 dTime)
 	return res;
 }
 
+void CPHWorld::AdvanceFixedSubstep()
+{
+	Step();
+	CompletedFixedStep = m_steps_num;
+}
+
+bool CPHWorld::RunWorkerSubstep()
+{
+	if (!WorkerSubstep || !Exist() || Processing() || IsFreezed())
+	{
+		return false;
+	}
+	b_processing = true;
+	AdvanceFixedSubstep();
+	b_processing = false;
+	return true;
+}
+
 void CPHWorld::FrameStep(dReal step)
 {
-	if (IsFreezed())
+	if (WorkerSubstep || IsFreezed())
 		return;
 
 	VERIFY(_valid(step));
@@ -461,8 +498,7 @@ void CPHWorld::FrameStep(dReal step)
 
 	for (UINT i = 0; i < it_number; ++i)
 	{
-		Step();
-		CompletedFixedStep = m_steps_num;
+		AdvanceFixedSubstep();
 	}
 
 	b_processing = false;

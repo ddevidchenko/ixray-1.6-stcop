@@ -254,27 +254,36 @@ void xrServer::Update()
 
 bool xrServer::TickAuthoritativeMap()
 {
-	return MapLifecycle.Tick([this] {
+	return !StandaloneMapWorker && MapLifecycle.Tick([this] {
 		VERIFY(verify_entities());
-		if (StandaloneMapWorker && (GetClientsCount() != 0 || !DrainWorkerLocalEvents()))
-		{
-			return false;
-		}
 		AdvanceMapRules();
 		VERIFY(verify_entities());
-		if (StandaloneMapWorker)
-		{
-			if (!PrepareWorkerProbeTick() || !ReconcileWorkerObjects())
-			{
-				return false;
-			}
-			Level().BulletManager().Update(Device.fTimeDelta);
-			Level().UpdateLiveObjects();
-			WorkerIpcSurvivors.AdvanceTick();
-			return TickWorkerProbe();
-		}
 		return true;
 	});
+}
+
+bool xrServer::PrepareWorkerFrame()
+{
+	VERIFY(verify_entities());
+	if (!StandaloneMapWorker || GetClientsCount() != 0 || !DrainWorkerLocalEvents())
+	{
+		return false;
+	}
+	AdvanceMapRules();
+	VERIFY(verify_entities());
+	if (!PrepareWorkerProbeTick() || !ReconcileWorkerObjects())
+	{
+		return false;
+	}
+	// The fixed driver owns scheduling and physics. The actor and weapon paths still use frame time.
+	Level().BulletManager().Update(Device.fTimeDelta);
+	Level().UpdateLiveObjects();
+	return TickWorkerProbe();
+}
+
+void xrServer::PublishWorkerTick(u64 Completed) noexcept
+{
+	WorkerIpcSurvivors.PublishTick(Completed);
 }
 
 void xrServer::AdvanceMapRules()
@@ -2409,7 +2418,7 @@ bool xrServer::InitializeMapState(shared_str& Options)
 	{
 		return !DedicatedDeathmatch || Level().StartMapPhysics();
 	}
-	if (!Level().PrepareMapWorkerLevel() || !Level().StartMapPhysics(true))
+	if (!Level().PrepareMapWorkerLevel() || !Level().StartMapPhysics())
 	{
 		return false;
 	}

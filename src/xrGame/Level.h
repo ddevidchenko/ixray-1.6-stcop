@@ -15,6 +15,7 @@
 #include "Level_network_map_sync.h"
 #include "Multiplayer/LegacyClientStartup.h"
 #include "Multiplayer/ClientMapLifecycle.h"
+#include "Multiplayer/WorkerFixedTickDriver.h"
 #include "Multiplayer/CoopActorInput.h"
 
 #include <limits>
@@ -323,11 +324,13 @@ protected:
 	void DetachCoopLanClient();
 #endif
 	bool MapWorkerStartup = false;
+	std::optional<Multiplayer::WorkerFixedTickDriver> WorkerTicks;
+	[[nodiscard]] bool AdvanceWorkerFrame();
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();
 	CObject* CreateLiveObject(CSE_Abstract& Record);
 	void FailServerStartup();
-	[[nodiscard]] bool StartMapPhysics(bool PrimaryThread = false);
+	[[nodiscard]] bool StartMapPhysics();
 	void StopMapPhysics();
 	u32 MapProbeTicks = 0;
 	const IPHWorld* MapProbePhysics = nullptr;

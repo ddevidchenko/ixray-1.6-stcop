@@ -6,6 +6,7 @@ namespace Multiplayer
 {
 // The clock invokes publication separately after recording the completed tick.
 enum class TickPhase { Boundary, Decisions, Prepare, Physics, PoseHistory, Weapons, ResolveAndCommit };
+inline constexpr u32 PhysicsSubsteps = 3;
 
 struct TickPhaseContext
 {
@@ -26,7 +27,6 @@ bool RunAuthoritativeTickPhases(u64 Tick, Execute ExecutePhase)
 	{
 		return false;
 	}
-	constexpr u32 PhysicsSubsteps = 3;
 	for (u32 Substep = 1; Substep <= PhysicsSubsteps; ++Substep)
 	{
 		if (!Run(TickPhase::Physics, Substep))

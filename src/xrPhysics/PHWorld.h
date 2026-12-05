@@ -4,6 +4,8 @@
 #include "IPHWorld.h"
 #include "physics_scripted.h"
 #include "../xrEngine/pure.h"
+
+#include <optional>
 // refs
 struct	SGameMtlPair;
 struct	SPHNetState;
@@ -39,6 +41,7 @@ class CPHWorld	:	public	pureFrame,
 	bool						b_world_freezed;
 	bool						b_processing;
 	bool						b_exist;
+	const std::optional<float> WorkerSubstep;
 	u64 CompletedFixedStep = 0;
 	static const u32			update_delay = 1;
 
@@ -75,7 +78,7 @@ private:
 	ContactCallbackFun*			m_default_character_contact_shotmark;
 
 public:
-								CPHWorld						( )							;
+								explicit CPHWorld(std::optional<float> WorkerSubstep = {});
 	virtual						~CPHWorld						(){}						;
 
 IC	bool						Exist							()			{return b_exist ;}
@@ -108,7 +111,8 @@ IC	bool						Processing						()							{return b_processing;}
 	u32							CalcNumSteps					(u32 dTime)					;
 	u16							ObjectsNumber					(bool UpdateOnly = false)	;
 IC	u16							StepsShortCnt					()							{return m_steps_short_num;}
-	// Only FrameStep publishes this stamp. Legacy solver probes can advance StepsNum.
+	[[nodiscard]] bool RunWorkerSubstep();
+	// Only owned simulation substeps publish this stamp. Legacy solver probes can advance StepsNum.
 	u64 LastCompletedFixedStep() const { return CompletedFixedStep; }
 	u64							&StepsNum						()							{return m_steps_num;}
 	float						FrameTime						()							{return	m_frame_time;}
@@ -126,6 +130,7 @@ ContactCallbackFun				*default_character_contact_shotmark()						{ return m_defa
 #endif
 	virtual void	_BCL		OnFrame							()							;
 private:
+	void AdvanceFixedSubstep();
 	void						StepNumIterations				( int num_it )				;
 	iphysics_scripted			&get_scripted					()							{ return *this; }
 	void						set_update_callback				( IPHWorldUpdateCallbck* cb ){ VERIFY( cb ); m_update_callback	= cb; }

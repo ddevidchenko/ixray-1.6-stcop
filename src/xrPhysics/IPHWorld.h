@@ -44,6 +44,10 @@ class CObjectSpace;
 class CObjectList;
 class CRenderDeviceBase;
 extern "C" XRPHYSICS_API	void				create_physics_world( bool mt, CObjectSpace* os, CObjectList *lo);
+// Standalone workers drive physics explicitly. The frame callback is never registered.
+XRPHYSICS_API void CreateWorkerPhysicsWorld(CObjectSpace* ObjectSpace, CObjectList* Objects, float SubstepSeconds);
+[[nodiscard]] XRPHYSICS_API bool AdvanceWorkerPhysicsSubstep();
+
 extern "C" XRPHYSICS_API	void				destroy_physics_world();
 extern "C" XRPHYSICS_API	CObjectSpace*		create_object_space();
 struct hdrCFORM;

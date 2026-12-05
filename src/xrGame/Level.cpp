@@ -4,6 +4,7 @@
 #include "FDemoPlay.h"
 #include "../xrEngine/Environment.h"
 #include "../xrEngine/IGame_Persistent.h"
+#include "../xrEngine/Engine.h"
 #include "ParticlesObject.h"
 #include "Level.h"
 #ifdef XR_MP_BUILD
@@ -220,7 +221,7 @@ CLevel::CLevel():
 
 extern CAI_Space *g_ai_space;
 
-bool CLevel::StartMapPhysics(bool PrimaryThread)
+bool CLevel::StartMapPhysics()
 {
 	if (physics_world())
 	{
@@ -229,8 +230,14 @@ bool CLevel::StartMapPhysics(bool PrimaryThread)
 	}
 
 	auto Commander = xr_make_unique<CPHCommander>();
-	// The worker runs its registry and object tick at normal frame priority, before physics.
-	create_physics_world(!PrimaryThread && psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
+	if (MapWorkerStartup)
+	{
+		CreateWorkerPhysicsWorld(&ObjectSpace, &Objects, Multiplayer::WorkerFixedTickDriver::PhysicsSubstepSeconds);
+	}
+	else
+	{
+		create_physics_world(psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
+	}
 	auto* World = physics_world();
 	World->set_update_callback(Commander.get());
 	World->set_default_contact_shotmark(ContactShotMark);
@@ -241,6 +248,11 @@ bool CLevel::StartMapPhysics(bool PrimaryThread)
 
 void CLevel::StopMapPhysics()
 {
+	if (WorkerTicks)
+	{
+		WorkerTicks.reset();
+		Engine.Sheduler.EndFixedStep();
+	}
 	if (MapPhysicsCommander)
 	{
 		destroy_physics_world();
@@ -616,6 +628,20 @@ void CLevel::MakeReconnect()
 	}
 }
 
+bool CLevel::AdvanceWorkerFrame()
+{
+	using Multiplayer::WorkerFixedTickDriver;
+	const bool Paused = Device.Paused();
+	if (!WorkerTicks || !WorkerTicks->IsReady() || !Server || (!Paused && !Server->PrepareWorkerFrame()))
+	{
+		return false;
+	}
+	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
+		[](u64) { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
+		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },
+		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
+}
+
 void CLevel::OnFrame()
 {
 #ifdef XR_MP_BUILD
@@ -631,8 +657,12 @@ void CLevel::OnFrame()
 	{
 		using namespace Multiplayer::Coop::Ipc;
 		const bool Owned = NativeWorkerTransportOpen();
-		if (!Server->TickAuthoritativeMap())
+		if (!AdvanceWorkerFrame())
 		{
+			if (WorkerTicks)
+			{
+				WorkerTicks->Stop();
+			}
 			Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
 			if (Owned)
 			{
@@ -649,6 +679,7 @@ void CLevel::OnFrame()
 			const auto Result = Server->PollWorkerIpc();
 			if (Result == WorkerPoll::Closed || Result == WorkerPoll::Failed)
 			{
+				WorkerTicks->Stop();
 				if (Result == WorkerPoll::Failed)
 				{
 					Msg("! COOP-003 native IPC failed: map=%s", map_data.m_name.c_str());

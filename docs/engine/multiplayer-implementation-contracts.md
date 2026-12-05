@@ -626,6 +626,8 @@ Implement one MP driver in the authoritative `CLevel` world context hosted by th
 
 This requires controlled integration, not an extra callback alongside current stepping. `CPHWorld::OnFrame` already advances physics via a frame registration, `CLevel::OnFrame` advances bullets, and the GameThread scheduler runs NPC scheduled work. Retire/reroute the affected MP callbacks when the driver takes ownership; preserve SP and unowned legacy paths. [Physics world](../../src/xrPhysics/PHWorld.cpp), [level frame](../../src/xrGame/Level.cpp), [GameThread](../../src/xrEngine/EngineThreading.cpp), [frame registration](../../src/xrEngine/device.cpp).
 
+The standalone co-op worker starts with `CLevel` driving scheduling and physics from the primary-thread frame callback. The worker scheduler receives one simulation-time pass per completed or attempted tick, and the worker physics world skips automatic frame registration. Its driver uses three explicit 150 Hz substeps per due 20 ms tick. Worker startup takes over the scheduler at its current time and teardown preserves outstanding scheduler delays. IPC stays on the outer loop, and map capture ticks come from completed driver ticks. This first integration keeps actor, weapon, bullet and map-rules updates at frame cadence. [Worker frame](../../src/xrGame/Level.cpp) [Scheduler](../../src/xrEngine/xrSheduler.cpp) [Physics](../../src/xrPhysics/PHWorld.cpp)
+
 Logical tick contract at the proposed 50/150 Hz baseline:
 
 | Phase | Work and state boundary |

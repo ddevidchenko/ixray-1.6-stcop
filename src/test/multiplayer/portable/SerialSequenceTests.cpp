@@ -218,6 +218,11 @@ namespace ArenaLadderTests
 bool Run();
 }
 
+namespace WorkerStalkerFirearmTests
+{
+bool Run();
+}
+
 namespace StalkerFiringCycleTests
 {
 bool Run();
@@ -588,6 +593,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--arena-ladders") == 0)
 	{
 		return ArenaLadderTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-firearm") == 0)
+	{
+		return WorkerStalkerFirearmTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--stalker-firing-cycle") == 0)
 	{

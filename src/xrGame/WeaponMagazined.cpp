@@ -609,7 +609,7 @@ void CWeaponMagazined::FireStart()
 					}
 				}
 
-				if (m_fRechargeTime > 0.0f && Device.GetTimeDeltaSafe(m_iLastShotTime) < std::floor(m_fLastRechargeTime * 1000.0f))
+				if (m_fRechargeTime > 0.0f && !ReadyAfterRecharge())
 				{
 					return;
 				}
@@ -1251,49 +1251,53 @@ void CWeaponMagazined::UpdateCL			()
 {
 	PROF_EVENT("CWeaponMagazined::UpdateCL")
 	inherited::UpdateCL	();
-	float dt = Device.fTimeDelta;
-
-	//когда происходит апдейт состояния оружия
-	//ничего другого не делать
-	if (!HasWorkerFirearm() && GetNextState() == GetState())
+	if (!HasWorkerFirearm() && !UsesWorkerStalkerCartridges())
 	{
-		switch (GetState())
-		{
-		case eShowing:
-		case eHiding:
-		case eReload:
-		case eIdle:
-		case eSwitchMode:
-		case eEmptyClick:
-		case eLightMis:
-		case eKick:
-		case eMagCheck:
-		case eFiremodeCheck:
-		case eLoadChamber:
-		case eUnloadChamber:
-		case eChamberCheck:
-		case ePump:
-		case eSafemodeSwitch:
-			{
-				fShotTimeCounter	-=	dt;
-				clamp				(fShotTimeCounter, 0.0f, flt_max);
-			}break;
-		case eFire:			
-			{
-				if (m_bAmmoInChamber && !IsGrenadeMode())
-				{
-					state_FireChamber(dt);
-				}
-				else
-				{
-					state_Fire(dt);
-				}
-			}break;
-		case eHidden:		break;
-		}
+		AdvanceCartridgeState(Device.fTimeDelta, nullptr);
+	}
+	UpdateSounds();
+}
+
+void CWeaponMagazined::AdvanceCartridgeState(float Delta, const CartridgeAim* Aim)
+{
+	if (GetNextState() != GetState())
+	{
+		return;
 	}
 
-	UpdateSounds		();
+	switch (GetState())
+	{
+	case eShowing:
+	case eHiding:
+	case eReload:
+	case eIdle:
+	case eSwitchMode:
+	case eEmptyClick:
+	case eLightMis:
+	case eKick:
+	case eMagCheck:
+	case eFiremodeCheck:
+	case eLoadChamber:
+	case eUnloadChamber:
+	case eChamberCheck:
+	case ePump:
+	case eSafemodeSwitch:
+		fShotTimeCounter -= Delta;
+		clamp(fShotTimeCounter, 0.0f, flt_max);
+		break;
+	case eFire:
+		if (m_bAmmoInChamber && !IsGrenadeMode())
+		{
+			state_FireChamber(Delta, Aim);
+		}
+		else
+		{
+			state_Fire(Delta, Aim);
+		}
+		break;
+	case eHidden:
+		break;
+	}
 }
 
 void CWeaponMagazined::UpdateSounds	()
@@ -1345,15 +1349,14 @@ bool CWeaponMagazined::StopForFriendlyFire(const Fvector& Position, const Fvecto
 	return false;
 }
 
-void CWeaponMagazined::state_Fire(float dt)
+void CWeaponMagazined::state_Fire(float dt, const CartridgeAim* Aim)
 {
 	if(AmmoElapsed.MagazineElapsed > 0)
 	{
 		VERIFY(fOneShotTime>0.f);
 
-		Fvector					p1, d; 
-		p1.set(get_LastFP());
-		d.set(get_LastFD());
+		Fvector p1 = Aim ? Aim->Origin : get_LastFP();
+		Fvector d = Aim ? Aim->Direction : get_LastFD();
 		
 		if(!IsGameTypeSingle())
 		{
@@ -1369,13 +1372,16 @@ void CWeaponMagazined::state_Fire(float dt)
 
 		if (CEntity* entity = H_Parent() ? H_Parent()->cast_entity() : nullptr)
 		{
-			entity->g_fireParams(this, p1,d);
+			if (!Aim)
+			{
+				entity->g_fireParams(this, p1, d);
+			}
 			
 			if (!entity->g_stateFire())
 				StopShooting();
 		}
 		
-		if (m_iShotNum == 0)
+		if (Aim || m_iShotNum == 0)
 		{
 			m_vStartPos = p1;
 			m_vStartDir = d;
@@ -1532,15 +1538,14 @@ void CWeaponMagazined::state_Fire(float dt)
 	}
 }
 
-void CWeaponMagazined::state_FireChamber(float dt)
+void CWeaponMagazined::state_FireChamber(float dt, const CartridgeAim* Aim)
 {
 	if (iAmmoChamberElapsed > 0)
 	{
 		VERIFY(fOneShotTime > 0.f);
 
-		Fvector p1, d;
-		p1.set(get_LastFP());
-		d.set(get_LastFD());
+		Fvector p1 = Aim ? Aim->Origin : get_LastFP();
+		Fvector d = Aim ? Aim->Direction : get_LastFD();
 
 		if (!IsGameTypeSingle())
 		{
@@ -1556,7 +1561,10 @@ void CWeaponMagazined::state_FireChamber(float dt)
 
 		if (CEntity* entity = H_Parent() ? H_Parent()->cast_entity() : nullptr)
 		{
-			entity->g_fireParams(this, p1, d);
+			if (!Aim)
+			{
+				entity->g_fireParams(this, p1, d);
+			}
 
 			if (!entity->g_stateFire())
 			{
@@ -1564,7 +1572,7 @@ void CWeaponMagazined::state_FireChamber(float dt)
 			}
 		}
 
-		if (m_iShotNum == 0)
+		if (Aim || m_iShotNum == 0)
 		{
 			m_vStartPos = p1;
 			m_vStartDir = d;
@@ -2673,7 +2681,7 @@ bool CWeaponMagazined::Action(u16 cmd, u32 flags)
 						return false;
 					}
 
-					if (m_fRechargeTime > 0.0f && Device.GetTimeDeltaSafe(m_iLastShotTime) < std::floor(m_fLastRechargeTime * 1000.0f))
+					if (m_fRechargeTime > 0.0f && !ReadyAfterRecharge())
 					{
 						return false;
 					}

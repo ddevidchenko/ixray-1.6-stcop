@@ -20,6 +20,7 @@
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
 class CActor;
+class CAI_Stalker;
 class CWeaponMagazined;
 const u32 NET_Latency = 50; // time in (ms)
 
@@ -131,7 +132,17 @@ private:
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
 	bool MutateWorkerTransferProbe(Multiplayer::WorkerCombatant Actor);
-	[[nodiscard]] const Multiplayer::AuthoritativeMap* WorkerTickAuthority() const noexcept;
+	struct WorkerStalkerEquipment
+	{
+		CAI_Stalker& Shooter;
+		CWeaponMagazined& Weapon;
+		Multiplayer::Coop::WorkerFirearmBinding Binding;
+	};
+	xr_vector<Multiplayer::WorkerCombatant> WorkerStalkers;
+	[[nodiscard]] CAI_Stalker* FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept;
+	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
+	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
+	void RunWorkerStalkerWeapons() noexcept;
 	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors
 	{
 	public:
@@ -443,6 +454,7 @@ public:
 	[[nodiscard]] bool PrepareWorkerFrame(u64 CompletedTick);
 	[[nodiscard]] bool ApplyWorkerBoundary();
 	void DecideWorkerStalkerWeapons();
+	[[nodiscard]] const Multiplayer::AuthoritativeMap* WorkerTickAuthority() const noexcept;
 	void PrepareWorkerMovement() noexcept;
 	void CaptureWorkerPoses(u64 Tick) noexcept;
 	void RunWorkerWeapons() noexcept;

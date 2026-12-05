@@ -27,10 +27,35 @@ bool CWeaponMagazined::IsWorkerFirearmCurrent(const WorkerFirearmBinding& Bindin
 		Map.Server->IsWorkerFirearmBindingCurrent(Binding);
 }
 
+bool CWeaponMagazined::SupportsPrimaryWorkerCartridge() noexcept
+{
+	return !IsGrenadeMode() && !cast_weapon_rpg7() && !cast_weapon_rg6() && !cast_weapon_binoculars();
+}
+
 bool CWeaponMagazined::SupportsWorkerCartridge() noexcept
 {
-	return !IsGrenadeMode() && !cast_weapon_rpg7() && !cast_weapon_rg6() && !cast_weapon_binoculars() &&
-		!(cast_weapon_bm16() && GetQueueSize() == 2);
+	return SupportsPrimaryWorkerCartridge() && !(cast_weapon_bm16() && GetQueueSize() == 2);
+}
+
+bool CWeaponMagazined::UsesWorkerStalkerCartridges() noexcept
+{
+	auto* Parent = H_Parent();
+	const auto* Stalker = Parent ? Parent->cast_stalker() : nullptr;
+	return Stalker && Multiplayer::Coop::UsesWorkerStalkerCartridges(Level().IsStandaloneMapWorker(),
+		Multiplayer::ResolveStalkerRole(OnServer(), Stalker->Local()), OnServer() && Local(),
+		SupportsPrimaryWorkerCartridge());
+}
+
+bool CWeaponMagazined::ReadyAfterRecharge() noexcept
+{
+	if (!UsesWorkerStalkerCartridges())
+	{
+		return Device.GetTimeDeltaSafe(m_iLastShotTime) >= std::floor(m_fLastRechargeTime * 1000.0f);
+	}
+
+	const auto* Authority = Level().Server ? Level().Server->WorkerTickAuthority() : nullptr;
+	const auto Recharge = WorkerMagazineDuration(std::max(m_fRechargeTime, fOneShotTime));
+	return Authority && Recharge && Multiplayer::Coop::WorkerStalkerRechargeReady(*Authority, PreviousWorkerBulletTick, *Recharge);
 }
 
 bool CWeaponMagazined::BindWorkerFirearm(const WorkerFirearmBinding& Binding) noexcept
@@ -74,6 +99,8 @@ void CWeaponMagazined::ReleaseWorkerFirearm(const WorkerFirearmBinding& Binding)
 
 void CWeaponMagazined::ReleaseWorkerFirearm() noexcept
 {
+	WorkerStalkerCartridges.Reset();
+	PreviousWorkerBulletTick.reset();
 	if (WorkerFirearm)
 	{
 		fShotTimeCounter = std::chrono::duration<f32>(WorkerFirearm->RemainingCooldown()).count();
@@ -87,8 +114,61 @@ void CWeaponMagazined::OnH_B_Independent(bool JustBeforeDestroy)
 	inherited::OnH_B_Independent(JustBeforeDestroy);
 }
 
+void CWeaponMagazined::CaptureWorkerStalkerMuzzle(const Multiplayer::AuthoritativeMap& Authority,
+	const WorkerFirearmBinding& Binding, u64 Tick, const Fmatrix& SolvedOwnerPose, CAI_Stalker& Shooter) noexcept
+{
+	if (!UsesWorkerStalkerCartridges() || &Shooter != H_Parent() || !IsWorkerFirearmCurrent(Binding) ||
+		!UpdateWeaponAttachment(&SolvedOwnerPose))
+	{
+		return;
+	}
+
+	// Scripted aim and shot effects can query the native fire dependencies.
+	UpdateWorldFireDependencies(XFORM());
+	const Fvector Origin = get_LastFP();
+	Fvector LegacyOrigin = Origin;
+	Fvector Direction = XFORM().k;
+	Shooter.g_fireParams(this, LegacyOrigin, Direction);
+	(void)WorkerStalkerCartridges.CapturePose(Authority,
+		{Tick, Binding, {Origin.x, Origin.y, Origin.z}, {Direction.x, Direction.y, Direction.z}}, *this);
+}
+
+void CWeaponMagazined::RunWorkerStalkerCartridges(const Multiplayer::AuthoritativeMap& Authority,
+	const WorkerFirearmBinding& Binding) noexcept
+{
+	(void)WorkerStalkerCartridges.RunWeapons(Authority, Binding, IsWorking());
+}
+
+ActionDecision CWeaponMagazined::AdvanceWorkerStalkerCartridges(const WorkerFirearmStep& Step) noexcept
+{
+	if (WorkerBulletTick || !IsWorkerFirearmCurrent(Step.Intent.Binding))
+	{
+		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);
+	}
+
+	auto* Stalker = H_Parent()->cast_stalker();
+	if (GetState() == eFire && (!Stalker->CanStartLocalBotFire() || m_pInventory->IsSlotBlocked(this)))
+	{
+		StopShooting();
+		return RejectMagazineFire(WorkerMagazineFireError::Blocked);
+	}
+
+	const auto& Pose = Step.Pose;
+	const CartridgeAim Aim{
+		Fvector().set(Pose.Origin[0], Pose.Origin[1], Pose.Origin[2]),
+		Fvector().set(Pose.Direction[0], Pose.Direction[1], Pose.Direction[2])};
+	WorkerBulletTick = Pose.Tick;
+	const xr_scope_exit FinishPass([&] { WorkerBulletTick.reset(); });
+	AdvanceCartridgeState(std::chrono::duration<f32>(Step.TickDuration).count(), &Aim);
+	return {true};
+}
+
 ActionDecision CWeaponMagazined::Advance(const WorkerFirearmStep& Step) noexcept
 {
+	if (UsesWorkerStalkerCartridges())
+	{
+		return AdvanceWorkerStalkerCartridges(Step);
+	}
 	if (!WorkerFirearm || WorkerBulletTick || !IsWorkerFirearmCurrent(WorkerFirearm->GetBinding()))
 	{
 		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);

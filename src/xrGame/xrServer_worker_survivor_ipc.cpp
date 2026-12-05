@@ -42,11 +42,13 @@ void xrServer::PrepareWorkerMovement() noexcept
 void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 {
 	WorkerIpcSurvivors.CapturePoses(Tick);
+	CaptureWorkerStalkerPoses(Tick);
 }
 
 void xrServer::RunWorkerWeapons() noexcept
 {
 	WorkerIpcSurvivors.RunWeapons();
+	RunWorkerStalkerWeapons();
 }
 
 bool xrServer::IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding& Binding) noexcept

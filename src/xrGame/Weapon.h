@@ -631,6 +631,7 @@ private:
 
 protected:
 	void UpdateFireDependencies_internal(bool need_invalidate);
+	void UpdateWorldFireDependencies(const Fmatrix& Attachment);
 	virtual void UpdatePosition(const Fmatrix& transform);
 	virtual void UpdatePosition_alt(const Fmatrix& transform);
 	virtual void UpdateXForm();

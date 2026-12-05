@@ -254,6 +254,7 @@ public:
 
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
+	[[nodiscard]] bool CanRunWorkerWeapons();
 	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);

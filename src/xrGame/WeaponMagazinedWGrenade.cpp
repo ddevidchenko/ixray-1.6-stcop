@@ -581,7 +581,7 @@ void CWeaponMagazinedWGrenade::FireEnd()
 		inherited::FireEnd();
 }
 
-void CWeaponMagazinedWGrenade::state_Fire(float dt)
+void CWeaponMagazinedWGrenade::state_Fire(float dt, const CartridgeAim* Aim)
 {
 	VERIFY(fOneShotTime > 0.f);
 
@@ -680,7 +680,7 @@ void CWeaponMagazinedWGrenade::state_Fire(float dt)
 	}
 	//режим стрельбы очередями
 	else
-		inherited::state_Fire(dt);
+		inherited::state_Fire(dt, Aim);
 }
 
 void CWeaponMagazinedWGrenade::LaunchGrenade_Correct(Fvector3* v)

@@ -224,20 +224,19 @@ void CWeapon::UpdateFireDependencies_internal(bool need_invalidate)
 			parent.i.invert();
 		}
 
-		Fvector& fp = vLoadedFirePoint;
-		Fvector& fp2 = vLoadedFirePoint2;
-		Fvector& sp = vLoadedShellPoint;
-
-		parent.transform_tiny(m_current_firedeps.vLastFP, fp);
-		parent.transform_tiny(m_current_firedeps.vLastFP2, fp2);
-		parent.transform_tiny(m_current_firedeps.vLastSP, sp);
-
-		m_current_firedeps.vLastFD.set(0.f, 0.f, 1.f);
-		parent.transform_dir(m_current_firedeps.vLastFD);
-
-		m_current_firedeps.m_FireParticlesXForm.set(parent);
-		VERIFY(_valid(m_current_firedeps.m_FireParticlesXForm));
+		UpdateWorldFireDependencies(parent);
 	}
+}
+
+void CWeapon::UpdateWorldFireDependencies(const Fmatrix& Attachment)
+{
+	dwFP_Frame = Device.dwFrame;
+	Attachment.transform_tiny(m_current_firedeps.vLastFP, vLoadedFirePoint);
+	Attachment.transform_tiny(m_current_firedeps.vLastFP2, vLoadedFirePoint2);
+	Attachment.transform_tiny(m_current_firedeps.vLastSP, vLoadedShellPoint);
+	m_current_firedeps.vLastFD.set(Attachment.k);
+	m_current_firedeps.m_FireParticlesXForm.set(Attachment);
+	VERIFY(_valid(m_current_firedeps.m_FireParticlesXForm));
 }
 
 void CWeapon::Load		(const char* section)

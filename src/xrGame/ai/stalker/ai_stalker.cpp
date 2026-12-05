@@ -835,11 +835,16 @@ bool CAI_Stalker::WeaponPlannerInitialized() const
 #endif
 }
 
+bool CAI_Stalker::CanRunWorkerWeapons()
+{
+	return Level().IsStandaloneMapWorker() &&
+		Multiplayer::CanDecideWorkerStalkerWeapons(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
+			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed());
+}
+
 void CAI_Stalker::DecideWorkerWeapons()
 {
-	if (Level().IsStandaloneMapWorker() &&
-		Multiplayer::CanDecideWorkerStalkerWeapons(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
-			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed()))
+	if (CanRunWorkerWeapons())
 	{
 		update_object_handler();
 	}

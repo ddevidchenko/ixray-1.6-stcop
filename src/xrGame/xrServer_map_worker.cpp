@@ -2,11 +2,16 @@
 #include "xrServer.h"
 #include "Level.h"
 #include "InventoryBox.h"
+#include "CharacterPhysicsSupport.h"
+#include "Inventory.h"
+#include "PHMovementControl.h"
+#include "WeaponMagazined.h"
 #include "Multiplayer/WorkerObjectPlan.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "ai/stalker/ai_stalker.h"
 
 #include <algorithm>
+#include <limits>
 
 bool xrServer::ReconcileWorkerObjects(bool Unloading)
 {
@@ -82,10 +87,20 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 	return true;
 }
 
+CAI_Stalker* xrServer::FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept
+{
+	if (WorkerCombatantAt(Life.Id, u64(-1)) != Life)
+	{
+		return nullptr;
+	}
+	auto* Object = Level().Objects.net_Find(Life.Id);
+	return Object ? Object->cast_stalker() : nullptr;
+}
+
 void xrServer::DecideWorkerStalkerWeapons()
 {
 	auto& Objects = Level().Objects;
-	xr_vector<Multiplayer::WorkerCombatant> Stalkers;
+	WorkerStalkers.clear();
 	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
 	{
 		auto* Stalker = Objects.o_get_by_iterator(Index)->cast_stalker();
@@ -93,22 +108,79 @@ void xrServer::DecideWorkerStalkerWeapons()
 		{
 			if (const auto Life = WorkerCombatantAt(Stalker->ID(), u64(-1)))
 			{
-				Stalkers.push_back(*Life);
+				WorkerStalkers.push_back(*Life);
 			}
 		}
 	}
 
-	// A planner action can change the object list. Resolve each candidate again before use.
-	std::ranges::sort(Stalkers, {}, &Multiplayer::WorkerCombatant::Id);
-	for (const auto& Life : Stalkers)
+	// Planner actions may change the live object list. Each phase resolves the registered lives again.
+	std::ranges::sort(WorkerStalkers, {}, &Multiplayer::WorkerCombatant::Id);
+	for (const auto& Life : WorkerStalkers)
 	{
-		if (WorkerCombatantAt(Life.Id, u64(-1)) == Life)
+		if (auto* Stalker = FindWorkerStalker(Life))
 		{
-			auto* Object = Objects.net_Find(Life.Id);
-			if (auto* Stalker = Object ? Object->cast_stalker() : nullptr)
-			{
-				Stalker->DecideWorkerWeapons();
-			}
+			Stalker->DecideWorkerWeapons();
+		}
+	}
+}
+
+std::optional<xrServer::WorkerStalkerEquipment> xrServer::FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept
+{
+	auto* Stalker = FindWorkerStalker(Life);
+	auto* Item = Stalker && Stalker->CanRunWorkerWeapons() ? Stalker->inventory().ActiveItem() : nullptr;
+	auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
+	if (!Weapon || Weapon->object_removed() || !Weapon->UsesWorkerStalkerCartridges() || Life.Birth > std::numeric_limits<u32>::max())
+	{
+		return {};
+	}
+	const auto WeaponLife = WorkerCombatantAt(Weapon->ID(), u64(-1));
+	if (!WeaponLife)
+	{
+		return {};
+	}
+
+	// A native NPC has one life per registry birth.
+	const auto Birth = static_cast<u32>(Life.Birth);
+	const Multiplayer::Coop::WorkerFirearmBinding Binding{{Life.Id, Birth, Birth}, WeaponLife->Id, WeaponLife->Birth};
+	return WorkerStalkerEquipment{*Stalker, *Weapon, Binding};
+}
+
+void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	for (const auto& Life : WorkerStalkers)
+	{
+		const auto Equipped = FindWorkerStalkerEquipment(Life);
+		if (!Equipped)
+		{
+			continue;
+		}
+		auto* Movement = Equipped->Shooter.character_physics_support()->movement();
+		if (Movement->CharacterExist())
+		{
+			Fmatrix Solved = Equipped->Shooter.XFORM();
+			Movement->GetCharacterPosition(Solved.c);
+			Equipped->Weapon.CaptureWorkerStalkerMuzzle(*Authority, Equipped->Binding, Tick, Solved, Equipped->Shooter);
+		}
+	}
+}
+
+void xrServer::RunWorkerStalkerWeapons() noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	for (const auto& Life : WorkerStalkers)
+	{
+		if (const auto Equipped = FindWorkerStalkerEquipment(Life))
+		{
+			Equipped->Weapon.RunWorkerStalkerCartridges(*Authority, Equipped->Binding);
 		}
 	}
 }

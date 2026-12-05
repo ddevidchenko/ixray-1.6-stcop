@@ -124,7 +124,7 @@ void CControlAnimation::play_part(SAnimationPart &part, PlayCallback callback)
 		part.blend->timeCurrent = part.blend->timeTotal*pos;
 	}
 
-	part.time_started	= Device.dwTimeGlobal;
+	part.time_started	= time();
 	part.actual			= true;
 
 	m_man->notify		(ControlCom::eventAnimationStart, 0);
@@ -170,7 +170,7 @@ void CControlAnimation::check_events(SAnimationPart &part)
 		ANIMATION_EVENT_MAP_IT it = m_anim_events.find(part.get_motion());
 		if (it != m_anim_events.end())
 		{
-			float cur_perc = float(Device.dwTimeGlobal - part.time_started) / ((part.blend->timeTotal / part.blend->speed) * 1000);
+			float cur_perc = float(time() - part.time_started) / ((part.blend->timeTotal / part.blend->speed) * 1000);
 
 			for (ANIMATION_EVENT_VEC_IT event_it = it->second.begin(); event_it != it->second.end(); ++event_it) {
 				SAnimationEvent &event = *event_it;

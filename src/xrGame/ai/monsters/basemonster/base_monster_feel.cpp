@@ -71,7 +71,7 @@ void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr us
 	
 	// register in sound memory
 	if (power >= db().m_fSoundThreshold) {
-		SoundMemory.HearSound(who,eType,Position,power,Device.dwTimeGlobal);
+		SoundMemory.HearSound(who,eType,Position,power,time());
  	}
 }
 #define MAX_LOCK_TIME 2.f
@@ -262,7 +262,7 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 
 		Morale.on_attack_success();
 		
-		m_time_last_attack_success	= Device.dwTimeGlobal;
+		m_time_last_attack_success	= time();
 	}
 }
 

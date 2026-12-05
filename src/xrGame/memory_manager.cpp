@@ -46,7 +46,7 @@ CMemoryManager::CMemoryManager		(CEntityAlive *entity_alive, CSound_UserDataVisi
 
 Multiplayer::PerceptionClock CMemoryManager::Perception() const noexcept
 {
-	if (m_stalker && g_pGameLevel)
+	if (g_pGameLevel)
 	{
 		return Level().WorkerPerceptionClock();
 	}

@@ -50,7 +50,7 @@ void CStateMonsterRestFunAbstract::execute()
 	
 	this->object->set_state_sound								(MonsterSound::eMonsterSoundIdle);
 	
-	if ((dist < this->object->db().m_fDistToCorpse + 0.5f) && (this->time_last_hit + MIN_DELAY < Device.dwTimeGlobal)) {
+	if ((dist < this->object->db().m_fDistToCorpse + 0.5f) && (this->time_last_hit + MIN_DELAY < time())) {
 		CEntityAlive		*corpse = const_cast<CEntityAlive *>		(this->object->CorpseMan.get_corpse());
 		CPhysicsShellHolder	*target = corpse != nullptr ? corpse->cast_physics_shell_holder() : nullptr;
 
@@ -68,7 +68,7 @@ void CStateMonsterRestFunAbstract::execute()
 				target->m_pPhysicsShell->get_ElementByStoreOrder((u16)i)->applyImpulse(dir_, IMPULSE_TO_CORPSE * target->m_pPhysicsShell->getMass() / target->m_pPhysicsShell->Elements().size());
 			}
 
-			time_last_hit	= Device.dwTimeGlobal;
+			time_last_hit	= time();
 		}
 	}
 }
@@ -83,7 +83,7 @@ TEMPLATE_SPECIALIZATION
 bool CStateMonsterRestFunAbstract::check_completion()
 {
 	if (!this->object->CorpseMan.get_corpse()) return true;
-	if (this->time_state_started + TIME_IN_STATE < Device.dwTimeGlobal) return true;
+	if (this->time_state_started + TIME_IN_STATE < time()) return true;
 	return false;
 }
 

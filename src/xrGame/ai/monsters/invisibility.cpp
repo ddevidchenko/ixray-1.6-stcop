@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "invisibility.h"
+#include "ai_monster_utils.h"
 
 void CInvisibility::reinit()
 {
@@ -42,7 +43,7 @@ void CInvisibility::deactivate()
 void CInvisibility::start_blink()
 {
 	m_blink				= true;
-	m_time_start_blink	= Device.dwTimeGlobal;
+	m_time_start_blink	= time();
 	m_time_last_blink	= 0;
 }
 
@@ -58,7 +59,7 @@ void CInvisibility::update_blink()
 {
 	if (!m_blink) return;
 	
-	u32 cur_time = Device.dwTimeGlobal;
+	u32 cur_time = time();
 
 	// check for whole blink time
 	if (m_time_start_blink + timeBlink < cur_time) {

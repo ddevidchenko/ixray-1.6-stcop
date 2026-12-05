@@ -307,7 +307,7 @@ void CStateBurerAttackTele<Object>::ExecuteTeleContinue()
 
 		constexpr float max_failure_time = 6000;
 
-		if (!IsActiveObjects() || time_started + max_failure_time < Device.dwTimeGlobal)
+		if (!IsActiveObjects() || time_started + max_failure_time < time())
 		{
 			m_action = ACTION_COMPLETED;
 			return;

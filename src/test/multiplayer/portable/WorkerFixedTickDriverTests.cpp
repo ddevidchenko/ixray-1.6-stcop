@@ -554,6 +554,68 @@ bool CheckWorkerSquadGrenadeTiming()
 		Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
 }
 
+bool CheckWrappedPerceptionTime()
+{
+	// Legacy 32-bit timers read frame time on ordinary levels and tick milliseconds on workers.
+	const bool Ordinary = PerceptionClock(1234).WrappedTime() == 1234 && PerceptionClock(0).WrappedTime() == 0;
+	const bool Unstarted = PerceptionClock::Worker(5000, nullptr).WrappedTime() == 0;
+
+	struct Observations
+	{
+		u64 Fired = 0;
+		bool operator==(const Observations&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		constexpr u64 StartTick = 10;
+		constexpr u32 Interval = 1000;
+		WorkerFixedTickDriver Driver{Start};
+		const auto& Authority = Driver.Authority();
+		std::optional<u32> Started;
+		Observations Result;
+		std::chrono::milliseconds Wall{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(7000 + Wall.count());
+			const bool Advanced = Driver.Advance(Start + Wall, Paused, NoOpPhase, [&](u64 Tick) {
+				const u32 Now = PerceptionClock::Worker(FrameTime, &Authority).WrappedTime();
+				Valid &= Now == Tick * 20;
+				if (Tick == StartTick)
+				{
+					Started = Now;
+				}
+				// The comparison monster states use for their deadlines.
+				else if (Started && !Result.Fired && *Started + Interval < Now)
+				{
+					Result.Fired = Tick;
+				}
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+			Valid &= Advanced && PerceptionClock::Worker(FrameTime, &Authority).WrappedTime() == Driver.CompletedTick() * 20;
+		};
+
+		constexpr auto Duration = 1400ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 600ms)
+			{
+				Advance(3000ms, true);
+				Advance(5000ms, false);
+			}
+			Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Result;
+	};
+
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(20ms, true);
+	const Observations Expected{61};
+	return Expect("wrapped perception time is frame time on ordinary levels and tick time on workers through catch-up and pause",
+		Ordinary && Unstarted && Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
 bool CheckWorkerGrenadeAlarmEdges()
 {
 	WorkerFixedTickDriver Driver{Start};
@@ -1642,6 +1704,7 @@ bool Run()
 	const bool FrameGrenades = CheckFrameSquadGrenadeTiming();
 	const bool WorkerGrenades = CheckWorkerSquadGrenadeTiming();
 	const bool WorkerAlarmEdges = CheckWorkerGrenadeAlarmEdges();
+	const bool WrappedTime = CheckWrappedPerceptionTime();
 	const bool FrameDeathReaction = CheckFrameSquadDeathReaction();
 	const bool WorkerDeathReaction = CheckWorkerSquadDeathReaction();
 	const bool Hearing = CheckHearingDecay();
@@ -1654,7 +1717,7 @@ bool Run()
 		Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
-		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate && PlanningElapsed && PlanningTurnGate;
+		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && WrappedTime && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate && PlanningElapsed && PlanningTurnGate;
 }
 }
 

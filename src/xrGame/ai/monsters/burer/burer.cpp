@@ -76,7 +76,7 @@ void CBurer::reload(const char* section)
 void CBurer::ActivateShield()
 {
 	m_shield_active = true;
-	m_shield_expire_time = Device.dwTimeGlobal + shield_time;
+	m_shield_expire_time = time() + shield_time;
 }
 
 void CBurer::DeactivateShield()
@@ -457,7 +457,7 @@ void CBurer::UpdateGraviObject()
 		return;
 	}
 
-	float dt = float(Device.dwTimeGlobal - gravi_object.time_last_update);
+	float dt = float(time() - gravi_object.time_last_update);
 	float dist = dt * float(gravi.speed) / 1000.f;
 
 	if (dist < gravi.step)
@@ -517,7 +517,7 @@ void CBurer::UpdateGraviObject()
 	}
 
 	gravi_object.cur_pos = new_pos;
-	gravi_object.time_last_update = Device.dwTimeGlobal;
+	gravi_object.time_last_update = time();
 
 	// ---------------------------------------------------------------------
 	// draw particle
@@ -596,7 +596,7 @@ void CBurer::UpdateGraviObjectCL()
 		return;
 	}
 
-	float dt = float(Device.dwTimeGlobal - gravi_object.time_last_update);
+	float dt = float(time() - gravi_object.time_last_update);
 	float dist = dt * float(gravi.speed) / 1000.f;
 
 	if (dist < gravi.step)
@@ -620,7 +620,7 @@ void CBurer::UpdateGraviObjectCL()
 	float trace_dist = float(gravi.step);
 
 	gravi_object.cur_pos = new_pos;
-	gravi_object.time_last_update = Device.dwTimeGlobal;
+	gravi_object.time_last_update = time();
 
 	// ---------------------------------------------------------------------
 	// draw particle
@@ -657,7 +657,7 @@ void CBurer::UpdateCL()
 	inherited::UpdateCL();
 	CTelekinesis::schedule_update();
 
-	if (OnServer() && m_shield_active && m_shield_expire_time && Device.dwTimeGlobal >= m_shield_expire_time)
+	if (OnServer() && m_shield_active && m_shield_expire_time && time() >= m_shield_expire_time)
 	{
 		DeactivateShield();
 	}

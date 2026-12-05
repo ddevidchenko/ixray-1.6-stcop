@@ -18,7 +18,7 @@ void CStateBurerAttackRunAroundAbstract::initialize()
 {
 	inherited::initialize();
 
-	time_started = Device.dwTimeGlobal;
+	time_started = time();
 	dest_direction.set(0.f, 0.f, 0.f);
 
 	// select point
@@ -83,7 +83,7 @@ bool CStateBurerAttackRunAroundAbstract::check_start_conditions()
 TEMPLATE_SPECIALIZATION
 bool CStateBurerAttackRunAroundAbstract::check_completion()
 {
-	if ((time_started + this->object->max_runaway_time < Device.dwTimeGlobal) ||
+	if ((time_started + this->object->max_runaway_time < time()) ||
 		(this->object->control().path_builder().is_moving_on_path() && this->object->control().path_builder().is_path_end(2.f)))
 	{
 		this->object->dir().face_target(this->object->EnemyMan.get_enemy());

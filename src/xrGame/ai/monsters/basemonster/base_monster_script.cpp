@@ -44,7 +44,7 @@ void CBaseMonster::GenerateNewOffsetFromLeader ()
 	Fvector		offset				=	Fvector().set(offset_magnitude, 0, 0);
 
 	m_offset_from_leader				=	rotate_point(offset, deg2rad(360.f) * Random.randF(1.f));
-	m_offset_from_leader_chosen_tick	=	Device.dwTimeGlobal;
+	m_offset_from_leader_chosen_tick	=	time();
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -209,7 +209,7 @@ bool CBaseMonster::bfAssignMovement (CScriptEntityAction *tpEntityAction)
 			{
 				Fvector	const leader_pos	=	leader->Position();
 
-				if ( Device.dwTimeGlobal > m_offset_from_leader_chosen_tick + 5000 )
+				if ( time() > m_offset_from_leader_chosen_tick + 5000 )
 				{
 					GenerateNewOffsetFromLeader();
 				}

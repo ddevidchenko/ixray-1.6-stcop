@@ -181,7 +181,7 @@ const CVisionParameters &CVisualMemoryManager::current_state() const
 
 Multiplayer::PerceptionClock CVisualMemoryManager::Perception() const noexcept
 {
-	return m_stalker ? m_stalker->memory().Perception() : Multiplayer::PerceptionClock(Device.dwTimeGlobal);
+	return m_object ? m_object->memory().Perception() : Multiplayer::PerceptionClock(Device.dwTimeGlobal);
 }
 
 std::optional<u64> CVisualMemoryManager::visible_object_time_last_seen(const CObject* Object) const

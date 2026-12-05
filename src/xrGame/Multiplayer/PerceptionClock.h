@@ -31,6 +31,8 @@ public:
 
 	[[nodiscard]] PerceptionStamp Now() const noexcept { return Current; }
 	[[nodiscard]] std::optional<u64> SimulationTime() const noexcept { return FixedStep ? std::optional{Current.Time} : std::nullopt; }
+	// Milliseconds for legacy 32-bit timers: frame time on ordinary levels and tick time on workers. Wraps like the frame time.
+	[[nodiscard]] u32 WrappedTime() const noexcept { return static_cast<u32>(Current.Time); }
 	[[nodiscard]] float CueDelta(float FrameSeconds) const noexcept
 	{
 		return FixedStep ? WorkerFixedTickDriver::TickSeconds : FrameSeconds;

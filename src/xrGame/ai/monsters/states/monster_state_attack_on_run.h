@@ -4,7 +4,7 @@
 #include "../state.h"
 
 inline
-TTime   current_time () { return Device.dwTimeGlobal; }
+TTime   current_time () { return time(); }
 
 template<typename _Object>
 class CStateMonsterAttackOnRun : public CState<_Object> {

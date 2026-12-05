@@ -327,7 +327,7 @@ void STelekineticObject::prepare_keep()
 
 bool STelekineticObject::keep_time_elapsed() const
 {
-	return time_keep_started + params.time_to_keep < Device.dwTimeGlobal;
+	return time_keep_started + params.time_to_keep < time();
 }
 
 bool STelekineticObject::throw_time_elapsed() const
@@ -362,7 +362,7 @@ void STelekineticObject::perform_keep_object(float ph_step)
 		params.object->m_pPhysicsShell->get_ElementByStoreOrder(0)->applyGravityAccel(dir);
 	}
 
-	time_keep_updated = Device.dwTimeGlobal;
+	time_keep_updated = time();
 	update_hold_sound();
 }
 
@@ -453,7 +453,7 @@ bool STelekineticObject::check_height() const
 
 bool STelekineticObject::check_raise_time_out() const
 {
-	if (time_raise_started + RAISE_MAX_TIME < Device.dwTimeGlobal)
+	if (time_raise_started + RAISE_MAX_TIME < time())
 	{
 		return true;
 	}
@@ -970,7 +970,8 @@ void STelekineticGrenadeObject::perform_keep_object(float ph_step)
 
 bool STelekineticGrenadeObject::can_be_thrown()
 {
-	u32 now = time();
+	// The grenade fuse runs on frame time.
+	u32 now = Device.dwTimeGlobal;
 	u32 explode_global_time = grenade->destroy_time();
 
 	u32 activation_time = explode_global_time - time_to_explode;

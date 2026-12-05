@@ -38,7 +38,7 @@ TEMPLATE_SPECIALIZATION
 bool CStateMonsterMoveToPointAbstract::check_completion()
 {	
 	if (data.action.time_out !=0) {
-		if (this->time_state_started + data.action.time_out < Device.dwTimeGlobal) return true;
+		if (this->time_state_started + data.action.time_out < time()) return true;
 	} 
 	
 	bool real_path_end = ((fis_zero(data.completion_dist)) ? (data.point.distance_to_xz(this->object->Position()) < ai().level_graph().header().cell_size()) : true);
@@ -98,7 +98,7 @@ bool CStateMonsterMoveToPointExAbstract::check_completion()
 {	
 	if ( data.action.time_out != 0 )
 	{
-		if (this->time_state_started + data.action.time_out < Device.dwTimeGlobal )
+		if (this->time_state_started + data.action.time_out < time() )
 			return					true;
 	} 
 
@@ -106,7 +106,7 @@ bool CStateMonsterMoveToPointExAbstract::check_completion()
 	float const dist_to_target	=	data.point.distance_to_xz(self_pos);
 	float const completion_dist	= std::max(data.completion_dist, ai().level_graph().header().cell_size());
 
-	if ( Device.dwTimeGlobal < this->time_state_started + 200 )
+	if ( time() < this->time_state_started + 200 )
 	{
 		if ( dist_to_target > completion_dist )
 			return					false;

@@ -85,7 +85,7 @@ void CStateBloodsuckerVampireAbstract::finalize()
 	inherited::finalize();
 
 	this->object->set_visibility_state	(CAI_Bloodsucker::full_visibility);
-	CAI_Bloodsucker::m_time_last_vampire				= Device.dwTimeGlobal;
+	CAI_Bloodsucker::m_time_last_vampire				= time();
 }
 
 TEMPLATE_SPECIALIZATION
@@ -94,7 +94,7 @@ void CStateBloodsuckerVampireAbstract::critical_finalize()
 	inherited::critical_finalize	();
 	
 	this->object->set_visibility_state	(CAI_Bloodsucker::full_visibility);
-	CAI_Bloodsucker::m_time_last_vampire				= Device.dwTimeGlobal;
+	CAI_Bloodsucker::m_time_last_vampire				= time();
 }
 
 TEMPLATE_SPECIALIZATION
@@ -118,7 +118,7 @@ bool CStateBloodsuckerVampireAbstract::check_start_conditions()
 	VERIFY(actor);
 	if (actor->input_external_handler_installed()) return false;
 
-	if (CAI_Bloodsucker::m_time_last_vampire + this->object->m_vampire_min_delay > Device.dwTimeGlobal) return false;
+	if (CAI_Bloodsucker::m_time_last_vampire + this->object->m_vampire_min_delay > time()) return false;
 
 	return true;
 }

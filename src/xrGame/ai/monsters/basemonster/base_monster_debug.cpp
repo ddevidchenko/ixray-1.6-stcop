@@ -55,7 +55,7 @@ CBaseMonster::SDebugInfo CBaseMonster::show_debug_info()
 	DBG().text(this).clear	 ();
 	DBG().text(this).add_item("---------------------------------------", x, y+=delta_y, delimiter_color);
 
-	xr_sprintf(text, "-- Monster : [%s]  Current Time = [%u]", *cName(), Device.dwTimeGlobal);
+	xr_sprintf(text, "-- Monster : [%s]  Current Time = [%u]", *cName(), time());
 	DBG().text(this).add_item(text, x, y+=delta_y, color);
 	DBG().text(this).add_item("-----------   PROPERTIES   ------------", x, y+=delta_y, delimiter_color);
 

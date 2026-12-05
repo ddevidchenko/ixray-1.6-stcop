@@ -173,8 +173,8 @@ void CPoltergeist::update_detection()
 	const Fvector actor_pos = Actor()->Position();
 	const float dist2actor = actor_pos.distance_to(Position());
 
-	const float time_passed_sec = float(Device.dwTimeGlobal - m_last_detection_time) / 1000.f;
-	m_last_detection_time = Device.dwTimeGlobal;
+	const float time_passed_sec = float(time() - m_last_detection_time) / 1000.f;
+	m_last_detection_time = time();
 
 	if (!get_actor_ignore() &&
 		time_passed_sec > 0.f &&
@@ -431,7 +431,7 @@ void CPoltergeist::UpdateHeight()
 		return;
 	}
 
-	u32 cur_time = Device.dwTimeGlobal;
+	u32 cur_time = time();
 
 	if (time_height_updated < cur_time)
 	{

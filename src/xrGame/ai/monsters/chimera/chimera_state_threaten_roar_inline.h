@@ -27,7 +27,7 @@ void CStateChimeraThreatenRoarAbstract::execute()
 TEMPLATE_SPECIALIZATION
 bool CStateChimeraThreatenRoarAbstract::check_completion()
 {	
-	if (this->time_state_started + STATE_TIME_OUT < Device.dwTimeGlobal) return true;
+	if (this->time_state_started + STATE_TIME_OUT < time()) return true;
 	return false;
 }
 

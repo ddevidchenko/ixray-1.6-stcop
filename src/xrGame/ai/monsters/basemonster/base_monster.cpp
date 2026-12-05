@@ -150,12 +150,12 @@ void CBaseMonster::update_pos_by_grouping_behaviour ()
 
 	if ( !m_last_grouping_behaviour_update_tick )
 	{
-		m_last_grouping_behaviour_update_tick = Device.dwTimeGlobal;
+		m_last_grouping_behaviour_update_tick = time();
 	}	
 
-	const float dt = 0.001f * (Device.dwTimeGlobal - m_last_grouping_behaviour_update_tick);
+	const float dt = 0.001f * (time() - m_last_grouping_behaviour_update_tick);
 	
-	m_last_grouping_behaviour_update_tick = Device.dwTimeGlobal;
+	m_last_grouping_behaviour_update_tick = time();
 
 	const Fvector old_pos  = Position();
 	Fvector       offs     = acc*dt;
@@ -283,7 +283,7 @@ bool CBaseMonster::enemy_accessible ()
 			return						false;
 	}
 
-	if ( Device.dwTimeGlobal < m_first_tick_enemy_inaccessible + 3000 )
+	if ( time() < m_first_tick_enemy_inaccessible + 3000 )
 		return							true;
 
 	return								false;
@@ -292,7 +292,7 @@ bool CBaseMonster::enemy_accessible ()
 bool CBaseMonster::at_home ()
 {
 	return										!m_first_tick_object_not_at_home ||
-												(Device.dwTimeGlobal < m_first_tick_object_not_at_home + 4000);
+												(time() < m_first_tick_object_not_at_home + 4000);
 }
 
 void CBaseMonster::update_enemy_accessible_and_at_home_info()
@@ -301,7 +301,7 @@ void CBaseMonster::update_enemy_accessible_and_at_home_info()
 	{
 		if (!m_first_tick_object_not_at_home)
 		{
-			m_first_tick_object_not_at_home = Device.dwTimeGlobal;
+			m_first_tick_object_not_at_home = time();
 		}
 	}
 	else
@@ -320,12 +320,12 @@ void CBaseMonster::update_enemy_accessible_and_at_home_info()
 	{
 		if (!m_first_tick_enemy_inaccessible)
 		{
-			m_first_tick_enemy_inaccessible = Device.dwTimeGlobal;
+			m_first_tick_enemy_inaccessible = time();
 		}
 
-		m_last_tick_enemy_inaccessible = Device.dwTimeGlobal;
+		m_last_tick_enemy_inaccessible = time();
 	}
-	else if (m_last_tick_enemy_inaccessible && Device.dwTimeGlobal - m_last_tick_enemy_inaccessible > 3000)
+	else if (m_last_tick_enemy_inaccessible && time() - m_last_tick_enemy_inaccessible > 3000)
 	{
 		m_first_tick_enemy_inaccessible = 0;
 		m_last_tick_enemy_inaccessible = 0;

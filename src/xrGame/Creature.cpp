@@ -285,7 +285,7 @@ void CCreature::shedule_Update	( u32 DT )
 	if (dt > 3) 
 		return;
 
-	m_dwCurrentTime	= Device.dwTimeGlobal;
+	m_dwCurrentTime	= time();
 
 	VERIFY				(_valid(Position()));
 	if (Remote())	
@@ -385,7 +385,7 @@ void CCreature::UpdateCL	()
 		return;
 	}
 
-	m_dwCurrentTime		= Device.dwTimeGlobal;
+	m_dwCurrentTime		= time();
 
 	// distinguish interpolation/extrapolation
 	u32	dwTime			= Level().timeServer()-NET_Latency;

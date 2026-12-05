@@ -65,7 +65,7 @@ void CMonsterEnemyMemory::update()
 		SoundElem sound;
 		bool dangerous;
 		monster->SoundMemory.GetSound(sound, dangerous);
-		if ( g_actor && dangerous && Device.dwTimeGlobal < sound.time + 2000 )
+		if ( g_actor && dangerous && time() < sound.time + 2000 )
 		{
 			CObject* cast_who = const_cast<CObject*>(sound.who);
 			if (CEntityAlive const* enemy = cast_who != nullptr ? cast_who->cast_entity_alive() : nullptr)
@@ -140,7 +140,7 @@ void CMonsterEnemyMemory::add_enemy(const CEntityAlive *enemy)
 	SMonsterEnemy enemy_info;
 	enemy_info.position = enemy->Position();
 	enemy_info.vertex   = enemy->ai_location().level_vertex_id();
-	enemy_info.time		= Device.dwTimeGlobal;
+	enemy_info.time		= time();
 	enemy_info.danger	= 0.f;
 
 	ENEMIES_MAP_IT it = m_objects.find(enemy);
@@ -178,7 +178,7 @@ void CMonsterEnemyMemory::add_enemy(const CEntityAlive *enemy, const Fvector &po
 
 void CMonsterEnemyMemory::remove_non_actual() 
 {
-	TTime cur_time = Device.dwTimeGlobal;
+	TTime cur_time = time();
 
 	// удалить 'старых' врагов и тех, расстояние до которых > 30м и др.
 	for ( ENEMIES_MAP_IT	it	=	m_objects.begin(), nit; 

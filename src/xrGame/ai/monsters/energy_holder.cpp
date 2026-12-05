@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "energy_holder.h"
 #include "../../GameObject.h"
+#include "ai_monster_utils.h"
 
 CEnergyHolder::CEnergyHolder()
 {
@@ -17,7 +18,7 @@ void CEnergyHolder::reinit()
 {
 	m_active					= true;
 	m_value						= 1.0f;
-	m_time_last_update			= Device.dwTimeGlobal;
+	m_time_last_update			= time();
 }
 
 void CEnergyHolder::reload(const char* section, const char* prefix, const char* suffix) 
@@ -50,7 +51,7 @@ void CEnergyHolder::schedule_update()
 	if (!m_enable) return;
 	
 	// Обновить значение энергии
-	u32		cur_time	= Device.dwTimeGlobal;
+	u32		cur_time	= time();
 	float	dt			= float(cur_time - m_time_last_update) / 1000.f;
 
 	if (!is_active()) 
@@ -71,5 +72,5 @@ void CEnergyHolder::schedule_update()
 void CEnergyHolder::enable()
 {
 	m_enable			= true;
-	m_time_last_update	= Device.dwTimeGlobal;
+	m_time_last_update	= time();
 }

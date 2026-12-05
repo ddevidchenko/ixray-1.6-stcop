@@ -11,6 +11,8 @@
 #include "ai_space.h"
 #include "ai_object_location.h"
 #include "level_graph.h"
+#include "Level.h"
+#include "Multiplayer/PerceptionClock.h"
 
 #ifdef DEBUG
 #	include "Creature.h"
@@ -129,7 +131,7 @@ bool CDetailPathManager::BuildArenaPath(const xr_vector<u32>& Nodes, const Fvect
 	m_dest_vertex_id = Nodes.back();
 	m_last_patrol_point = u32(m_path.size() - 1);
 	m_distance_to_target_actual = false;
-	m_time_path_built = Device.dwTimeGlobal;
+	m_time_path_built = Level().WorkerPerceptionClock().WrappedTime();
 	m_failed = false;
 	m_actuality = true;
 	return true;
@@ -173,7 +175,7 @@ void CDetailPathManager::build_path(const xr_vector<u32> &level_path, u32 interm
 		if (valid()) {
 			m_actuality				= true;
 			m_current_travel_point	= 0;
-			m_time_path_built		= Device.dwTimeGlobal;
+			m_time_path_built		= Level().WorkerPerceptionClock().WrappedTime();
 		}
 	}
 }

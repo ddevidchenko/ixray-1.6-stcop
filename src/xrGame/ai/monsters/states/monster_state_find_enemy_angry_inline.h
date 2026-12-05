@@ -27,7 +27,7 @@ void CStateMonsterFindEnemyAngryAbstract::execute()
 TEMPLATE_SPECIALIZATION
 bool CStateMonsterFindEnemyAngryAbstract::check_completion()
 {	
-	if (this->time_state_started + 4000 > Device.dwTimeGlobal) return false;
+	if (this->time_state_started + 4000 > time()) return false;
 	return true;
 }
 

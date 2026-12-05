@@ -6,8 +6,14 @@
 #include "../../level_graph.h"
 #include "../../../Include/xrRender/Kinematics.h"
 #include "basemonster/base_monster.h"
+#include "../../Level.h"
 
 #include "../../ai_object_location_impl.h"
+
+u32 time()
+{
+	return g_pGameLevel ? Level().WorkerPerceptionClock().WrappedTime() : Device.dwTimeGlobal;
+}
 
 // проверить, находится ли объект entity на ноде
 // возвращает позицию объекта, если он находится на ноде, или центр его ноды

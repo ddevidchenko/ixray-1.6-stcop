@@ -58,10 +58,8 @@ IC void def_lerp(float &_cur, float _target, float _vel, float _dt)
 	}
 }
 
-IC u32	time() 
-{
-	return Device.dwTimeGlobal;
-}
+// Monster simulation milliseconds: frame time on ordinary levels and tick time on map workers.
+u32 time();
 
 //////////////////////////////////////////////////////////////////////////
 // bone routines

@@ -41,7 +41,7 @@ void CStateMonsterLookToPointAbstract::execute()
 TEMPLATE_SPECIALIZATION
 bool CStateMonsterLookToPointAbstract::check_completion() {
 	if (data.action.time_out != 0) {
-		if (this->time_state_started + data.action.time_out < Device.dwTimeGlobal) {
+		if (this->time_state_started + data.action.time_out < time()) {
 			return true;
 		}
 	} else if (!this->object->control().direction().is_turning()) {

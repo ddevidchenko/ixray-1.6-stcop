@@ -87,7 +87,7 @@ public:
 	u32					m_dwLastUpdateTime;
 //	Fmatrix				m_tServerTransform;
 	
-	u32					m_dwCurrentTime;		// time updated in UpdateCL 
+	u32					m_dwCurrentTime;		// Monster simulation time of the latest update
 
 	struct net_update	{
 		u32				dwTimeStamp;			// server(game) timestamp

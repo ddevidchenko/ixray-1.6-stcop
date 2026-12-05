@@ -11,6 +11,7 @@
 #include "Multiplayer/ArenaLadderTraversal.h"
 #include "Multiplayer/ArenaStalkerPose.h"
 #include "Multiplayer/ArenaStanceMovement.h"
+#include "Multiplayer/WorkerRouteRetry.h"
 
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
@@ -179,6 +180,14 @@ private:
 		Multiplayer::ArenaStalkerPose::Pose Presentation;
 	};
 	ArenaLadderState ArenaLadder;
+	Multiplayer::WorkerRouteRetry WorkerRoute;
+	u64 WorkerRouteRevision = 0;
+	u64 WorkerPatrolRevision = 0;
+	std::optional<u32> WorkerLevelGoal;
+	std::optional<u32> WorkerGameGoal;
+	std::optional<Fvector> WorkerGoalPosition;
+	void ObserveWorkerPatrolRequest();
+	void InvalidateWorkerRouteRequest();
 
 	Multiplayer::ArenaMovement::WalkController ArenaWalker;
 	Multiplayer::ArenaMovement::StanceTransition ArenaStance;
@@ -209,6 +218,11 @@ private:
 
 protected:
 	bool UsesArenaMovement() const;
+	[[nodiscard]] bool UsesWorkerRoutePreparation() const;
+	[[nodiscard]] bool WorkerRoutePreparing() const { return WorkerRoute.Preparing(); }
+	void TrackWorkerRoutePosition(const Fvector* Position);
+	void RecordWorkerRouteFailure();
+	bool WorkerRouteSpeculative = false;
 	virtual void OnArenaStanceChanged() {}
 	virtual float ArenaCrouchSpeed() const { return 0.f; }
 	virtual bool RouteDoorReady(float) { return true; }
@@ -225,7 +239,7 @@ public:
 	virtual bool	net_Spawn				(CSE_Abstract* data);
 	virtual void	net_Destroy				();
 	void CancelArenaLadder(CPHMovementControl* Physics);
-	[[nodiscard]] bool RefreshWorkerRoute(CPHMovementControl& Physics, u32 ProgressTime);
+	[[nodiscard]] bool RefreshWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority);
 	[[nodiscard]] Fvector WorkerRouteVelocity(CPHMovementControl& Physics);
 	void ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity);
 	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;

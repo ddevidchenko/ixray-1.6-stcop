@@ -63,6 +63,7 @@ IC	void CPatrolPathManager::set_path				(const CPatrolPath *path, shared_str pat
 {
 	if (m_path == path)
 		return;
+	++PatrolRouteRevision;
 	m_path					= path;
 	m_path_name				= path_name;
 	m_actuality				= false;
@@ -72,6 +73,10 @@ IC	void CPatrolPathManager::set_path				(const CPatrolPath *path, shared_str pat
 
 IC	void CPatrolPathManager::set_start_type			(const EPatrolStartType patrol_start_type)
 {
+	if (m_start_type != patrol_start_type)
+	{
+		++PatrolRouteRevision;
+	}
 	m_actuality				= m_actuality && (m_start_type == patrol_start_type);
 	m_completed				= m_completed && m_actuality;
 	m_start_type			= patrol_start_type;
@@ -79,6 +84,10 @@ IC	void CPatrolPathManager::set_start_type			(const EPatrolStartType patrol_star
 
 IC	void CPatrolPathManager::set_route_type			(const EPatrolRouteType patrol_route_type)
 {
+	if (m_route_type != patrol_route_type)
+	{
+		++PatrolRouteRevision;
+	}
 	m_actuality				= m_actuality && (m_route_type == patrol_route_type);
 	m_completed				= m_completed && m_actuality;
 	m_route_type			= patrol_route_type;
@@ -86,6 +95,10 @@ IC	void CPatrolPathManager::set_route_type			(const EPatrolRouteType patrol_rout
 
 IC	void CPatrolPathManager::set_random				(bool random)
 {
+	if (m_random != random)
+	{
+		++PatrolRouteRevision;
+	}
 	m_random				= random;
 }
 

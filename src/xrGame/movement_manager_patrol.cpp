@@ -31,7 +31,10 @@ void CMovementManager::process_patrol_path()
 		case ePathStateSelectPatrolPoint : {
 			patrol().select_point(object().Position(),level_path().m_dest_vertex_id);
 			if (patrol().failed())
+			{
+				RecordWorkerRouteFailure();
 				break;
+			}
 
 			if (patrol().completed()) {
 				m_path_state	= ePathStatePathCompleted;

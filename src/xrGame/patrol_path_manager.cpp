@@ -355,6 +355,10 @@ void CPatrolPathManager::set_previous_point	(int point_index)
 	}
 	VERIFY					(m_path);
 	VERIFY					(m_path->vertex(point_index));
+	if (m_prev_point_index != static_cast<u32>(point_index))
+	{
+		++PatrolRouteRevision;
+	}
 	m_prev_point_index		= point_index;
 }
 
@@ -370,6 +374,10 @@ void CPatrolPathManager::set_start_point	(int point_index)
 	}
 	VERIFY					(m_path);
 	VERIFY					(m_path->vertex(point_index));
+	if (m_start_point_index != static_cast<u32>(point_index))
+	{
+		++PatrolRouteRevision;
+	}
 	m_start_point_index		= point_index;
 }
 

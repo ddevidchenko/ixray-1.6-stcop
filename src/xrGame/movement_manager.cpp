@@ -93,6 +93,13 @@ void CMovementManager::reinit		()
 {
 	level_path_builder().remove();
 	detail_path_builder().remove();
+	WorkerRoute = {};
+	WorkerRouteRevision = 0;
+	WorkerPatrolRevision = 0;
+	WorkerLevelGoal.reset();
+	WorkerGameGoal.reset();
+	WorkerGoalPosition.reset();
+	WorkerRouteSpeculative = false;
 	CancelArenaLadder(nullptr);
 	m_speed							= 0.f;
 	m_path_type						= ePathTypeNoPath;
@@ -142,6 +149,10 @@ void CMovementManager::set_path_type(EPathType path_type)
 	{
 		path_type = ePathTypeNoPath;
 	}
+	if (m_path_type != path_type)
+	{
+		InvalidateWorkerRouteRequest();
+	}
 	m_path_actuality = m_path_actuality && m_path_type == path_type;
 	m_path_type = path_type;
 }
@@ -151,6 +162,11 @@ void CMovementManager::set_game_dest_vertex		(const GameGraph::_GRAPH_ID &game_v
 	if (!ai().get_game_graph())
 	{
 		return;
+	}
+	if (WorkerGameGoal != game_vertex_id)
+	{
+		WorkerGameGoal = game_vertex_id;
+		InvalidateWorkerRouteRequest();
 	}
 	game_path().set_dest_vertex(game_vertex_id);
 	m_path_actuality		= m_path_actuality && game_path().actual();
@@ -164,6 +180,11 @@ GameGraph::_GRAPH_ID CMovementManager::game_dest_vertex_id() const
 void CMovementManager::set_level_dest_vertex	(u32 const& level_vertex_id)
 {
 	VERIFY2							(restrictions().accessible(level_vertex_id),*object().cName());
+	if (WorkerLevelGoal != level_vertex_id)
+	{
+		WorkerLevelGoal = level_vertex_id;
+		InvalidateWorkerRouteRequest();
+	}
 	level_path().set_dest_vertex	(level_vertex_id);
 	m_path_actuality				= m_path_actuality && level_path().actual();
 	if (m_path_actuality && m_path_state == ePathStatePathCompleted) {
@@ -185,7 +206,8 @@ void CMovementManager::update_path				()
 {
 	PROF_EVENT("Build Path::update")
 
-	if (!enabled() || wait_for_distributed_computation() || ai().ArenaNavigationStopping())
+	if (!enabled() || wait_for_distributed_computation() || ai().ArenaNavigationStopping() ||
+		(UsesWorkerRoutePreparation() && !WorkerRoutePreparing()))
 		return;
 
 	if (!game_path().evaluator())
@@ -397,6 +419,7 @@ void CMovementManager::verify_detail_path		()
 
 void CMovementManager::on_restrictions_change	()
 {
+	InvalidateWorkerRouteRequest();
 	m_path_actuality				= false;
 	level_path_builder().remove		();
 	detail_path_builder().remove	();
@@ -405,7 +428,48 @@ void CMovementManager::on_restrictions_change	()
 
 bool CMovementManager::can_use_distributed_computations() const
 {
-	return !m_build_at_once && !object().getDestroy();
+	return !m_build_at_once && !object().getDestroy() && !UsesWorkerRoutePreparation();
+}
+
+bool CMovementManager::UsesWorkerRoutePreparation() const
+{
+	return g_pGameLevel && object().UsesWorkerStalkerSteering();
+}
+
+void CMovementManager::InvalidateWorkerRouteRequest()
+{
+	++WorkerRouteRevision;
+}
+
+void CMovementManager::TrackWorkerRoutePosition(const Fvector* Position)
+{
+	if (!UsesWorkerRoutePreparation())
+	{
+		return;
+	}
+	if (bool(Position) == WorkerGoalPosition.has_value() &&
+		(!Position || WorkerGoalPosition->similar(*Position, .1f)))
+	{
+		return;
+	}
+
+	WorkerGoalPosition = Position ? std::optional{*Position} : std::nullopt;
+	InvalidateWorkerRouteRequest();
+}
+
+void CMovementManager::RecordWorkerRouteFailure()
+{
+	WorkerRoute.RecordFailure(WorkerRouteSpeculative);
+}
+
+void CMovementManager::ObserveWorkerPatrolRequest()
+{
+	if (m_path_type == ePathTypePatrolPath && WorkerPatrolRevision != patrol().RouteRevision())
+	{
+		WorkerPatrolRevision = patrol().RouteRevision();
+		InvalidateWorkerRouteRequest();
+		m_path_actuality = false;
+	}
 }
 
 void CMovementManager::on_frame					(CPHMovementControl *movement_control, Fvector &dest_position)

@@ -154,9 +154,9 @@ public:
 		*Oldest = {Blocked, Now};
 	}
 
-	bool CanPlan(u32 Now)
+	bool CanPlan(u32 Now, bool HonorRetryDelay = true)
 	{
-		if (Delayed && Now - LastFailure < RetryDelay)
+		if (HonorRetryDelay && Delayed && Now - LastFailure < RetryDelay)
 		{
 			return false;
 		}

@@ -67,7 +67,7 @@ void CMovementManager::ProcessArenaLevelPath()
 		InvalidateArenaRoute();
 	}
 	const u32 Goal = level_dest_vertex_id();
-	const u32 Now = Device.dwTimeGlobal;
+	const u32 Now = WorkerRoutePreparing() ? static_cast<u32>(Level().WorkerPerceptionClock().Now().Time) : Device.dwTimeGlobal;
 	ArenaRecovery.SetRoute(Links.Generation(), Goal);
 
 	if (level_path().actual() && detail().actual())
@@ -85,7 +85,7 @@ void CMovementManager::ProcessArenaLevelPath()
 			ReplanArenaRoute(Segment::Ladder(ArenaLadder.NextLink));
 		}
 	}
-	if (!ArenaRecovery.CanPlan(Now))
+	if (!ArenaRecovery.CanPlan(Now, !WorkerRoutePreparing()))
 	{
 		return;
 	}
@@ -105,6 +105,7 @@ void CMovementManager::ProcessArenaLevelPath()
 	xr_vector<RouteStep> Route;
 	if (!Links.Plan(restrictions(), *Physics, object().ID(), Start, Goal, ArenaPose, ArenaPathNodes, ArenaRecovery, Now, Route))
 	{
+		RecordWorkerRouteFailure();
 		ArenaRecovery.Reject(Now, {});
 		return;
 	}
@@ -136,6 +137,7 @@ void CMovementManager::ProcessArenaLevelPath()
 	detail().set_start_direction(Fvector().setHP(-m_body.current.yaw, 0.f));
 	if (!detail().BuildArenaPath(Walk, Feet, End))
 	{
+		RecordWorkerRouteFailure();
 		ReplanArenaRoute();
 		return;
 	}
@@ -169,7 +171,8 @@ void CMovementManager::InvalidateArenaRoute()
 
 void CMovementManager::ReplanArenaRoute(Segment Blocked)
 {
-	ArenaRecovery.Reject(Device.dwTimeGlobal, Blocked);
+	const u32 Now = WorkerRoutePreparing() ? static_cast<u32>(Level().WorkerPerceptionClock().Now().Time) : Device.dwTimeGlobal;
+	ArenaRecovery.Reject(Now, Blocked);
 	InvalidateArenaRoute();
 }
 

@@ -1,5 +1,7 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
+#include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
+#include "../../../xrGame/Multiplayer/ArenaMovement.h"
 
 #include <array>
 #include <cstdio>
@@ -20,6 +22,166 @@ bool Expect(const char* Detail, bool Passed)
 		std::fprintf(stderr, "%s\n", Detail);
 	}
 	return Passed;
+}
+
+bool CheckRouteRetryCadence()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		Driver TickDriver(Start);
+		const auto& Authority = TickDriver.Authority();
+		WorkerRouteRetry Retry;
+		std::chrono::milliseconds Wall{};
+		std::vector<u64> Admitted;
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(Wall.count());
+			return TickDriver.Advance(Start + Wall, Paused, NoOp, NoOp, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+				if (const auto Attempt = Retry.TryBegin(Authority, Clock, 1))
+				{
+					Admitted.push_back(Tick);
+					if (Tick == 1 || Tick == 51)
+					{
+						Retry.RecordFailure(false);
+					}
+					Valid &= Retry.Publish(Authority, *Attempt, 1, Tick != 1);
+				}
+				return true;
+			}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+		};
+		constexpr auto Duration = 1040ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 400ms)
+			{
+				const auto Before = Admitted.size();
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(5000ms, false);
+				Valid &= Admitted.size() == Before;
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Admitted;
+	};
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(20ms, true);
+	const std::vector<u64> Expected{1, 51, 52};
+	return Expect("a route failure admits the next retry after one simulation second through catch-up and pauses",
+		Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
+bool CheckRouteRequestOwnership()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerRouteRetry Retry;
+	bool PhaseBound = true;
+	bool Replaced = true;
+	bool Published = true;
+	bool Advanced = true;
+	for (u64 Index = 1; Index <= 5; ++Index)
+	{
+		Advanced &= TickDriver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOp, [&](u64) {
+			PhaseBound &= !Retry.TryBegin(Authority, PerceptionClock::Worker(5000, &Authority), 1);
+			return true;
+		}, [&](u64 Tick) {
+			const auto Clock = PerceptionClock::Worker(5000, &Authority);
+			const u64 Revision = Tick < 3 ? 1 : Tick < 5 ? 2 : 3;
+			const auto Attempt = Retry.TryBegin(Authority, Clock, Revision);
+			if (Tick == 2)
+			{
+				Published &= !Attempt;
+				return true;
+			}
+			if (!Attempt)
+			{
+				Published = false;
+				return true;
+			}
+			PhaseBound &= Retry.Preparing() && !Retry.TryBegin(Authority, Clock, Revision);
+			if (Tick == 1)
+			{
+				Retry.RecordFailure(false);
+			}
+			if (Tick == 3)
+			{
+				Retry.RecordFailure(true);
+			}
+			if (Tick == 4)
+			{
+				Retry.RecordFailure(false);
+				Replaced &= !Retry.Publish(Authority, *Attempt, Revision + 1, true);
+			}
+			else
+			{
+				Published &= Retry.Publish(Authority, *Attempt, Revision, false);
+			}
+			Published &= !Retry.Preparing();
+			return true;
+		}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+	}
+	bool Passed = Expect("worker route admission belongs to Prepare and consumes at most one slot per tick", Advanced && PhaseBound);
+	Passed &= Expect("a new route bypasses an old cooldown and a speculative failure does not delay a real build", Published);
+	Passed &= Expect("a superseded route cannot publish a result", Replaced);
+	return Passed;
+}
+
+bool CheckRoutePublicationLifetime()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerRouteRetry Retry;
+	std::optional<WorkerRouteAttempt> Previous;
+	bool Valid = true;
+	const auto Advance = [&](std::chrono::milliseconds Time) {
+		return TickDriver.Advance(Start + Time, false, NoOp, [&](u64) {
+			if (Previous)
+			{
+				Valid &= !Retry.Publish(Authority, *Previous, 1, true);
+			}
+			return true;
+		}, [&](u64 Tick) {
+			const auto Clock = PerceptionClock::Worker(10000, &Authority);
+			const auto Current = Retry.TryBegin(Authority, Clock, 1);
+			if (!Current)
+			{
+				Valid = false;
+				return true;
+			}
+			if (Tick == 1)
+			{
+				Previous = Current;
+			}
+			else
+			{
+				Valid &= Previous && !Retry.Publish(Authority, *Previous, 1, true);
+				Valid &= Retry.Preparing() && Retry.Publish(Authority, *Current, 1, true);
+			}
+			return true;
+		}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+	};
+	const bool Advanced = Advance(20ms) && Advance(40ms);
+	return Expect("a route result belongs to its Prepare attempt and a stale result cannot consume the replacement",
+		Valid && Advanced && !Retry.Preparing());
+}
+
+bool CheckArenaRetryOwnership()
+{
+	ArenaMovement::Recovery Policy;
+	Policy.Reject(200, ArenaMovement::Segment::Walk(1, 2));
+	return Expect("worker route admission can reuse arena exclusions independently of the legacy retry delay",
+		!Policy.CanPlan(220) && Policy.CanPlan(220, false) && Policy.AvoidsWalk(220, 1, 2));
 }
 
 bool CheckSolvedRoute()
@@ -178,6 +340,10 @@ bool CheckPartitionedFrames()
 bool Run()
 {
 	bool Passed = CheckSolvedRoute();
+	Passed &= CheckRouteRetryCadence();
+	Passed &= CheckRouteRequestOwnership();
+	Passed &= CheckRoutePublicationLifetime();
+	Passed &= CheckArenaRetryOwnership();
 	Passed &= CheckMotionHandoff();
 	Passed &= CheckPreparePhase();
 	Passed &= CheckPartitionedFrames();

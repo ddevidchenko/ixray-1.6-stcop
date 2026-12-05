@@ -77,11 +77,16 @@ public:
 
 	void process_impl()
 	{
+		if (!CanPublishPath())
+		{
+			return;
+		}
 		m_object->m_wait_for_distributed_computation	= false;
 		m_object->level_path().build_path	(m_start_vertex_id,m_dest_vertex_id);
 
 		if (m_object->level_path().failed()) {
-			if ( m_use_delay_after_fail )
+			m_object->RecordWorkerRouteFailure();
+			if (m_use_delay_after_fail && !m_object->WorkerRoutePreparing())
 				m_last_fail_time			= Device.dwTimeGlobal;
 
 			m_object->m_path_state			= CMovementManager::ePathStateBuildLevelPath;

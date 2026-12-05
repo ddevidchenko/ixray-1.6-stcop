@@ -253,6 +253,7 @@ void stalker_movement_manager_base::setup_movement_params	(stalker_movement_para
 		}
 	}
 
+	TrackWorkerRoutePosition(movement_params.desired_position());
 	detail().set_path_type					(movement_params.m_detail_path_type);
 	level_path().set_evaluator				(base_level_params());
 

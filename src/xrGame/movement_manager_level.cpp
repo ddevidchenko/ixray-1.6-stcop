@@ -50,7 +50,7 @@ void CMovementManager::process_level_path()
 
 			build_level_path();
 
-			if (!m_build_at_once)
+			if (!m_build_at_once || (WorkerRoutePreparing() && (level_path().failed() || detail().failed())))
 			{
 				break;
 			}

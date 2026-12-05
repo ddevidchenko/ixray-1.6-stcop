@@ -224,6 +224,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker brain and movement planning use simulation elapsed time.** A stalker’s first scheduled planning turn gets one 20 ms tick. Later turns use the time since that stalker’s previous scheduled turn in `Decisions`. Portable tests cover skipped turns, catch-up, pauses and reinitialization. Native planning remains pending at W3. [Planning clock](../../src/xrGame/Multiplayer/WorkerStalkerPlanningClock.h) [Native planning](../../src/xrGame/ai/stalker/ai_stalker.cpp)
 
+**COOP-004 worker stalker route retries run in `Prepare`.** The worker builds routes synchronously and checks that the request is current before steering uses the result. A committed failure starts a one-second simulation cooldown. New goals and restriction changes supersede the old request, and speculative detours leave the cooldown alone. Native route builds and retry timing remain pending at W3. [Route retry policy](../../src/xrGame/Multiplayer/WorkerRouteRetry.h) [Native route preparation](../../src/xrGame/movement_manager_physic.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

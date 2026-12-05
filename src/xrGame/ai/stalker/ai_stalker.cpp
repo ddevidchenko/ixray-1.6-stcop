@@ -884,7 +884,7 @@ void CAI_Stalker::PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Aut
 		return;
 	}
 
-	(void)WorkerSteering.Prepare(Authority, [this](u64 Tick) {
+	(void)WorkerSteering.Prepare(Authority, [this, &Authority](u64) {
 		auto& Physics = *character_physics_support()->movement();
 		using enum Multiplayer::StalkerSteeringMode;
 		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
@@ -902,8 +902,7 @@ void CAI_Stalker::PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Aut
 			return;
 		}
 
-		const u32 ProgressTime = static_cast<u32>(Tick * Multiplayer::WorkerFixedTickDriver::TickMilliseconds);
-		const bool Follow = movement().RefreshWorkerRoute(Physics, ProgressTime);
+		const bool Follow = movement().RefreshWorkerRoute(Physics, Authority);
 		// Route admission can open doors or rebuild the path before steering reads the body.
 		if (!CanRunWorkerTick() || !Physics.CanDriveArenaCharacter() || animation_movement_controlled() || Physics.PhysicsOnlyMode())
 		{

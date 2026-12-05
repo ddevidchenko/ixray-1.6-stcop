@@ -13,6 +13,7 @@
 #include "ai_space.h"
 #include "PHMovementControl.h"
 #include "detail_path_manager.h"
+#include "level_path_manager.h"
 #include "Level.h"
 #include "Creature.h"
 #include "../xrEngine/bone.h"
@@ -247,10 +248,31 @@ void CMovementManager::TraceArenaWalk(bool DirectPlacement)
 		DirectPlacement ? "direct" : "checked");
 }
 
-bool CMovementManager::RefreshWorkerRoute(CPHMovementControl& Physics, u32 ProgressTime)
+bool CMovementManager::RefreshWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority)
 {
-	RefreshPathForMovement();
-	return CanFollowRoute(Physics, ProgressTime) && m_path_type != ePathTypeNoPath && detail().actual() && move_along_path();
+	ObserveWorkerPatrolRequest();
+	const auto Clock = Level().WorkerPerceptionClock();
+	const auto Attempt = WorkerRoute.TryBegin(Authority, Clock, WorkerRouteRevision);
+	if (!Attempt)
+	{
+		return false;
+	}
+	const xr_scope_exit CloseAttempt([this] { WorkerRoute.Cancel(); });
+
+	update_path();
+	ObserveWorkerPatrolRequest();
+	const u32 ProgressTime = static_cast<u32>(Attempt->Tick * Multiplayer::WorkerFixedTickDriver::TickMilliseconds);
+	const bool Follow = Attempt->Revision == WorkerRouteRevision && CanFollowRoute(Physics, ProgressTime);
+	ObserveWorkerPatrolRequest();
+
+	const bool Ready = m_path_type != ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
+	if (!WorkerRoute.Publish(Authority, *Attempt, WorkerRouteRevision, Ready))
+	{
+		m_path_actuality = false;
+		detail().make_inactual();
+		return false;
+	}
+	return Follow && Ready && move_along_path();
 }
 
 Fvector CMovementManager::WorkerRouteVelocity(CPHMovementControl& Physics)

@@ -136,6 +136,11 @@ bool stalker_movement_manager_obstacles::RouteDoorReady(float Speed)
 bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime)
 {
 	VERIFY(m_doors_actor);
+	if (WorkerRoutePreparing() && (!actual_all() || level_path().failed() || detail().failed()))
+	{
+		ProgressCheckTime = 0;
+		return false;
+	}
 	if (!RouteDoorReady(old_desirable_speed()))
 	{
 		ProgressCheckTime = 0;
@@ -150,7 +155,7 @@ bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Phys
 	}
 #endif
 
-	if (Device.dwTimeGlobal < m_last_fail_time + fail_check_time || !move_along_path())
+	if ((!WorkerRoutePreparing() && Device.dwTimeGlobal < m_last_fail_time + fail_check_time) || !move_along_path())
 	{
 		ProgressCheckTime = 0;
 		return true;
@@ -219,7 +224,12 @@ bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Block
 	// Keep this moving NPC in the obstacle mask only for the synchronous rebuild.
 	{
 		DetourQuery.swap(DynamicQuery);
-		const xr_scope_exit RestoreQuery([&] { DetourQuery.swap(DynamicQuery); });
+		const bool PreviouslySpeculative = WorkerRouteSpeculative;
+		WorkerRouteSpeculative = true;
+		const xr_scope_exit RestoreQuery([&] {
+			WorkerRouteSpeculative = PreviouslySpeculative;
+			DetourQuery.swap(DynamicQuery);
+		});
 		rebuild_path();
 	}
 	if (!level_path().failed() && !detail().failed() && detail().actual())

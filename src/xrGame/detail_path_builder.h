@@ -22,17 +22,22 @@ protected:
 	void Defer(const xr_delegate<void()>& Work)
 	{
 		ScheduledGeneration = ai().ArenaWorkGeneration();
-		if (ai().CanRunArenaWork(ScheduledGeneration))
+		if (!m_object->UsesWorkerRoutePreparation() && ai().CanRunArenaWork(ScheduledGeneration))
 		{
 			m_object->m_wait_for_distributed_computation = true;
 			Device.seqParallel.push_back(Work);
 		}
 	}
 
+	[[nodiscard]] bool CanPublishPath() const
+	{
+		return !m_object->UsesWorkerRoutePreparation() || m_object->WorkerRoutePreparing();
+	}
+
 	bool BeginDeferred()
 	{
 		m_object->m_wait_for_distributed_computation = false;
-		return ai().CanRunArenaWork(ScheduledGeneration);
+		return !m_object->UsesWorkerRoutePreparation() && ai().CanRunArenaWork(ScheduledGeneration);
 	}
 
 private:
@@ -61,6 +66,10 @@ public:
 			void			process_impl	(bool separate_computing = true)
 	{
 		PROF_EVENT("CDetailPathBuilder::process_impl");
+		if (!CanPublishPath())
+		{
+			return;
+		}
 		if (separate_computing)
 			m_object->m_wait_for_distributed_computation	= false;
 
@@ -74,9 +83,14 @@ public:
 		m_object->on_build_path			();
 
 		if (m_object->detail().failed())
-			m_object->m_path_state		= CMovementManager::ePathStateBuildLevelPath;
+		{
+			m_object->RecordWorkerRouteFailure();
+			m_object->m_path_state = CMovementManager::ePathStateBuildLevelPath;
+		}
 		else
-			m_object->m_path_state		= CMovementManager::ePathStatePathVerification;
+		{
+			m_object->m_path_state = CMovementManager::ePathStatePathVerification;
+		}
 	}
 
 			void 	process			()
@@ -102,7 +116,7 @@ public:
 		Device.remove_from_seq_parallel	(
 			xr_make_delegate(
 				this,
-				&CDetailPathBuilder::process
+				&CDetailPathBuilder::ProcessDeferred
 			)
 		);
 	}

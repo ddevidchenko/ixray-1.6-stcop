@@ -91,7 +91,8 @@ void CMovementManager::process_game_path()
 
 			if (game_path().failed()) 
 			{
-				show_game_path_info	();
+				RecordWorkerRouteFailure();
+				show_game_path_info();
 				break;
 			}
 			

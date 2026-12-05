@@ -41,9 +41,9 @@ public:
 	virtual ReliableSendAttempt SendCommand(xr_span<const u8>) noexcept = 0;
 };
 
-enum class RenderedCoopState { Idle, AwaitingAssignment, Synchronizing, AwaitingConfirmation, Active, Closed, Failed };
+enum class RenderedCoopState { Idle, AwaitingAssignment, LoadingMap, Synchronizing, AwaitingConfirmation, Active, Closed, Failed };
 
-// Call from the level owner lane. The world outlives the session.
+// Call on the session owner lane. Load pending maps outside packet callbacks. The world outlives the session.
 class RenderedCoopSession : private ICombatantBaselineApplier, private ICombatantBarrierApplier,
 	private IClientCatchUpApplier, private ICombatantReplicaApplier
 {
@@ -53,11 +53,14 @@ public:
 
 	[[nodiscard]] bool Start(const LanJoinKey&, u64 Now) noexcept;
 	[[nodiscard]] bool Receive(xr_span<const u8> Packet, u64 Now) noexcept;
+	[[nodiscard]] bool LoadPendingMap(u64 Now) noexcept;
 	[[nodiscard]] bool PumpOutput(ICoopClientPackets&, u64 Now) noexcept;
 	[[nodiscard]] bool SendInput(ICoopClientPackets&, const CapturedActorInput&) noexcept;
+	// Release native presentation outside the transport callback, including on failure.
 	void Close() noexcept;
 
 	[[nodiscard]] RenderedCoopState State() const noexcept { return Phase; }
+	[[nodiscard]] bool HasPendingMap() const noexcept { return Phase == RenderedCoopState::LoadingMap; }
 	[[nodiscard]] bool HasMap() const noexcept { return MapOpen; }
 	[[nodiscard]] const ClientCatchUp* CatchUpState() const noexcept { return CatchUp ? &*CatchUp : nullptr; }
 
@@ -69,7 +72,8 @@ private:
 	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot&) noexcept override;
 	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::StalkerCombatantSnapshot&) noexcept override { return false; }
 
-	[[nodiscard]] bool HandleAssignment(xr_span<const u8>, u64 Now) noexcept;
+	[[nodiscard]] bool StageAssignment(xr_span<const u8>, u64 Now) noexcept;
+	void ReleaseMap() noexcept;
 	[[nodiscard]] bool HandleBaseline(Wire::MessageType, xr_span<const u8>) noexcept;
 	[[nodiscard]] bool HandleBarrier(Wire::MessageType, xr_span<const u8>, u64 Now) noexcept;
 	[[nodiscard]] bool HandleEvent(xr_span<const u8>) noexcept;
@@ -83,7 +87,10 @@ private:
 	bool MapOpen = false;
 	u64 Deadline = 0;
 	u32 Sequence = 1;
+	TransferSubject Survivor{};
 	ActorAssignment Target{};
+	xr_array<u8, Wire::MaxMessageSize> PendingMapBytes;
+	std::size_t PendingMapSize = 0;
 	ParticipantId LocalParticipant{};
 	std::optional<BaselineBoundary> Boundary;
 	std::optional<JoinBarrier> SelectedBarrier;
@@ -97,6 +104,6 @@ private:
 	std::unique_ptr<RetiredCombatantGenerations> Retirement;
 	std::optional<CombatantReplicas> Replicas;
 	std::optional<ClientCatchUp> CatchUp;
-	ReplicaSnapshotQueue Snapshots;
+	std::optional<ReplicaSnapshotQueue> Snapshots;
 };
 }

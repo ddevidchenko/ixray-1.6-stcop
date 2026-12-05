@@ -460,7 +460,7 @@ public:
 			Valid = Session.Receive(Packet, SDL_GetTicks());
 			return !Valid;
 		});
-		return Valid;
+		return Valid && (!Session.HasPendingMap() || Session.LoadPendingMap(SDL_GetTicks()));
 	}
 
 	bool Move(s8 Forward)
@@ -469,7 +469,9 @@ public:
 	}
 
 	bool Ready() const noexcept { return Session.State() == RenderedCoopState::Active; }
+	xr_string_view ExpectedMap = "replication_source";
 	u32 Opens = 0;
+	u32 Closes = 0;
 	u32 Baselines = 0;
 	u32 Binds = 0;
 	u32 Spawns = 0;
@@ -480,10 +482,14 @@ private:
 	bool OpenMap(const LanMapAssignment& Assignment) noexcept override
 	{
 		++Opens;
-		return Assignment.MapName == "replication_source" && Assignment.MapVersion == "1.0";
+		return Assignment.MapName == ExpectedMap && Assignment.MapVersion == "1.0";
 	}
 
-	void CloseMap() noexcept override { Actors = {}; }
+	void CloseMap() noexcept override
+	{
+		++Closes;
+		Actors = {};
+	}
 
 	bool ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept override
 	{
@@ -592,6 +598,97 @@ bool CheckRenderedSessions(Client& A, Client& B)
 	const auto Before = First.Actors[0].Position[2];
 	return Expect("the remaining rendered session can submit input and receive poses after its peer disconnects",
 		Until(1800, [&] { return First.Move(127) && First.Pump() && First.Actors[0].Position[2] > Before + .25f; }));
+}
+
+bool CheckRenderedReplacementGns()
+{
+	LanRuntime Runtime;
+	LanListener Listener(Runtime);
+	SteamNetworkingIPAddr Loopback{};
+	Loopback.SetIPv4(0x7f000001, 0);
+	Client Connection;
+	if (!Listener.Open(Loopback) || !Connect(Runtime, Connection, *Listener.Address()) || !Until(2000, [&] {
+		return Listener.Poll() && Connected(Connection) && Listener.Peers().size() == 1;
+	}))
+	{
+		return false;
+	}
+	const auto OriginalPeer = Listener.Peers().front();
+	const auto OriginalHandle = Connection.Get().Connection;
+	RenderedPeer Guest(Connection);
+	struct Received
+	{
+		TransportPeer Peer;
+		std::optional<JoinIdentity> Loaded;
+		std::optional<JoinIdentity> Ready;
+		u32 Hellos = 0;
+		bool Changed = false;
+	};
+	Received Input{OriginalPeer};
+	const auto PollGuest = [&](auto Condition) {
+		return Until(2000, [&] {
+			return Guest.Pump() && Listener.Poll([](void* Context, const TransportEvent& Event) noexcept {
+				auto& Input = *static_cast<Received*>(Context);
+				Input.Changed |= Event.Peer != Input.Peer || Event.Kind == TransportEventKind::Disconnected;
+				if (Event.Kind == TransportEventKind::Packet)
+				{
+					const auto Packet = Event.GetPayload();
+					Input.Hellos += Wire::DecodeClientHello(Packet).has_value();
+					if (const auto Loaded = Wire::DecodeClientMapLoaded(Packet))
+					{
+						Input.Loaded = Loaded->Identity;
+					}
+					if (const auto Ready = Wire::DecodeReadyAcknowledgement(Packet))
+					{
+						Input.Ready = Ready->Identity;
+					}
+				}
+			}, &Input) && Condition();
+		});
+	};
+	if (!Expect("one GNS client sends its hello on the original peer", Guest.Start({1}) && PollGuest([&] { return Input.Hellos == 1; })))
+	{
+		return false;
+	}
+	const auto Send = [&](auto Frame, auto Encode) {
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = Encode(Frame, Bytes);
+		return Size && Listener.Send(OriginalPeer, xr_span(Bytes).first(*Size)) == ReliableSendAttempt::Accepted;
+	};
+	constexpr TransferSubject Survivor{{41, 1}, 1, 1};
+	constexpr EntityRef Body{3, 5, Survivor.Life};
+	constexpr JoinBarrier Barrier{1, 1, 20, 1};
+	const Wire::CombatantSnapshot Record = Wire::HumanCombatantSnapshot{{
+		.Participant = {1}, .Body = Body, .BodyProfileId = CoopSurvivorBodyProfile, .Position = {1, 2, 3}}};
+	xr_array<u8, MaxCombatantBaselineBytes> Bytes;
+	const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, Barrier.SnapshotTick, Barrier.EventWatermark}, xr_span(&Record, 1), Bytes);
+	if (!Manifest)
+	{
+		return false;
+	}
+	const auto Payload = xr_span(Bytes).first(Manifest->ByteCount);
+	for (u32 Epoch = 1; Epoch <= 3; ++Epoch)
+	{
+		const bool IsDestination = Epoch == 2;
+		Guest.ExpectedMap = IsDestination ? "replication_target" : "replication_source";
+		const LanMapAssignment Assignment{{Survivor, {{IsDestination ? 1u : 0u, 1}, Epoch}, Epoch, 1}, Body, Guest.ExpectedMap, "1.0"};
+		const auto Peer = Assignment.Peer();
+		if (!Expect("each assignment and readiness barrier use the same physical GNS connection",
+			Send(Assignment, EncodeLanMapAssignment) && PollGuest([&] { return Input.Loaded == Peer; }) && !Guest.Ready() &&
+			Send(Wire::BaselineBegin{Peer, 1, *Manifest}, Wire::EncodeBaselineBegin) &&
+			Send(Wire::BaselineChunk{Peer, 2, Barrier.BaselineId, 0, Payload}, Wire::EncodeBaselineChunk) &&
+			Send(Wire::BaselineEnd{Peer, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd) &&
+			Send(Wire::ServerJoinBarrier{Peer, 4, Barrier}, Wire::EncodeServerJoinBarrier) &&
+			Send(Wire::CombatantBarrierChunk{Peer, 5, Barrier, Manifest->ByteCount, 1, 0, Payload}, Wire::EncodeCombatantBarrierChunk) &&
+			PollGuest([&] { return Input.Ready == Peer; }) && Send(Wire::ServerJoinBarrier{Peer, 6, Barrier}, EncodeCoopControlReady) &&
+			PollGuest([&] { return Guest.Ready(); }) && Guest.Target.Peer == Peer && Guest.Opens == Epoch && Guest.Closes == Epoch - 1))
+		{
+			return false;
+		}
+	}
+	return Expect("the replacement completed three map scopes with one socket, one hello and no peer replacement",
+		!Input.Changed && Input.Hellos == 1 && Connection.Get().Connection == OriginalHandle &&
+		Listener.Peers().size() == 1 && Listener.Peers().front() == OriginalPeer && Guest.Baselines == 3 && Guest.Binds == 3);
 }
 
 class FixtureActors final : public IWorkerSurvivors
@@ -846,6 +943,10 @@ int main(int Count, char** Args)
 	if (Count == 5 && std::strcmp(Args[1], "--native-replication") == 0)
 	{
 		return CheckExternal(Args[2], Args[3], Args[4], nullptr, "120000", 90000, true) ? 0 : 1;
+	}
+	if (Count == 2 && std::strcmp(Args[1], "--fixture-rendered-replacement") == 0)
+	{
+		return CheckRenderedReplacementGns() ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-rendered-session") == 0)
 	{

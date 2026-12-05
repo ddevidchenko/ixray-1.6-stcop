@@ -2,6 +2,7 @@
 #include "../xrCore/EventAPI.h"
 
 class ILoadingScreen;
+class IGame_Level;
 
 class ENGINE_API CEngineApp :
 	public pureFrame,
@@ -34,6 +35,10 @@ public:
 	virtual void Level_Set(u32 ID);
 	virtual void LoadAllArchives();
 	virtual CInifile* GetArchiveHeader(const char* name, const char* ver);
+
+	// Swap levels only from the primary thread outside level callbacks.
+	IGame_Level* CreateGameLevel();
+	void DestroyGameLevel();
 
 	// Loading
 	virtual void LoadBegin();

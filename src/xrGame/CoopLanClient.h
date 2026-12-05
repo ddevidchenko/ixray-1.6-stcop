@@ -5,18 +5,22 @@
 
 class CLevel;
 
-class CoopLevelSession final : private Multiplayer::Coop::ICoopRenderedWorld, private Multiplayer::Coop::ICoopClientPackets
+class CoopLanClient final : private Multiplayer::Coop::ICoopRenderedWorld, private Multiplayer::Coop::ICoopClientPackets
 {
 public:
-	explicit CoopLevelSession(CLevel& Level) noexcept;
-	~CoopLevelSession();
+	explicit CoopLanClient(CLevel& Level) noexcept;
+	~CoopLanClient() override;
 	[[nodiscard]] bool Start(const Multiplayer::Coop::RenderedCoopJoin& Join) noexcept;
 	[[nodiscard]] bool Tick() noexcept;
-	[[nodiscard]] bool HasMap() const noexcept { return Session.HasMap(); }
+	[[nodiscard]] bool IsLoading() const noexcept { return Loading != LoadState::Idle; }
+	void DetachLevel(CLevel&) noexcept;
 	void NoteRendered() noexcept;
-	void Close() noexcept;
 
 private:
+	void QueueLoading();
+	bool PollLoading();
+	void FinishLoading();
+	void Close() noexcept;
 	bool OpenMap(const Multiplayer::Coop::LanMapAssignment&) noexcept override;
 	void CloseMap() noexcept override;
 	bool ApplyRoster(xr_span<const Multiplayer::Wire::CombatantSnapshot>, bool Initial) noexcept override;
@@ -33,15 +37,17 @@ private:
 		xr_array<f32, 3> TracePosition{};
 	};
 
-	CLevel& Level;
+	CLevel* Level;
 	Multiplayer::Coop::CoopClientTransport Transport;
 	Multiplayer::Coop::RenderedCoopSession Session;
 	xr_array<PresentedBody, Multiplayer::MaxCombatants> Presented{};
 	Multiplayer::EntityRef OwnBody;
 	Multiplayer::JoinIdentity Identity;
-	Multiplayer::Coop::MapLease Lease;
 	u64 Profile = 0;
 	u64 LastInputAt = 0;
+	bool MountedBefore = false;
+	enum class LoadState { Idle, Queued, Started };
+	LoadState Loading = LoadState::Idle;
 	bool Rendered = false;
 	bool Probe = false;
 };

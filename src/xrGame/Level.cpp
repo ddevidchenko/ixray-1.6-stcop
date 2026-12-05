@@ -7,7 +7,7 @@
 #include "ParticlesObject.h"
 #include "Level.h"
 #ifdef XR_MP_BUILD
-#include "LevelCoopSession.h"
+#include "GamePersistent.h"
 #endif
 #include "HUDManager.h"
 #include "xrServer.h"
@@ -252,7 +252,7 @@ CLevel::~CLevel()
 {
 	PROF_EVENT("CLevel::~CLevel");
 #ifdef XR_MP_BUILD
-	StopCoopLanClient();
+	DetachCoopLanClient();
 #endif
 
 	StopLegacyClientProcessing();
@@ -851,9 +851,12 @@ void CLevel::OnRender()
 {
 	inherited::OnRender();
 #ifdef XR_MP_BUILD
-	if (CoopClient)
+	if (CoopLanStartup)
 	{
-		CoopClient->NoteRendered();
+		if (const auto& Client = GamePersistent().CoopClient)
+		{
+			Client->NoteRendered();
+		}
 	}
 #endif
 

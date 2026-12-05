@@ -13,8 +13,11 @@ using namespace Multiplayer::Coop;
 constexpr WorldIdentity World{45, 7};
 constexpr JoinIdentity Connection{45, 7, 9};
 constexpr MapLease Lease{{0, 3}, 2};
+constexpr JoinIdentity Destination{45, 7, 10}, Return{45, 7, 11};
+constexpr MapLease DestinationLease{{1, 4}, 3}, ReturnLease{{0, 3}, 4};
 constexpr EntityRef First{7, 23, 1}, Second{8, 24, 1};
 constexpr ActorAssignment Assignment{Connection, Lease, First};
+constexpr ActorAssignment DestinationAssignment{Destination, DestinationLease, First};
 constexpr LanJoinKey Key{5, 1};
 constexpr JoinBarrier Barrier{3, 21, 12, 8};
 
@@ -39,12 +42,18 @@ public:
 	bool OpenMap(const LanMapAssignment& Map) noexcept override
 	{
 		++Opens;
-		return Map.MapName == "mp_source" && Map.MapVersion == "1.0" && Map.Body == First && CanOpen;
+		if (Mounted || Map.MapName != ExpectedMap || Map.MapVersion != "1.0" || Map.Body != First || !CanOpen)
+		{
+			return false;
+		}
+		Mounted = true;
+		return true;
 	}
 
 	void CloseMap() noexcept override
 	{
 		++Closes;
+		Mounted = false;
 		Bodies.fill({});
 		Bound = false;
 	}
@@ -101,12 +110,15 @@ public:
 	bool EnableControls(ActorAssignment Target, JoinBarrier Confirmed, const ClientCatchUp& CatchUp) noexcept override
 	{
 		++Binds;
-		Bound = Target == Assignment && Confirmed == Barrier && CatchUp.GetAppliedBarrier() == Barrier;
+		Bound = Target == ExpectedAssignment && Confirmed == Barrier && CatchUp.GetAppliedBarrier() == Barrier;
 		return Bound;
 	}
 
 	xr_array<std::optional<Wire::PublicCombatantState>, 2> Bodies;
 	unsigned Opens = 0, Closes = 0, Baselines = 0, Barriers = 0, Binds = 0;
+	xr_string_view ExpectedMap = "mp_source";
+	ActorAssignment ExpectedAssignment = Assignment;
+	bool Mounted = false;
 	bool CanOpen = true;
 	bool Bound = false;
 };
@@ -120,6 +132,7 @@ public:
 		{
 			return ReliableSendAttempt::Backpressured;
 		}
+		Hellos += Wire::DecodeClientHello(Packet).has_value();
 		return Save(Packet);
 	}
 
@@ -140,6 +153,7 @@ public:
 	xr_array<u8, Wire::MaxMessageSize> Last;
 	std::size_t LastSize = 0;
 	u32 Count = 0;
+	u32 Hellos = 0;
 	bool Blocked = false;
 };
 
@@ -154,9 +168,9 @@ public:
 		return Size && Session.Receive(xr_span(Bytes).first(*Size), ++Now);
 	}
 
-	bool Assign()
+	bool Assign(JoinIdentity Peer = Connection, MapLease AssignedLease = Lease, xr_string_view Name = "mp_source", u32 Profile = 1)
 	{
-		return Deliver(LanMapAssignment{{{World, 1, 1}, Lease, Connection.ConnectionEpoch, 1}, First, "mp_source", "1.0"},
+		return Deliver(LanMapAssignment{{{{Peer.ServerSession, Peer.WorldEpoch}, Profile, 1}, AssignedLease, Peer.ConnectionEpoch, 1}, First, Name, "1.0"},
 			EncodeLanMapAssignment);
 	}
 
@@ -167,30 +181,40 @@ public:
 
 	bool Load()
 	{
-		return Start() && Wire::DecodeClientHello(Packets.LastPacket()) && Assign() && Session.PumpOutput(Packets, ++Now) &&
-			Wire::DecodeClientMapLoaded(Packets.LastPacket()).has_value();
+		return Start() && Wire::DecodeClientHello(Packets.LastPacket()) && Assign() && Mount(Connection);
 	}
 
-	bool Baseline()
+	bool Mount(JoinIdentity Peer)
+	{
+		return Session.HasPendingMap() && Session.LoadPendingMap(++Now) && Session.PumpOutput(Packets, ++Now) &&
+			Wire::DecodeClientMapLoaded(Packets.LastPacket()).transform([](auto Map) { return Map.Identity; }) == Peer;
+	}
+
+	bool Ready(JoinIdentity Peer = Connection)
+	{
+		return Baseline(Peer) && SendBarrier(Peer) && Session.PumpOutput(Packets, ++Now) && Confirm(Peer) && Presentation.Bound;
+	}
+
+	bool Baseline(JoinIdentity Peer = Connection)
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
 		const Wire::CombatantSnapshot Record = Survivor({1}, First, 1);
 		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, 10, Barrier.EventWatermark}, xr_span(&Record, 1), Bytes);
 		return Manifest &&
-			Deliver(Wire::BaselineBegin{Connection, 1, *Manifest}, Wire::EncodeBaselineBegin) &&
-			Deliver(Wire::BaselineChunk{Connection, 2, Barrier.BaselineId, 0, xr_span(Bytes).first(Manifest->ByteCount)}, Wire::EncodeBaselineChunk) &&
-			Deliver(Wire::BaselineEnd{Connection, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd);
+			Deliver(Wire::BaselineBegin{Peer, 1, *Manifest}, Wire::EncodeBaselineBegin) &&
+			Deliver(Wire::BaselineChunk{Peer, 2, Barrier.BaselineId, 0, xr_span(Bytes).first(Manifest->ByteCount)}, Wire::EncodeBaselineChunk) &&
+			Deliver(Wire::BaselineEnd{Peer, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd);
 	}
 
-	bool SendBarrier()
+	bool SendBarrier(JoinIdentity Peer = Connection)
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
 		const Wire::CombatantSnapshot Record = Survivor({1}, First, 2);
 		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, Barrier.SnapshotTick, Barrier.EventWatermark},
 			xr_span(&Record, 1), Bytes);
 		return Manifest &&
-			Deliver(Wire::ServerJoinBarrier{Connection, 4, Barrier}, Wire::EncodeServerJoinBarrier) &&
-			Deliver(Wire::CombatantBarrierChunk{Connection, 5, Barrier, Manifest->ByteCount, 1, 0,
+			Deliver(Wire::ServerJoinBarrier{Peer, 4, Barrier}, Wire::EncodeServerJoinBarrier) &&
+			Deliver(Wire::CombatantBarrierChunk{Peer, 5, Barrier, Manifest->ByteCount, 1, 0,
 				xr_span(Bytes).first(Manifest->ByteCount)}, Wire::EncodeCombatantBarrierChunk);
 	}
 
@@ -214,6 +238,15 @@ public:
 	RenderedCoopSession Session{Presentation};
 	u64 Now = 1;
 };
+
+bool CheckAssignmentIsDeferred()
+{
+	Fixture Client;
+	return Expect("receipt queues the assignment without opening a native level in the packet callback",
+		Client.Start() && Client.Assign() && Client.Session.HasPendingMap() && Client.Presentation.Opens == 0 &&
+		!Client.Session.HasMap() && Client.Session.PumpOutput(Client.Packets, ++Client.Now) && Client.Packets.Count == 1 &&
+		Client.Mount(Connection));
+}
 
 bool CheckJoinAndLive()
 {
@@ -262,6 +295,75 @@ bool CheckJoinAndLive()
 		Client.Presentation.Closes == 1 && !Client.Presentation.Bound && Client.Session.State() == RenderedCoopState::Closed);
 	return Passed;
 }
+bool CheckReplacement()
+{
+	Fixture Client;
+	if (!Expect("the source starts with a bound actor and one hello", Client.Load() && Client.Ready() && Client.Packets.Hellos == 1))
+	{
+		return false;
+	}
+	const CapturedActorInput SourceInput{Assignment, {0, 11, 127, 0, 0, 0, 0}};
+	const CapturedActorInput NewInput{DestinationAssignment, SourceInput.Command};
+	const u32 Before = Client.Packets.Count;
+	bool Passed = Expect("foreign worlds, foreign profiles, stale epochs and stale leases cannot replace a live map",
+		Client.Assign({46, 7, 10}, DestinationLease) && Client.Assign(Destination, DestinationLease, "mp_destination", 2) &&
+		Client.Assign({45, 7, 8}, DestinationLease) && Client.Assign(Destination, Lease) && Client.Assign() &&
+		!Client.Session.HasPendingMap() && Client.Presentation.Closes == 0 && Client.Presentation.Bound);
+	Passed &= Expect("no map mutation or input occurs in the packet callback for a replacement",
+		Client.Assign(Destination, DestinationLease, "mp_destination") && Client.Session.HasPendingMap() &&
+		Client.Session.SendInput(Client.Packets, SourceInput) && Client.Session.SendInput(Client.Packets, NewInput) &&
+		Client.Pose(First, 19, Barrier.EventWatermark, 42) && Client.Presentation.Bodies[0] &&
+		Client.Presentation.Bodies[0]->Position[0] == 2 &&
+		Client.Presentation.Closes == 0 && Client.Packets.Count == Before);
+	Client.Presentation.ExpectedMap = "mp_destination";
+	Client.Presentation.ExpectedAssignment = DestinationAssignment;
+	Passed &= Expect("the replacement opens after the source closes and needs its own readiness barrier",
+		Client.Mount(Destination) && Client.Presentation.Closes == 1 && Client.Presentation.Opens == 2 &&
+		!Client.Presentation.Bound && Client.Confirm() && !Client.Presentation.Bound &&
+		Client.Session.SendInput(Client.Packets, NewInput) && Client.Packets.Count == Before + 1);
+	Passed &= Expect("the destination baseline may reuse the source's body, baseline ID and ticks",
+		Client.Ready(Destination) && Client.Presentation.Binds == 2 && Client.Presentation.Baselines == 2 &&
+		Client.Session.SendInput(Client.Packets, SourceInput) && Client.Packets.Count == Before + 2 &&
+		Client.Session.SendInput(Client.Packets, NewInput) && Wire::PlayerInput::Decode(Client.Packets.LastPacket()) &&
+		Client.Pose(First, 45, Barrier.EventWatermark, 42) && Client.Presentation.Bodies[0] &&
+		Client.Presentation.Bodies[0]->Position[0] == 2 &&
+		Client.Pose(First, 13, Barrier.EventWatermark, 10, Destination) && Client.Presentation.Bodies[0] &&
+		Client.Presentation.Bodies[0]->Position[0] == 10);
+	Client.Presentation.ExpectedMap = "mp_source";
+	Client.Presentation.ExpectedAssignment = {Return, ReturnLease, First};
+	Passed &= Expect("returning opens a third scope on the original connection without another hello",
+		Client.Assign(Return, ReturnLease) && Client.Mount(Return) && Client.Ready(Return) && Client.Packets.Hellos == 1 &&
+		Client.Presentation.Closes == 2 && Client.Presentation.Opens == 3 && Client.Presentation.Binds == 3);
+	return Passed;
+}
+
+bool CheckReplacementFailure()
+{
+	Fixture Failure;
+	if (!Expect("the source is live before simulating a failed destination", Failure.Load() && Failure.Ready()))
+	{
+		return false;
+	}
+	const u32 Before = Failure.Packets.Count;
+	Failure.Presentation.ExpectedMap = "mp_destination";
+	Failure.Presentation.CanOpen = false;
+	bool Passed = Expect("a failed destination closes the source once and produces no map-loaded acknowledgement",
+		Failure.Assign(Destination, DestinationLease, "mp_destination") && !Failure.Session.LoadPendingMap(++Failure.Now) &&
+		Failure.Session.State() == RenderedCoopState::Failed && !Failure.Session.HasMap() &&
+		!Failure.Presentation.Bound && Failure.Presentation.Closes == 1 && Failure.Presentation.Opens == 2 &&
+		Failure.Packets.Count == Before);
+	Failure.Session.Close();
+	Passed &= Expect("closing after the mount failure does not release the source again", Failure.Presentation.Closes == 1);
+	Fixture Cancelled;
+	Passed &= Expect("cancellation between receipt and mount releases the source without opening the destination",
+		Cancelled.Load() && Cancelled.Ready() && Cancelled.Assign(Destination, DestinationLease, "mp_destination"));
+	Cancelled.Session.Close();
+	Passed &= Expect("a cancelled assignment cannot reopen a world from a late loading callback",
+		!Cancelled.Session.HasPendingMap() && !Cancelled.Session.LoadPendingMap(++Cancelled.Now) &&
+		Cancelled.Presentation.Opens == 1 && Cancelled.Presentation.Closes == 1);
+	return Passed;
+}
+
 bool CheckJoinOptions()
 {
 	const auto Join = ParseRenderedCoopJoin("coop/192.168.10.4:5445/0102030405060708090a0b0c0d0e0f10");
@@ -283,7 +385,8 @@ bool CheckLoadingFailure()
 	Fixture Unavailable;
 	Unavailable.Presentation.CanOpen = false;
 	bool Passed = Expect("map open failure closes cleanly before sending map-loaded",
-		Unavailable.Start() && !Unavailable.Assign() && Unavailable.Presentation.Opens == 1 &&
+		Unavailable.Start() && Unavailable.Assign() && !Unavailable.Session.LoadPendingMap(++Unavailable.Now) &&
+		Unavailable.Presentation.Opens == 1 && Unavailable.Packets.Count == 1 &&
 		Unavailable.Presentation.Closes == 0 && Unavailable.Session.State() == RenderedCoopState::Failed);
 	Fixture Cancelled;
 	Passed &= Expect("the loading client can be cancelled before it owns any map", Cancelled.Start());
@@ -291,9 +394,12 @@ bool CheckLoadingFailure()
 	Passed &= Expect("late assignment after cancellation cannot reopen the map",
 		Cancelled.Assign() && Cancelled.Presentation.Opens == 0 && Cancelled.Presentation.Closes == 0);
 	Fixture Partial;
-	Passed &= Expect("a second client session loads a fresh map independently", Partial.Load());
+	Passed &= Expect("a protocol failure at receipt leaves native teardown to the session owner",
+		Partial.Load() &&
+		!Partial.Deliver(Wire::CatchUpDespawn{Connection, 10, Barrier.BaselineId, 10, 10, 15, {2}, Second}, Wire::EncodeCatchUpDespawn) &&
+		Partial.Session.State() == RenderedCoopState::Failed && Partial.Presentation.Closes == 0);
 	Partial.Session.Close();
-	Passed &= Expect("closing during synchronization releases a loaded map before control binding",
+	Passed &= Expect("closing after the protocol failure releases the loaded map before control binding",
 		Partial.Presentation.Closes == 1 && Partial.Presentation.Binds == 0);
 	return Passed;
 }
@@ -301,7 +407,10 @@ bool CheckLoadingFailure()
 
 bool Run()
 {
-	bool Passed = CheckJoinAndLive();
+	bool Passed = CheckAssignmentIsDeferred();
+	Passed &= CheckJoinAndLive();
+	Passed &= CheckReplacement();
+	Passed &= CheckReplacementFailure();
 	Passed &= CheckLoadingFailure();
 	Passed &= CheckJoinOptions();
 	return Passed;

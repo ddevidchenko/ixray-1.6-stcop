@@ -134,10 +134,19 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 	{
 		if (Header.Type == Wire::MessageType::CoopMapAssignment && !Control.Inspect(Now).PendingCount)
 		{
-			return HandleAssignment(Packet, Now) || Fail();
+			return StageAssignment(Packet, Now) || Fail();
 		}
 		const auto Reject = Wire::DecodeAdmissionReject(Packet);
 		return !Reject || Reject->MessageSequence != HelloSequence || Fail();
+	}
+	if (HasPendingMap())
+	{
+		return true;
+	}
+	if (Phase == RenderedCoopState::Active && Header.Type == Wire::MessageType::CoopMapAssignment)
+	{
+		(void)StageAssignment(Packet, Now);
+		return true;
 	}
 	const JoinIdentity Sender{Header.ServerSession, Header.WorldEpoch, Header.ConnectionEpoch};
 	if (Sender != Target.Peer)
@@ -164,7 +173,7 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 		{
 			if (const auto Batch = Wire::CombatantSnapshotBatch::Decode(Packet))
 			{
-				const auto Result = Snapshots.Receive(*Batch, *CatchUp, *Replicas, *this);
+				const auto Result = Snapshots->Receive(*Batch, *CatchUp, *Replicas, *this);
 				if (Result && Result->Retry == SnapshotRetryStatus::RepairRequired)
 				{
 					return Fail();
@@ -178,35 +187,68 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 	return true;
 }
 
-bool RenderedCoopSession::HandleAssignment(xr_span<const u8> Packet, u64 Now) noexcept
+bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
 {
 	const auto Admission = DecodeLanMapAssignment(Packet);
-	if (!Admission || Admission->Grant.MessageSequence != HelloSequence ||
-		Admission->Grant.Survivor.Profile > std::numeric_limits<u32>::max())
+	if (!Admission || Admission->Grant.Survivor.Profile > std::numeric_limits<u32>::max())
 	{
 		return false;
 	}
+	const auto& Grant = Admission->Grant;
+	if (Phase == RenderedCoopState::AwaitingAssignment
+		? Grant.MessageSequence != HelloSequence
+		: Grant.Survivor != Survivor || !IsSequenceNewer(Grant.ConnectionEpoch, Target.Peer.ConnectionEpoch) ||
+			Grant.Lease.Generation <= Target.Lease.Generation)
+	{
+		return false;
+	}
+	std::ranges::copy(Packet, PendingMapBytes.begin());
+	PendingMapSize = Packet.size();
+	Phase = RenderedCoopState::LoadingMap;
+	Deadline = Now + SynchronizationTimeoutMs;
+	return true;
+}
+
+bool RenderedCoopSession::LoadPendingMap(u64 Now) noexcept
+{
+	if (!HasPendingMap())
+	{
+		return false;
+	}
+	if (Now >= Deadline)
+	{
+		return Fail();
+	}
+	const auto Admission = DecodeLanMapAssignment(xr_span(PendingMapBytes).first(PendingMapSize));
+	if (!Admission)
+	{
+		return Fail();
+	}
+	PendingMapSize = 0;
+	ReleaseMap();
 	try
 	{
 		Retirement = std::make_unique<RetiredCombatantGenerations>();
 	}
 	catch (...)
 	{
-		return false;
+		return Fail();
 	}
+	Survivor = Admission->Grant.Survivor;
 	Target = {Admission->Peer(), Admission->Grant.Lease, Admission->Body};
-	LocalParticipant = {static_cast<u32>(Admission->Grant.Survivor.Profile)};
-	Replicas.emplace(Admission->Grant.Survivor.World, *Retirement);
+	LocalParticipant = {static_cast<u32>(Survivor.Profile)};
+	Replicas.emplace(Survivor.World, *Retirement);
+	Snapshots.emplace();
 	MapOpen = World.OpenMap(*Admission);
 	if (!MapOpen)
 	{
-		return false;
+		return Fail();
 	}
 	xr_array<u8, Wire::MaxMessageSize> Bytes;
 	const auto Size = Wire::EncodeClientMapLoaded({Target.Peer, Sequence++}, Bytes);
 	Phase = RenderedCoopState::Synchronizing;
 	Deadline = Now + SynchronizationTimeoutMs;
-	return Size && Queue(xr_span(Bytes).first(*Size), Now);
+	return (Size && Queue(xr_span(Bytes).first(*Size), Now)) || Fail();
 }
 
 bool RenderedCoopSession::HandleBaseline(Wire::MessageType Type, xr_span<const u8> Packet) noexcept
@@ -341,7 +383,7 @@ bool RenderedCoopSession::HandleEvent(xr_span<const u8> Packet) noexcept
 		return true;
 	}
 	return CatchUp->ApplyEvent(Event, *this) &&
-		Snapshots.RetryPending(*CatchUp, *Replicas, *this) != SnapshotRetryStatus::RepairRequired;
+		Snapshots->RetryPending(*CatchUp, *Replicas, *this) != SnapshotRetryStatus::RepairRequired;
 }
 
 bool RenderedCoopSession::HandleConfirmation(xr_span<const u8> Packet) noexcept
@@ -425,7 +467,7 @@ bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header,
 	return World.ApplyPose(Header, Snapshot);
 }
 
-void RenderedCoopSession::Close() noexcept
+void RenderedCoopSession::ReleaseMap() noexcept
 {
 	if (MapOpen)
 	{
@@ -435,14 +477,23 @@ void RenderedCoopSession::Close() noexcept
 	BaselineStage.reset();
 	BarrierStage.reset();
 	CatchUp.reset();
+	Snapshots.reset();
 	Replicas.reset();
 	Retirement.reset();
+	Boundary.reset();
+	SelectedBarrier.reset();
+}
+
+void RenderedCoopSession::Close() noexcept
+{
+	PendingMapSize = 0;
+	ReleaseMap();
 	Phase = RenderedCoopState::Closed;
 }
 
 bool RenderedCoopSession::Fail() noexcept
 {
-	Close();
+	// The owner releases the map outside the packet callback.
 	Phase = RenderedCoopState::Failed;
 	return false;
 }

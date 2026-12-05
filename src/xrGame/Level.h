@@ -88,7 +88,7 @@ namespace file_transfer
 };
 
 #ifdef XR_MP_BUILD
-class CoopLevelSession;
+class CoopLanClient;
 #endif
 
 class CLevel: 
@@ -316,15 +316,11 @@ protected:
 	[[nodiscard]] CActor* FindCoopReplica(Multiplayer::EntityRef Body);
 	bool RenderedMapProbe = false;
 #ifdef XR_MP_BUILD
-	friend class CoopLevelSession;
-	xr_unique_ptr<CoopLevelSession> CoopClient;
+	friend class CoopLanClient;
 	bool CoopLanStartup = false;
-	bool CoopLoading = false;
 	bool StartCoopLanClient(const char* Options);
-	bool PollCoopLanLoading();
-	void FinishCoopLanLoading();
 	void FrameCoopLanClient();
-	void StopCoopLanClient();
+	void DetachCoopLanClient();
 #endif
 	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();

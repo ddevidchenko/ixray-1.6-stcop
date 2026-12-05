@@ -186,6 +186,9 @@ void CGamePersistent::OnAppStart()
 
 void CGamePersistent::OnAppEnd	()
 {
+#ifdef XR_MP_BUILD
+	CoopClient.reset();
+#endif
 	DestroySpawnManagerWindow();
 
 	if(m_pMainMenu->IsActive())
@@ -209,13 +212,21 @@ void CGamePersistent::Start		(const char* op)
 
 void CGamePersistent::Disconnect()
 {
+#ifdef XR_MP_BUILD
+	CoopClient.reset();
+#endif
+	ReleaseLevelPresentation();
+	m_game_params.m_e_game_type = eGameIDNoGame;
+}
+
+void CGamePersistent::ReleaseLevelPresentation()
+{
 	// destroy ambient particles
 	Particles::Details::Destroy(ambient_particles);
 
 	inherited::Disconnect		();
 	// stop all played emitters
 	::Sound->stop_emitters		();
-	m_game_params.m_e_game_type	= eGameIDNoGame;
 }
 
 

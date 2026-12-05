@@ -134,7 +134,7 @@ void CLevel::net_Stop()
 #ifdef XR_MP_BUILD
 	if (CoopLanStartup)
 	{
-		StopCoopLanClient();
+		DetachCoopLanClient();
 		return;
 	}
 #endif

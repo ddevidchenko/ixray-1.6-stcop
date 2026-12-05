@@ -44,8 +44,6 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 	MapProbeTicks = 0;
 	MapProbePhysics = nullptr;
 
-	pApp->LoadBegin				();
-
 	const bool IndependentClient = !g_dedicated_server && (!op_server || !*op_server) && op_client && *op_client;
 #ifdef XR_MP_BUILD
 	if (IndependentClient && xr_string_view(op_client).starts_with("coop/"))
@@ -53,6 +51,7 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 		return StartCoopLanClient(op_client);
 	}
 #endif
+	pApp->LoadBegin				();
 	const bool ActorProbe = IndependentClient && strstr(Core.Params, "-coop_actor_presentation_probe");
 	RenderedMapProbe = IndependentClient && (ActorProbe || strstr(Core.Params, "-coop_rendered_map_probe"));
 	if (RenderedMapProbe)

@@ -2,7 +2,8 @@
 #include "Level.h"
 
 #ifdef XR_MP_BUILD
-#include "LevelCoopSession.h"
+#include "GamePersistent.h"
+#include "ui/UILoadingScreen.h"
 #include "Actor.h"
 #include "ai_space.h"
 #include "xrServer_Objects_ALife_Monsters.h"
@@ -31,37 +32,47 @@ bool ValidCoopPose(const Wire::PublicCombatantState& State) noexcept
 }
 }
 
-CoopLevelSession::CoopLevelSession(CLevel& Level) noexcept : Level(Level), Session(*this)
+CoopLanClient::CoopLanClient(CLevel& Level) noexcept : Level(&Level), Session(*this)
 {
 }
 
-CoopLevelSession::~CoopLevelSession()
+CoopLanClient::~CoopLanClient()
 {
 	Close();
 }
 
-bool CoopLevelSession::Start(const Coop::RenderedCoopJoin& Join) noexcept
+bool CoopLanClient::Start(const Coop::RenderedCoopJoin& Join) noexcept
 {
 	Probe = std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
-	return Transport.Open(Join.IPv4, Join.Port) && Session.Start(Join.Key, SDL_GetTicks());
+	if (!Transport.Open(Join.IPv4, Join.Port) || !Session.Start(Join.Key, SDL_GetTicks()))
+	{
+		return false;
+	}
+	QueueLoading();
+	return true;
 }
 
-bool CoopLevelSession::Tick() noexcept
+bool CoopLanClient::Tick() noexcept
 {
 	const auto Now = SDL_GetTicks();
 	if (!Session.PumpOutput(*this, Now) ||
 		!Transport.Poll([](void* Context, xr_span<const u8> Packet) noexcept {
-			auto& Client = *static_cast<CoopLevelSession*>(Context);
+			auto& Client = *static_cast<CoopLanClient*>(Context);
 			return Client.Session.Receive(Packet, SDL_GetTicks());
 		}, this))
 	{
 		return false;
 	}
+	if (Session.HasPendingMap() && !IsLoading())
+	{
+		QueueLoading();
+		return true;
+	}
 	constexpr u64 InputIntervalMs = 25;
 	if (Session.State() == Coop::RenderedCoopState::Active && !Device.Paused() && Now - LastInputAt >= InputIntervalMs)
 	{
 		LastInputAt = Now;
-		if (const auto Input = Level.CaptureCoopActorInput(*Session.CatchUpState(), Device.dwFrame))
+		if (const auto Input = Level->CaptureCoopActorInput(*Session.CatchUpState(), Device.dwFrame))
 		{
 			return Session.SendInput(*this, *Input);
 		}
@@ -69,24 +80,37 @@ bool CoopLevelSession::Tick() noexcept
 	return true;
 }
 
-bool CoopLevelSession::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
+bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 {
+	if (MountedBefore)
+	{
+		// The loading queue runs outside the old level and the render worker.
+		pApp->DestroyGameLevel();
+		GamePersistent().ReleaseLevelPresentation();
+		Level = static_cast<CLevel*>(pApp->CreateGameLevel());
+		if (!Level)
+		{
+			return false;
+		}
+		Level->CoopLanStartup = true;
+	}
 	const xr_string Name(Assignment.MapName.data(), static_cast<u32>(Assignment.MapName.size()));
 	const xr_string Version(Assignment.MapVersion.data(), static_cast<u32>(Assignment.MapVersion.size()));
 	if (!pSettings->line_exist("mp_actor", "class") ||
-		Level.OpenClientMap({Name.c_str(), Version.c_str()}, {}) != ClientMapOpenResult::Opened)
+		Level->OpenClientMap({Name.c_str(), Version.c_str()}, {}) != ClientMapOpenResult::Opened)
 	{
 		ai().StopArenaNavigation();
 		return false;
 	}
-	if (!Level.PrepareClientMapRendering() || !Level.AttachClientMapPresentation(false))
+	if (!Level->PrepareClientMapRendering() || !Level->AttachClientMapPresentation(false))
 	{
 		CloseMap();
 		return false;
 	}
 	OwnBody = Assignment.Body;
 	Identity = Assignment.Peer();
-	Lease = Assignment.Grant.Lease;
+	const auto Lease = Assignment.Grant.Lease;
+	MountedBefore = true;
 	Profile = Assignment.Grant.Survivor.Profile;
 	Msg("COOP-003 rendered LAN phase=loaded map=%s version=%s profile=%llu epoch=%u body=%u generation=%u lease=%llu world=%llu world_epoch=%u worker=%u incarnation=%llu",
 		Name.c_str(), Version.c_str(), static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch,
@@ -96,14 +120,18 @@ bool CoopLevelSession::OpenMap(const Coop::LanMapAssignment& Assignment) noexcep
 	return true;
 }
 
-void CoopLevelSession::CloseMap() noexcept
+void CoopLanClient::CloseMap() noexcept
 {
-	(void)Level.CloseClientMap();
-	ai().StopArenaNavigation();
+	if (Level && Level->CloseClientMap())
+	{
+		ai().StopArenaNavigation();
+	}
 	Presented.fill({});
+	LastInputAt = 0;
+	Rendered = false;
 }
 
-bool CoopLevelSession::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+bool CoopLanClient::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept
 {
 	const auto& State = Snapshot.State;
 	const auto Slot = std::ranges::find(Presented, EntityRef{}, &PresentedBody::Ref);
@@ -129,38 +157,38 @@ bool CoopLevelSession::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexc
 	Actor->o_Angle.set(0.f, 0.f, 0.f);
 	Actor->o_torso = SRotation{};
 	Actor->set_health(1.f);
-	if (!Level.SpawnCoopActorReplica(*Actor, State.Body))
+	if (!Level->SpawnCoopActorReplica(*Actor, State.Body))
 	{
 		return false;
 	}
-	if (!Level.ApplyCoopActorPose(State))
+	if (!Level->ApplyCoopActorPose(State))
 	{
-		(void)Level.RemoveCoopActorReplica(State.Body);
-		Level.Objects.FlushDestroyedObjects();
+		(void)Level->RemoveCoopActorReplica(State.Body);
+		Level->Objects.FlushDestroyedObjects();
 		return false;
 	}
 	*Slot = {State.Body, State.Position};
 	return true;
 }
 
-bool CoopLevelSession::Retire(EntityRef Body) noexcept
+bool CoopLanClient::Retire(EntityRef Body) noexcept
 {
 	const auto Slot = std::ranges::find(Presented, Body, &PresentedBody::Ref);
-	if (Slot == Presented.end() || !Level.RemoveCoopActorReplica(Body))
+	if (Slot == Presented.end() || !Level->RemoveCoopActorReplica(Body))
 	{
 		return false;
 	}
 	*Slot = {};
-	Level.Objects.FlushDestroyedObjects();
+	Level->Objects.FlushDestroyedObjects();
 	return true;
 }
 
-bool CoopLevelSession::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept
+bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept
 {
 	const auto Valid = [&](const Wire::CombatantSnapshot& Record) {
 		const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Record);
 		return Survivor && ValidCoopPose(Survivor->State) &&
-			(Initial || Level.FindCoopReplica(Survivor->State.Body));
+			(Initial || Level->FindCoopReplica(Survivor->State.Body));
 	};
 	if (!std::ranges::all_of(Records, Valid))
 	{
@@ -198,7 +226,7 @@ bool CoopLevelSession::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Record
 	}
 	for (const auto& Record : Records)
 	{
-		if (!Level.ApplyCoopActorPose(Wire::GetPublicCombatantState(Record)))
+		if (!Level->ApplyCoopActorPose(Wire::GetPublicCombatantState(Record)))
 		{
 			return false;
 		}
@@ -206,11 +234,11 @@ bool CoopLevelSession::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Record
 	return true;
 }
 
-bool CoopLevelSession::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept
 {
 	const auto& State = Snapshot.State;
 	const auto Slot = std::ranges::find(Presented, State.Body, &PresentedBody::Ref);
-	if (Slot == Presented.end() || !Level.ApplyCoopActorPose(State))
+	if (Slot == Presented.end() || !Level->ApplyCoopActorPose(State))
 	{
 		return false;
 	}
@@ -224,9 +252,9 @@ bool CoopLevelSession::ApplyPose(const Wire::SnapshotBatchHeader& Header, const 
 	return true;
 }
 
-bool CoopLevelSession::EnableControls(Coop::ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept
+bool CoopLanClient::EnableControls(Coop::ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept
 {
-	if (!Level.SelectCoopActor(Assignment, Barrier.BaselineId) || !Level.BindCoopActor(Assignment, Barrier, CatchUp))
+	if (!Level->SelectCoopActor(Assignment, Barrier.BaselineId) || !Level->BindCoopActor(Assignment, Barrier, CatchUp))
 	{
 		return false;
 	}
@@ -237,17 +265,17 @@ bool CoopLevelSession::EnableControls(Coop::ActorAssignment Assignment, JoinBarr
 	return true;
 }
 
-ReliableSendAttempt CoopLevelSession::SendControl(xr_span<const u8> Packet) noexcept
+ReliableSendAttempt CoopLanClient::SendControl(xr_span<const u8> Packet) noexcept
 {
 	return Transport.Send(Packet, true);
 }
 
-ReliableSendAttempt CoopLevelSession::SendCommand(xr_span<const u8> Packet) noexcept
+ReliableSendAttempt CoopLanClient::SendCommand(xr_span<const u8> Packet) noexcept
 {
 	return Transport.Send(Packet, false);
 }
 
-void CoopLevelSession::NoteRendered() noexcept
+void CoopLanClient::NoteRendered() noexcept
 {
 	if (!Rendered && Session.State() == Coop::RenderedCoopState::Active)
 	{
@@ -257,8 +285,72 @@ void CoopLevelSession::NoteRendered() noexcept
 	}
 }
 
-void CoopLevelSession::Close() noexcept
+void CoopLanClient::QueueLoading()
 {
+	Loading = LoadState::Queued;
+	g_loading_events.emplace_back(this, &CoopLanClient::PollLoading);
+}
+
+bool CoopLanClient::PollLoading()
+{
+	// Let the pending engine event end the session before mounting another map.
+	if (g_pEventManager->Event.Peek("KERNEL:disconnect") || g_pEventManager->Event.Peek("KERNEL:quit"))
+	{
+		FinishLoading();
+		return true;
+	}
+	if (Loading == LoadState::Queued)
+	{
+		if (MountedBefore)
+		{
+			pApp->SetLoadingScreen(new UILoadingScreen());
+		}
+		pApp->LoadBegin();
+		Loading = LoadState::Started;
+	}
+	if (Tick() && (!Session.HasPendingMap() || Session.LoadPendingMap(SDL_GetTicks())))
+	{
+		if (!Session.HasMap())
+		{
+			return false;
+		}
+		FinishLoading();
+		return true;
+	}
+	Msg("! COOP-003 rendered LAN phase=load-failed");
+	// The loading queue removes this callback after it returns.
+	FinishLoading();
+	Close();
+	g_pEventManager->Event.Defer("KERNEL:disconnect");
+	return true;
+}
+
+void CoopLanClient::FinishLoading()
+{
+	if (Loading == LoadState::Started)
+	{
+		pApp->LoadEnd();
+	}
+	Loading = LoadState::Idle;
+	pApp->DestroyLoadingScreen();
+}
+
+void CoopLanClient::DetachLevel(CLevel& OldLevel) noexcept
+{
+	if (Level == &OldLevel)
+	{
+		CloseMap();
+		Level = nullptr;
+	}
+}
+
+void CoopLanClient::Close() noexcept
+{
+	if (IsLoading())
+	{
+		g_loading_events.remove(LOADING_EVENT(this, &CoopLanClient::PollLoading));
+		FinishLoading();
+	}
 	Transport.Close();
 	Session.Close();
 }
@@ -266,73 +358,47 @@ void CoopLevelSession::Close() noexcept
 bool CLevel::StartCoopLanClient(const char* Options)
 {
 	CoopLanStartup = true;
-	CoopLoading = true;
+	auto& Client = GamePersistent().CoopClient;
 	const auto Join = Coop::ParseRenderedCoopJoin(Options);
-	if (Join)
+	if (Join && !Client)
 	{
-		CoopClient = xr_make_unique<CoopLevelSession>(*this);
-		if (CoopClient->Start(*Join))
+		Client = xr_make_unique<CoopLanClient>(*this);
+		if (Client->Start(*Join))
 		{
-			g_loading_events.emplace_back(this, &CLevel::PollCoopLanLoading);
 			return true;
 		}
+		Client.reset();
 	}
 	Msg("! COOP-003 rendered LAN phase=connect-failed");
-	StopCoopLanClient();
+	pApp->DestroyLoadingScreen();
 	g_pEventManager->Event.Defer("KERNEL:disconnect");
 	return false;
 }
 
-bool CLevel::PollCoopLanLoading()
-{
-	if (CoopClient->Tick())
-	{
-		if (!CoopClient->HasMap())
-		{
-			return false;
-		}
-		FinishCoopLanLoading();
-		return true;
-	}
-	Msg("! COOP-003 rendered LAN phase=load-failed");
-	// The loading loop retires this callback after it returns.
-	FinishCoopLanLoading();
-	StopCoopLanClient();
-	g_pEventManager->Event.Defer("KERNEL:disconnect");
-	return true;
-}
-
-void CLevel::FinishCoopLanLoading()
-{
-	CoopLoading = false;
-	pApp->LoadEnd();
-	pApp->DestroyLoadingScreen();
-}
-
 void CLevel::FrameCoopLanClient()
 {
-	if (!CoopClient)
-	{
-		return;
-	}
-	if (!CoopClient->Tick())
+	const auto& Client = GamePersistent().CoopClient;
+	if (!Client || !Client->Tick())
 	{
 		Msg("COOP-003 rendered LAN phase=disconnected");
-		StopCoopLanClient();
 		g_pEventManager->Event.Defer("KERNEL:disconnect");
 		return;
 	}
-	psDeviceFlags.set(rsDisableObjectsAsCrows, true);
-	UpdateLiveObjects();
+	if (!Client->IsLoading())
+	{
+		psDeviceFlags.set(rsDisableObjectsAsCrows, true);
+		UpdateLiveObjects();
+	}
 }
 
-void CLevel::StopCoopLanClient()
+void CLevel::DetachCoopLanClient()
 {
-	if (CoopLoading)
+	if (CoopLanStartup && g_pGamePersistent)
 	{
-		g_loading_events.remove(LOADING_EVENT(this, &CLevel::PollCoopLanLoading));
-		FinishCoopLanLoading();
+		if (const auto& Client = GamePersistent().CoopClient)
+		{
+			Client->DetachLevel(*this);
+		}
 	}
-	CoopClient.reset();
 }
 #endif

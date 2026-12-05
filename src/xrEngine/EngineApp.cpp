@@ -110,7 +110,7 @@ void CEngineApp::OnEvent(EVENT E, u64 P1, u64 P2)
 			//-----------------------------------------------------------
 			g_pGamePersistent->PreStart(op_server);
 			//-----------------------------------------------------------
-			g_pGameLevel = (IGame_Level*)NEW_INSTANCE(CLSID_GAME_LEVEL);
+			CreateGameLevel();
 			pApp->LoadBegin();
 			g_pGamePersistent->Start(op_server);
 			g_pGameLevel->net_Start(op_server, op_client);
@@ -124,8 +124,7 @@ void CEngineApp::OnEvent(EVENT E, u64 P1, u64 P2)
 		if (g_pGameLevel)
 		{
 			Console->Hide();
-			g_pGameLevel->net_Stop();
-			DEL_INSTANCE(g_pGameLevel);
+			DestroyGameLevel();
 			Console->Show();
 
 			if ((false == g_pEventManager->Event.Peek("KERNEL:quit")) && (false == g_pEventManager->Event.Peek("KERNEL:start")))
@@ -171,6 +170,26 @@ void CEngineApp::OnEvent(EVENT E, u64 P1, u64 P2)
 }
 
 static	CTimer	phase_timer;
+
+IGame_Level* CEngineApp::CreateGameLevel()
+{
+	if (g_pGameLevel)
+	{
+		return nullptr;
+	}
+	Level_Current = u32(-1);
+	g_pGameLevel = static_cast<IGame_Level*>(NEW_INSTANCE(CLSID_GAME_LEVEL));
+	return g_pGameLevel;
+}
+
+void CEngineApp::DestroyGameLevel()
+{
+	if (g_pGameLevel)
+	{
+		g_pGameLevel->net_Stop();
+		DEL_INSTANCE(g_pGameLevel);
+	}
+}
 
 void CEngineApp::LoadBegin()
 {

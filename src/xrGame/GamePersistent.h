@@ -3,6 +3,9 @@
 #pragma once
 
 #include "../xrEngine/IGame_Persistent.h"
+#ifdef XR_MP_BUILD
+#include "CoopLanClient.h"
+#endif
 class CMainMenu;
 class CUICursor;
 class CParticlesObject;
@@ -14,6 +17,13 @@ class CGamePersistent:
 	public IEventReceiver
 {
 	using inherited = IGame_Persistent;
+
+#ifdef XR_MP_BUILD
+	friend class CLevel;
+	friend class CoopLanClient;
+	xr_unique_ptr<CoopLanClient> CoopClient;
+#endif
+	void ReleaseLevelPresentation();
 
 	// ambient particles
 	xr_shared_ptr<CParticlesObject>	ambient_particles; 

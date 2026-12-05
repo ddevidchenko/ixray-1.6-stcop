@@ -89,6 +89,37 @@ function Get-W0MapPhysicsOutcome {
     return 'invalid'
 }
 
+function Get-W0WorkerLocalEventsOutcome {
+    param([string] $Output, [string] $Map)
+
+    $Prefix = 'COOP-003 local events: '
+    $Pattern = '^' + [regex]::Escape("${Prefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0$'
+    $Phases = @('queued', 'spawned', 'dropped', 'taken', 'destroyed')
+    $Next = 0
+    $PreviousTick = [uint32] 0
+    $Missing = $false
+    foreach ($Line in ($Output -split '\r?\n')) {
+        if ($Line.StartsWith('[SteamNetServer] created on port ', [StringComparison]::Ordinal) -or
+            $Line.StartsWith('[SteamNetClient] Connecting to server at ', [StringComparison]::Ordinal)) {
+            return 'network_started'
+        }
+        if ($Line -ceq "COOP-003 native worker: map=$Map phase=failed") { return 'failed' }
+        if (!$Line.StartsWith($Prefix, [StringComparison]::Ordinal)) { continue }
+        if ($Missing -or $Next -ge $Phases.Count -or $Line -cnotmatch $Pattern) { return 'invalid' }
+        $Tick = [uint32] 0
+        if (![uint32]::TryParse($Matches[2], [ref] $Tick) -or !$Tick -or ($Next -and $Tick -ne ($PreviousTick + 1))) {
+            return 'invalid'
+        }
+        if ($Next -eq 1 -and $Matches[1] -ceq 'missing') { $Missing = $true }
+        elseif ($Matches[1] -cne $Phases[$Next]) { return 'invalid' }
+        $PreviousTick = $Tick
+        ++$Next
+    }
+    if ($Missing) { return 'missing' }
+    if ($Next -eq $Phases.Count) { return 'ready' }
+    return 'pending'
+}
+
 function Get-W0NativeWorkerOutcome {
     param([string] $Output, [string] $Map)
 

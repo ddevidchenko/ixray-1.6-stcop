@@ -96,6 +96,24 @@ Assert-Result ((Get-W0NativeWorkerOutcome "$WorkerTrace`nCOOP-003 native worker:
 Assert-Result ((Get-W0NativeWorkerOutcome "$WorkerTrace`n$WorkerRunning" 'mp_atp') -ceq 'invalid') 'Duplicate readiness cannot pass.'
 Assert-Result ((Get-W0NativeWorkerOutcome 'COOP-003 native worker: map=mp_atp phase=failed' 'mp_atp') -ceq 'failed') 'A worker error is distinct from legacy startup.'
 
+$EventPrefix = 'COOP-003 local events: map=mp_atp'
+$EventQueued = "$EventPrefix phase=queued tick=1 clients=0"
+$EventSpawned = "$EventPrefix phase=spawned tick=2 clients=0"
+$EventDropped = "$EventPrefix phase=dropped tick=3 clients=0"
+$EventTaken = "$EventPrefix phase=taken tick=4 clients=0"
+$EventDestroyed = "$EventPrefix phase=destroyed tick=5 clients=0"
+$EventTrace = "$EventQueued`r`n$EventSpawned`r`n$EventDropped`r`n$EventTaken`r`n$EventDestroyed"
+Assert-Result ((Get-W0WorkerLocalEventsOutcome $EventQueued 'mp_atp') -ceq 'pending') 'Submission alone does not prove authoritative event delivery.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome $EventTrace 'mp_atp') -ceq 'ready') 'The worker applies spawn, drop, take and destroy on successive zero-client ticks.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventQueued`n$EventPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'missing') 'An otherwise live worker that loses the queued spawn reproduces the regression.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'invalid') 'Missing application requires confirmed submission.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventTrace`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No client connection may participate in this checkpoint.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome ($EventTrace.Replace('tick=2', 'tick=1')) 'mp_atp') -ceq 'invalid') 'An event must wait for the next authoritative tick.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventQueued`n$EventSpawned`n$EventTaken`n$EventDropped`n$EventDestroyed" 'mp_atp') -ceq 'invalid') 'Out-of-order lifecycle evidence cannot pass.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome $EventTrace 'mp_other') -ceq 'invalid') 'The requested map must own the applied events.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome ($EventTrace.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Every event must be applied with zero admitted clients.'
+Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventTrace`n$EventDestroyed" 'mp_atp') -ceq 'invalid') 'Duplicate success evidence cannot pass.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

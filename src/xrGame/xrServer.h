@@ -91,13 +91,16 @@ private:
 	bool SeedWorkerProbe();
 	bool PrepareWorkerProbeTick();
 	bool TickWorkerProbe();
+	bool TickWorkerEventProbe();
 
-	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, Complete };
+	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, EventSpawn, EventDrop, EventTake, EventDestroy, Complete };
 	struct
 	{
 		WorkerProbePhase Phase = WorkerProbePhase::Inactive;
 		u16 Box = u16(-1);
 		u16 Item = u16(-1);
+		u16 SpawnedItem = u16(-1);
+		bool LocalEvents = false;
 		u32 Tick = 0;
 		u64 FirstPhysicsStep = 0;
 	} WorkerProbe;

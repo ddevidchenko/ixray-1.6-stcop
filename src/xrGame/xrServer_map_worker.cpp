@@ -81,7 +81,8 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 
 bool xrServer::SeedWorkerProbe()
 {
-	if (!strstr(Core.Params, "-coop_map_worker_probe"))
+	WorkerProbe.LocalEvents = strstr(Core.Params, "-coop_map_worker_event_probe") != nullptr;
+	if (!WorkerProbe.LocalEvents && !strstr(Core.Params, "-coop_map_worker_probe"))
 	{
 		return true;
 	}
@@ -159,6 +160,10 @@ bool xrServer::TickWorkerProbe()
 	}
 
 	++WorkerProbe.Tick;
+	if (WorkerProbe.LocalEvents)
+	{
+		return TickWorkerEventProbe();
+	}
 	const auto Steps = physics_world()->StepsNum();
 	const auto Trace = [&](const char* Phase) {
 		Msg("COOP-003 native worker: map=%s phase=%s tick=%u steps=%llu clients=%u",

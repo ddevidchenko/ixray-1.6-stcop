@@ -22,7 +22,8 @@ bool Expect(const char* Description, bool Condition)
 
 SurvivorSnapshot Fixture()
 {
-	return {.Health = .625f, .Money = 19023, .ActiveSlot = 3, .Items = {
+	return {.Health = .625f, .Money = 19023, .ActiveSlot = 3,
+		.Pose = SurvivorPose{1.25f, -2.5f, 8.f, .75f, -.25f, .125f}, .Items = {
 		{.Section = "bandage"},
 		{.Section = "ammo_9x18_fmj", .Condition = .75f, .State = SurvivorAmmoBox{17}},
 		{.Section = "ammo_9x18_fmj", .State = SurvivorAmmoBox{47}},
@@ -38,20 +39,30 @@ bool CheckRoundTrip()
 {
 	const auto Snapshot = Fixture();
 	const auto Bytes = EncodeSurvivorSnapshot(Snapshot);
-	bool Passed = Expect("v1 retains exact health, money, ordered quantities, equipment placement and active slot",
+	bool Passed = Expect("v2 retains exact position, orientation, vitals and inventory",
 		Bytes && DecodeSurvivorSnapshot(*Bytes) == Snapshot);
 	const SurvivorSnapshot Empty{.Health = 1.f, .Money = 0xffffffffu};
 	const auto EmptyBytes = EncodeSurvivorSnapshot(Empty);
 	Passed &= Expect("an empty inventory and the full money range round-trip",
 		EmptyBytes && DecodeSurvivorSnapshot(*EmptyBytes) == Empty);
+	SurvivorSnapshot Origin{.Pose = SurvivorPose{}};
+	const auto OriginBytes = EncodeSurvivorSnapshot(Origin);
+	Passed &= Expect("an explicit zero transform is different from an absent pose",
+		OriginBytes && DecodeSurvivorSnapshot(*OriginBytes) == Origin);
 	if (!Bytes)
 	{
 		return false;
 	}
-	constexpr std::array<u8, 17> Header{'C', 'S', 'S', 'N', 1, 0, 6, 0,
-		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 3};
-	Passed &= Expect("v1 has a stable little-endian header",
+	constexpr std::array<u8, 42> Header{'C', 'S', 'S', 'N', 2, 0, 6, 0,
+		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 3, 1,
+		0, 0, 0xa0, 0x3f, 0, 0, 0x20, 0xc0, 0, 0, 0, 0x41,
+		0, 0, 0x40, 0x3f, 0, 0, 0x80, 0xbe, 0, 0, 0, 0x3e};
+	Passed &= Expect("v2 has a stable little-endian header including all six pose fields",
 		Bytes->size() >= Header.size() && std::ranges::equal(xr_span(*Bytes).first(Header.size()), Header));
+	if (Bytes->size() <= Header.size() + 14)
+	{
+		return false;
+	}
 	for (std::size_t Size = 0; Size < Bytes->size(); ++Size)
 	{
 		Passed &= Expect("no truncated actor or item record can be restored", !DecodeSurvivorSnapshot(xr_span(*Bytes).first(Size)));
@@ -60,7 +71,7 @@ bool CheckRoundTrip()
 	Invalid.push_back(0);
 	Passed &= Expect("trailing bytes are rejected", !DecodeSurvivorSnapshot(Invalid));
 	Invalid = *Bytes;
-	Invalid[4] = 2;
+	Invalid[4] = 3;
 	Passed &= Expect("unknown versions are rejected without interpreting their inventory", !DecodeSurvivorSnapshot(Invalid));
 	Invalid = *Bytes;
 	Invalid[0] = 0;
@@ -76,6 +87,23 @@ bool CheckRoundTrip()
 	const auto FirstTag = Header.size() + 1 + Snapshot.Items.front().Section.size() + sizeof(u32) + 2;
 	Invalid[FirstTag] = 0xff;
 	Passed &= Expect("unknown inventory payload tags from encoded bytes are rejected", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	Invalid[17] = 2;
+	Passed &= Expect("invalid pose flags cannot select a placement", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	Invalid[20] = 0x80;
+	Invalid[21] = 0x7f;
+	Passed &= Expect("non-finite coordinates from the wire are rejected", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	Invalid[32] = 0xc0;
+	Invalid[33] = 0x7f;
+	Passed &= Expect("non-finite heading from the wire is rejected", !DecodeSurvivorSnapshot(Invalid));
+
+	constexpr std::array<u8, 32> Legacy{'C', 'S', 'S', 'N', 1, 0, 1, 0,
+		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 0,
+		7, 'b', 'a', 'n', 'd', 'a', 'g', 'e', 0, 0, 0x80, 0x3f, 0, 0, 0};
+	const SurvivorSnapshot LegacyState{.Health = .625f, .Money = 19023, .Items = {{.Section = "bandage"}}};
+	Passed &= Expect("v1 still restores item data with no known saved position", DecodeSurvivorSnapshot(Legacy) == LegacyState);
 	return Passed;
 }
 
@@ -86,6 +114,12 @@ bool CheckValidation()
 	bool Passed = Expect("survivor health must be finite", !EncodeSurvivorSnapshot(Snapshot));
 	Snapshot.Health = 0.f;
 	Passed &= Expect("a corpse is not a living survivor snapshot", !EncodeSurvivorSnapshot(Snapshot));
+	Snapshot = Fixture();
+	Snapshot.Pose->Z = std::numeric_limits<float>::infinity();
+	Passed &= Expect("snapshot capture rejects non-finite position", !EncodeSurvivorSnapshot(Snapshot));
+	Snapshot = Fixture();
+	Snapshot.Pose->Roll = std::numeric_limits<float>::quiet_NaN();
+	Passed &= Expect("snapshot capture rejects non-finite orientation", !EncodeSurvivorSnapshot(Snapshot));
 
 	Snapshot = Fixture();
 	Snapshot.Items.front().Condition = 1.5f;

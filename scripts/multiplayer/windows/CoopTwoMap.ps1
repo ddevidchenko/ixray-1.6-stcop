@@ -21,9 +21,15 @@ function Get-CoopTwoMapEvidence {
     $Evidence = [ordered] @{ status = 'failed'; error = $null; split = $null; faults = @(); workers = @() }
     if ($Snapshots) {
         $Evidence.snapshotOutcome = 'invalid'
+        $Evidence.poseOutcome = 'invalid'
         if ($Log -cmatch '(?m)^COOP-003 native snapshot phase=missing\r?$') {
             $Evidence.snapshotOutcome = 'missing'
             $Evidence.error = 'Native fence replied without survivor bytes.'
+            return $Evidence
+        }
+        if ($Log -cmatch '(?m)^COOP-003 native pose phase=missing\r?$') {
+            $Evidence.poseOutcome = 'missing'
+            $Evidence.error = 'Native recovery snapshots did not carry the survivor pose.'
             return $Evidence
         }
     }
@@ -70,6 +76,21 @@ function Get-CoopTwoMapEvidence {
                 [ordered] @{ phase = $Stage.Name; sourcePid = $Stage.Source; targetPid = $Stage.Target; money = 19023; items = 3 }
             })
             $Evidence.snapshotOutcome = 'ready'
+            $Poses = [regex]::Matches($Log, '(?m)^COOP-003 native pose phase=(source-restored|destination-arrival) pid=([1-9]\d*)\r?$')
+            if ($Poses.Count -ne 2) { throw 'Expected both native recovery pose observations.' }
+            $Start = $Reunion[0].Index
+            $Evidence.poses = @(for ($Index = 0; $Index -lt $Poses.Count; ++$Index) {
+                $Record = $Poses[$Index]
+                $Phase = @('source-restored', 'destination-arrival')[$Index]
+                $RestoredPid = [uint64] $Record.Groups[2].Value
+                if ($Record.Index -le $Start -or $Record.Index -ge $Records[$Index + 1].Index -or
+                    $Record.Groups[1].Value -cne $Phase -or $RestoredPid -ne $Evidence.faults[$Index].recoveryPid) {
+                    throw "Pose evidence did not match the $Phase worker."
+                }
+                $Start = $Stages[$Index + 1].End
+                [ordered] @{ phase = $Phase; pid = $RestoredPid }
+            })
+            $Evidence.poseOutcome = 'ready'
             $Evidence.status = 'passed'
             return $Evidence
         }

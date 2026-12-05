@@ -6,6 +6,8 @@
 #include "Weapon.h"
 #include "WeaponAmmo.h"
 #include "eatable_item.h"
+#include "ai_space.h"
+#include "level_graph.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
 bool xrServer::MutateWorkerTransferProbe(Multiplayer::WorkerCombatant Actor)
@@ -47,6 +49,32 @@ bool xrServer::MutateWorkerTransferProbe(Multiplayer::WorkerCombatant Actor)
 	Record->set_health(Body->GetfHealth());
 	Body->set_money(19023, false);
 	Record->m_dwMoney = Body->get_money();
+	if (strstr(Core.Params, "-coop_map_worker_pose_probe"))
+	{
+		const auto* Grid = ai().get_level_graph();
+		if (!Grid || !Grid->valid_vertex_id(0))
+		{
+			return false;
+		}
+		const Fvector Start = Grid->vertex_position(u32(0));
+		u32 Node = 1;
+		while (Grid->valid_vertex_id(Node) && Start.distance_to_sqr(Grid->vertex_position(Node)) < 9.f)
+		{
+			++Node;
+		}
+		if (!Grid->valid_vertex_id(Node))
+		{
+			Msg("! Native pose probe needs walk nodes at least three metres apart");
+			return false;
+		}
+		Fmatrix Transform;
+		Transform.rotateY(-.75f);
+		Transform.c = Grid->vertex_position(Node);
+		Transform.c.y += .03f;
+		Body->ForceTransform(Transform);
+		Body->Orientation() = SRotation(.75f, -.25f, .125f);
+		return Start.distance_to_sqr(Body->Position()) > 6.25f;
+	}
 	return true;
 }
 

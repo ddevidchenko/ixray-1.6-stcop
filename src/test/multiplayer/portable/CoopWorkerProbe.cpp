@@ -125,15 +125,28 @@ SurvivorSnapshot ProbeSnapshot(bool Native, bool Played)
 			{.Section = "medkit", .Condition = .875f, .State = SurvivorConsumable{1}}}};
 	if (!Native)
 	{
-		// Larger than an anonymous pipe buffer, while still a valid v1 inventory.
+		// Exercise a snapshot larger than the fixed header and small pipe writes.
 		Snapshot.Items.resize(300, SurvivorItem{.Section = std::string(48, 'x')});
+		if (Played)
+		{
+			Snapshot.Pose = SurvivorPose{17.5f, 1.5f, -11.f, .75f, -.25f, .125f};
+		}
 	}
 	return Snapshot;
+}
+
+SurvivorPose ArrivalPose(const ArenaWalkGrid::Grid& Grid, u32 OneBasedNode)
+{
+	Require(OneBasedNode && OneBasedNode <= Grid.GetNodes().size(), "snapshot probe arrival is absent from the staged grid");
+	const auto& Point = Grid.GetNodes()[OneBasedNode - 1].Position;
+	return {Point.X, Point.Y + .25f, Point.Z};
 }
 
 class FixtureSurvivors final : public IWorkerSurvivors
 {
 public:
+	explicit FixtureSurvivors(const ArenaWalkGrid::Grid& Grid) : Grid(Grid) {}
+
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
 		auto Snapshot = DecodeSurvivorSnapshot(Payload);
@@ -144,6 +157,10 @@ public:
 		if (!Command.Transfer)
 		{
 			*Snapshot = ProbeSnapshot(false, true);
+		}
+		else if (Command.Arrival)
+		{
+			Snapshot->Pose = ArrivalPose(Grid, Command.Arrival);
 		}
 		auto& Body = Bodies[Index(Command.Subject)];
 		Body = EncodeSurvivorSnapshot(*Snapshot);
@@ -158,6 +175,7 @@ public:
 
 private:
 	static std::size_t Index(TransferSubject Subject) { return Subject == Traveller ? 0 : 1; }
+	const ArenaWalkGrid::Grid& Grid;
 	xr_array<std::optional<SnapshotPayload>, 2> Bodies;
 };
 
@@ -174,7 +192,7 @@ int WorkerMain(MapWorker Identity, xr_string_view Directory, bool Snapshots)
 		static_cast<unsigned long long>(Identity.Incarnation), Grid->GetNodes().size(), Faces->size());
 
 	WorkerEndpoint Endpoint(Identity);
-	FixtureSurvivors Survivors;
+	FixtureSurvivors Survivors(*Grid);
 	const auto Read = [](xr_span<u8> Buffer) {
 		const auto Count = std::fread(Buffer.data(), 1, Buffer.size(), stdin);
 		if (std::ferror(stdin))
@@ -390,10 +408,14 @@ private:
 			const auto Overlay = NativeOverlay(Stage, Identity);
 			Require(fs::create_directory(Overlay), "could not create isolated native worker overlay");
 			const auto Server = "server(" + Input.Directory + "/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)";
-			const char* Args[]{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
-				"-overlaypath", Overlay.c_str(), Snapshots ? "-coop_map_worker_transfer_probe" : "-coop_map_worker_stalker_probe",
-				"-start", Server.c_str(), nullptr};
-			return WorkerProcess(Identity, Args, 5000);
+			std::vector<const char*> Args{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
+				"-overlaypath", Overlay.c_str(), Snapshots ? "-coop_map_worker_transfer_probe" : "-coop_map_worker_stalker_probe"};
+			if (Snapshots && Identity.Map == 0 && xr_string_view(Stage) != "split")
+			{
+				Args.push_back("-coop_map_worker_pose_probe");
+			}
+			Args.insert(Args.end(), {"-start", Server.c_str(), nullptr});
+			return WorkerProcess(Identity, Args.data(), 5000);
 		}
 		const char* Args[]{Executable.c_str(), Snapshots ? "--snapshot-worker" : "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
 		return WorkerProcess(Identity, Args);
@@ -427,7 +449,7 @@ private:
 		}
 	}
 
-	void VerifyCapture(const WorkerExchange& Result) const
+	std::optional<SurvivorPose> VerifyCapture(const WorkerExchange& Result) const
 	{
 		if (Result.Payload.empty() && Native)
 		{
@@ -438,13 +460,50 @@ private:
 		Require(State && std::abs(State->Health - Expected.Health) < .02f,
 			"fence did not return the live survivor health");
 		State->Health = Expected.Health;
+		const auto Pose = std::exchange(State->Pose, std::nullopt);
+		Expected.Pose.reset();
 		Require(*State == Expected, "fence did not return the live survivor money and inventory");
+		return Pose;
 	}
 
 	void CheckRecovered(WorkerProcess& Process, const WorkerCommand& Grant) const
 	{
 		const WorkerCommand Fence{Grant.Subject, Grant.Transfer + 1, WorkerOperation::Fence, Grant.Lease, 0, 0};
-		VerifyCapture(Exchange(Process, Fence));
+		const auto Restored = VerifyCapture(Exchange(Process, Fence));
+		const auto Source = DecodeSurvivorSnapshot(Retained[0].Payload);
+		if (Native && (!Source || !Source->Pose || !Restored))
+		{
+			std::puts("COOP-003 native pose phase=missing");
+		}
+		Require(Source && Source->Pose && Restored, "the fenced and recovered survivor must both carry a live pose");
+		const auto Distance = [](const SurvivorPose& A, const SurvivorPose& B) {
+			return std::hypot(A.X - B.X, A.Y - B.Y, A.Z - B.Z);
+		};
+		const auto SameOrientation = [](const SurvivorPose& A, const SurvivorPose& B) {
+			return std::abs(A.Yaw - B.Yaw) < .01f && std::abs(A.Pitch - B.Pitch) < .01f && std::abs(A.Roll - B.Roll) < .01f;
+		};
+		const auto MapArrival = [&](u32 Map, u32 Node) {
+			const auto File = fs::path("gamedata") / "levels" / Utf8Path(Maps[Map].Directory) / "level.ai";
+			const auto Grid = ArenaWalkGrid::Grid::Read(Native ? ReadAsset(File) : FixtureGrid(Map));
+			Require(Grid.has_value(), "could not load the staged grid to verify recovery placement");
+			return ArrivalPose(*Grid, Node);
+		};
+		const SurvivorPose Turned{.Yaw = .75f, .Pitch = -.25f, .Roll = .125f};
+		Require(Distance(*Source->Pose, MapArrival(0, 1)) > 2.5f && SameOrientation(*Source->Pose, Turned),
+			"the live source fixture must first move and turn away from its default spawn");
+		if (Grant.Arrival)
+		{
+			const auto Expected = MapArrival(Process.Identity().Map, Grant.Arrival);
+			Require(Distance(*Restored, Expected) < .30f && SameOrientation(*Restored, Expected),
+				"committed recovery must use the destination arrival instead of the saved source pose");
+		}
+		else
+		{
+			Require(Distance(*Restored, *Source->Pose) < .12f && SameOrientation(*Restored, *Source->Pose),
+				"aborted transfer did not restore the survivor to the fenced source pose");
+		}
+		std::printf("COOP-003 %s pose phase=%s pid=%llu\n", Native ? "native" : "fixture",
+			Grant.Arrival ? "destination-arrival" : "source-restored", Pid(Process));
 	}
 
 	void TraceSnapshot(const char* Phase, const WorkerProcess& Source, const WorkerProcess& Target) const

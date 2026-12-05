@@ -52,11 +52,23 @@ struct SurvivorItem
 	bool operator==(const SurvivorItem&) const = default;
 };
 
+struct SurvivorPose
+{
+	float X{};
+	float Y{};
+	float Z{};
+	float Yaw{};
+	float Pitch{};
+	float Roll{};
+	bool operator==(const SurvivorPose&) const = default;
+};
+
 struct SurvivorSnapshot
 {
 	float Health = 1.f;
 	u32 Money = 0;
 	u8 ActiveSlot = 0;
+	std::optional<SurvivorPose> Pose;
 	std::vector<SurvivorItem> Items;
 	bool operator==(const SurvivorSnapshot&) const = default;
 };

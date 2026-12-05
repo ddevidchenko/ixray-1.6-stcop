@@ -73,17 +73,25 @@ Assert-Result ((Get-CoopTwoMapEvidence $EarlyPass $Workers $Import).status -ceq 
 $RoundTrip = 'COOP-003 native snapshot phase=round-trip source_pid=10 target_pid=11 money=19023 items=3'
 $BeforeSnapshot = 'COOP-003 native snapshot phase=before-commit source_pid=21 target_pid=20 money=19023 items=3'
 $AfterSnapshot = 'COOP-003 native snapshot phase=after-commit source_pid=31 target_pid=32 money=19023 items=3'
+$SourcePose = 'COOP-003 native pose phase=source-restored pid=20'
+$DestinationPose = 'COOP-003 native pose phase=destination-arrival pid=32'
 $SnapshotLog = $Log.Replace('COOP-003 reunion passed', "$RoundTrip`nCOOP-003 reunion passed").
-    Replace('COOP-003 fault before-commit', "$BeforeSnapshot`nCOOP-003 fault before-commit").
-    Replace('COOP-003 fault after-commit', "$AfterSnapshot`nCOOP-003 fault after-commit")
+    Replace('COOP-003 fault before-commit', "$SourcePose`n$BeforeSnapshot`nCOOP-003 fault before-commit").
+    Replace('COOP-003 fault after-commit', "$DestinationPose`n$AfterSnapshot`nCOOP-003 fault after-commit")
 $SnapshotEvidence = Get-CoopTwoMapEvidence $SnapshotLog '' -NativeMaps $NativeMaps -Snapshots
 Assert-Result ($SnapshotEvidence.status -ceq 'passed' -and @($SnapshotEvidence.snapshots).Count -eq 3) 'Snapshot evidence includes transfer, source recovery, and destination recovery.'
+Assert-Result ($SnapshotEvidence.Contains('poseOutcome') -and $SnapshotEvidence.poseOutcome -ceq 'ready') 'The checkpoint verifies the recovered live pose on both sides of the commit.'
+$MissingPose = Get-CoopTwoMapEvidence ($SnapshotLog.Replace($SourcePose, 'COOP-003 native pose phase=missing')) '' -NativeMaps $NativeMaps -Snapshots
+Assert-Result ($MissingPose.status -ceq 'failed' -and $MissingPose.Contains('poseOutcome') -and $MissingPose.poseOutcome -ceq 'missing') 'A pose-free survivor snapshot identifies the test-only revision.'
 foreach ($InvalidSnapshot in @(
     $SnapshotLog.Replace($RoundTrip, ''),
     $SnapshotLog.Replace($BeforeSnapshot, $BeforeSnapshot.Replace('target_pid=20', 'target_pid=21')),
     $SnapshotLog.Replace($AfterSnapshot, $AfterSnapshot.Replace('items=3', 'items=2')),
     $SnapshotLog.Replace($RoundTrip, 'COOP-003 native snapshot phase=missing'),
-    $SnapshotLog.Replace($AfterSnapshot, '') + "`n$AfterSnapshot"
+    $SnapshotLog.Replace($AfterSnapshot, '') + "`n$AfterSnapshot",
+    $SnapshotLog.Replace($SourcePose, ''),
+    $SnapshotLog.Replace($SourcePose, $SourcePose.Replace('pid=20', 'pid=21')),
+    $SnapshotLog.Replace($DestinationPose, '') + "`n$DestinationPose"
 )) {
     Assert-Result ((Get-CoopTwoMapEvidence $InvalidSnapshot '' -NativeMaps $NativeMaps -Snapshots).status -ceq 'failed') 'The snapshot checkpoint rejects absent, incorrect or out-of-order state evidence.'
 }

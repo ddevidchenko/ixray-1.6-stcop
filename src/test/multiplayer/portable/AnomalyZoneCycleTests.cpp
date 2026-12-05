@@ -503,6 +503,131 @@ bool CheckImmediateForcedEntry()
 	Passed &= Expect("the forced entry clears the request", Owner.Cycle.RequestScheduled(true) == State::Idle);
 	return Passed;
 }
+// Zone time each state receives from immediate-owner advances.
+struct StateTimes
+{
+	ImmediateOwner Owner;
+	u64 Idle = 0;
+	u64 Blowout = 0;
+	u64 Accumulate = 0;
+	u64 Other = 0;
+
+	explicit StateTimes(const AnomalyZoneTiming& Value) : Owner(Value) {}
+
+	void Advance(u32 Elapsed, bool Active)
+	{
+		Owner.Advance(Elapsed, Active);
+		for (const auto& Step : Owner.Steps)
+		{
+			(Step.State == State::Idle ? Idle : Step.State == State::Blowout ? Blowout : Step.State == State::Accumulate ? Accumulate : Other) +=
+				Step.Elapsed;
+		}
+	}
+
+	[[nodiscard]] u64 Total() const { return Idle + Blowout + Accumulate + Other; }
+};
+
+bool CheckStepElapsed()
+{
+	AnomalyZoneCycle Idle(Timing());
+	bool Passed = Expect("an idle step takes its advance", Idle.Advance(20, false).Elapsed == 20);
+	AnomalyZoneCycle Disabled(Timing());
+	Disabled.Enter(State::Disabled);
+	Passed &= Expect("a disabled step takes its advance", Disabled.Advance(20, false).Elapsed == 20);
+
+	ImmediateOwner Owner(Timing());
+	Owner.Cycle.Enter(State::Awaking);
+	Owner.Advance(120, true);
+	Passed &= Expect("an advance across a transition splits its time between the states",
+		Owner.Steps.size() == 2 && Owner.Steps[0].Elapsed == AwakingTime && Owner.Steps[1].Elapsed == 20);
+
+	AnomalyZoneCycle Deferred(Timing());
+	Deferred.Enter(State::Awaking);
+	Passed &= Expect("an ending step takes only the time up to its end", Deferred.Advance(150, true).Elapsed == AwakingTime);
+	Passed &= Expect("time past the end waits for the entry", Deferred.Advance(20, true).Elapsed == 0);
+	Deferred.Enter(State::Blowout);
+	Passed &= Expect("the entered state receives the carried time", Deferred.Advance(0, true).Elapsed == 70);
+
+	AnomalyZoneTiming Instant;
+	ImmediateOwner Zero(Instant);
+	Zero.Cycle.Enter(State::Blowout);
+	Zero.Advance(20, true);
+	bool Empty = true;
+	for (const auto& Step : Zero.Steps)
+	{
+		Empty &= Step.Elapsed == 0;
+	}
+	Passed &= Expect("a zero-length state takes no time", Empty);
+
+	ImmediateOwner Forced(Timing());
+	Forced.Override = State::Disabled;
+	Forced.Cycle.Enter(State::Awaking);
+	Forced.Advance(150, true);
+	Passed &= Expect("an entry other than the request drops the time past the request",
+		Forced.Steps.size() == 2 && Forced.Steps[0].Elapsed == AwakingTime && Forced.Steps[1].Elapsed == 0);
+	return Passed;
+}
+
+bool CheckStepElapsedPartitions()
+{
+	const auto Run = [](u32 Step, bool Active) {
+		StateTimes Times(Timing());
+		Times.Owner.Cycle.Enter(State::Blowout);
+		for (u32 Time = 0; Time < 4000; Time += Step)
+		{
+			Times.Advance(Step, Active);
+		}
+		return std::tuple{Times.Idle, Times.Blowout, Times.Accumulate, Times.Total()};
+	};
+	bool Passed = true;
+	for (const u32 Step : {20u, 8u, 80u, 500u})
+	{
+		Passed &= Expect("an active zone attributes every millisecond once", Run(Step, true) == std::tuple{u64{0}, u64{3000}, u64{1000}, u64{4000}});
+		Passed &= Expect("an inactive zone attributes every millisecond once", Run(Step, false) == std::tuple{u64{2500}, u64{1000}, u64{500}, u64{4000}});
+	}
+	return Passed;
+}
+
+using Lift = AnomalyZoneLift;
+
+bool CheckLiftCadence()
+{
+	AnomalyZoneLiftCadence Cadence(7000, 1000);
+	bool Passed = Expect("objects stay lifted for the hold", Cadence.Advance(6980) == Lift{});
+	Passed &= Expect("objects are released when the hold ends", Cadence.Advance(20) == Lift{true, false});
+	Passed &= Expect("objects stay released through the pause", Cadence.Advance(980) == Lift{true, false});
+	Passed &= Expect("objects are lifted when the pause ends", Cadence.Advance(20) == Lift{true, true});
+	Passed &= Expect("a new period starts after a lift", Cadence.Advance(20) == Lift{});
+
+	AnomalyZoneLiftCadence Backlog(7000, 1000);
+	Passed &= Expect("a backlog lifts once", Backlog.Advance(20000) == Lift{true, true});
+	Passed &= Expect("a backlog keeps the phase", Backlog.Advance(2999) == Lift{} && Backlog.Advance(1) == Lift{true, false} &&
+		Backlog.Advance(999) == Lift{true, false} && Backlog.Advance(1) == Lift{true, true});
+
+	AnomalyZoneLiftCadence Unpaused(1000, 0);
+	Passed &= Expect("a zero pause releases and lifts at the end of the hold", Unpaused.Advance(999) == Lift{} && Unpaused.Advance(1) == Lift{true, true});
+	AnomalyZoneLiftCadence Instant(0, 0);
+	Passed &= Expect("a zero period releases and lifts on every advance", Instant.Advance(0) == Lift{true, true} && Instant.Advance(20) == Lift{true, true});
+	return Passed;
+}
+
+bool CheckLiftPartitions()
+{
+	const auto Run = [](u32 Step) {
+		AnomalyZoneLiftCadence Cadence(7000, 1000);
+		std::vector<u32> Lifts;
+		for (u32 Time = Step; Time <= 40000; Time += Step)
+		{
+			if (Cadence.Advance(Step).Lift)
+			{
+				Lifts.push_back(Time);
+			}
+		}
+		return Lifts;
+	};
+	const std::vector<u32> Expected{8000, 16000, 24000, 32000, 40000};
+	return Expect("lifts fall on the period however the time is split", Run(20) == Expected && Run(8) == Expected && Run(1000) == Expected);
+}
 } // namespace
 
 int main()
@@ -526,5 +651,9 @@ int main()
 	Passed &= CheckImmediateZeroDurations();
 	Passed &= CheckImmediateBlowoutOnce();
 	Passed &= CheckImmediateForcedEntry();
+	Passed &= CheckStepElapsed();
+	Passed &= CheckStepElapsedPartitions();
+	Passed &= CheckLiftCadence();
+	Passed &= CheckLiftPartitions();
 	return Passed ? 0 : 1;
 }

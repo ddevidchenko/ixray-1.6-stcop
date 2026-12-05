@@ -156,6 +156,9 @@ protected:
 				void		UpdateContacts				(u32 dt);
 	// Authored on/off window and lifetime.
 				void		UpdateSchedule				();
+	// Map workers leave the movement, electric-curve and gravity components unconfigured: they run on render
+	// frames, read the local actor and keep object pointers across frames.
+				void		LoadComponents				(const char* section);
 
 	// Requests a state. A map worker enters it at once; other servers broadcast GE_ZONE_STATE_CHANGE.
 	virtual		void		SwitchZoneState				(EZoneState new_state);
@@ -164,7 +167,7 @@ protected:
 	virtual		void		CheckForAwaking				();
 				void		Wake						();
 	//обработка зоны в различных состояниях
-	virtual		void		IdleState					();
+	virtual		void		IdleState					(u32 Elapsed);
 	virtual		void		BlowoutState				(const AnomalyZoneWindow& Window);
 
 	virtual		void		UpdateSecondaryHit			() {};

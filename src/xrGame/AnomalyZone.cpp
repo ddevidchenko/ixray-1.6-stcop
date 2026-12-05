@@ -361,12 +361,29 @@ void CAnomalyZone::Load(const char* section)
 	
 	m_zone_flags.set			(eAffectPickDOF, READ_IF_EXISTS(pSettings, r_bool, section, "pick_dof_effector", false));
 
-	if (TAnomalyMovement* AnomalyMovement = GetComponent<TAnomalyMovement>())
+	LoadComponents(section);
+}
+
+void CAnomalyZone::LoadComponents(const char* section)
+{
+	const bool Fenced = IsWorkerZone();
+	if (Fenced)
+	{
+		for (const char* Key : {"movement_options_section", "electric_curve_options_section", "gravity_options_section"})
+		{
+			if (pSettings->line_exist(section, Key))
+			{
+				Msg("! Anomaly zone [%s] ignores [%s] on the map worker", section, Key);
+			}
+		}
+	}
+
+	if (TAnomalyMovement* AnomalyMovement = GetComponent<TAnomalyMovement>(); AnomalyMovement && !Fenced)
 	{
 		AnomalyMovement->Load(section);
 	}
 
-	if (TAnomalyElectricCurve* AnomalyElectricCurve = GetComponent<TAnomalyElectricCurve>())
+	if (TAnomalyElectricCurve* AnomalyElectricCurve = GetComponent<TAnomalyElectricCurve>(); AnomalyElectricCurve && !Fenced)
 	{
 		AnomalyElectricCurve->Load(section);
 	}
@@ -381,7 +398,7 @@ void CAnomalyZone::Load(const char* section)
 		}
 	}
 
-	if (TAnomalyGravity* AnomalyGravity = GetComponent<TAnomalyGravity>())
+	if (TAnomalyGravity* AnomalyGravity = GetComponent<TAnomalyGravity>(); AnomalyGravity && !Fenced)
 	{
 		AnomalyGravity->Load(section);
 	}
@@ -527,7 +544,7 @@ void CAnomalyZone::net_Export(NET_Packet& P)
 	inherited::net_Export(P);
 }
 
-void CAnomalyZone::IdleState()
+void CAnomalyZone::IdleState(u32 /*Elapsed*/)
 {
 	UpdateOnOffState	();
 }
@@ -579,7 +596,7 @@ void CAnomalyZone::UpdateWorkload	(u32 dt)
 		Cycle.AdvanceThrough(dt, Active, [this](const AnomalyZoneAdvance& Step) {
 			if (Step.State == AnomalyZoneState::Idle)
 			{
-				IdleState();
+				IdleState(Step.Elapsed);
 			}
 			else if (Step.State == AnomalyZoneState::Blowout)
 			{

@@ -38,7 +38,7 @@ public:
 	virtual bool CheckAffectField(CPhysicsShellHolder* GO, float dist_to_radius);
 	virtual void shedule_Update(u32 dt);
 	virtual void BlowoutState(const AnomalyZoneWindow& Window);
-	virtual void IdleState();
+	virtual void IdleState(u32 Elapsed);
 
 	virtual float BlowoutRadiusPercent(CPhysicsShellHolder* /*GO*/) { return m_fBlowoutRadiusPercent; }
 
@@ -57,8 +57,7 @@ protected:
 	//параметры телекинеза	
 	float m_fTeleHeight;
 	u32 m_dwTimeToTele;
-	u32 m_dwTelePause;
-	u32 m_dwTeleTime;
+	AnomalyZoneLiftCadence Lifts{0, 0};
 
 	//им€ партиклов телекинеза
 	void PlayTeleParticles(CGameObject* pObject);

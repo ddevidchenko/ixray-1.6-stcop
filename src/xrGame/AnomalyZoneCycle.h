@@ -41,6 +41,8 @@ struct AnomalyZoneAdvance
 {
 	AnomalyZoneState State = AnomalyZoneState::Idle;
 	AnomalyZoneWindow Window;
+	// Zone time this advance spent in the state. Time past a transition goes to the entered state.
+	u32 Elapsed = 0;
 	std::optional<AnomalyZoneState> Request;
 };
 
@@ -124,6 +126,39 @@ private:
 	u64 Last;
 };
 
+struct AnomalyZoneLift
+{
+	bool Release = false;
+	bool Lift = false;
+
+	[[nodiscard]] bool operator==(const AnomalyZoneLift&) const = default;
+};
+
+// Telekinetic lift cadence of a gravitational zone in zone time. Lifted objects are released once Hold has
+// passed in a period and the next period lifts again. A backlog lifts once and keeps the phase.
+class AnomalyZoneLiftCadence
+{
+public:
+	AnomalyZoneLiftCadence(u32 HoldTime, u32 PauseTime) noexcept : Hold(HoldTime), Period(u64{HoldTime} + PauseTime) {}
+
+	[[nodiscard]] AnomalyZoneLift Advance(u32 Elapsed) noexcept
+	{
+		if (Period == 0)
+		{
+			return {true, true};
+		}
+		Time += Elapsed;
+		AnomalyZoneLift Result{Time >= Hold, Time >= Period};
+		Time %= Period;
+		return Result;
+	}
+
+private:
+	u64 Hold;
+	u64 Period;
+	u64 Time = 0;
+};
+
 // Zone cycle timing. The owner requests each transition the cycle reports and applies it with Enter.
 // Time past a requested transition carries into the state that request enters.
 class AnomalyZoneCycle
@@ -144,16 +179,22 @@ public:
 		Time += Elapsed;
 		AnomalyZoneAdvance Result{Current};
 		const auto Duration = DurationOf(Current);
-		if (Ended || !Duration)
+		if (Ended)
 		{
 			Latest = {};
+			return Result;
+		}
+		if (!Duration)
+		{
+			Latest = {};
+			Result.Elapsed = Attribute(Time);
 			return Result;
 		}
 
 		const bool Ends = Time >= *Duration;
 		Result.Window = {Reported, Ends ? *Duration : Time, Ends};
 		Latest = Result.Window;
-		Reported = Result.Window.Until;
+		Result.Elapsed = Attribute(Result.Window.Until);
 		if (Ends)
 		{
 			Ended = true;
@@ -253,6 +294,14 @@ private:
 			}
 			return Active ? AnomalyZoneState::Blowout : AnomalyZoneState::Idle;
 		}
+	}
+
+	// Reports state time up to Until and returns the part not reported before.
+	[[nodiscard]] u32 Attribute(u64 Until) noexcept
+	{
+		const u64 Fresh = Until - Reported;
+		Reported = Until;
+		return static_cast<u32>(std::min<u64>(Fresh, (std::numeric_limits<u32>::max)()));
 	}
 
 	[[nodiscard]] std::optional<AnomalyZoneState> Request(AnomalyZoneState State, u64 At) noexcept

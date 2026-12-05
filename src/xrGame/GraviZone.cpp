@@ -12,7 +12,6 @@
 
 CBaseGraviZone ::CBaseGraviZone()
 {
-	m_dwTeleTime = 0;
 }
 
 CBaseGraviZone::~CBaseGraviZone()
@@ -30,7 +29,7 @@ void CBaseGraviZone ::Load(const char* section)
 
 	m_fTeleHeight			= pSettings->r_float(section,	"tele_height");//1.5f;
     m_dwTimeToTele			= pSettings->r_u32(section,		"time_to_tele");//7000;
-	m_dwTelePause			= pSettings->r_u32(section,		"tele_pause");//1000
+	Lifts					= AnomalyZoneLiftCadence(m_dwTimeToTele, pSettings->r_u32(section, "tele_pause"));
 
 	if(pSettings->line_exist(section,	"tele_particles_big"))
 		m_sTeleParticlesBig = pSettings->r_string(section,	"tele_particles_big");
@@ -66,14 +65,13 @@ void CBaseGraviZone::BlowoutState(const AnomalyZoneWindow& Window)
 	AffectObjects();
 }
 
-void CBaseGraviZone::IdleState()
+void CBaseGraviZone::IdleState(u32 Elapsed)
 {
-	inherited::IdleState();
+	inherited::IdleState(Elapsed);
 
-	m_dwTeleTime += Device.dwTimeDelta;
-
+	const AnomalyZoneLift Step = Lifts.Advance(Elapsed);
 	{
-		if(m_dwTeleTime> m_dwTimeToTele)
+		if(Step.Release)
 		{
 			for (SZoneObjectInfo& info : m_ObjectInfoMap)
 			{
@@ -89,10 +87,8 @@ void CBaseGraviZone::IdleState()
 				}
 			}
 		}
-		if(m_dwTeleTime> m_dwTimeToTele + m_dwTelePause)
+		if(Step.Lift)
 		{
-			m_dwTeleTime = 0;
-
 			for (SZoneObjectInfo& info : m_ObjectInfoMap)
 			{
 				if (info.object && !info.object->getDestroy())

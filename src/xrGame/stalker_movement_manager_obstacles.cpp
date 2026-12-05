@@ -128,88 +128,76 @@ bool stalker_movement_manager_obstacles::can_build_restricted_path	(const obstac
 	return							(!m_failed_to_build_path);
 }
 
-void stalker_movement_manager_obstacles::move_along_path_impl				(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta)
-{
-#ifndef MASTER_GOLD
-	if (psAI_Flags.test(aiObstaclesAvoidingStatic))
-#endif // MASTER_GOLD
-	{
-		m_dynamic_obstacles.update		();
-		if (!m_dynamic_obstacles.movement_enabled()) {
-			ProgressCheckTime = 0;
-			float						desirable_speed = old_desirable_speed();
-			set_desirable_speed			(0.f);
-
-			inherited::move_along_path	(movement_control, dest_position, time_delta);
-
-			set_desirable_speed			(desirable_speed);
-			return;
-		}
-	}
-
-	m_static_obstacles.update		();
-
-	if (
-#ifndef MASTER_GOLD
-		(!psAI_Flags.test(aiObstaclesAvoidingStatic) &&
-			m_dynamic_obstacles.need_path_to_rebuild()
-		) ||
-#endif // MASTER_GOLD
-		m_static_obstacles.need_path_to_rebuild())
-		rebuild_path				();
-
-	if (!wait_for_distributed_computation() && move_along_path())
-	{
-		RecoverBlockedPath(*movement_control);
-	}
-
-	inherited::move_along_path		(movement_control, dest_position, time_delta);
-}
-
-bool stalker_movement_manager_obstacles::ArenaDoorReady(float Speed)
+bool stalker_movement_manager_obstacles::RouteDoorReady(float Speed)
 {
 	return !m_doors_actor || ai().doors().actualize_doors_state(*m_doors_actor, Speed);
 }
 
-void stalker_movement_manager_obstacles::move_along_path					(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta)
+bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime)
 {
-	VERIFY							( m_doors_actor );
-
-	if ( !ai().doors().actualize_doors_state(*m_doors_actor,old_desirable_speed()) ) {
+	VERIFY(m_doors_actor);
+	if (!RouteDoorReady(old_desirable_speed()))
+	{
 		ProgressCheckTime = 0;
-//		Msg							( "%6d stalker %s waits for the some door to be open/closed", Device.dwTimeGlobal, object().cName().c_str() );
-		float						desirable_speed = old_desirable_speed();
-		set_desirable_speed			(0.f);
-
-		inherited::move_along_path	(movement_control, dest_position, time_delta);
-
-		set_desirable_speed			(desirable_speed);
-		return;
+		return false;
 	}
-
-//	Msg								( "%6d stalker %s is going", Device.dwTimeGlobal, object().cName().c_str() );
 
 #ifndef MASTER_GOLD
-	if (!psAI_Flags.test(aiObstaclesAvoiding)) {
+	if (!psAI_Flags.test(aiObstaclesAvoiding))
+	{
 		ProgressCheckTime = 0;
-		inherited::move_along_path	( movement_control, dest_position, time_delta);
-		return;
+		return true;
 	}
-#endif // MASTER_GOLD
+#endif
 
-	if (Device.dwTimeGlobal < (m_last_fail_time + fail_check_time)) {
+	if (Device.dwTimeGlobal < m_last_fail_time + fail_check_time || !move_along_path())
+	{
 		ProgressCheckTime = 0;
-		inherited::move_along_path	( movement_control, dest_position, time_delta);
-		return;
-	}
-
-	if (!move_along_path()) {
-		ProgressCheckTime = 0;
-		inherited::move_along_path	( movement_control, dest_position, time_delta);
-		return;
+		return true;
 	}
 
-	move_along_path_impl			( movement_control, dest_position, time_delta);
+#ifndef MASTER_GOLD
+	if (psAI_Flags.test(aiObstaclesAvoidingStatic))
+#endif
+	{
+		m_dynamic_obstacles.update();
+		if (!m_dynamic_obstacles.movement_enabled())
+		{
+			ProgressCheckTime = 0;
+			return false;
+		}
+	}
+
+	m_static_obstacles.update();
+	if (
+#ifndef MASTER_GOLD
+		(!psAI_Flags.test(aiObstaclesAvoidingStatic) && m_dynamic_obstacles.need_path_to_rebuild()) ||
+#endif
+		m_static_obstacles.need_path_to_rebuild())
+	{
+		rebuild_path();
+	}
+
+	if (!wait_for_distributed_computation() && move_along_path())
+	{
+		RecoverBlockedPath(Physics, ProgressTime);
+	}
+	return true;
+}
+
+void stalker_movement_manager_obstacles::move_along_path(CPHMovementControl* MovementControl, Fvector& Position, float Delta)
+{
+	VERIFY(MovementControl);
+	if (CanFollowRoute(*MovementControl, Device.dwTimeGlobal))
+	{
+		inherited::move_along_path(MovementControl, Position, Delta);
+		return;
+	}
+
+	const float RequestedSpeed = old_desirable_speed();
+	set_desirable_speed(0.f);
+	const xr_scope_exit RestoreSpeed([&] { set_desirable_speed(RequestedSpeed); });
+	inherited::move_along_path(MovementControl, Position, Delta);
 }
 
 bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Blocker)
@@ -243,12 +231,11 @@ bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Block
 	return false;
 }
 
-void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& MovementControl)
+void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now)
 {
 	constexpr u32 StallDuration = 750;
 	constexpr u32 PassageCooldown = 1750;
 	constexpr float MinProgress = 0.2f;
-	const u32 Now = Device.dwTimeGlobal;
 	const Fvector& Position = object().Position();
 	if (!ProgressCheckTime || Position.distance_to_xz_sqr(ProgressPosition) >= _sqr(MinProgress))
 	{

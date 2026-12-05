@@ -116,7 +116,7 @@ void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Posit
 			Speed = std::min(Speed, ArenaCrouchSpeed());
 		}
 		const bool WantsMovement = Speed > EPS_L;
-		const bool DoorReady = !WantsMovement || ArenaDoorReady(Speed);
+		const bool DoorReady = !WantsMovement || RouteDoorReady(Speed);
 		const auto& Target = Path[ArenaNextWaypoint].position;
 		const BodySample Sample{Step, {Feet.x, Feet.y, Feet.z}, Character->HasGroundSupport()};
 		const auto State = ArenaWalker.Observe(Device.dwTimeGlobal, Sample, {Target.x, Target.y, Target.z}, WantsMovement, DoorReady);
@@ -156,7 +156,7 @@ void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Posit
 			}
 		}
 		const bool Continue = State == WalkState::Reached && !ArenaWalkFinished && WantsMovement &&
-			ArenaDoorReady(Speed);
+			RouteDoorReady(Speed);
 		if (State == WalkState::Walking || Continue)
 		{
 			Velocity.sub(Path[ArenaNextWaypoint].position, Feet);

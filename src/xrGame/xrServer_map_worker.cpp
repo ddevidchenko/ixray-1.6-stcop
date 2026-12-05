@@ -127,7 +127,7 @@ void xrServer::DecideWorkerStalkerWeapons()
 std::optional<xrServer::WorkerStalkerEquipment> xrServer::FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept
 {
 	auto* Stalker = FindWorkerStalker(Life);
-	auto* Item = Stalker && Stalker->CanRunWorkerWeapons() ? Stalker->inventory().ActiveItem() : nullptr;
+	auto* Item = Stalker && Stalker->CanRunWorkerTick() ? Stalker->inventory().ActiveItem() : nullptr;
 	auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
 	if (!Weapon || Weapon->object_removed() || !Weapon->UsesWorkerStalkerFirearm() || Life.Birth > std::numeric_limits<u32>::max())
 	{
@@ -145,6 +145,22 @@ std::optional<xrServer::WorkerStalkerEquipment> xrServer::FindWorkerStalkerEquip
 	return WorkerStalkerEquipment{*Stalker, *Weapon, Binding};
 }
 
+void xrServer::PrepareWorkerStalkerMovement() noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	for (const auto& Life : WorkerStalkers)
+	{
+		if (auto* Stalker = FindWorkerStalker(Life))
+		{
+			Stalker->PrepareWorkerSteering(*Authority);
+		}
+	}
+}
+
 void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 {
 	const auto* Authority = WorkerTickAuthority();
@@ -154,17 +170,19 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 	}
 	for (const auto& Life : WorkerStalkers)
 	{
-		const auto Equipped = FindWorkerStalkerEquipment(Life);
-		if (!Equipped)
+		auto* Stalker = FindWorkerStalker(Life);
+		if (!Stalker || !Stalker->CanRunWorkerTick())
 		{
 			continue;
 		}
-		auto* Movement = Equipped->Shooter.character_physics_support()->movement();
-		if (Movement->CharacterExist())
+		Stalker->SyncWorkerSteeringPose();
+		if (const auto Equipped = FindWorkerStalkerEquipment(Life))
 		{
-			Fmatrix Solved = Equipped->Shooter.XFORM();
-			Movement->GetCharacterPosition(Solved.c);
-			Equipped->Weapon.CaptureWorkerStalkerMuzzle(*Authority, Equipped->Binding, Tick, Solved, Equipped->Shooter);
+			if (Equipped->Shooter.character_physics_support()->movement()->CharacterExist())
+			{
+				Equipped->Weapon.CaptureWorkerStalkerMuzzle(*Authority, Equipped->Binding, Tick,
+					Equipped->Shooter.XFORM(), Equipped->Shooter);
+			}
 		}
 	}
 }

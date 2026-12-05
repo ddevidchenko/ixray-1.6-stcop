@@ -33,7 +33,8 @@ public:
 			void				on_death					( );
 
 private:
-	bool ArenaDoorReady(float Speed) override;
+	bool RouteDoorReady(float Speed) override;
+	bool CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime) override;
 	using CMovementManager::move_along_path;
 
 private:
@@ -52,10 +53,9 @@ private:
 			void				move_along_path_no_changes	();
 			void				rebuild_path				();
 			bool				TryBuildDetour(const CAI_Stalker& Blocker);
-			void				RecoverBlockedPath(CPHMovementControl& MovementControl);
+			void				RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now);
 			void				process_query_impl			();
 			void				process_query				(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta);
-			void				move_along_path_impl		(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta);
 
 public:
 			bool				can_build_restricted_path	(const obstacles_query &query);

@@ -27,6 +27,7 @@
 #include "level_graph.h"
 #include "game_graph.h"
 #include "movement_manager.h"
+#include "Multiplayer/StalkerAuthority.h"
 #include "EntityCondition.h"
 #include "sound_player.h"
 #include "Level.h"
@@ -429,18 +430,27 @@ void CCreature::UpdateCL	()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-	if (Local() && g_Alive()) {
-#pragma todo("Dima to All : this is FAKE, network is not supported here!")
-
-		UpdatePositionAnimation();
+	const bool WorkerOwnsMovement = UsesWorkerStalkerSteering();
+	if (Local() && g_Alive())
+	{
+		if (WorkerOwnsMovement)
+		{
+			UpdateMovementAnimation();
+		}
+		else
+		{
+			UpdatePositionAnimation();
+		}
 	}
 
 	// Use interpolated/last state
 	if (g_Alive()) {
 		if (!animation_movement_controlled() && m_update_rotation_on_frame)
 			XFORM().rotateY			(NET_Last.o_model);
-		if( !animation_movement_controlled() )
-			XFORM().translate_over		(NET_Last.p_pos);
+		if (!WorkerOwnsMovement && !animation_movement_controlled())
+		{
+			XFORM().translate_over(NET_Last.p_pos);
+		}
 
 		if (!animation_movement_controlled() && m_update_rotation_on_frame) {
 			Fmatrix					M;
@@ -467,13 +477,23 @@ void CCreature::UpdateCL	()
 #endif
 }
 
+bool CCreature::UsesWorkerStalkerSteering()
+{
+	return Level().IsStandaloneMapWorker() && cast_stalker() &&
+		Multiplayer::ResolveStalkerRole(OnServer(), Local()) == Multiplayer::StalkerRole::Authority;
+}
+
 void CCreature::UpdatePositionAnimation()
 {
 	{
 		PROF_EVENT("CustomMonster/movement");
 		movement().on_frame(character_physics_support()->movement(), NET_Last.p_pos);
 	}
-	
+	UpdateMovementAnimation();
+}
+
+void CCreature::UpdateMovementAnimation()
+{
 	PROF_EVENT("animation");
 	if (!bfScriptAnimation())
 		SelectAnimation			(XFORM().k,movement().detail().direction(),movement().speed());

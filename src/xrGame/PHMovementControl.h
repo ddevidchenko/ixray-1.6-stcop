@@ -232,6 +232,7 @@ public:
 	bool CanDriveArenaCharacter() const { return CharacterExist() && !bNonInteractiveMode; }
 	[[nodiscard]] std::optional<NPCStance::BodyProfile> ArenaStanceBody() const;
 	void DriveArenaCharacter(const Fvector& Velocity);
+	void DriveCharacter(const Fvector& Velocity, PositionSource Source);
 	void				AddControlVel			(const Fvector& vel);
 	void				SetVelocityLimit		(float val);
 	float				VelocityLimit			();

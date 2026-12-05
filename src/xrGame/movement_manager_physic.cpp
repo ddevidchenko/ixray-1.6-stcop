@@ -8,12 +8,16 @@
 
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "Multiplayer/WorkerFixedTickDriver.h"
+#include "Multiplayer/WorkerStalkerSteering.h"
 #include "ai_space.h"
 #include "PHMovementControl.h"
 #include "detail_path_manager.h"
 #include "Level.h"
 #include "Creature.h"
+#include "../xrEngine/bone.h"
 #include "../xrPhysics/IColisiondamageInfo.h"
+#include "../xrPhysics/PHCharacter.h"
 
 // Lain: added 
 #include "steering_behaviour.h"
@@ -74,16 +78,21 @@ void CMovementManager::apply_collision_hit	(CPHMovementControl *movement_control
 		Fvector dir;
 		di->HitDir(dir);
 
-		SHit	HDS = SHit(	movement_control->gcontact_HealthLost,
-							dir,
-							di->DamageInitiator(),
-							movement_control->ContactBone(),
-							di->HitPos(),
-							0.f,
-							di->HitType(),
-							0.0f,
-							false);
-		object().Hit(&HDS);
+		auto* Source = di->DamageInitiator();
+		const bool Worker = Level().IsStandaloneMapWorker() && object().cast_stalker() && OnServer() && object().Local();
+		const u16 Bone = Worker && !Source ? BI_NONE : movement_control->ContactBone();
+		SHit Hit(movement_control->gcontact_HealthLost, dir, Source, Bone, di->HitPos(), 0.f, di->HitType(), 0.f, false);
+		if (Worker)
+		{
+			NET_Packet Packet;
+			Hit.GenHeader(GE_HIT, object().ID());
+			Hit.whoID = Source ? Source->ID() : u16(-1);
+			Hit.weaponID = Hit.whoID;
+			Hit.Write_Packet(Packet);
+			object().u_EventSend(Packet);
+			return;
+		}
+		object().Hit(&Hit);
 	}
 }
 
@@ -236,6 +245,39 @@ void CMovementManager::TraceArenaWalk(bool DirectPlacement)
 	Msg("MP108 walk: generation=%llu stalker=%u method=%s",
 		static_cast<unsigned long long>(Generation), u32(object().ID()),
 		DirectPlacement ? "direct" : "checked");
+}
+
+bool CMovementManager::RefreshWorkerRoute(CPHMovementControl& Physics, u32 ProgressTime)
+{
+	RefreshPathForMovement();
+	return CanFollowRoute(Physics, ProgressTime) && m_path_type != ePathTypeNoPath && detail().actual() && move_along_path();
+}
+
+Fvector CMovementManager::WorkerRouteVelocity(CPHMovementControl& Physics)
+{
+	Fvector Feet;
+	Physics.GetCharacterPosition(Feet);
+	const auto& Path = detail().path();
+	const u32 Previous = detail().curr_travel_point_index();
+	const auto Step = Multiplayer::FollowStalkerRoute({Feet.x, Feet.y, Feet.z},
+		Physics.PHCharacter()->HasGroundSupport(), Previous, static_cast<u32>(Path.size()), old_desirable_speed(),
+		Physics.FootRadius(), Multiplayer::WorkerFixedTickDriver::PhysicsSubstepSeconds, [&](u32 Index) {
+			const auto& Position = Path[Index].position;
+			return Multiplayer::StalkerSteeringPoint{Position.x, Position.y, Position.z};
+		});
+	if (Step.LastReached != Previous)
+	{
+		on_travel_point_change(Previous);
+		detail().m_current_travel_point = Step.LastReached;
+	}
+	return Fvector().set(Step.Velocity.X, Step.Velocity.Y, Step.Velocity.Z);
+}
+
+void CMovementManager::ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity)
+{
+	m_speed = Velocity.magnitude();
+	Physics.DriveCharacter(Velocity, CPHMovementControl::PositionSource::Solved);
+	apply_collision_hit(&Physics);
 }
 
 void CMovementManager::move_along_path		(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta)

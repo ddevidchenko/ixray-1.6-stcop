@@ -206,6 +206,11 @@ public:
 	
 	virtual	const MonsterSpace::SBoneRotation &head_orientation	() const;
 	
+protected:
+	[[nodiscard]] bool UsesWorkerStalkerSteering();
+	void UpdateMovementAnimation();
+
+public:
 	virtual void				UpdatePositionAnimation	();
 	virtual void				set_ready_to_save		();
 	virtual CPhysicsShellHolder*cast_physics_shell_holder	()	{return this;}

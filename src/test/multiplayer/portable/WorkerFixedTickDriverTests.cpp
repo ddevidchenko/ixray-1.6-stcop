@@ -177,12 +177,12 @@ bool CheckWeaponDecisionOwnership()
 		ResolveStalkerWeaponPlannerPass(false, false) == Scheduler &&
 		ResolveStalkerWeaponPlannerPass(false, true) == Frame);
 	Passed &= Expect("only a ready, living authority that is still in the world can plan worker weapon actions",
-		CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, true, false) &&
-		!CanDecideWorkerStalkerWeapons(StalkerRole::Replica, true, true, false) &&
-		!CanDecideWorkerStalkerWeapons(StalkerRole::Inactive, true, true, false) &&
-		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, false, true, false) &&
-		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, false, false) &&
-		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, true, true));
+		CanRunWorkerStalkerTick(StalkerRole::Authority, true, true, false) &&
+		!CanRunWorkerStalkerTick(StalkerRole::Replica, true, true, false) &&
+		!CanRunWorkerStalkerTick(StalkerRole::Inactive, true, true, false) &&
+		!CanRunWorkerStalkerTick(StalkerRole::Authority, false, true, false) &&
+		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, false, false) &&
+		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, true, true));
 	return Passed;
 }
 

@@ -156,6 +156,7 @@ private:
 	xr_vector<Multiplayer::WorkerCombatant> WorkerStalkers;
 	[[nodiscard]] CAI_Stalker* FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept;
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
+	void PrepareWorkerStalkerMovement() noexcept;
 	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;
 	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors

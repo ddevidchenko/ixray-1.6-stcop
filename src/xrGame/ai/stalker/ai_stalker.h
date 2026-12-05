@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "../../Multiplayer/WorkerStalkerSteering.h"
+
 #include "../../Multiplayer/ArenaStalkerPose.h"
 #include "../../Multiplayer/LocalBotDifficulty.h"
 #include "../../Creature.h"
@@ -193,6 +195,9 @@ public:
 public:
 	CCharacterPhysicsSupport		*m_pPhysics_support;
 
+private:
+	Multiplayer::WorkerStalkerSteering WorkerSteering;
+
 public:
 	bool							m_wounded;
 
@@ -254,7 +259,9 @@ public:
 
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
-	[[nodiscard]] bool CanRunWorkerWeapons();
+	[[nodiscard]] bool CanRunWorkerTick();
+	void PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
+	void SyncWorkerSteeringPose();
 	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);

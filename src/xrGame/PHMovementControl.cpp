@@ -492,7 +492,19 @@ std::optional<NPCStance::BodyProfile> CPHMovementControl::ArenaStanceBody() cons
 
 void CPHMovementControl::DriveArenaCharacter(const Fvector& Velocity)
 {
-	m_character->IPosition(vPosition);
+	DriveCharacter(Velocity, PositionSource::Interpolated);
+}
+
+void CPHMovementControl::DriveCharacter(const Fvector& Velocity, PositionSource Source)
+{
+	if (Source == PositionSource::Solved)
+	{
+		m_character->GetPosition(vPosition);
+	}
+	else
+	{
+		m_character->IPosition(vPosition);
+	}
 	Fvector Control = Velocity;
 	if (bExernalImpulse)
 	{

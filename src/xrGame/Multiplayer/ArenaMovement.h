@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../xrCore/ScalarTypes.h"
+#include "SolverSteering.h"
 
 #include <algorithm>
 #include <array>
@@ -26,22 +26,13 @@ struct BodySample
 	bool Grounded;
 };
 
-constexpr f32 WalkVerticalTolerance = 0.23f;
-
-inline f32 SteeringSpeed(f32 Requested, f32 Distance, f32 FootRadius, f32 FixedStep)
-{
-	if (!(FixedStep > 0.f))
-	{
-		return 0.f;
-	}
-	return std::min({Requested, Distance * 6.f, FootRadius * 0.5f / FixedStep});
-}
+using SolverSteering::SteeringSpeed;
+using SolverSteering::WalkVerticalTolerance;
 
 enum class WalkState { Stopped, Walking, Reached, Blocked };
 
 class WalkController
 {
-	static constexpr f32 HorizontalTolerance = 0.14f;
 	static constexpr f32 MinimumProgress = 0.03f;
 	static constexpr u32 StallTime = 1500;
 
@@ -69,8 +60,7 @@ public:
 		const f32 Dy = Target.Y - Body.Feet.Y;
 		const f32 Dz = Target.Z - Body.Feet.Z;
 		const f32 Horizontal = Dx * Dx + Dz * Dz;
-		if (Fresh && Body.Grounded && Horizontal <= HorizontalTolerance * HorizontalTolerance &&
-			std::abs(Dy) <= WalkVerticalTolerance)
+		if (Fresh && Body.Grounded && SolverSteering::ReachedGroundWaypoint(Horizontal, Dy))
 		{
 			return WalkState::Reached;
 		}

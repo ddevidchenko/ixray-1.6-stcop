@@ -29,7 +29,7 @@ enum class StalkerWeaponPlannerPass { Frame, Scheduler, FixedTick };
 	return HasAction ? StalkerWeaponPlannerPass::Frame : StalkerWeaponPlannerPass::Scheduler;
 }
 
-[[nodiscard]] constexpr bool CanDecideWorkerStalkerWeapons(StalkerRole Role, bool Ready, bool Alive, bool Retiring) noexcept
+[[nodiscard]] constexpr bool CanRunWorkerStalkerTick(StalkerRole Role, bool Ready, bool Alive, bool Retiring) noexcept
 {
 	return Role == StalkerRole::Authority && Ready && Alive && !Retiring;
 }

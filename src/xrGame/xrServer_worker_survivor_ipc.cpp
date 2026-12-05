@@ -37,6 +37,7 @@ const Multiplayer::AuthoritativeMap* xrServer::WorkerTickAuthority() const noexc
 void xrServer::PrepareWorkerMovement() noexcept
 {
 	WorkerIpcSurvivors.PrepareMovement();
+	PrepareWorkerStalkerMovement();
 }
 
 void xrServer::CaptureWorkerPoses(u64 Tick) noexcept

@@ -211,7 +211,8 @@ protected:
 	bool UsesArenaMovement() const;
 	virtual void OnArenaStanceChanged() {}
 	virtual float ArenaCrouchSpeed() const { return 0.f; }
-	virtual bool ArenaDoorReady(float) { return true; }
+	virtual bool RouteDoorReady(float) { return true; }
+	virtual bool CanFollowRoute(CPHMovementControl&, u32) { return true; }
 	virtual void	teleport				(u32 game_vertex_id);
 
 public:
@@ -224,6 +225,9 @@ public:
 	virtual bool	net_Spawn				(CSE_Abstract* data);
 	virtual void	net_Destroy				();
 	void CancelArenaLadder(CPHMovementControl* Physics);
+	[[nodiscard]] bool RefreshWorkerRoute(CPHMovementControl& Physics, u32 ProgressTime);
+	[[nodiscard]] Fvector WorkerRouteVelocity(CPHMovementControl& Physics);
+	void ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity);
 	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;
 	Multiplayer::ArenaStalkerPose::Pose ArenaClimbPose() const { return ArenaLadder.Presentation; }
 	virtual	void	on_frame				(CPHMovementControl *movement_control, Fvector &dest_position);
@@ -285,6 +289,7 @@ public:
 
 protected:
 	u32 WalkDestinationVertex() const;
+	void RefreshPathForMovement();
 
 			bool					move_along_path				() const;
 

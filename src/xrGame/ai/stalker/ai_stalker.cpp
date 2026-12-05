@@ -22,6 +22,7 @@
 #include "../../Inventory.h"
 #include "../../Artefact.h"
 #include "../../PHMovementControl.h"
+#include "../../Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "../../cover_evaluators.h"
 #include "../../xrServer.h"
@@ -117,6 +118,7 @@ CAI_Stalker::~CAI_Stalker			()
 
 void CAI_Stalker::reinit			()
 {
+	WorkerSteering = {};
 	CObjectHandler::reinit			(this);
 	sight().reinit					();
 	CCreature::reinit			();
@@ -835,19 +837,79 @@ bool CAI_Stalker::WeaponPlannerInitialized() const
 #endif
 }
 
-bool CAI_Stalker::CanRunWorkerWeapons()
+bool CAI_Stalker::CanRunWorkerTick()
 {
 	return Level().IsStandaloneMapWorker() &&
-		Multiplayer::CanDecideWorkerStalkerWeapons(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
+		Multiplayer::CanRunWorkerStalkerTick(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
 			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed());
 }
 
 void CAI_Stalker::DecideWorkerWeapons()
 {
-	if (CanRunWorkerWeapons())
+	if (CanRunWorkerTick())
 	{
 		update_object_handler();
 	}
+}
+
+void CAI_Stalker::PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority)
+{
+	if (!CanRunWorkerTick())
+	{
+		return;
+	}
+
+	(void)WorkerSteering.Prepare(Authority, [this](u64 Tick) {
+		auto& Physics = *character_physics_support()->movement();
+		using enum Multiplayer::StalkerSteeringMode;
+		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
+			animation_movement_controlled(), Physics.PhysicsOnlyMode());
+		if (Plan.SyncScriptedPose)
+		{
+			Physics.SetPosition(Position());
+			if (Plan.Mode == Route)
+			{
+				Physics.SetVelocity(Fvector().set(0.f, 0.f, 0.f));
+			}
+		}
+		if (Plan.Mode != Route)
+		{
+			return;
+		}
+
+		const u32 ProgressTime = static_cast<u32>(Tick * Multiplayer::WorkerFixedTickDriver::TickMilliseconds);
+		const bool Follow = movement().RefreshWorkerRoute(Physics, ProgressTime);
+		// Route admission can open doors or rebuild the path before steering reads the body.
+		if (!CanRunWorkerTick() || !Physics.CanDriveArenaCharacter() || animation_movement_controlled() || Physics.PhysicsOnlyMode())
+		{
+			return;
+		}
+
+		const Fvector Velocity = Follow ? movement().WorkerRouteVelocity(Physics) : Fvector().set(0.f, 0.f, 0.f);
+		movement().ApplyWorkerSteering(Physics, Velocity);
+	});
+}
+
+void CAI_Stalker::SyncWorkerSteeringPose()
+{
+	auto& Physics = *character_physics_support()->movement();
+	const auto Mode = Multiplayer::SelectStalkerSteeringMode(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
+		animation_movement_controlled(), Physics.PhysicsOnlyMode());
+	if (!WorkerSteering.CanPublishSolved(Mode))
+	{
+		return;
+	}
+
+	Fvector Feet;
+	Physics.GetCharacterPosition(Feet);
+	const bool Moved = !Position().similar(Feet, EPS_S);
+	Position().set(Feet);
+	NET_Last.p_pos.set(Feet);
+	if (Moved)
+	{
+		spatial_move();
+	}
+	eye_pp_s0();
 }
 
 void CAI_Stalker::update_object_handler	()
@@ -905,6 +967,10 @@ void CAI_Stalker::create_anim_mov_ctrl	( CBlend *b, Fmatrix *start_pose, bool lo
 void CAI_Stalker::destroy_anim_mov_ctrl	()
 {
 	inherited::destroy_anim_mov_ctrl();
+	if (UsesWorkerStalkerSteering())
+	{
+		WorkerSteering.FinishScriptedMotion();
+	}
 
 	if (!g_Alive())
 		return;

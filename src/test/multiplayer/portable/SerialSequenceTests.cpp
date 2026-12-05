@@ -223,6 +223,11 @@ namespace WorkerProjectileLifecycleTests
 bool Run();
 }
 
+namespace WorkerStalkerSteeringTests
+{
+bool Run();
+}
+
 namespace WorkerStalkerFirearmTests
 {
 bool Run();
@@ -602,6 +607,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-projectile-lifecycle") == 0)
 	{
 		return WorkerProjectileLifecycleTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-steering") == 0)
+	{
+		return WorkerStalkerSteeringTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-firearm") == 0)
 	{

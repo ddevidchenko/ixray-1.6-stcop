@@ -3,6 +3,7 @@
 #include "../xrEngine/XR_IOConsole.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
 #include "DedicatedConsoleInput.h"
+#include "WorkerCommandLine.h"
 
 #include <algorithm>
 #include <cctype>
@@ -32,8 +33,15 @@ bool ReadWorkerNumber(const char* Text, Integer& Value)
 	return Parsed.ec == std::errc{} && Parsed.ptr == End;
 }
 
-std::vector<char> BuildCommandLineBuffer(int argc, char** argv)
+std::vector<char> BuildCommandLineBuffer(int argc, char** argv, bool OwnedMapWorker)
 {
+	if (OwnedMapWorker)
+	{
+		const auto Tail = DedicatedWorkerCommandLine::FromArguments({argv + 1, static_cast<std::size_t>(argc - 1)});
+		std::vector<char> Buffer(Tail.begin(), Tail.end());
+		Buffer.push_back('\0');
+		return Buffer;
+	}
 #if defined(IXR_WINDOWS)
 	LPSTR rawCommandLine = GetCommandLineA();
 	char* commandStart = rawCommandLine;
@@ -161,7 +169,7 @@ int main(int argc, char** argv)
 
 	CreateGameWindow();
 
-	std::vector<char> commandLineBuffer = BuildCommandLineBuffer(argc, argv);
+	std::vector<char> commandLineBuffer = BuildCommandLineBuffer(argc, argv, OwnedMapWorker);
 	EngineLoadStage1(commandLineBuffer.data());
 
 	EngineLoadStage2();

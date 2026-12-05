@@ -1,5 +1,6 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
+#include "../../../xrGame/Multiplayer/WorkerDynamicObstacleDecisions.h"
 #include "../../../xrGame/Multiplayer/StaticObstacleRefresh.h"
 #include "../../../xrPhysics/PHCharacterAvoidanceTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
@@ -342,6 +343,130 @@ bool CheckLegacyBlockerLifetimes()
 		!Blocker.AllowsPassage(Object, Start + 1225, nullptr));
 }
 
+bool CheckWorkerDynamicObstacleDecisions()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerDynamicObstacleDecisions Decisions;
+	constexpr WorkerCombatant First{10, 1};
+	constexpr WorkerCombatant Second{11, 2};
+	constexpr WorkerCombatant Third{12, 3};
+	constexpr WorkerCombatant Fourth{13, 4};
+	constexpr WorkerCombatant NoRoute{14, 5};
+	constexpr std::array Roster{First, Second, Third, Fourth, NoRoute};
+	constexpr auto NoOp = [](u64) { return true; };
+	bool Passed = true;
+	int Gathered = 0;
+	int Followed = 0;
+
+	const auto Advance = [&](std::chrono::milliseconds Wall, bool Paused) {
+		return TickDriver.Advance(Start + Wall, Paused, NoOp, [&](u64) {
+			const auto UnexpectedStage = [&](WorkerCombatant) {
+				Passed &= Expect("Decisions cannot stage a route", false);
+				return false;
+			};
+			Passed &= Expect("the collision owner rejects phases other than Prepare",
+				!Decisions.Run(Authority, Roster, UnexpectedStage, [](auto) {}, [](auto) {}));
+			return true;
+		}, [&](u64 Tick) {
+			std::vector<WorkerCombatant> Staged;
+			const auto Stage = [&](WorkerCombatant Life) {
+				Staged.push_back(Life);
+				return Life != NoRoute;
+			};
+			const auto Gather = [&](const auto& Report) {
+				++Gathered;
+				Passed &= Expect("every route is staged before collision decisions are made", std::ranges::equal(Staged, Roster));
+				Passed &= Expect("route readers cannot see partial or prior-tick results", !Decisions.Find(Authority, First));
+				Passed &= Expect("the first collision group can publish a yield", Report(Second, First));
+				(void)Report(Second, First);
+				Passed &= Expect("conflicts cannot use a retired life", !Report(Fourth, {First.Id, 99}));
+				Passed &= Expect("a route cannot yield to itself", !Report(First, First));
+				Passed &= Expect("a route that was not staged has no collision decision", !Report(NoRoute, First));
+				if (Tick == 1)
+				{
+					Passed &= Expect("a second independent group can publish in the same tick", Report(Fourth, Third));
+				}
+			};
+			const auto Follow = [&](WorkerCombatant Life) {
+				++Followed;
+				const auto* Result = Decisions.Find(Authority, Life);
+				if (Life == First)
+				{
+					Passed &= Expect("the passing route sees the candidate from its own collision group",
+						Result && !Result->Wait && Result->Candidates == std::vector{Second});
+					const auto* Again = Decisions.Find(Authority, First);
+					Passed &= Expect("repeated reads keep the same candidates", Again && Again->Candidates == std::vector{Second});
+					Passed &= Expect("result reads require the exact registry birth", !Decisions.Find(Authority, {First.Id, 99}));
+				}
+				else if (Life == NoRoute)
+				{
+					Passed &= Expect("an ineligible route gets no result", !Result);
+				}
+				else
+				{
+					const bool Wait = Life == Second || (Life == Fourth && Tick == 1);
+					const auto Candidates = Life == Third && Tick == 1 ? std::vector{Fourth} : std::vector<WorkerCombatant>{};
+					Passed &= Expect("each route sees only the current tick's decision and candidates",
+						Result && Result->Wait == Wait && Result->Candidates == Candidates);
+				}
+			};
+			Passed &= Expect("Prepare runs exactly once in the tick", Decisions.Run(Authority, Roster, Stage, Gather, Follow));
+			const auto UnexpectedStage = [](WorkerCombatant) { return false; };
+			Passed &= Expect("a duplicate call does not republish or follow routes",
+				!Decisions.Run(Authority, Roster, UnexpectedStage, Gather, Follow));
+			return true;
+		}, [](u64, u32) { return true; }, [&](u64) {
+			Passed &= Expect("route results are only visible during Prepare", !Decisions.Find(Authority, First));
+			return true;
+		}, NoOp, NoOp, [](u64) {}).has_value();
+	};
+
+	Passed &= Expect("a frame can prepare two distinct fixed ticks", Advance(40ms, false) && Gathered == 2 && Followed == 10);
+	Passed &= Expect("paused time does not publish new decisions", Advance(3040ms, true) && Gathered == 2 && Followed == 10);
+	return Passed;
+}
+
+bool CheckWorkerDynamicConflictOrder()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerDynamicObstacleDecisions Decisions;
+	constexpr WorkerCombatant A{1, 1};
+	constexpr WorkerCombatant B{2, 1};
+	constexpr WorkerCombatant C{3, 1};
+	constexpr WorkerCombatant D{4, 1};
+	constexpr std::array Roster{C, D, B, A};
+	constexpr auto NoOp = [](u64) { return true; };
+	bool Passed = true;
+	const auto Update = TickDriver.Advance(Start + 20ms, false, NoOp, NoOp, [&](u64) {
+		return Decisions.Run(Authority, Roster, [](WorkerCombatant) { return true; },
+			[&](const auto& Report) {
+				Passed &= Report(D, A);
+				Passed &= Report(B, C);
+				Passed &= Report(B, A);
+				(void)Report(A, D);
+			},
+			[&](WorkerCombatant) {
+				const auto* First = Decisions.Find(Authority, A);
+				const auto* Second = Decisions.Find(Authority, B);
+				const auto* Third = Decisions.Find(Authority, C);
+				const auto* Fourth = Decisions.Find(Authority, D);
+				Passed &= Expect("passing routes publish unique candidates in ID order",
+					First && !First->Wait && First->Candidates == std::vector{B, D});
+				Passed &= Expect("conflicting lower-priority routes wait",
+					Second && Second->Wait && Fourth && Fourth->Wait);
+				Passed &= Expect("a route that only conflicts with a waiting route can also pass",
+					Third && !Third->Wait && Third->Candidates == std::vector{B});
+			});
+	}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {});
+	return Passed && Update.has_value();
+}
+
 bool CheckWorkerStaticObstacleRefresh()
 {
 	using Driver = WorkerFixedTickDriver;
@@ -595,6 +720,8 @@ bool CheckPartitionedFrames()
 bool Run()
 {
 	bool Passed = CheckSolvedRoute();
+	Passed &= CheckWorkerDynamicObstacleDecisions();
+	Passed &= CheckWorkerDynamicConflictOrder();
 	Passed &= CheckWorkerStaticObstacleRefresh();
 	Passed &= CheckLateWorkerObstacleRefresh();
 	Passed &= CheckFrameObstacleRefreshRadius();

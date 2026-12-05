@@ -13,6 +13,7 @@
 #include "obstacles_query.h"
 
 class moving_object;
+class CAI_Stalker;
 class CObject;
 class MagicBox3;
 struct boxes;
@@ -98,6 +99,7 @@ public:
 			void				on_object_move			(moving_object *moving_object);
 
 public:
+	[[nodiscard]] bool WorkerStalkerRoutesConflict(const CAI_Stalker& First, const CAI_Stalker& Second) const;
 			void				query_action_dynamic	(moving_object *object);
 			void				query_action_static		(moving_object *object, const Fvector &start_position, const Fvector &dest_position);
 			void				query_action_static		(moving_object *object);

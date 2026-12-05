@@ -35,7 +35,7 @@ public:
 
 private:
 	bool RouteDoorReady(float Speed) override;
-	bool CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime) override;
+	bool CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime, const obstacles_query* DynamicCandidates = nullptr) override;
 	using CMovementManager::move_along_path;
 
 private:
@@ -53,8 +53,9 @@ private:
 			void				remove_border				(const obstacles_query &query);
 			void				move_along_path_no_changes	();
 			void				rebuild_path				();
-			bool				TryBuildDetour(const CAI_Stalker& Blocker);
-			void				RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now);
+	enum class DetourResult { Unchanged, Rebuilt, Detour };
+	DetourResult TryBuildDetour(const CAI_Stalker& Blocker);
+			bool				RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now);
 			void				process_query_impl			();
 			void				process_query				(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta);
 

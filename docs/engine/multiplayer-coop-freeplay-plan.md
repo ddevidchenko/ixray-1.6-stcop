@@ -230,6 +230,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker static obstacle refresh uses simulation time.** Each stalker chooses one refresh radius per static obstacle update in `Prepare`. A 100 m refresh becomes eligible after one simulation second, and the next interval starts when that refresh runs. Other scans use the 2 m radius. Portable tests cover late scans, catch-up and pauses. Native obstacle refresh remains pending at W3. [Refresh policy](../../src/xrGame/Multiplayer/StaticObstacleRefresh.h) [Native obstacle queries](../../src/xrGame/static_obstacles_avoider.cpp)
 
+**COOP-004 worker stalker dynamic obstacle decisions are owned by Prepare.** The worker builds eligible routes, checks the native collision boxes along them and publishes move or wait decisions keyed to the current tick and registry birth. Passing routes receive the waiting stalkers they conflict with as path candidates. A route rebuilt during obstacle processing waits for the next conflict pass before it can steer. Portable tests cover catch-up, pauses, repeatable reads and conflict groups. Native verification remains pending at W3. [Decision pass](../../src/xrGame/Multiplayer/WorkerDynamicObstacleDecisions.h) [Native integration](../../src/xrGame/xrServer_map_worker.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

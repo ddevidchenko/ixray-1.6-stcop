@@ -139,15 +139,17 @@ bool stalker_movement_manager_obstacles::RouteDoorReady(float Speed)
 	return !m_doors_actor || ai().doors().actualize_doors_state(*m_doors_actor, Speed);
 }
 
-bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime)
+bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Physics, u32 ProgressTime,
+	const obstacles_query* DynamicCandidates)
 {
 	VERIFY(m_doors_actor);
-	if (WorkerRoutePreparing() && (!actual_all() || level_path().failed() || detail().failed()))
+	const bool Worker = WorkerRoutePreparing();
+	if (Worker && (!actual_all() || level_path().failed() || detail().failed()))
 	{
 		ProgressCheckTime = 0;
 		return false;
 	}
-	if (!RouteDoorReady(old_desirable_speed()))
+	if (!(Worker ? WorkerDoorOpenedForRoute() : RouteDoorReady(old_desirable_speed())))
 	{
 		ProgressCheckTime = 0;
 		return false;
@@ -161,46 +163,64 @@ bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Phys
 	}
 #endif
 
-	if ((!WorkerRoutePreparing() && Device.dwTimeGlobal < m_last_fail_time + fail_check_time) || !move_along_path())
+	if ((!Worker && Device.dwTimeGlobal < m_last_fail_time + fail_check_time) || !move_along_path())
 	{
 		ProgressCheckTime = 0;
 		return true;
 	}
 
-#ifndef MASTER_GOLD
-	if (psAI_Flags.test(aiObstaclesAvoidingStatic))
-#endif
+	bool DynamicRebuild = false;
+	const bool WorkerDynamic = Worker && dynamic_obstacles_avoider::WorkerEnabled();
+	if (Worker)
 	{
-		m_dynamic_obstacles.update();
-		if (!m_dynamic_obstacles.movement_enabled())
+		if (WorkerDynamic)
 		{
-			ProgressCheckTime = 0;
-			return false;
+			if (!DynamicCandidates)
+			{
+				m_dynamic_obstacles.UpdateWorker(obstacles_query{});
+				ProgressCheckTime = 0;
+				return false;
+			}
+			m_dynamic_obstacles.UpdateWorker(*DynamicCandidates);
+			DynamicRebuild = m_dynamic_obstacles.need_path_to_rebuild();
 		}
-	}
-
-	if (WorkerRoutePreparing())
-	{
+		else
+		{
+			m_dynamic_obstacles.UpdateWorker(obstacles_query{});
+		}
 		m_static_obstacles.UpdateWorkerStatic(Level().WorkerPerceptionClock());
 	}
 	else
 	{
+#ifndef MASTER_GOLD
+		if (psAI_Flags.test(aiObstaclesAvoidingStatic))
+#endif
+		{
+			m_dynamic_obstacles.update();
+			if (!m_dynamic_obstacles.movement_enabled())
+			{
+				ProgressCheckTime = 0;
+				return false;
+			}
+		}
+#ifndef MASTER_GOLD
+		DynamicRebuild = !psAI_Flags.test(aiObstaclesAvoidingStatic) && m_dynamic_obstacles.need_path_to_rebuild();
+#endif
 		m_static_obstacles.update();
 	}
-	if (
-#ifndef MASTER_GOLD
-		(!psAI_Flags.test(aiObstaclesAvoidingStatic) && m_dynamic_obstacles.need_path_to_rebuild()) ||
-#endif
-		m_static_obstacles.need_path_to_rebuild())
+	bool Rebuilt = DynamicRebuild || m_static_obstacles.need_path_to_rebuild();
+	if (Rebuilt)
 	{
 		rebuild_path();
 	}
 
 	if (!wait_for_distributed_computation() && move_along_path())
 	{
-		RecoverBlockedPath(Physics, ProgressTime);
+		Rebuilt |= RecoverBlockedPath(Physics, ProgressTime);
 	}
-	return true;
+
+	// A rebuilt worker route is eligible for the next tick's conflict pass.
+	return !WorkerDynamic || !Rebuilt;
 }
 
 void stalker_movement_manager_obstacles::move_along_path(CPHMovementControl* MovementControl, Fvector& Position, float Delta)
@@ -218,7 +238,7 @@ void stalker_movement_manager_obstacles::move_along_path(CPHMovementControl* Mov
 	inherited::move_along_path(MovementControl, Position, Delta);
 }
 
-bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Blocker)
+stalker_movement_manager_obstacles::DetourResult stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Blocker)
 {
 	auto& DynamicQuery = m_dynamic_obstacles.active_query();
 	obstacles_query DetourQuery;
@@ -231,7 +251,7 @@ bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Block
 	m_failed_to_build_path = FailedBefore;
 	if (!HasDetour)
 	{
-		return false;
+		return DetourResult::Unchanged;
 	}
 
 	// Keep this moving NPC in the obstacle mask only for the synchronous rebuild.
@@ -247,14 +267,14 @@ bool stalker_movement_manager_obstacles::TryBuildDetour(const CAI_Stalker& Block
 	}
 	if (!level_path().failed() && !detail().failed() && detail().actual())
 	{
-		return true;
+		return DetourResult::Detour;
 	}
 
 	rebuild_path();
-	return false;
+	return DetourResult::Rebuilt;
 }
 
-void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now)
+bool stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& MovementControl, u32 Now)
 {
 	constexpr u32 StallDuration = 750;
 	constexpr u32 PassageCooldown = 1750;
@@ -265,12 +285,12 @@ void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& 
 		ProgressPosition = Position;
 		ProgressCheckTime = Now;
 		LastDetourBlockerId = u16(-1);
-		return;
+		return false;
 	}
 
 	if (Now - ProgressCheckTime < StallDuration)
 	{
-		return;
+		return false;
 	}
 	ProgressCheckTime = Now;
 
@@ -279,7 +299,7 @@ void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& 
 	auto* Blocker = Candidate ? Candidate->cast_stalker() : nullptr;
 	if (!Blocker || Blocker == &object() || Blocker->getDestroy() || !Blocker->g_Alive())
 	{
-		return;
+		return false;
 	}
 
 	// Contacts behind the stalker do not obstruct its current route.
@@ -287,15 +307,17 @@ void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& 
 	const Fvector Offset = Fvector().sub(Blocker->Position(), Position);
 	if (Direction.x * Offset.x + Direction.z * Offset.z <= 0.f)
 	{
-		return;
+		return false;
 	}
 
+	auto Detour = DetourResult::Unchanged;
 	if (LastDetourBlockerId != BlockerId)
 	{
 		LastDetourBlockerId = BlockerId;
-		if (TryBuildDetour(*Blocker))
+		Detour = TryBuildDetour(*Blocker);
+		if (Detour == DetourResult::Detour)
 		{
-			return;
+			return true;
 		}
 	}
 
@@ -304,6 +326,7 @@ void stalker_movement_manager_obstacles::RecoverBlockedPath(CPHMovementControl& 
 		AllowAICharacterPassage(MovementControl.character(), BlockerId);
 		LastPassageTime = Now;
 	}
+	return Detour == DetourResult::Rebuilt;
 }
 
 const float &stalker_movement_manager_obstacles::prediction_speed	() const

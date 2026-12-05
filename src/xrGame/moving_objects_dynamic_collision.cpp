@@ -14,6 +14,11 @@
 #include "moving_objects_impl.h"
 #include "magic_box3.h"
 #include "ai_obstacle.h"
+#include "ai/stalker/ai_stalker.h"
+#include "stalker_movement_manager_smart_cover.h"
+
+#include <algorithm>
+#include <cmath>
 
 #pragma warning(push)
 #pragma warning(disable:4995)
@@ -230,6 +235,43 @@ void moving_objects::resolve_collision			(boxes &current, moving_object *object0
 	}
 
 	VERIFY2						(false,make_string<const char*>("NODEFAULT: [%s][%s]",*object0->object().cName(),*object1->object().cName()));
+}
+
+bool moving_objects::WorkerStalkerRoutesConflict(const CAI_Stalker& First, const CAI_Stalker& Second) const
+{
+	auto* FirstObject = First.get_moving_object();
+	auto* SecondObject = Second.get_moving_object();
+	const auto& FirstRoute = First.movement();
+	const auto& SecondRoute = Second.movement();
+	const float Travel = (std::abs(FirstRoute.old_desirable_speed()) + std::abs(SecondRoute.old_desirable_speed())) * time_to_check;
+	if (!_valid(Travel))
+	{
+		return false;
+	}
+
+	const float Reach = Travel + FirstObject->radius() + SecondObject->radius() + additional_radius;
+	if (FirstObject->position().distance_to_sqr(SecondObject->position()) > Reach * Reach)
+	{
+		return false;
+	}
+
+	// Sample both paths at equal times with the same oriented boxes as the native collision query.
+	constexpr float MaxSteps = 64.f;
+	const u32 Steps = static_cast<u32>(std::clamp(std::ceil(Travel / step_to_check), 1.f, MaxSteps));
+	boxes Current;
+	for (u32 Step = 0; Step <= Steps; ++Step)
+	{
+		const float Time = time_to_check * Step / Steps;
+		const Fvector FirstPosition = Step == 0 ? FirstObject->position() : FirstRoute.PredictWorkerRoute(Time);
+		const Fvector SecondPosition = Step == 0 ? SecondObject->position() : SecondRoute.PredictWorkerRoute(Time);
+		continuous_box(FirstObject, FirstPosition, Current._0, false);
+		continuous_box(SecondObject, SecondPosition, Current._1, false);
+		if (Current._0.intersects(Current._1))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 bool moving_objects::collided_dynamic			(moving_object *object0, const Fvector &position0, moving_object *object1, const Fvector &position1, boxes &result) const

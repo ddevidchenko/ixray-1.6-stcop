@@ -248,24 +248,43 @@ void CMovementManager::TraceArenaWalk(bool DirectPlacement)
 		DirectPlacement ? "direct" : "checked");
 }
 
-bool CMovementManager::RefreshWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority)
+bool CMovementManager::WorkerRouteReady() const
+{
+	return m_path_type != ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
+}
+
+bool CMovementManager::StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority)
 {
 	ObserveWorkerPatrolRequest();
-	const auto Clock = Level().WorkerPerceptionClock();
-	const auto Attempt = WorkerRoute.TryBegin(Authority, Clock, WorkerRouteRevision);
+	const auto Attempt = WorkerRoute.TryBegin(Authority, Level().WorkerPerceptionClock(), WorkerRouteRevision);
 	if (!Attempt)
 	{
 		return false;
 	}
-	const xr_scope_exit CloseAttempt([this] { WorkerRoute.Cancel(); });
 
 	update_path();
 	ObserveWorkerPatrolRequest();
+	WorkerRouteDoorReady = Attempt->Revision == WorkerRouteRevision && WorkerRouteReady() &&
+		RouteDoorReady(old_desirable_speed());
+	return WorkerRouteDoorReady && move_along_path();
+}
+
+bool CMovementManager::FinishWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority,
+	const obstacles_query* DynamicCandidates)
+{
+	const auto Attempt = WorkerRoute.ActiveAttempt();
+	if (!Attempt || Authority.ActiveTickPhase() != Multiplayer::TickPhaseContext{Multiplayer::TickPhase::Prepare, Attempt->Tick})
+	{
+		WorkerRoute.Cancel();
+		return false;
+	}
+
+	ObserveWorkerPatrolRequest();
 	const u32 ProgressTime = static_cast<u32>(Attempt->Tick * Multiplayer::WorkerFixedTickDriver::TickMilliseconds);
-	const bool Follow = Attempt->Revision == WorkerRouteRevision && CanFollowRoute(Physics, ProgressTime);
+	const bool Follow = Attempt->Revision == WorkerRouteRevision && CanFollowRoute(Physics, ProgressTime, DynamicCandidates);
 	ObserveWorkerPatrolRequest();
 
-	const bool Ready = m_path_type != ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
+	const bool Ready = WorkerRouteReady();
 	if (!WorkerRoute.Publish(Authority, *Attempt, WorkerRouteRevision, Ready))
 	{
 		m_path_actuality = false;
@@ -273,6 +292,18 @@ bool CMovementManager::RefreshWorkerRoute(CPHMovementControl& Physics, const Mul
 		return false;
 	}
 	return Follow && Ready && move_along_path();
+}
+
+bool CMovementManager::CanPredictWorkerRoute() const
+{
+	const auto Attempt = WorkerRoute.ActiveAttempt();
+	return Attempt && Attempt->Revision == WorkerRouteRevision && WorkerRouteDoorReady && WorkerRouteReady() && move_along_path();
+}
+
+Fvector CMovementManager::PredictWorkerRoute(f32 Seconds) const
+{
+	u32 Cursor = detail().curr_travel_point_index();
+	return predict_position(Seconds, object().Position(), Cursor, old_desirable_speed());
 }
 
 Fvector CMovementManager::WorkerRouteVelocity(CPHMovementControl& Physics)

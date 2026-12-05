@@ -121,6 +121,7 @@ CAI_Stalker::~CAI_Stalker			()
 void CAI_Stalker::reinit			()
 {
 	WorkerSteering = {};
+	WorkerRouteSteeringStaged = false;
 	WorkerPlanningClock = {};
 	CObjectHandler::reinit			(this);
 	sight().reinit					();
@@ -877,14 +878,15 @@ void CAI_Stalker::DecideWorkerWeapons()
 	}
 }
 
-void CAI_Stalker::PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority)
+bool CAI_Stalker::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority)
 {
 	if (!CanRunWorkerTick())
 	{
-		return;
+		return false;
 	}
 
-	(void)WorkerSteering.Prepare(Authority, [this, &Authority](u64) {
+	bool RouteEligible = false;
+	(void)WorkerSteering.Prepare(Authority, [this, &Authority, &RouteEligible](u64) {
 		auto& Physics = *character_physics_support()->movement();
 		using enum Multiplayer::StalkerSteeringMode;
 		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
@@ -897,21 +899,39 @@ void CAI_Stalker::PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Aut
 				Physics.SetVelocity(Fvector().set(0.f, 0.f, 0.f));
 			}
 		}
-		if (Plan.Mode != Route)
+		WorkerRouteSteeringStaged = Plan.Mode == Route;
+		if (WorkerRouteSteeringStaged)
 		{
-			return;
+			RouteEligible = movement().StageWorkerRoute(Authority);
 		}
+	});
+	return RouteEligible;
+}
 
-		const bool Follow = movement().RefreshWorkerRoute(Physics, Authority);
-		// Route admission can open doors or rebuild the path before steering reads the body.
-		if (!CanRunWorkerTick() || !Physics.CanDriveArenaCharacter() || animation_movement_controlled() || Physics.PhysicsOnlyMode())
-		{
-			return;
-		}
+void CAI_Stalker::FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates)
+{
+	if (!std::exchange(WorkerRouteSteeringStaged, false))
+	{
+		return;
+	}
 
+	auto& Physics = *character_physics_support()->movement();
+	const auto CanSteer = [this, &Physics] {
+		return CanRunWorkerTick() && Physics.CanDriveArenaCharacter() && !animation_movement_controlled() && !Physics.PhysicsOnlyMode();
+	};
+	if (!CanSteer())
+	{
+		movement().CancelWorkerRouteAttempt();
+		return;
+	}
+
+	const bool Follow = movement().FinishWorkerRoute(Physics, Authority, DynamicCandidates);
+	// Obstacle processing can rebuild the path before steering reads the body.
+	if (CanSteer())
+	{
 		const Fvector Velocity = Follow ? movement().WorkerRouteVelocity(Physics) : Fvector().set(0.f, 0.f, 0.f);
 		movement().ApplyWorkerSteering(Physics, Velocity);
-	});
+	}
 }
 
 void CAI_Stalker::SyncWorkerSteeringPose()

@@ -72,6 +72,8 @@ namespace DetailPathManager {
 class CLevelPathBuilder;
 class CDetailPathBuilder;
 
+class obstacles_query;
+
 class CMovementManager 
 {
 	friend class CLevelPathBuilder;
@@ -181,6 +183,8 @@ private:
 	};
 	ArenaLadderState ArenaLadder;
 	Multiplayer::WorkerRouteRetry WorkerRoute;
+	bool WorkerRouteDoorReady = false;
+	[[nodiscard]] bool WorkerRouteReady() const;
 	u64 WorkerRouteRevision = 0;
 	u64 WorkerPatrolRevision = 0;
 	std::optional<u32> WorkerLevelGoal;
@@ -226,7 +230,8 @@ protected:
 	virtual void OnArenaStanceChanged() {}
 	virtual float ArenaCrouchSpeed() const { return 0.f; }
 	virtual bool RouteDoorReady(float) { return true; }
-	virtual bool CanFollowRoute(CPHMovementControl&, u32) { return true; }
+	virtual bool CanFollowRoute(CPHMovementControl&, u32, const obstacles_query* = nullptr) { return true; }
+	[[nodiscard]] bool WorkerDoorOpenedForRoute() const { return WorkerRouteDoorReady; }
 	virtual void	teleport				(u32 game_vertex_id);
 
 public:
@@ -239,7 +244,12 @@ public:
 	virtual bool	net_Spawn				(CSE_Abstract* data);
 	virtual void	net_Destroy				();
 	void CancelArenaLadder(CPHMovementControl* Physics);
-	[[nodiscard]] bool RefreshWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority);
+	[[nodiscard]] bool StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority);
+	[[nodiscard]] bool FinishWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority,
+		const obstacles_query* DynamicCandidates);
+	void CancelWorkerRouteAttempt() noexcept { WorkerRoute.Cancel(); }
+	[[nodiscard]] bool CanPredictWorkerRoute() const;
+	[[nodiscard]] Fvector PredictWorkerRoute(f32 Seconds) const;
 	[[nodiscard]] Fvector WorkerRouteVelocity(CPHMovementControl& Physics);
 	void ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity);
 	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;

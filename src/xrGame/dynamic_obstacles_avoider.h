@@ -19,5 +19,7 @@ protected:
 	virtual	bool		process_query		(const bool &change_path_state);
 
 public:
+	[[nodiscard]] static bool WorkerEnabled();
+	void UpdateWorker(const obstacles_query& Candidates);
 			bool		movement_enabled	() const;
 };

@@ -12,6 +12,10 @@
 #include "ai/stalker/ai_stalker.h"
 #include "agent_manager.h"
 #include "agent_enemy_manager.h"
+#include "dynamic_obstacles_avoider.h"
+#include "moving_objects.h"
+#include "stalker_movement_manager_smart_cover.h"
+#include "ai_space.h"
 #include "../xrEngine/Engine.h"
 
 #include <algorithm>
@@ -226,13 +230,70 @@ void xrServer::PrepareWorkerStalkerMovement() noexcept
 	{
 		return;
 	}
-	for (const auto& Life : WorkerStalkers)
-	{
-		if (auto* Stalker = FindWorkerStalker(Life))
-		{
-			Stalker->PrepareWorkerSteering(*Authority);
-		}
-	}
+	const bool DynamicEnabled = dynamic_obstacles_avoider::WorkerEnabled();
+	xr_vector<Multiplayer::WorkerCombatant> Routes;
+	(void)WorkerStalkerObstacles.Run(*Authority, WorkerStalkers,
+		[&](Multiplayer::WorkerCombatant Life) {
+			auto* Stalker = FindWorkerStalker(Life);
+			if (!Stalker || !Stalker->StageWorkerSteering(*Authority) || !DynamicEnabled)
+			{
+				return false;
+			}
+			Routes.push_back(Life);
+			return true;
+		},
+		[&](const auto& Report) {
+			struct Route
+			{
+				Multiplayer::WorkerCombatant Life;
+				const CAI_Stalker* Stalker;
+			};
+			xr_vector<Route> Ready;
+			Ready.reserve(Routes.size());
+			for (const auto& Life : Routes)
+			{
+				if (auto* Stalker = FindWorkerStalker(Life); Stalker && Stalker->CanRunWorkerTick() &&
+					Stalker->movement().CanPredictWorkerRoute())
+				{
+					Ready.push_back({Life, Stalker});
+				}
+			}
+
+			const auto& Moving = ai().moving_objects();
+			for (size_t FirstIndex = 0; FirstIndex < Ready.size(); ++FirstIndex)
+			{
+				const auto& First = Ready[FirstIndex];
+				for (size_t SecondIndex = FirstIndex + 1; SecondIndex < Ready.size(); ++SecondIndex)
+				{
+					const auto& Second = Ready[SecondIndex];
+					if (Moving.WorkerStalkerRoutesConflict(*First.Stalker, *Second.Stalker))
+					{
+						(void)Report(First.Life, Second.Life);
+					}
+				}
+			}
+		},
+		[&](Multiplayer::WorkerCombatant Life) {
+			if (auto* Stalker = FindWorkerStalker(Life))
+			{
+				const auto* Decision = WorkerStalkerObstacles.Find(*Authority, Life);
+				if (!Decision || Decision->Wait)
+				{
+					Stalker->FinishWorkerSteering(*Authority, nullptr);
+					return;
+				}
+
+				obstacles_query Candidates;
+				for (const auto& Candidate : Decision->Candidates)
+				{
+					if (const auto* Other = FindWorkerStalker(Candidate))
+					{
+						Candidates.add(Other);
+					}
+				}
+				Stalker->FinishWorkerSteering(*Authority, &Candidates);
+			}
+		});
 }
 
 namespace

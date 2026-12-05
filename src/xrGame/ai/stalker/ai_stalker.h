@@ -95,6 +95,7 @@ class CStalkerAnimationManager;
 class CStalkerPlanner;
 class CSightManager;
 class stalker_movement_manager_smart_cover;
+class obstacles_query;
 class CStalkerSoundDataVisitor;
 class CWeaponShotEffector;
 
@@ -205,6 +206,7 @@ public:
 
 private:
 	Multiplayer::WorkerStalkerSteering WorkerSteering;
+	bool WorkerRouteSteeringStaged = false;
 	Multiplayer::WorkerStalkerPlanningClock WorkerPlanningClock;
 	bool WorkerOwnsAnimationTracks = false;
 	void SetWorkerAnimationTrackPlayback(bool Enabled);
@@ -272,7 +274,8 @@ public:
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
 	[[nodiscard]] bool CanRunWorkerTick();
-	void PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
+	[[nodiscard]] bool StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
+	void FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates);
 	void SyncWorkerSteeringPose();
 	[[nodiscard]] bool AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step);
 	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);

@@ -73,6 +73,7 @@ public:
 
 	void Cancel() noexcept { Active.reset(); }
 	[[nodiscard]] bool Preparing() const noexcept { return Active.has_value(); }
+	[[nodiscard]] std::optional<WorkerRouteAttempt> ActiveAttempt() const noexcept { return Active; }
 
 private:
 	static constexpr u32 RetryDelay = 1000;

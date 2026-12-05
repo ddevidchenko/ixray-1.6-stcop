@@ -2,6 +2,7 @@
 #include "../../../xrEngine/SoundEventDispatch.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
+#include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 #include "../../../xrSound/SoundEventQueue.h"
 
@@ -275,6 +276,96 @@ bool CheckWorkerPerceptionCadence()
 		Valid && Partitioned == Observations{20, 40, 60, 20, true} && Combined == Partitioned && Paused == Partitioned);
 }
 
+bool CheckEnemyFrameTiming()
+{
+	EnemySelectionTiming Timing;
+	Timing.RefreshRetention(PerceptionClock(1000));
+	Timing.RecordChange(PerceptionClock(1020));
+	bool Passed = Expect("frame enemy retention is exclusive and only hits after the selection change are new",
+		Timing.LastSelectionTime() == 1000 && EnemyRetentionActive(PerceptionClock(3999), Timing.LastSelectionTime(), 3000) &&
+		!EnemyRetentionActive(PerceptionClock(4000), Timing.LastSelectionTime(), 3000) &&
+		!EnemyRetentionActive(PerceptionClock(1000), Timing.LastSelectionTime(), 0) &&
+		!Timing.HasNewHit(0) && !Timing.HasNewHit(1000) && !Timing.HasNewHit(1020) && Timing.HasNewHit(1040));
+
+	Timing.RefreshRetention(PerceptionClock(1100));
+	Passed &= Expect("observing the selected enemy refreshes retention without restarting selection inertia",
+		Timing.LastSelectionTime() == 1100 && EnemyRetentionActive(PerceptionClock(4021), Timing.LastSelectionTime(), 3000) &&
+		!Timing.HoldSelection(PerceptionClock(4021), false, false) && Timing.HasNewHit(1040));
+
+	Timing = {};
+	Passed &= Expect("reset enemy timing uses the original zero-timestamp window",
+		Timing.LastSelectionTime() == 0 && EnemyRetentionActive(PerceptionClock(2999), Timing.LastSelectionTime(), 3000) &&
+		!EnemyRetentionActive(PerceptionClock(3000), Timing.LastSelectionTime(), 3000) && Timing.HasNewHit(20));
+	return Passed;
+}
+
+bool CheckWorkerEnemyTiming()
+{
+	struct Decision
+	{
+		bool Retained;
+		bool HoldToActor;
+		bool HoldFromActor;
+		bool HoldOther;
+		bool operator==(const Decision&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		WorkerFixedTickDriver Driver{Start};
+		const auto& Authority = Driver.Authority();
+		EnemySelectionTiming Timing;
+		std::vector<Decision> Decisions;
+		std::chrono::milliseconds WallTime{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			WallTime += Delta;
+			const auto Result = Driver.Advance(Start + WallTime, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(static_cast<u32>(WallTime.count()), &Authority);
+				if (Tick == 1)
+				{
+					Timing.RecordChange(Clock);
+				}
+				if (Tick == 5)
+				{
+					Timing.RefreshRetention(Clock);
+				}
+				Decisions.push_back({EnemyRetentionActive(Clock, Timing.LastSelectionTime(), 3000),
+					Timing.HoldSelection(Clock, true, true),
+					Timing.HoldSelection(Clock, false, true),
+					Timing.HoldSelection(Clock, false, false)});
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {});
+			Valid &= Result.has_value();
+		};
+
+		constexpr auto Duration = 6200ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 200ms)
+			{
+				const auto BeforePause = Decisions.size();
+				Advance(5s, true);
+				Advance(4s, false);
+				const auto Clock = PerceptionClock::Worker(static_cast<u32>(WallTime.count()), &Authority);
+				Valid &= Decisions.size() == BeforePause && EnemyRetentionActive(Clock, Timing.LastSelectionTime(), 3000) &&
+					Timing.HoldSelection(Clock, false, false);
+			}
+			Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Decisions;
+	};
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(20ms, true);
+	const auto AtTick = [&](size_t Tick) -> const Decision& { return Regular[Tick - 1]; };
+	return Expect("worker retention and target-switch inertia expire on the same ticks with frame partitioning and pause",
+		Valid && Regular == CatchUp && Regular == Paused && Regular.size() == 310 &&
+		AtTick(1).HoldToActor && !AtTick(2).HoldToActor &&
+		AtTick(151).HoldOther && !AtTick(152).HoldOther &&
+		AtTick(301).HoldFromActor && !AtTick(302).HoldFromActor &&
+		AtTick(154).Retained && !AtTick(155).Retained);
+}
+
 bool CheckHearingDecay()
 {
 	const float SameTick = DecayHearingThreshold(0.8f, 0.1f, 0.5f, 0.5f, 20, 0);
@@ -504,12 +595,15 @@ bool Run()
 	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
 	const bool PerceptionCadence = CheckWorkerPerceptionCadence();
 	const bool PerceptionAges = CheckPerceptionSavedAges();
+	const bool EnemyFrames = CheckEnemyFrameTiming();
+	const bool EnemyTicks = CheckWorkerEnemyTiming();
 	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
-		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing;
+		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
+		EnemyFrames && EnemyTicks;
 }
 }
 

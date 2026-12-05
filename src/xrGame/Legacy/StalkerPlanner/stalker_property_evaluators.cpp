@@ -98,16 +98,17 @@ CStalkerPropertyEvaluatorEnemies::CStalkerPropertyEvaluatorEnemies	(
 
 bool CStalkerPropertyEvaluatorEnemies::evaluate	()
 {
-	if (m_object->memory().enemy().selected())
-		return			(true);
-
+	const auto& Memory = m_object->memory();
+	const auto& Enemy = Memory.enemy();
+	if (Enemy.selected())
+	{
+		return true;
+	}
 	if (m_dont_wait && *m_dont_wait)
-		return			(false);
-
-	if (Device.dwTimeGlobal < m_object->memory().enemy().last_enemy_time() + m_time_to_wait)
-		return			(true);
-
-	return				(false);
+	{
+		return false;
+	}
+	return Multiplayer::EnemyRetentionActive(Memory.Perception(), Enemy.last_enemy_time(), m_time_to_wait);
 }
 
 //////////////////////////////////////////////////////////////////////////

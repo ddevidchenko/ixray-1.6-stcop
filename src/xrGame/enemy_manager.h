@@ -11,6 +11,7 @@
 #include "object_manager.h"
 #include "entity_alive.h"
 #include "Creature.h"
+#include "Multiplayer/EnemySelectionTiming.h"
 #include "../xrScripts/script_callback_ex.h"
 
 class CAI_Stalker;
@@ -27,25 +28,22 @@ private:
 	float						m_ignore_monster_threshold;
 	float						m_max_ignore_distance;
 	mutable bool				m_ready_to_save;
-	u32							m_last_enemy_time;
+	Multiplayer::EnemySelectionTiming Timing;
 	const CEntityAlive			*m_last_enemy;
 	USEFULE_CALLBACK			m_useful_callback;
 	bool						m_enable_enemy_change;
 	CEntityAlive const			*m_smart_cover_enemy;
 
 private:
-	u64							m_last_enemy_change;
-
-private:
-	IC		bool				enemy_inertia		(const CEntityAlive *previous_enemy) const;
+	bool enemy_inertia(const CEntityAlive* PreviousEnemy, const Multiplayer::PerceptionClock& Clock) const;
 			bool				need_update			(const bool &only_wounded) const;
 			void				process_wounded		(bool &only_wounded);
 			bool				change_from_wounded	(const CEntityAlive *current, const CEntityAlive *previous) const;
 			void				remove_wounded		();
-			void				try_change_enemy	();
+	void try_change_enemy(const Multiplayer::PerceptionClock& Clock);
 
 protected:
-			void				on_enemy_change		(const CEntityAlive *previous_enemy);
+	void on_enemy_change(const CEntityAlive* PreviousEnemy, const Multiplayer::PerceptionClock& Clock);
 			bool				expedient			(const CEntityAlive *object) const;
 
 public:
@@ -57,7 +55,7 @@ public:
 	virtual	float				do_evaluate			(const CEntityAlive *object) const;
 	virtual void				update				();
 	virtual void				set_ready_to_save	();
-	IC		u32					last_enemy_time		() const;
+	IC		u64					last_enemy_time		() const;
 	IC		const CEntityAlive	*last_enemy			() const;
 	IC		USEFULE_CALLBACK	&useful_callback	();
 			void				remove_links		(CObject *object);

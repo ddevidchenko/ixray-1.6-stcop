@@ -8,9 +8,9 @@
 
 #pragma once
 
-IC	u32	CEnemyManager::last_enemy_time								() const
+IC u64 CEnemyManager::last_enemy_time() const
 {
-	return						(m_last_enemy_time);
+	return Timing.LastSelectionTime();
 }
 
 IC	const CEntityAlive *CEnemyManager::last_enemy					() const

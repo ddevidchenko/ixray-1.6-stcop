@@ -210,6 +210,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker perception uses one simulation clock.** Sight, sound, hit and danger records use the active or last completed tick for native recency and age checks. Hearing thresholds decay between sounds in simulation time and apply the configured multiplier to each cue. Save packets retain their 32-bit elapsed ages, and Lua keeps stable frame timestamps for comparisons with `time_global()`. [Perception clock](../../src/xrGame/Multiplayer/PerceptionClock.h) [Memory integration](../../src/xrGame/memory_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 worker stalker enemy timing uses the perception clock.** The worker timestamps accepted target changes and refreshes retention while a target is selected. Target-switch inertia and hit recency use the change timestamp. The planner’s post-combat wait expires when the last selection reaches the configured age in simulation time. [Enemy timing](../../src/xrGame/Multiplayer/EnemySelectionTiming.h) [Native selection](../../src/xrGame/enemy_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

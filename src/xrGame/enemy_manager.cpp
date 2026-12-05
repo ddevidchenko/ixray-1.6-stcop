@@ -28,10 +28,6 @@
 #ifndef MASTER_GOLD
 #	include "ai_debug.h"
 #endif // MASTER_GOLD
-static const u32 ENEMY_INERTIA_TIME_TO_SOMEBODY	= 3000;
-static const u32 ENEMY_INERTIA_TIME_TO_ACTOR	= 0;
-static const u32 ENEMY_INERTIA_TIME_FROM_ACTOR	= 6000;
-
 #ifdef _DEBUG
 bool g_enemy_manager_second_update	 = false;
 #endif // _DEBUG
@@ -45,8 +41,6 @@ CEnemyManager::CEnemyManager									(CCreature *object)
 	m_ignore_monster_threshold	= 1.f;
 	m_max_ignore_distance		= 0.f;
 	m_ready_to_save				= true;
-	m_last_enemy_time			= 0;
-	m_last_enemy_change			= 0;
 	m_stalker					= object->cast_stalker();
 	m_enable_enemy_change		= true;
 	m_smart_cover_enemy			= 0;
@@ -179,9 +173,8 @@ void CEnemyManager::reload					(const char* section)
 {
 	m_ignore_monster_threshold	= READ_IF_EXISTS(pSettings,r_float,section,"ignore_monster_threshold",1.f);
 	m_max_ignore_distance		= READ_IF_EXISTS(pSettings,r_float,section,"max_ignore_distance",0.f);
-	m_last_enemy_time			= 0;
+	Timing = {};
 	m_last_enemy				= 0;
-	m_last_enemy_change			= 0;
 	m_useful_callback.clear		();
 	VERIFY						(m_ready_to_save);
 }
@@ -262,46 +255,25 @@ bool CEnemyManager::change_from_wounded					(const CEntityAlive *current, const 
 	return						(true);
 }
 
-IC bool CEnemyManager::enemy_inertia(const CEntityAlive* PreviousEnemy) const
+bool CEnemyManager::enemy_inertia(const CEntityAlive* PreviousEnemy, const Multiplayer::PerceptionClock& Clock) const
 {
-	const u64 Elapsed = m_object->memory().Perception().Elapsed(m_last_enemy_change);
-	if (const_cast<CEntityAlive*>(m_selected)->cast_actor())
-	{
-		return Elapsed <= ENEMY_INERTIA_TIME_TO_ACTOR;
-	}
-	if (PreviousEnemy && const_cast<CEntityAlive*>(PreviousEnemy)->cast_actor())
-	{
-		return Elapsed <= ENEMY_INERTIA_TIME_FROM_ACTOR;
-	}
-	return Elapsed <= ENEMY_INERTIA_TIME_TO_SOMEBODY;
+	const bool CandidateIsActor = const_cast<CEntityAlive*>(m_selected)->cast_actor() != nullptr;
+	const bool PreviousIsActor = PreviousEnemy && const_cast<CEntityAlive*>(PreviousEnemy)->cast_actor();
+	return Timing.HoldSelection(Clock, CandidateIsActor, PreviousIsActor);
 }
 
-void CEnemyManager::on_enemy_change						(const CEntityAlive *previous_enemy)
+void CEnemyManager::on_enemy_change(const CEntityAlive* PreviousEnemy, const Multiplayer::PerceptionClock& Clock)
 {
-	VERIFY						(previous_enemy);
-	VERIFY						(selected());
+	VERIFY(PreviousEnemy);
+	VERIFY(selected());
 
-	if (!previous_enemy->g_Alive()) {
-		m_last_enemy_change = m_object->memory().Perception().Now().Time;
+	if (PreviousEnemy->g_Alive() && !change_from_wounded(selected(), PreviousEnemy) && enemy_inertia(PreviousEnemy, Clock))
+	{
+		m_selected = PreviousEnemy;
 		return;
 	}
 
-	if (change_from_wounded(selected(),previous_enemy)) {
-		m_last_enemy_change = m_object->memory().Perception().Now().Time;
-		return;
-	}
-
-	if (enemy_inertia(previous_enemy)) {
-		m_selected				= previous_enemy;
-		return;
-	}
-
-	if (!m_object->memory().visual().visible_now(previous_enemy) && m_object->memory().visual().visible_now(selected())) {
-		m_last_enemy_change = m_object->memory().Perception().Now().Time;
-		return;
-	}
-
-	m_last_enemy_change = m_object->memory().Perception().Now().Time;
+	Timing.RecordChange(Clock);
 }
 
 void CEnemyManager::remove_wounded			()
@@ -378,8 +350,7 @@ bool CEnemyManager::need_update				(const bool &only_wounded) const
 	if (stalker && stalker->wounded())
 		return					(true);
 
-	const u64 last_hit_time = m_object->memory().hit().last_hit_time();
-	if (last_hit_time && (last_hit_time > m_last_enemy_change) ) {
+	if (Timing.HasNewHit(m_object->memory().hit().last_hit_time())) {
 		ALife::_OBJECT_ID		enemy_id	= m_object->memory().hit().last_hit_object_id();
 		VERIFY					( enemy_id != ALife::_OBJECT_ID(-1) );
 		CObject* enemy	= Level().Objects.net_Find(enemy_id);
@@ -395,7 +366,7 @@ bool CEnemyManager::need_update				(const bool &only_wounded) const
 	return						(false);
 }
 
-void CEnemyManager::try_change_enemy		()
+void CEnemyManager::try_change_enemy(const Multiplayer::PerceptionClock& Clock)
 {
 	const CEntityAlive			*previous_selected = selected();
 
@@ -408,9 +379,9 @@ void CEnemyManager::try_change_enemy		()
 
 	if (selected() != previous_selected) {
 		if (selected() && previous_selected)
-			on_enemy_change		(previous_selected);
+			on_enemy_change(previous_selected, Clock);
 		else
-			m_last_enemy_change = m_object->memory().Perception().Now().Time;
+			Timing.RecordChange(Clock);
 	}
 
 	if (selected() != previous_selected)
@@ -432,11 +403,12 @@ void CEnemyManager::update()
 
 	m_ready_to_save = true;
 
-	try_change_enemy();
+	const auto Clock = m_object->memory().Perception();
+	try_change_enemy(Clock);
 
 	if (selected())
 	{
-		m_last_enemy_time = Device.dwTimeGlobal;
+		Timing.RefreshRetention(Clock);
 		m_last_enemy = selected();
 	}
 

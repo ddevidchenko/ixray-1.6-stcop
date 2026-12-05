@@ -645,7 +645,7 @@ bool CLevel::AdvanceWorkerFrame()
 {
 	using Multiplayer::WorkerFixedTickDriver;
 	const bool Paused = Device.Paused();
-	if (!WorkerTicks || !WorkerTicks->IsReady() || !Server ||
+	if (!WorkerTicks || !WorkerTicks->IsReady() || !Server || !Server->game ||
 		(!Paused && !Server->PrepareWorkerFrame(WorkerTicks->CompletedTick())))
 	{
 		return false;
@@ -653,7 +653,12 @@ bool CLevel::AdvanceWorkerFrame()
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
 		[this](u64 Tick) {
 			::Sound->SetWorkerSoundTime(Tick * WorkerFixedTickDriver::TickMilliseconds);
-			return Server->ApplyWorkerBoundary();
+			if (!Server->ApplyWorkerBoundary())
+			{
+				return false;
+			}
+			Server->game->AdvanceWorkerGameClock(Tick);
+			return true;
 		},
 		[this](u64 Tick) {
 			return Multiplayer::RunWorkerStalkerDecisions(

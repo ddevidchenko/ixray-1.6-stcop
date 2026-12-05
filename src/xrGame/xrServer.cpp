@@ -2355,6 +2355,10 @@ bool xrServer::InitializeMapState(shared_str& Options)
 		Msg("! Standalone map workers require dedicated Deathmatch.");
 		return false;
 	}
+	if (StandaloneMapWorker)
+	{
+		game->EnableWorkerGameClock();
+	}
 	const auto Navigation = ParseMode(DedicatedDeathmatch, *Options);
 	if (Multiplayer::Coop::Ipc::NativeWorkerTransportOpen() && Navigation != Mode::Bots)
 	{

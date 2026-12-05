@@ -4,6 +4,7 @@
 #include "../../../xrGame/Multiplayer/DangerLocationTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerCombatTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
+#include "../../../xrGame/Multiplayer/WorkerGameClock.h"
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
 #include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
@@ -14,6 +15,7 @@
 
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 namespace WorkerFixedTickDriverTests
@@ -34,6 +36,126 @@ bool Expect(const char* Detail, bool Passed)
 		std::fprintf(stderr, "%s\n", Detail);
 	}
 	return Passed;
+}
+
+bool CheckWorkerGameClockCadence()
+{
+	constexpr u64 CalendarStart = 63113936400000;
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		WorkerFixedTickDriver Driver(Start);
+		WorkerGameClock Clock(CalendarStart, 10.f);
+		std::chrono::milliseconds Wall{};
+		std::vector<u64> Times;
+		u64 DeadlineTick = 0;
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			return Driver.Advance(Start + Wall, Paused, [&](u64 Tick) {
+				Valid &= Clock.Time() == CalendarStart + (Tick - 1) * 200;
+				Clock.Advance(Tick);
+				return true;
+			}, [&](u64 Tick) {
+				Times.push_back(Clock.Time());
+				if (!DeadlineTick && Clock.Time() - CalendarStart >= 1000)
+				{
+					DeadlineTick = Tick;
+				}
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [&](u64 Tick) {
+				Valid &= Clock.Time() == CalendarStart + Tick * 200;
+			}).has_value();
+		};
+
+		constexpr auto Duration = 160ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 80ms)
+			{
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(2000ms, false);
+				Valid &= Clock.Time() == CalendarStart + 800 && Times.size() == 4;
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		Valid &= DeadlineTick == 5;
+		return Times;
+	};
+
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(80ms, true);
+	return Expect("scaled game time reaches the same door deadline on tick five through catch-up and pauses",
+		Valid && Regular == CatchUp && Regular == Paused && Regular.size() == 8);
+}
+
+bool CheckWorkerGameClockFactorChanges()
+{
+	constexpr u64 CalendarStart = 63113936400000;
+	WorkerGameClock Clock(CalendarStart, .125f);
+	Clock.Advance(1);
+	bool Passed = Expect("one fractional tick preserves the integer calendar anchor",
+		Clock.Time() == CalendarStart + 2 && Clock.StartTime() == CalendarStart);
+	Clock.SetFactor(.375f);
+	Passed &= Expect("a factor change preserves the current game time and rebases its start",
+		Clock.Time() == CalendarStart + 2 && Clock.StartTime() == CalendarStart + 2 && Clock.Factor() == .375f);
+	Clock.Advance(2);
+	Clock.Advance(2);
+	Clock.Advance(1);
+	Passed &= Expect("only the next tick uses the new factor and the fraction survives the change",
+		Clock.Time() == CalendarStart + 10);
+	Clock.SetFactor(0.f);
+	Clock.Advance(3);
+	Passed &= Expect("a zero game-time factor freezes game time on active ticks", Clock.Time() == CalendarStart + 10);
+	Clock.SetTime(CalendarStart + 4000, 10.f);
+	Passed &= Expect("an explicit calendar jump takes effect at the current tick",
+		Clock.Time() == CalendarStart + 4000 && Clock.StartTime() == Clock.Time());
+	Clock.Advance(4);
+	Passed &= Expect("only future ticks advance the explicitly rebased calendar", Clock.Time() == CalendarStart + 4200);
+
+	Clock.SetFactor(-1.f);
+	Clock.SetFactor(std::numeric_limits<f32>::infinity());
+	Clock.SetTime(0, std::numeric_limits<f32>::quiet_NaN());
+	Clock.Advance(5);
+	Passed &= Expect("invalid rates leave the running calendar and its rate in effect",
+		Clock.Time() == CalendarStart + 4400 && Clock.Factor() == 10.f);
+	return Passed;
+}
+
+bool CheckWorkerGameClockLimits()
+{
+	constexpr u64 LastGameTime = (std::numeric_limits<u64>::max)();
+	WorkerGameClock NearEnd(LastGameTime - 100, 10.f);
+	NearEnd.Advance(1);
+	NearEnd.Advance(2);
+	bool Passed = Expect("advancing past the integer calendar limit cannot wrap the clock", NearEnd.Time() == LastGameTime);
+
+	WorkerGameClock LargeScale(0, (std::numeric_limits<f32>::max)());
+	LargeScale.Advance(1);
+	Passed &= Expect("large finite rates saturate before converting to integer time", LargeScale.Time() == LastGameTime);
+
+	WorkerGameClock InvalidRate(1000, std::numeric_limits<f32>::quiet_NaN());
+	InvalidRate.Advance(1);
+	Passed &= Expect("an invalid initial rate starts with a frozen game clock",
+		InvalidRate.Time() == 1000 && InvalidRate.Factor() == 0.f);
+	return Passed;
+}
+
+bool CheckWorkerGameClockFailedBoundary()
+{
+	WorkerFixedTickDriver Driver(Start);
+	WorkerGameClock Clock(32000, 10.f);
+	bool SawFailure = false;
+	const auto Update = Driver.Advance(Start + 80ms, false, [&](u64 Tick) {
+		if (Tick == 2)
+		{
+			SawFailure = true;
+			return false;
+		}
+		Clock.Advance(Tick);
+		return true;
+	}, NoOpPhase, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {});
+	return Expect("a refused boundary does not spend game time or publish the rejected tick",
+		SawFailure && !Update && Driver.CompletedTick() == 1 && Clock.Time() == 32200);
 }
 
 bool CheckSchedulerHandoff()
@@ -1206,6 +1328,10 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 
 bool Run()
 {
+	const bool GameClockCadence = CheckWorkerGameClockCadence();
+	const bool GameClockChanges = CheckWorkerGameClockFactorChanges();
+	const bool GameClockBoundary = CheckWorkerGameClockFailedBoundary();
+	const bool GameClockLimits = CheckWorkerGameClockLimits();
 	const bool Handoff = CheckSchedulerHandoff();
 	const bool Cadence = CheckWorkerCadence();
 	const bool Paused = CheckPauseAndFailure();
@@ -1233,7 +1359,8 @@ bool Run()
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
-	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
+	return CheckExclusiveExecution() && GameClockCadence && GameClockChanges && GameClockBoundary && GameClockLimits &&
+		Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
 		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate && PlanningElapsed && PlanningTurnGate;

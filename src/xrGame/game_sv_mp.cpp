@@ -1879,7 +1879,11 @@ void game_sv_mp::ReadOptions(shared_str &options)
 	float EnvTimeFactor						= float(atof(TimeFactor))*GetEnvironmentGameTimeFactor();
 
 	SetEnvironmentGameTimeFactor			(StartEnvGameTime,EnvTimeFactor);
-	SetGameTimeFactor						(StartEnvGameTime,g_fTimeFactor);
+
+	// Door scripts save the year as an offset from 2000, with zero reserved.
+	constexpr u32 WorkerCalendarYear = 2001;
+	const u64 StartGameTime = UsesWorkerGameClock() ? generate_time(WorkerCalendarYear, 1, 1, hours, mins, 0, 0) : StartEnvGameTime;
+	SetGameTimeFactor(StartGameTime, g_fTimeFactor);
 };
 
 static bool g_bConsoleCommandsCreated_MP = false;

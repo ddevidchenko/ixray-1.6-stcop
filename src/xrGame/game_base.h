@@ -4,6 +4,9 @@
 #include "alife_space.h"
 #include "gametype_chooser.h"
 #include "player_account.h"
+#include "Multiplayer/WorkerGameClock.h"
+
+#include <optional>
 
 #pragma pack(push,1)
 
@@ -205,6 +208,7 @@ public:
 //moved from game_sv_base (time routines)
 private:
 	// scripts
+	std::optional<Multiplayer::WorkerGameClock> WorkerClock;
 	u64								m_qwStartProcessorTime;
 	u64								m_qwStartGameTime;
 	float							m_fTimeFactor;
@@ -214,6 +218,10 @@ private:
 	float							m_fETimeFactor;
 	//-------------------------------------------------------
 public:
+
+	void EnableWorkerGameClock() noexcept;
+	void AdvanceWorkerGameClock(u64 Tick) noexcept;
+	[[nodiscard]] bool UsesWorkerGameClock() const noexcept { return WorkerClock.has_value(); }
 
 	virtual		ALife::_TIME_ID		GetStartGameTime		();
 	virtual		ALife::_TIME_ID		GetGameTime				();	

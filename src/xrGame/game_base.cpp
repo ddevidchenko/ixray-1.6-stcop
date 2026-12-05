@@ -281,8 +281,25 @@ void game_GameState::switch_Phase		(u32 new_phase)
 	m_start_time		= Level().timeServer();
 }
 
+void game_GameState::EnableWorkerGameClock() noexcept
+{
+	WorkerClock.emplace(m_qwStartGameTime, m_fTimeFactor);
+}
+
+void game_GameState::AdvanceWorkerGameClock(u64 Tick) noexcept
+{
+	if (WorkerClock)
+	{
+		WorkerClock->Advance(Tick);
+	}
+}
+
 ALife::_TIME_ID  game_GameState::GetStartGameTime()
 {
+	if (WorkerClock)
+	{
+		return WorkerClock->StartTime();
+	}
 	if (ai().get_alife() && ai().alife().initialized())
 		return(ai().alife().time_manager().start_game_time());
 
@@ -291,6 +308,10 @@ ALife::_TIME_ID  game_GameState::GetStartGameTime()
 
 ALife::_TIME_ID game_GameState::GetGameTime()
 {
+	if (WorkerClock)
+	{
+		return WorkerClock->Time();
+	}
 	if (ai().get_alife() && ai().alife().initialized())
 		return(ai().alife().time_manager().game_time());
 
@@ -299,6 +320,10 @@ ALife::_TIME_ID game_GameState::GetGameTime()
 
 float game_GameState::GetGameTimeFactor()
 {
+	if (WorkerClock)
+	{
+		return WorkerClock->Factor();
+	}
 	if (ai().get_alife() && ai().alife().initialized())
 		return(ai().alife().time_manager().time_factor());
 
@@ -307,6 +332,11 @@ float game_GameState::GetGameTimeFactor()
 
 void game_GameState::SetGameTimeFactor (const float fTimeFactor)
 {
+	if (WorkerClock)
+	{
+		WorkerClock->SetFactor(fTimeFactor);
+		return;
+	}
 	m_qwStartGameTime			= GetGameTime();
 	m_qwStartProcessorTime		= Level().timeServer_Async();
 	m_fTimeFactor				= fTimeFactor;
@@ -314,6 +344,11 @@ void game_GameState::SetGameTimeFactor (const float fTimeFactor)
 
 void game_GameState::SetGameTimeFactor	(ALife::_TIME_ID GameTime, const float fTimeFactor)
 {
+	if (WorkerClock)
+	{
+		WorkerClock->SetTime(GameTime, fTimeFactor);
+		return;
+	}
 	m_qwStartGameTime			= GameTime;
 	m_qwStartProcessorTime		= Level().timeServer_Async();
 	m_fTimeFactor				= fTimeFactor;

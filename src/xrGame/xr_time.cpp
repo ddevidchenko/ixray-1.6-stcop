@@ -14,6 +14,10 @@
 
 ALife::_TIME_ID __game_time()
 {
+	if (g_pGameLevel && Level().IsStandaloneMapWorker())
+	{
+		return Level().GetGameTime();
+	}
 	return	(ai().get_alife() ? ai().alife().time().game_time() : Level().GetGameTime());
 }
 u32 get_time()

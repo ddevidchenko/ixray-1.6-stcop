@@ -8,12 +8,12 @@ endif()
 
 find_program(IXRAY_LUA_TEST_EXECUTABLE NAMES luajit)
 if(IXRAY_LUA_TEST_EXECUTABLE)
-    cmake_path(SET asset_root NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
     foreach(asset_variant IN ITEMS gamedata gamedata_cs gamedata_coc)
+        cmake_path(SET logic_script NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../${asset_variant}/scripts/xr_logic.script")
         add_test(NAME Multiplayer.WorkerDoorScriptTiming.${asset_variant}
-            COMMAND "${IXRAY_LUA_TEST_EXECUTABLE}"
+            COMMAND "${IXRAY_LUA_TEST_EXECUTABLE}" -joff
                 "${CMAKE_CURRENT_SOURCE_DIR}/WorkerDoorScriptTimingTests.lua"
-                "${asset_root}/${asset_variant}/scripts/xr_logic.script"
+                "${logic_script}"
                 "${asset_variant}")
         set_tests_properties(Multiplayer.WorkerDoorScriptTiming.${asset_variant} PROPERTIES LABELS multiplayer)
     endforeach()

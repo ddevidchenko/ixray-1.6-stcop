@@ -160,8 +160,19 @@ expect(due(100, "ph_door@open"), true, "legacy save expires at the rebased worke
 simulation, frame, game_seconds = epoch + 100, 2030, 800
 state = fresh()
 activate("ph_door@closed", false)
-game_seconds = 802
-expect(due(2, "ph_door@open", "on_game_timer"), true, "game-time conditions still use game time")
+frame = frame + 5000
+expect(due(1, "ph_door@open", "on_game_timer"), false, "a paused door game timer ignores wall time")
+simulation, game_seconds = simulation + 80, 800.8
+expect(due(1, "ph_door@open", "on_game_timer"), false, "door waits through the previous scaled game tick")
+local game_saved = save(-80)
+simulation = epoch
+state = load(game_saved)
+activate(state.loaded_active_section, true)
+expect(state.activation_game_time.seconds, 800, "the game timer retains its absolute start on reload")
+expect(due(1, "ph_door@open", "on_game_timer"), false, "a reload preserves the remaining game-time delay")
+simulation, game_seconds = simulation + 20, 801
+expect(due(1, "ph_door@open", "on_game_timer"), true, "door uses the scaled game-time deadline")
+expect(state.activation_game_time.seconds, game_seconds, "the next section stamps the current game time")
 expect(state.activation_time, simulation, "a game-time transition also stamps the worker clock")
 
 local reads = clock_reads

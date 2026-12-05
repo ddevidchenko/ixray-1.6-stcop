@@ -64,6 +64,16 @@ COOP-003 coordinator phase=worker-exchange-failed map=1 incarnation=1
 COOP-003 coordinator phase=worker-stop-confirmed map=1 incarnation=1
 COOP-003 coordinator phase=assigned peer=41 transport=9 profile=1 life=1 map=0 incarnation=1 lease=3 epoch=10
 '@
+$RecoveryHost = $Workers + "`n" + @'
+COOP-003 coordinator phase=checkpoint-post-commit profile=1 life=1 destination=1 incarnation=1 lease=2 arrival=2
+COOP-003 coordinator phase=worker-exchange-failed map=1 incarnation=1
+COOP-003 coordinator phase=worker-stop-confirmed map=1 incarnation=1
+COOP-003 coordinator phase=worker-started map=1 incarnation=2 pid=103
+COOP-003 coordinator phase=worker-replaced map=1 incarnation=2
+COOP-003 coordinator phase=assigned peer=41 transport=9 profile=1 life=1 map=1 incarnation=2 lease=3 epoch=10
+COOP-003 coordinator phase=portal-requested source=1 destination=0 arrival=3 profile=1
+COOP-003 coordinator phase=assigned peer=41 transport=9 profile=1 life=1 map=0 incarnation=1 lease=4 epoch=11
+'@
 $Target = (New-TravelScope $Maps[1] 10 7 8 2 1 1) + "`nCOOP-003 rendered LAN phase=motion owner=1 body=7 generation=8 tick=25"
 $AtSource = (New-TravelScope $Map 11 7 11 3 0 3) + "`nCOOP-003 rendered LAN phase=motion owner=1 body=9 generation=10 tick=81"
 $ReunionClient = @($FirstLog, $Target, $AtSource) -join "`n"
@@ -78,7 +88,7 @@ COOP-003 rendered LAN phase=motion owner=2 body=7 generation=11 tick=83
 $Stayer = @($SecondLog, $ReplicaEvents) -join "`n"
 $Evidence = Get-CoopTravelEvidence $ReunionHost $ReunionClient $Stayer $Maps
 Assert-Result ($Evidence -and $Evidence.traveller.Count -eq 3 -and $Evidence.stayer.baseline -eq 2) 'The traveller rejoins on its original transport while B keeps its baseline.'
-$Evidence = Get-CoopTravelEvidence $RollbackHost $RollbackClient $Stayer $Maps -Rollback
+$Evidence = Get-CoopTravelEvidence $RollbackHost $RollbackClient $Stayer $Maps -Scenario Rollback
 Assert-Result ($Evidence -and $Evidence.traveller.Count -eq 2 -and $Evidence.fault.destination -eq 1) 'A confirmed destination exit before commit yields a fresh source assignment on the same connection.'
 foreach ($InvalidHost in @(
     $ReunionHost.Replace('transport=9 profile=1 life=1 map=1', 'transport=12 profile=1 life=1 map=1'),
@@ -111,20 +121,47 @@ foreach ($InvalidRollback in @(
     ($RollbackHost + "`nCOOP-003 coordinator phase=worker-exchange-failed map=0 incarnation=1"),
     ($RollbackHost + "`nCOOP-003 coordinator phase=assigned peer=41 transport=9 profile=1 life=1 map=1 incarnation=1 lease=4 epoch=11")
 )) {
-    Assert-Result (!(Get-CoopTravelEvidence $InvalidRollback $RollbackClient $Stayer $Maps -Rollback)) 'Rollback requires the named destination process to exit before reassignment and forbids a destination assignment.'
+    Assert-Result (!(Get-CoopTravelEvidence $InvalidRollback $RollbackClient $Stayer $Maps -Scenario Rollback)) 'Rollback requires the named destination process to exit before reassignment and forbids a destination assignment.'
 }
+$RecoveredTarget = $Target.Replace('lease=2', 'lease=3').Replace('incarnation=1', 'incarnation=2')
+$RecoveryClient = @($FirstLog, $RecoveredTarget, $AtSource.Replace('lease=3', 'lease=4')) -join "`n"
+$Evidence = Get-CoopTravelEvidence $RecoveryHost $RecoveryClient $Stayer $Maps -Scenario Recovery
+Assert-Result ($Evidence -and $Evidence.traveller[1].incarnation -eq 2 -and $Evidence.stayer.baseline -eq 2 -and
+    $Evidence.fault.committedLease -eq 2 -and $Evidence.fault.replacementPid -eq 103) 'Post-commit recovery uses a fresh destination process and reassigns the original connection.'
+foreach ($InvalidRecovery in @(
+    $RecoveryHost.Replace('phase=checkpoint-post-commit', 'phase=checkpoint-pre-commit'),
+    $RecoveryHost.Replace('lease=2 arrival=2', 'lease=2 arrival=1'),
+    $RecoveryHost.Replace('lease=2 arrival=2', 'lease=3 arrival=2'),
+    $RecoveryHost.Replace('incarnation=2 pid=103', 'incarnation=2 pid=102'),
+    $RecoveryHost.Replace('phase=worker-replaced map=1 incarnation=2', 'phase=worker-replaced map=1 incarnation=1'),
+    $RecoveryHost.Replace('phase=worker-stop-confirmed map=1 incarnation=1', 'phase=worker-stop-confirmed map=1 incarnation=2'),
+    $RecoveryHost.Replace('map=1 incarnation=2 lease=3 epoch=10', 'map=1 incarnation=1 lease=3 epoch=10'),
+    $RecoveryHost.Replace('transport=9 profile=1 life=1 map=1 incarnation=2', 'transport=12 profile=1 life=1 map=1 incarnation=2'),
+    ($RecoveryHost.Replace("`nCOOP-003 coordinator phase=worker-stop-confirmed map=1 incarnation=1", '') +
+        "`nCOOP-003 coordinator phase=worker-stop-confirmed map=1 incarnation=1"),
+    ($RecoveryHost + "`nCOOP-003 coordinator phase=assigned peer=41 transport=9 profile=1 life=1 map=1 incarnation=1 lease=2 epoch=10")
+)) {
+    Assert-Result (!(Get-CoopTravelEvidence $InvalidRecovery $RecoveryClient $Stayer $Maps -Scenario Recovery)) 'Recovery rejects a wrong commit, process, assignment, or event order.'
+}
+Assert-Result (!(Get-CoopTravelEvidence $RecoveryHost $ReunionClient $Stayer $Maps -Scenario Recovery)) 'The recovered client must render and bind the replacement incarnation.'
+Assert-Result (!(Get-CoopTravelEvidence $RecoveryHost $RecoveryClient ($Stayer + "`n" + $SecondLog) $Maps -Scenario Recovery)) 'The staying client must retain its original baseline during recovery.'
 $TravelArguments = @(New-CoopTravelCoordinatorArguments 'C:\W0 build\xrServerCLI.exe' $Maps @(2, 3))
-$RollbackArguments = @(New-CoopTravelCoordinatorArguments 'C:\W0 build\xrServerCLI.exe' $Maps @(2, 3) -Rollback)
+$RollbackArguments = @(New-CoopTravelCoordinatorArguments 'C:\W0 build\xrServerCLI.exe' $Maps @(2, 3) -Scenario Rollback)
+$RecoveryArguments = @(New-CoopTravelCoordinatorArguments 'C:\W0 build\xrServerCLI.exe' $Maps @(2, 3) -Scenario Recovery)
 $Expected = '--listen|127.0.0.1|0|--run-for-ms|360000|--map-version|1.0|--portal|mp_coop_source:exit_to_target:mp_coop_target:2|--portal|mp_coop_target:exit_to_source:mp_coop_source:3|"C:\W0 build\xrServerCLI.exe"|mp_coop_source|mp_coop_target'
 Assert-Result (($TravelArguments -join '|') -ceq $Expected) 'The checkpoint must pass both real portal routes, in order, and quote the server path.'
 Assert-Result (($RollbackArguments -join '|') -ceq $Expected.Replace('1.0|--portal', '1.0|--checkpoint-rollback|--portal')) 'Only the rollback run injects the pre-commit fault.'
+Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--portal', '1.0|--checkpoint-recovery|--portal')) 'Only the recovery run injects the post-commit fault.'
 
 & {
     $Temp = Join-Path ([IO.Path]::GetTempPath()) "coop-rendered-travel-$([guid]::NewGuid().ToString('N'))"
     try {
-        foreach ($Rollback in @($false, $true)) {
-            $Runtime = Join-Path $Temp "runtime-$Rollback"
-            $Bundle = Join-Path $Temp "bundle-$Rollback"
+        foreach ($Scenario in @('Reunion', 'Rollback', 'Recovery')) {
+            $Runtime = Join-Path $Temp "runtime-$Scenario"
+            $Bundle = Join-Path $Temp "bundle-$Scenario"
+            $DestLog = if ($Scenario -eq 'Recovery') { $RecoveredTarget } else { $Target }
+            $FinalTraveller = switch ($Scenario) { 'Rollback' { $RollbackClient } 'Recovery' { $RecoveryClient } default { $ReunionClient } }
+            $FinalHost = switch ($Scenario) { 'Rollback' { $RollbackHost } 'Recovery' { $RecoveryHost } default { $ReunionHost } }
             $Journal = New-Item -ItemType Directory -Path (Join-Path $Runtime 'coop-survivors-45') -Force
             Set-Content -LiteralPath (Join-Path $Journal.FullName '1-1.ctj') -Value 'fixture'
             Set-Content -LiteralPath (Join-Path $Journal.FullName '2-1.ctj') -Value 'fixture'
@@ -143,8 +180,8 @@ Assert-Result (($RollbackArguments -join '|') -ceq $Expected.Replace('1.0|--port
             function Get-W0Log($Path) {
                 switch -CaseSensitive ($Path) {
                     'client-a' {
-                        if ($State.phase -eq 'split') { return "$FirstLog`n$Target" }
-                        if ($State.phase -eq 'reunion') { return $(if ($Rollback) { $RollbackClient } else { $ReunionClient }) }
+                        if ($State.phase -eq 'split') { return "$FirstLog`n$DestLog" }
+                        if ($State.phase -eq 'reunion') { return $FinalTraveller }
                         return $FirstLog
                     }
                     'client-b' {
@@ -153,10 +190,10 @@ Assert-Result (($RollbackArguments -join '|') -ceq $Expected.Replace('1.0|--port
                         return $SecondLog
                     }
                     default {
-                        if ($Path -like '*coop-native-coordinator-fixture.log') {
-                            return ($Maps | ForEach-Object { "COOP-003 map worker ready: map=$_ clients=0" }) -join "`n"
+                        if ($Path -cmatch '^coop-native-coordinator-45-([01])(?:-2)?$') {
+                            return "COOP-003 map worker ready: map=$($Maps[[int] $Matches[1]]) clients=0"
                         }
-                        return $(if ($Rollback) { $RollbackHost } else { $ReunionHost }) + "`nCOOP-003 coordinator phase=stopped"
+                        return $FinalHost + "`nCOOP-003 coordinator phase=stopped"
                     }
                 }
             }
@@ -172,7 +209,7 @@ Assert-Result (($RollbackArguments -join '|') -ceq $Expected.Replace('1.0|--port
                     }
                     'coordinator and worker shutdown' {
                         $State.children[0].process.HasExited = $true
-                        $State.children[0].process.ExitCode = [int][bool] $Rollback
+                        $State.children[0].process.ExitCode = [int] ($Scenario -ne 'Reunion')
                     }
                 }
                 Assert-Result ([bool] (& $Condition)) "The scripted fixture did not satisfy $Name."
@@ -182,8 +219,8 @@ Assert-Result (($RollbackArguments -join '|') -ceq $Expected.Replace('1.0|--port
                 Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-native-coordinator-fixture.log') -Value 'worker log fixture'
             }
             $Config = @{ serverTimeoutSeconds = 120; clientTimeoutSeconds = 180 }
-            $Actual = Invoke-CoopRenderedTravelCheckpoint $Runtime $Maps @(2, 3) $Temp $Config -Rollback:$Rollback
-            $Expected = if ($Rollback) { 'coop_rendered_rollback_passed' } else { 'coop_rendered_reunion_passed' }
+            $Actual = Invoke-CoopRenderedTravelCheckpoint $Runtime $Maps @(2, 3) $Temp $Config -Scenario $Scenario
+            $Expected = "coop_rendered_$($Scenario.ToLowerInvariant())_passed"
             Assert-Result ($Actual -ceq $Expected -and $State.cleaned -and $Report.runtime.evidence.landmarksObserved) 'The runner must finish the selected path and collect its three owned processes.'
             Assert-Result (Test-Path -LiteralPath (Join-Path $Bundle 'coop-survivors-45/1-1.ctj')) 'The runner must retain the traveller journal in the results bundle.'
         }

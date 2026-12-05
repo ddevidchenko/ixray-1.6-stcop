@@ -373,6 +373,23 @@ std::optional<MapWorker> LanAdmissions::PendingDestination(TransferSubject Survi
 	return {};
 }
 
+bool LanAdmissions::IsCommittedActivation(const WorkerCommand& Command) const noexcept
+{
+	if (Command.Operation != WorkerOperation::Activate)
+	{
+		return false;
+	}
+	return std::ranges::any_of(Residents, [&](const auto& Entry) {
+		if (!Entry || Entry->Quarantined || Entry->InFlight != Command || Entry->Transfer.State().NextCommand() != Command)
+		{
+			return false;
+		}
+		const auto& Commit = Entry->Transfer.LastCommit();
+		return Commit && Commit->Subject == Command.Subject && Commit->Transfer == Command.Transfer &&
+			Commit->Destination == Command.Lease && Commit->Arrival == Command.Arrival && Commit->Snapshot == Command.Snapshot;
+	});
+}
+
 void LanAdmissions::CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept
 {
 	for (auto& Entry : Residents)

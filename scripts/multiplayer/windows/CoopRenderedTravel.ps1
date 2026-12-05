@@ -19,7 +19,10 @@ function Get-CoopTravelReplicaEvents {
 }
 
 function Get-CoopTravelEvidence {
-    param([string] $CoordinatorLog, [string] $TravellerLog, [string] $StayerLog, [string[]] $Maps, [switch] $Rollback)
+    param([string] $CoordinatorLog, [string] $TravellerLog, [string] $StayerLog, [string[]] $Maps, [ValidateSet('Reunion', 'Rollback', 'Recovery')][string] $Scenario = 'Reunion')
+    $Rollback = $Scenario -eq 'Rollback'
+    $Recovery = $Scenario -eq 'Recovery'
+    $WorkerCount = if ($Recovery) { 3 } else { 2 }
     $ClientFailure = '(?m)^(?:! )?COOP-003 rendered LAN phase=(?:disconnected|load-failed|connect-failed)\r?$'
     if ($TravellerLog -cmatch $ClientFailure -or $StayerLog -cmatch $ClientFailure) { return }
     $Traveller = @(Get-CoopTravelScopes $TravellerLog)
@@ -28,8 +31,8 @@ function Get-CoopTravelEvidence {
     $Assigned = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=assigned peer=(?<peer>[1-9]\d*) transport=(?<transport>[1-9]\d*) profile=(?<profile>[1-9]\d*) life=(?<life>[1-9]\d*) map=(?<worker>\d+) incarnation=(?<incarnation>[1-9]\d*) lease=(?<lease>[1-9]\d*) epoch=(?<epoch>[1-9]\d*)\r?$')
     $Procs = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=worker-started map=(?<worker>\d+) incarnation=(?<incarnation>[1-9]\d*) pid=(?<pid>[1-9]\d*)\r?$')
     if ($Traveller.Count -ne $Route.Count -or $Stayer.Count -ne 1 -or $Assigned.Count -ne ($Route.Count + 1) -or
-        $Procs.Count -ne 2 -or $Procs[0].Groups['worker'].Value -cne '0' -or $Procs[1].Groups['worker'].Value -cne '1' -or
-        $Procs[0].Groups['pid'].Value -ceq $Procs[1].Groups['pid'].Value -or
+        $Procs.Count -ne $WorkerCount -or $Procs[0].Groups['worker'].Value -cne '0' -or $Procs[1].Groups['worker'].Value -cne '1' -or
+        @($Procs | ForEach-Object { $_.Groups['pid'].Value } | Sort-Object -Unique).Count -ne $WorkerCount -or
         [regex]::Matches($TravellerLog, '(?m)^COOP-003 rendered LAN phase=loaded ').Count -ne $Route.Count -or
         [regex]::Matches($StayerLog, '(?m)^COOP-003 rendered LAN phase=loaded ').Count -ne 1) { return }
     $A = $Traveller[0].ready
@@ -46,13 +49,15 @@ function Get-CoopTravelEvidence {
     $Workers = @($Procs | ForEach-Object {
         [ordered] @{ map = [uint32] $_.Groups['worker'].Value; incarnation = [uint64] $_.Groups['incarnation'].Value; pid = [uint64] $_.Groups['pid'].Value }
     })
+    if ($Recovery -and ($Workers[2].map -ne 1 -or $Workers[2].incarnation -ne $Workers[1].incarnation + 1)) { return }
     for ($Index = 0; $Index -lt $Scopes.Count; ++$Index) {
         $Ready = $Scopes[$Index].ready
         $Peer = $Assigned[$Index].Groups
         $Binding = $(if ($Index -eq 1) { $Assigned[1] } else { $Assigned[0] }).Groups
         $MapIndex = if ($Index -le 1) { 0 } else { $Route[$Index - 1] }
+        $WorkerIndex = if ($Recovery -and $MapIndex -eq 1) { 2 } else { $MapIndex }
         if ($Ready.worker -ne $MapIndex -or $Ready.map -cne $Maps[$MapIndex] -or
-            $Ready.incarnation -ne $Workers[$MapIndex].incarnation -or
+            $Ready.incarnation -ne $Workers[$WorkerIndex].incarnation -or
             $Ready.world -ne $A.world -or $Ready.worldEpoch -ne $A.worldEpoch) { return }
         foreach ($Field in @('profile', 'worker', 'incarnation', 'lease', 'epoch')) {
             if ($Ready[$Field] -ne [uint64] $Peer[$Field].Value) { return }
@@ -68,7 +73,9 @@ function Get-CoopTravelEvidence {
     }
 
     $Requests = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=portal-requested source=(\d+) destination=(\d+) arrival=([1-9]\d*) profile=([1-9]\d*)\r?$')
-    $Cuts = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=checkpoint-pre-commit profile=([1-9]\d*) life=([1-9]\d*) source=(\d+) incarnation=([1-9]\d*) lease=([1-9]\d*) destination=(\d+) destination_incarnation=([1-9]\d*)\r?$')
+    $PreCommit = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=checkpoint-pre-commit profile=([1-9]\d*) life=([1-9]\d*) source=(\d+) incarnation=([1-9]\d*) lease=([1-9]\d*) destination=(\d+) destination_incarnation=([1-9]\d*)\r?$')
+    $PostCommit = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=checkpoint-post-commit profile=([1-9]\d*) life=([1-9]\d*) destination=(\d+) incarnation=([1-9]\d*) lease=([1-9]\d*) arrival=([1-9]\d*)\r?$')
+    $Replacements = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=worker-replaced map=(\d+) incarnation=([1-9]\d*)\r?$')
     $Stops = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=worker-stop-confirmed map=(\d+) incarnation=([1-9]\d*)\r?$')
     $Failures = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=worker-(?:exchange-failed|exited) map=(\d+)(?: exit=-?\d+)? incarnation=([1-9]\d*)\r?$')
     if ($Requests.Count -ne $(if ($Rollback) { 1 } else { 2 })) { return }
@@ -79,19 +86,42 @@ function Get-CoopTravelEvidence {
             $Request.Index -ge $Assigned[$Index + 2].Index) { return }
     }
     $Fault = $null
-    if ($Rollback) {
-        if ($Cuts.Count -ne 1 -or $Stops.Count -ne 1 -or $Failures.Count -ne 1 -or $Requests[0].Index -ge $Cuts[0].Index -or
-            $Cuts[0].Index -ge $Failures[0].Index -or $Failures[0].Index -ge $Stops[0].Index -or
-            $Stops[0].Index -ge $Assigned[2].Index) { return }
-        $Cut = $Cuts[0].Groups
-        if ([uint64] $Cut[1].Value -ne $A.profile -or [uint64] $Cut[2].Value -ne $A.life -or $Cut[3].Value -cne '0' -or
-            [uint64] $Cut[4].Value -ne $A.incarnation -or [uint64] $Cut[5].Value -ne $A.lease -or $Cut[6].Value -cne '1' -or
-            [uint64] $Cut[7].Value -ne $Workers[1].incarnation -or $Stops[0].Groups[1].Value -cne '1' -or
-            $Stops[0].Groups[2].Value -cne $Cut[7].Value -or $Failures[0].Groups[1].Value -cne '1' -or
-            $Failures[0].Groups[2].Value -cne $Cut[7].Value) { return }
-        $Fault = [ordered] @{ destination = 1; incarnation = $Workers[1].incarnation; pid = $Workers[1].pid; fencedLease = $A.lease }
+    if ($Rollback -or $Recovery) {
+        if ($PreCommit.Count -ne [int] $Rollback -or $PostCommit.Count -ne [int] $Recovery -or
+            $Replacements.Count -ne [int] $Recovery -or $Stops.Count -ne 1 -or $Failures.Count -ne 1) { return }
+        $Cut = if ($Rollback) { $PreCommit[0] } else { $PostCommit[0] }
+        $Record = $Cut.Groups
+        if ($Requests[0].Index -ge $Cut.Index -or $Cut.Index -ge $Failures[0].Index -or
+            $Failures[0].Index -ge $Stops[0].Index -or $Stops[0].Index -ge $Assigned[2].Index -or
+            [uint64] $Record[1].Value -ne $A.profile -or [uint64] $Record[2].Value -ne $A.life -or
+            $Stops[0].Groups[1].Value -cne '1' -or $Failures[0].Groups[1].Value -cne '1' -or
+            [uint64] $Stops[0].Groups[2].Value -ne $Workers[1].incarnation -or
+            [uint64] $Failures[0].Groups[2].Value -ne $Workers[1].incarnation) { return }
+        $Fault = [ordered] @{ destination = 1; incarnation = $Workers[1].incarnation; pid = $Workers[1].pid }
+        if ($Rollback) {
+            if ($Record[3].Value -cne '0' -or [uint64] $Record[4].Value -ne $A.incarnation -or
+                [uint64] $Record[5].Value -ne $A.lease -or $Record[6].Value -cne '1' -or
+                [uint64] $Record[7].Value -ne $Workers[1].incarnation) { return }
+            $Fault.stage = 'pre-commit'
+            $Fault.fencedLease = $A.lease
+        }
+        else {
+            $Replacement = $Replacements[0]
+            $Target = $Traveller[1].ready
+            $CommittedLease = [uint64] $Record[5].Value
+            if ($Record[3].Value -cne '1' -or [uint64] $Record[4].Value -ne $Workers[1].incarnation -or
+                $CommittedLease -le $A.lease -or $CommittedLease -ge $Target.lease -or
+                $Record[6].Value -cne $Requests[0].Groups[3].Value -or $Replacement.Groups[1].Value -cne '1' -or
+                [uint64] $Replacement.Groups[2].Value -ne $Target.incarnation -or $Stops[0].Index -ge $Procs[2].Index -or
+                $Procs[2].Index -ge $Replacement.Index -or $Replacement.Index -ge $Assigned[2].Index) { return }
+            $Fault.stage = 'post-commit'
+            $Fault.committedLease = $CommittedLease
+            $Fault.arrival = [uint32] $Record[6].Value
+            $Fault.replacementIncarnation = $Target.incarnation
+            $Fault.replacementPid = $Workers[2].pid
+        }
     }
-    elseif ($Cuts.Count -or $Stops.Count -or $Failures.Count) {
+    elseif ($PreCommit.Count -or $PostCommit.Count -or $Stops.Count -or $Failures.Count -or $Replacements.Count) {
         return
     }
 
@@ -122,23 +152,28 @@ function Get-CoopTravelEvidence {
 }
 
 function New-CoopTravelCoordinatorArguments {
-    param([string] $Server, [string[]] $Maps, [uint32[]] $Arrivals, [switch] $Rollback)
+    param([string] $Server, [string[]] $Maps, [uint32[]] $Arrivals, [ValidateSet('Reunion', 'Rollback', 'Recovery')][string] $Scenario = 'Reunion')
     @('--listen', '127.0.0.1', '0', '--run-for-ms', '360000', '--map-version', '1.0')
-    if ($Rollback) { '--checkpoint-rollback' }
+    switch ($Scenario) {
+        'Rollback' { '--checkpoint-rollback' }
+        'Recovery' { '--checkpoint-recovery' }
+    }
     @('--portal', "$($Maps[0]):exit_to_target:$($Maps[1]):$($Arrivals[0])",
         '--portal', "$($Maps[1]):exit_to_source:$($Maps[0]):$($Arrivals[1])",
         ('"' + $Server + '"'), $Maps[0], $Maps[1])
 }
 
 function Invoke-CoopRenderedTravelCheckpoint {
-    param([string] $Runtime, [string[]] $Maps, [uint32[]] $Arrivals, [string] $BinaryDirectory, $Config, [switch] $Rollback)
+    param([string] $Runtime, [string[]] $Maps, [uint32[]] $Arrivals, [string] $BinaryDirectory, $Config, [ValidateSet('Reunion', 'Rollback', 'Recovery')][string] $Scenario = 'Reunion')
+    $Rollback = $Scenario -eq 'Rollback'
+    $Recovery = $Scenario -eq 'Recovery'
     $Report.nativeTwoMap.stage = 'rendered two-map LAN checkpoint'
     $Report.runtime = [ordered] @{ stage = 'starting rendered co-op'; processes = @(); timedOut = $false; evidence = $null }
     $Children = @()
     try {
         $Server = Join-Path $BinaryDirectory 'xrServerCLI.exe'
         $Client = Join-Path $BinaryDirectory 'xrEngine.exe'
-        $Arguments = New-CoopTravelCoordinatorArguments $Server $Maps $Arrivals -Rollback:$Rollback
+        $Arguments = New-CoopTravelCoordinatorArguments $Server $Maps $Arrivals -Scenario $Scenario
         $Coordinator = Start-W0Process 'coordinator' (Join-Path $BinaryDirectory 'CoopCoordinator.exe') $Arguments $Runtime -Standalone
         $Children += $Coordinator
         $CoordinatorOutput = Join-Path $Bundle $Coordinator.entry.stdout
@@ -171,6 +206,9 @@ function Invoke-CoopRenderedTravelCheckpoint {
                 @(Get-CoopRenderedMotion (& $ReadLog $Second) $B $A).Count -gt 0
         } $Children
         Write-Host 'Walk A into the source portal. Keep both game windows open.'
+        if ($Recovery) {
+            Write-Host 'The coordinator will stop the first destination worker and reopen the destination on its replacement. Keep A connected.'
+        }
         if ($Rollback) {
             Wait-W0Evidence 'client A renders a recovered source assignment' $Config.clientTimeoutSeconds {
                 $Scopes = @(Get-CoopTravelScopes (& $ReadLog $First))
@@ -181,7 +219,8 @@ function Invoke-CoopRenderedTravelCheckpoint {
         else {
             Wait-W0Evidence 'client A renders the destination assignment' $Config.clientTimeoutSeconds {
                 $Scopes = @(Get-CoopTravelScopes (& $ReadLog $First))
-                $Scopes.Count -eq 2 -and $Scopes[1].ready.map -ceq $Maps[1]
+                $Scopes.Count -eq 2 -and $Scopes[1].ready.map -ceq $Maps[1] -and
+                    (!$Recovery -or $Scopes[1].ready.incarnation -gt 1)
             } $Children
             Write-Host 'Check A shows the destination and B shows the source. Move each client away from the portals while split.'
             Wait-W0Evidence 'both clients move on separate maps' 80 {
@@ -196,11 +235,11 @@ function Invoke-CoopRenderedTravelCheckpoint {
         }
 
         Wait-W0Evidence 'same-connection reassignment and mutual movement on the source' 80 {
-            Get-CoopTravelEvidence (Get-W0Log $CoordinatorOutput) (& $ReadLog $First) (& $ReadLog $Second) $Maps -Rollback:$Rollback
+            Get-CoopTravelEvidence (Get-W0Log $CoordinatorOutput) (& $ReadLog $First) (& $ReadLog $Second) $Maps -Scenario $Scenario
         } $Children
         $TravellerLog = & $ReadLog $First
         $StayerLog = & $ReadLog $Second
-        $Evidence = Get-CoopTravelEvidence (Get-W0Log $CoordinatorOutput) $TravellerLog $StayerLog $Maps -Rollback:$Rollback
+        $Evidence = Get-CoopTravelEvidence (Get-W0Log $CoordinatorOutput) $TravellerLog $StayerLog $Maps -Scenario $Scenario
         $ExpectedArrivals = if ($Rollback) { @($Arrivals[0]) } else { $Arrivals }
         if (!$Evidence -or (Compare-Object @($Evidence.portals.arrival) $ExpectedArrivals -SyncWindow 0)) {
             throw 'The recorded travel must use the configured portal arrivals.'
@@ -226,22 +265,24 @@ function Invoke-CoopRenderedTravelCheckpoint {
         Wait-W0Evidence 'both clients close' 45 { $First.process.HasExited -and $Second.process.HasExited } @($Coordinator)
         if ($First.process.ExitCode -ne 0 -or $Second.process.ExitCode -ne 0) { throw 'A rendered client did not exit cleanly.' }
         Wait-W0Evidence 'coordinator and worker shutdown' 360 { $Coordinator.process.HasExited } @()
-        $ExpectedExit = [int] $Rollback.IsPresent
+        $ExpectedExit = [int] ($Scenario -ne 'Reunion')
         $FinalLog = Get-W0Log $CoordinatorOutput
         if ($Coordinator.process.ExitCode -ne $ExpectedExit -or $FinalLog -cnotmatch '(?m)^COOP-003 coordinator phase=stopped\r?$') {
             throw "Expected an orderly coordinator shutdown with exit code $ExpectedExit."
         }
-        if (!(Get-CoopTravelEvidence $FinalLog $TravellerLog $StayerLog $Maps -Rollback:$Rollback)) {
+        if (!(Get-CoopTravelEvidence $FinalLog $TravellerLog $StayerLog $Maps -Scenario $Scenario)) {
             throw 'The completed coordinator log contains unexpected assignments or worker failures.'
         }
-        Copy-CoopNativeWorkerLogs $Runtime
-        $WorkerLog = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-coordinator-*' |
-            ForEach-Object { Get-W0Log $_.FullName }) -join [Environment]::NewLine
-        $ReadyMaps = @([regex]::Matches($WorkerLog, '(?m)^COOP-003 map worker ready: map=([a-z0-9_-]+) clients=0\r?$') |
-            ForEach-Object { $_.Groups[1].Value })
-        if ($ReadyMaps.Count -ne 2 -or (Compare-Object $Maps $ReadyMaps -CaseSensitive) -or
-            $WorkerLog -cmatch '\[SteamNetServer\] created on port|\[SteamNetClient\] Connecting to server at') {
-            throw 'Expected two native workers with no network peers.'
+        foreach ($Worker in $Evidence.workers) {
+            $Overlay = "coop-native-coordinator-$($A.world)-$($Worker.map)"
+            if ($Worker.incarnation -ne 1) { $Overlay += "-$($Worker.incarnation)" }
+            $Path = Get-W0EngineLog $Runtime $Overlay
+            $WorkerLog = if ($Path) { Get-W0Log $Path } else { '' }
+            $Map = [regex]::Escape($Maps[$Worker.map])
+            if ([regex]::Matches($WorkerLog, "(?m)^COOP-003 map worker ready: map=$Map clients=0\r?$").Count -ne 1 -or
+                $WorkerLog -cmatch '\[SteamNetServer\] created on port|\[SteamNetClient\] Connecting to server at') {
+                throw "Expected a native worker with no network peers in $Overlay."
+            }
         }
         $Evidence.clientlessWorkers = $true
         $Journal = "coop-survivors-$($A.world)"
@@ -253,8 +294,7 @@ function Invoke-CoopRenderedTravelCheckpoint {
         $Evidence.journalDirectory = $Journal
         $Report.nativeTwoMap.stage = 'rendered travel checkpoint complete'
         $Report.runtime.stage = 'complete'
-        if ($Rollback) { return 'coop_rendered_rollback_passed' }
-        return 'coop_rendered_reunion_passed'
+        return "coop_rendered_$($Scenario.ToLowerInvariant())_passed"
     }
     finally {
         try { Complete-W0Processes $Children $Runtime }

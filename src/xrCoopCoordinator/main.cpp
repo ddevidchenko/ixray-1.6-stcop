@@ -28,6 +28,8 @@ using namespace Multiplayer::Coop;
 using namespace Multiplayer::Coop::Ipc;
 namespace fs = std::filesystem;
 
+enum class CheckpointFault { None, BeforeCommit, AfterCommit };
+
 struct Options
 {
 	SteamNetworkingIPAddr Address{};
@@ -36,7 +38,7 @@ struct Options
 	xr_string_view MapVersion;
 	std::vector<std::string> Maps;
 	PortalRoutes Routes;
-	bool CheckpointRollback = false;
+	CheckpointFault Fault = CheckpointFault::None;
 };
 
 volatile std::sig_atomic_t g_StopRequested = 0;
@@ -84,7 +86,12 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 	}
 	if (Index < Count && xr_string_view(Args[Index]) == "--checkpoint-rollback")
 	{
-		Settings.CheckpointRollback = true;
+		Settings.Fault = CheckpointFault::BeforeCommit;
+		++Index;
+	}
+	else if (Index < Count && xr_string_view(Args[Index]) == "--checkpoint-recovery")
+	{
+		Settings.Fault = CheckpointFault::AfterCommit;
 		++Index;
 	}
 	std::vector<xr_string_view> PortalSpecifications;
@@ -112,7 +119,7 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		}
 		Settings.Maps.emplace_back(Map);
 	}
-	if (Settings.CheckpointRollback && (Settings.Address.GetIPv4() != LoopbackIPv4 || !Settings.RunTimeMs ||
+	if (Settings.Fault != CheckpointFault::None && (Settings.Address.GetIPv4() != LoopbackIPv4 || !Settings.RunTimeMs ||
 		Settings.MapVersion.empty() || Settings.Maps.size() != 2 || PortalSpecifications.empty()))
 	{
 		return {};
@@ -174,7 +181,7 @@ public:
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
-			CheckpointRollback = Settings.CheckpointRollback;
+			Fault = Settings.Fault;
 			Result = Pump(Settings);
 		}
 		if (!JournalReady)
@@ -459,6 +466,16 @@ private:
 		CloseUnassignablePeers(Previous);
 	}
 
+	void FailCheckpointWorker(CoordinatorMap& Map)
+	{
+		Fault = CheckpointFault::None;
+		DisableWorker(Map);
+		if (Map.Pipe.Terminate())
+		{
+			ConfirmExit(Map);
+		}
+	}
+
 	void InjectCheckpointRollback(const WorkerCommand& Fence)
 	{
 		const auto Destination = Admissions->PendingDestination(Fence.Subject, Fence.Lease);
@@ -467,17 +484,11 @@ private:
 		{
 			return;
 		}
-		CheckpointRollback = false;
 		std::printf("COOP-003 coordinator phase=checkpoint-pre-commit profile=%llu life=%u source=%u incarnation=%llu lease=%llu destination=%u destination_incarnation=%llu\n",
 			static_cast<unsigned long long>(Fence.Subject.Profile), Fence.Subject.Life,
 			Fence.Lease.Worker.Map, static_cast<unsigned long long>(Fence.Lease.Worker.Incarnation),
 			static_cast<unsigned long long>(Fence.Lease.Generation), Destination->Map, static_cast<unsigned long long>(Destination->Incarnation));
-		std::fflush(stdout);
-		DisableWorker(*Target);
-		if (Target->Pipe.Terminate())
-		{
-			ConfirmExit(*Target);
-		}
+		FailCheckpointWorker(*Target);
 	}
 
 	bool ApplyUpdate(CoordinatorMap& Map, WorkerIpcUpdate& Update, u64 Now)
@@ -485,6 +496,18 @@ private:
 		if (const auto* Exchange = std::get_if<WorkerExchange>(&Update))
 		{
 			const auto& ReplyCommand = Exchange->Reply.Command;
+			const auto& Body = Exchange->Reply.Body;
+			if (Fault == CheckpointFault::AfterCommit && Exchange->Reply.Accepted && Body && Body->IsAssigned() &&
+				Body->LifeId == ReplyCommand.Subject.Life && Admissions->IsCommittedActivation(ReplyCommand))
+			{
+				// The worker restored the actor. Discard its receipt to exercise recovery before publication.
+				std::printf("COOP-003 coordinator phase=checkpoint-post-commit profile=%llu life=%u destination=%u incarnation=%llu lease=%llu arrival=%u\n",
+					static_cast<unsigned long long>(ReplyCommand.Subject.Profile), ReplyCommand.Subject.Life,
+					ReplyCommand.Lease.Worker.Map, static_cast<unsigned long long>(ReplyCommand.Lease.Worker.Incarnation),
+					static_cast<unsigned long long>(ReplyCommand.Lease.Generation), ReplyCommand.Arrival);
+				FailCheckpointWorker(Map);
+				return true;
+			}
 			const auto Traveller = ReplyCommand.Operation == WorkerOperation::Fence && Exchange->Reply.Accepted
 				? Admissions->PeerFor(ReplyCommand.Subject, ReplyCommand.Lease) : std::nullopt;
 			const auto Response = Admissions->CompleteWorkerCommand(Map.Pipe.Identity(), *Exchange);
@@ -501,7 +524,7 @@ private:
 				// Retire the source scope. The next capture publishes the departure to the remaining peers.
 				Map.Replication->Disconnect(*Traveller);
 			}
-			if (CheckpointRollback && ReplyCommand.Operation == WorkerOperation::Fence && Exchange->Reply.Accepted)
+			if (Fault == CheckpointFault::BeforeCommit && ReplyCommand.Operation == WorkerOperation::Fence && Exchange->Reply.Accepted)
 			{
 				InjectCheckpointRollback(ReplyCommand);
 			}
@@ -664,7 +687,7 @@ private:
 	WorldIdentity World;
 	std::string RunPrefix;
 	bool HadWorkerFailure = false;
-	bool CheckpointRollback = false;
+	CheckpointFault Fault = CheckpointFault::None;
 };
 }
 
@@ -673,7 +696,7 @@ int main(int Count, char** Args)
 	const auto Settings = ParseOptions(Count, Args);
 	if (!Settings)
 	{
-		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--checkpoint-rollback] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
+		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--checkpoint-rollback | --checkpoint-recovery] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
 		return 1;
 	}
 	if (!SDL_Init(0))

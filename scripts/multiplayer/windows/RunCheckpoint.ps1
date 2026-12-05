@@ -31,7 +31,7 @@ param(
     [switch] $NativeAdmission,
     [switch] $NativeReplication,
     [switch] $NativeRenderedLan,
-    [ValidateSet('Reunion', 'Rollback')]
+    [ValidateSet('Reunion', 'Rollback', 'Recovery')]
     [string] $NativeRenderedTravel,
     [ValidateRange(1, 4294967295)]
     [uint32[]] $NativePortalArrivals = @(),
@@ -322,7 +322,7 @@ try {
             . (Join-Path $RuntimeScripts 'CoopRenderedLan.ps1')
             . (Join-Path $RuntimeScripts 'CoopRenderedTravel.ps1')
             $Report.status = Invoke-CoopRenderedTravelCheckpoint $Runtime $NativeMaps $NativePortalArrivals (Split-Path -Parent $Engine) `
-                $Definition.BaselineRuntime -Rollback:($NativeRenderedTravel -eq 'Rollback')
+                $Definition.BaselineRuntime -Scenario $NativeRenderedTravel
         }
         elseif ($CoordinatorProbe) {
             $Bin = Split-Path -Parent $Engine

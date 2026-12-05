@@ -321,7 +321,7 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 		const auto Activate = Host.BeginWorkerCommand(Target);
 		if (!Expect("the committed destination lease and frozen bytes are durable before the activation request",
 			Committed && Committed->Commit && Committed->Recovery.Owner.Worker == Target && Committed->Payload == Fence->Payload &&
-			Activate && Activate->Command.Operation == WorkerOperation::Activate &&
+			Activate && Host.IsCommittedActivation(Activate->Command) &&
 			TargetPipe.BeginExchange(Activate->Command, Timeout, Activate->Snapshot)))
 		{
 			return false;
@@ -360,12 +360,14 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	const auto Recovered = Exchange(Host, *RecoveryPipe, WorkerOperation::Activate);
 	const auto Recorded = ReadTransferJournal(File, Subject);
 	if (WithheldActivation && !Expect("an old incarnation's activation receipt cannot finish the replacement lease",
+		!Host.IsCommittedActivation(*WithheldActivation) &&
 		!Host.CompleteWorkerCommand(Target, {{*WithheldActivation, true, 0, *Moving->Reply.Body}, {}})))
 	{
 		return false;
 	}
 	if (!Expect("the recovery lease is persisted with the correct owner, arrival and captured inventory",
-		Recovered && Recovered->Reply.Body && Recovered->Reply.Body != Moving->Reply.Body && Recorded && Recorded->Recovery.Owner == Recovered->Reply.Command.Lease &&
+		Recovered && !Host.IsCommittedActivation(Recovered->Reply.Command) && Recovered->Reply.Body &&
+		Recovered->Reply.Body != Moving->Reply.Body && Recorded && Recorded->Recovery.Owner == Recovered->Reply.Command.Lease &&
 		Recorded->Recovery.Owner.Worker == RecoveryPipe->Identity() && Recorded->Recovery.Owner.Generation > Original.Generation &&
 		Recorded->Commit == DurableCommit && Recorded->Payload == Fence->Payload &&
 		Recovered->Reply.Command.Arrival == (AfterCommit ? Arrival : 0u)))
@@ -400,11 +402,12 @@ int Child(const char* Mode)
 		return 1;
 	}
 	const bool SourceLan = std::strcmp(Mode, "source_lan") == 0;
+	const bool ReplacementLan = std::strcmp(Mode, "replacement_lan") == 0;
 	const MapWorker Identity = SourceLan || std::strcmp(Mode, "source") == 0 ? Source :
-		std::strcmp(Mode, "replacement") == 0 ? Replacement : Target;
+		(ReplacementLan || std::strcmp(Mode, "replacement") == 0) ? Replacement : Target;
 	const bool ExitAfterActivation = std::strcmp(Mode, "withhold") == 0;
 	bool Withheld = false;
-	Actors Backend(Identity, SourceLan || std::strcmp(Mode, "destination_lan") == 0);
+	Actors Backend(Identity, SourceLan || ReplacementLan || std::strcmp(Mode, "destination_lan") == 0);
 	WorkerEndpoint Endpoint(Identity);
 	for (;;)
 	{

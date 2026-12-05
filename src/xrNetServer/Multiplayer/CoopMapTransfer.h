@@ -95,7 +95,21 @@ struct TransferCommit
 	MapLease Destination;
 	u32 Arrival = 0;
 	u64 Snapshot = 0;
+	bool operator==(const TransferCommit&) const = default;
 };
+
+struct TransferRecovery
+{
+	TransferSubject Subject;
+	u64 Transfer = 0;
+	MapLease Owner;
+	u64 LastGeneration = 0;
+	u32 Arrival = 0;
+	u64 Snapshot = 0;
+	bool operator==(const TransferRecovery&) const = default;
+};
+
+enum class TransferWriteResult { Stored, Unchanged, Indeterminate };
 
 enum class TransferPhase
 {
@@ -117,10 +131,13 @@ public:
 	using StoreCommit = bool (*)(void*, const TransferCommit&) noexcept;
 
 	MapTransfer(TransferSubject Subject, MapLease InitialLease, u64 InitialSnapshot) noexcept;
+	explicit MapTransfer(const TransferRecovery& Saved) noexcept;
 	MapTransfer(const MapTransfer&) = delete;
 	MapTransfer& operator=(const MapTransfer&) = delete;
 
 	[[nodiscard]] std::optional<WorkerCommand> NextCommand() const noexcept;
+	[[nodiscard]] std::optional<TransferRecovery> RecoveryState() const noexcept;
+	[[nodiscard]] std::optional<TransferRecovery> FenceRecovery(const WorkerReply& Reply) const noexcept;
 	// Destination is selected by the coordinator from its live worker roster.
 	[[nodiscard]] bool Begin(u64 Transfer, MapWorker Destination, u32 Arrival) noexcept;
 	[[nodiscard]] bool AcceptReply(const WorkerReply& Reply) noexcept;

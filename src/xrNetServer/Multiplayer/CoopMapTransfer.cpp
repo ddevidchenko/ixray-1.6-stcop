@@ -110,6 +110,15 @@ MapTransfer::MapTransfer(TransferSubject Subject, MapLease InitialLease, u64 Ini
 {
 }
 
+MapTransfer::MapTransfer(const TransferRecovery& Saved) noexcept
+	: MapTransfer(Saved.Subject, Saved.Owner, Saved.Snapshot)
+{
+	State = TransferPhase::Invalid;
+}
+
+std::optional<TransferRecovery> MapTransfer::RecoveryState() const noexcept { return {}; }
+std::optional<TransferRecovery> MapTransfer::FenceRecovery(const WorkerReply&) const noexcept { return {}; }
+
 std::optional<WorkerCommand> MapTransfer::NextCommand() const noexcept
 {
 	switch (State)

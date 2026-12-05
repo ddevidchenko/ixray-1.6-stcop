@@ -1,4 +1,5 @@
 #include "CoopWorkerProcess.h"
+#include "CoopTransferJournal.h"
 #include "CoopWorkerEndpoint.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
@@ -293,6 +294,20 @@ struct Journal
 	}
 };
 
+struct DiskCommit
+{
+	const fs::path& File;
+	xr_span<const u8> Payload;
+
+	static bool Store(void* Context, const TransferCommit& Value) noexcept
+	{
+		const auto& Disk = *static_cast<const DiskCommit*>(Context);
+		const TransferRecovery Recovery{Value.Subject, Value.Transfer, Value.Destination,
+			Value.Destination.Generation, Value.Arrival, Value.Snapshot};
+		return WriteTransferJournal(Disk.File, Recovery, Value, Disk.Payload) == TransferWriteResult::Stored;
+	}
+};
+
 class Scenario
 {
 public:
@@ -393,6 +408,54 @@ public:
 			std::printf("COOP-003 fault before-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=0\n",
 				Pid(Target), *ExitCode, Pid(Source));
 		}
+	}
+
+	void WriteRestartJournal(const fs::path& File, bool AfterCommit)
+	{
+		Require(!fs::exists(File), "the restart fixture needs a new journal file");
+		SeedSnapshots();
+		const char* Stage = AfterCommit ? "restart-write-after" : "restart-write-before";
+		auto Source = Start({0, 1}, Stage);
+		auto Target = Start({1, 1}, Stage);
+		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
+		(void)Send(Moving, Source, WorkerOperation::Activate);
+		PrepareAndFence(Moving, Source, Target, 1, &File);
+		if (AfterCommit)
+		{
+			DiskCommit Disk{File, Retained[0].Payload};
+			Require(Moving.Commit(DiskCommit::Store, &Disk), "the destination commit did not reach disk");
+		}
+
+		// Stop both owned workers before exiting this coordinator at the cut point.
+		Require(Source.ForceStop(StopDeadlineMs).has_value() && Target.ForceStop(StopDeadlineMs).has_value(),
+			"the old workers must stop before another coordinator takes ownership");
+		std::printf("COOP-003 restart phase=saved cut=%s map=%u coordinator=%llu source=%llu target=%llu\n",
+			AfterCommit ? "after" : "before", Moving.CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Source), Pid(Target));
+	}
+
+	void RecoverRestartJournal(const fs::path& File, bool AfterCommit)
+	{
+		auto Saved = ReadTransferJournal(File, Traveller);
+		const u32 ExpectedMap = AfterCommit ? 1 : 0;
+		Require(Saved && Saved->Commit.has_value() == AfterCommit && Saved->Recovery.Owner.Worker.Map == ExpectedMap &&
+			Saved->Recovery.Transfer == 1 && Saved->Recovery.Snapshot > InitialSnapshot,
+			"the new coordinator did not load the last owner and fenced snapshot from disk");
+		MapTransfer Moving(Saved->Recovery);
+		const auto Previous = Saved->Recovery.Owner.Worker;
+		Require(Previous.Incarnation < std::numeric_limits<u64>::max(), "saved worker incarnation is exhausted");
+		const MapWorker ReplacementIdentity{Previous.Map, Previous.Incarnation + 1};
+		Require(Moving.RestoreOn(ReplacementIdentity), "reloading the journal could not grant a replacement lease");
+		const auto Recovery = Moving.RecoveryState();
+		Require(Recovery && WriteTransferJournal(File, *Recovery, Saved->Commit, Saved->Payload) == TransferWriteResult::Stored,
+			"the replacement grant must reach disk before activation");
+		Retained[0] = {Saved->Recovery.Snapshot, std::move(Saved->Payload)};
+		auto Replacement = Start(ReplacementIdentity, AfterCommit ? "restart-read-after" : "restart-read-before");
+		const auto Restored = Send(Moving, Replacement, WorkerOperation::Activate);
+		Require(Moving.CanPublish(Traveller, Restored.Command.Lease), "the recovered worker did not acquire the new lease");
+		CheckRecovered(Replacement, Restored.Command);
+		std::printf("COOP-003 restart phase=recovered cut=%s map=%u coordinator=%llu worker=%llu incarnation=%llu\n",
+			AfterCommit ? "after" : "before", Moving.CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Replacement),
+			static_cast<unsigned long long>(Replacement.Identity().Incarnation));
 	}
 
 private:
@@ -527,7 +590,7 @@ private:
 		return *Result;
 	}
 
-	WorkerReply Send(MapTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation)
+	WorkerReply Send(MapTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation, const fs::path* Disk = nullptr)
 	{
 		const auto Command = Transfer.NextCommand();
 		Require(Command && Command->Operation == Operation, "unexpected coordinator phase");
@@ -541,6 +604,15 @@ private:
 			const auto Replay = Exchange(Process, *Command);
 			Require(Replay.Reply.FrozenSnapshot == Result.Reply.FrozenSnapshot && Replay.Payload == Result.Payload,
 				"repeated fence changed the captured snapshot");
+			if (Disk)
+			{
+				const auto SourceCheckpoint = Transfer.FenceRecovery(Result.Reply);
+				if (!SourceCheckpoint || WriteTransferJournal(*Disk, *SourceCheckpoint, {}, Result.Payload) != TransferWriteResult::Stored)
+				{
+					std::puts("COOP-003 restart phase=missing");
+					Require(false, "the fenced survivor and source ownership did not reach disk");
+				}
+			}
 			Slot = {Result.Reply.FrozenSnapshot, std::move(Result.Payload)};
 		}
 		Require(Transfer.AcceptReply(Result.Reply), "coordinator rejected the bound worker reply");
@@ -550,12 +622,12 @@ private:
 		return Result.Reply;
 	}
 
-	void PrepareAndFence(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id)
+	void PrepareAndFence(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id, const fs::path* Disk = nullptr)
 	{
 		Require(Source.Pid() && Target.Pid() && Source.Pid() != Target.Pid(), "maps must run in two distinct worker processes");
 		Require(Transfer.Begin(Id, Target.Identity(), Maps[Target.Identity().Map].Arrival) &&
 			Send(Transfer, Target, WorkerOperation::Prepare).Accepted, "target arrival could not be prepared");
-		(void)Send(Transfer, Source, WorkerOperation::Fence);
+		(void)Send(Transfer, Source, WorkerOperation::Fence, Disk);
 		Require(Transfer.Phase() == TransferPhase::AwaitingCommit && Transfer.CommittedMap() == Source.Identity().Map,
 			"source did not fence before ownership commit");
 	}
@@ -592,9 +664,12 @@ int main(int Count, char** Args)
 			Require(Worker.Map < 2 && Worker.Incarnation, "invalid worker identity");
 			return WorkerMain(Worker, Args[4], Mode == "--snapshot-worker");
 		}
-		const bool Fixture = Count == 2 && (Mode == Synthetic || Mode == "--synthetic-snapshots");
-		const bool Native = Count == 5 && (Mode == "--native" || Mode == "--native-snapshots");
-		const bool Snapshots = Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
+		const bool NativeJournal = Count == 7 && Mode == "--native-journal";
+		const bool FixtureJournal = Count == 4 && Mode == "--synthetic-journal";
+		const bool JournalMode = NativeJournal || FixtureJournal;
+		const bool Fixture = FixtureJournal || (Count == 2 && (Mode == Synthetic || Mode == "--synthetic-snapshots"));
+		const bool Native = NativeJournal || (Count == 5 && (Mode == "--native" || Mode == "--native-snapshots"));
+		const bool Snapshots = JournalMode || Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
 		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
 			"usage: CoopWorkerProbe --native or --native-snapshots <server> <source-map> <target-map>; "
 			"--maps <source-dir> <arrival> <target-dir> <arrival>");
@@ -605,13 +680,33 @@ int main(int Count, char** Args)
 			Require(Value < std::numeric_limits<u32>::max() - 1, "arrival node cannot be represented");
 			return Value + 1;
 		};
+		const int EngineArgument = NativeJournal ? 4 : 2;
 		xr_array<MapInput, 2> Maps = Native
-			? xr_array<MapInput, 2>{MapInput{Args[3], 1}, MapInput{Args[4], 1}}
+			? xr_array<MapInput, 2>{MapInput{Args[EngineArgument + 1], 1}, MapInput{Args[EngineArgument + 2], 1}}
 			: xr_array<MapInput, 2>{
 				MapInput{Fixture ? std::string(Synthetic) : Args[2], Fixture ? 1u : Node(3)},
 				MapInput{Fixture ? std::string(Synthetic) : Args[4], Fixture ? 2u : Node(5)}};
-		const auto Program = fs::absolute(Utf8Path(Args[Native ? 2 : 0])).u8string();
+		const auto Program = fs::absolute(Utf8Path(Args[Native ? EngineArgument : 0])).u8string();
 		Scenario Check(std::string(Program.begin(), Program.end()), std::move(Maps), Native, Snapshots);
+		if (JournalMode)
+		{
+			const xr_string_view Action = Args[2];
+			const auto Directory = Utf8Path(Args[3]);
+			Require((Action == "write" || Action == "recover") && fs::is_directory(Directory), "journal mode needs write or recover and a journal directory");
+			for (const bool After : {false, true})
+			{
+				const auto File = Directory / (After ? "after.ctj" : "before.ctj");
+				if (Action == "write")
+				{
+					Check.WriteRestartJournal(File, After);
+				}
+				else
+				{
+					Check.RecoverRestartJournal(File, After);
+				}
+			}
+			return 0;
+		}
 		Check.RunSplit();
 		Check.RunFailure(false);
 		Check.RunFailure(true);

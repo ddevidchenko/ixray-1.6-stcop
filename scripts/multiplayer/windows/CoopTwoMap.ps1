@@ -187,6 +187,76 @@ function Initialize-CoopNativeTwoMapRuntime {
     return $Runtime
 }
 
+function Copy-CoopNativeWorkerLogs {
+    param([string] $Runtime)
+    foreach ($Overlay in Get-ChildItem -LiteralPath $Runtime -Filter 'coop-native-*' -Directory) {
+        foreach ($File in Get-ChildItem -LiteralPath (Join-Path $Overlay.FullName 'logs') -File -ErrorAction SilentlyContinue) {
+            Copy-Item -LiteralPath $File.FullName -Destination (Join-Path $Bundle "logs/$($Overlay.Name)-$($File.Name)")
+        }
+    }
+}
+
+function Get-CoopRestartEvidence {
+    param([string] $Written, [string] $Recovered)
+    $Evidence = [ordered] @{ status = 'failed'; error = $null; recoveries = @() }
+    if ($Written -cmatch '(?m)^COOP-003 restart phase=missing\r?$') {
+        $Evidence.status = 'missing'
+        $Evidence.error = 'The source fence did not produce a durable record.'
+        return $Evidence
+    }
+
+    $SavedRecords = [regex]::Matches($Written, '(?m)^COOP-003 restart phase=saved cut=(before|after) map=([01]) coordinator=([1-9]\d*) source=([1-9]\d*) target=([1-9]\d*)\r?$')
+    $RecoveredRecords = [regex]::Matches($Recovered, '(?m)^COOP-003 restart phase=recovered cut=(before|after) map=([01]) coordinator=([1-9]\d*) worker=([1-9]\d*) incarnation=2\r?$')
+    if ($SavedRecords.Count -ne 2 -or $RecoveredRecords.Count -ne 2) {
+        $Evidence.error = 'Expected both saved and recovered cut points.'
+        return $Evidence
+    }
+    $Writer = [uint64] $SavedRecords[0].Groups[3].Value
+    $Reader = [uint64] $RecoveredRecords[0].Groups[3].Value
+    for ($Map = 0; $Map -lt 2; ++$Map) {
+        $Cut = @('before', 'after')[$Map]
+        $Saved = $SavedRecords[$Map]
+        $Restored = $RecoveredRecords[$Map]
+        $OldWorkers = @([uint64] $Saved.Groups[4].Value, [uint64] $Saved.Groups[5].Value)
+        $Worker = [uint64] $Restored.Groups[4].Value
+        if ($Writer -eq $Reader -or $Saved.Groups[3].Value -ne $Writer -or $Restored.Groups[3].Value -ne $Reader -or
+            $Saved.Groups[1].Value -cne $Cut -or $Restored.Groups[1].Value -cne $Cut -or
+            $Saved.Groups[2].Value -ne $Map -or $Restored.Groups[2].Value -ne $Map -or
+            $OldWorkers[0] -eq $OldWorkers[1] -or $OldWorkers -contains $Worker) {
+            $Evidence.error = "Recovery for $Cut did not use the committed map on a new coordinator and worker."
+            return $Evidence
+        }
+        $Evidence.recoveries += [ordered] @{ cut = $Cut; map = $Map; writerPid = $Writer; readerPid = $Reader; workerPid = $Worker }
+    }
+    $Evidence.status = 'ready'
+    return $Evidence
+}
+
+function Invoke-CoopNativeRestartProbe {
+    param([string] $Program, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout)
+    $Report.nativeTwoMap.stage = 'native coordinator restart'
+    $Journals = (New-Item -ItemType Directory -Path (Join-Path $Runtime 'restart-journals')).FullName
+    $Report.nativeTwoMap.journalDirectory = $Journals
+    $ProcessError = $null
+    try {
+        foreach ($Action in 'write', 'recover') {
+            $null = Invoke-CheckpointStep "coop-restart-$Action" $Program (@('--native-journal', $Action, $Journals, $Engine) + $Maps) $Runtime $Timeout
+        }
+    }
+    catch { $ProcessError = $_.Exception.Message }
+    Copy-CoopNativeWorkerLogs $Runtime
+    $Logs = @(foreach ($Action in 'write', 'recover') {
+        $Path = Join-Path $Bundle "logs/coop-restart-$Action.stdout.log"
+        if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
+    })
+    $Evidence = Get-CoopRestartEvidence $Logs[0] $Logs[1]
+    $Report.nativeTwoMap.evidence = $Evidence
+    if ($ProcessError) { $Evidence.processError = $ProcessError }
+    if ($ProcessError -or $Evidence.status -cne 'ready') { throw 'Native coordinator restart validation failed. See nativeTwoMap.evidence and the worker logs.' }
+    $Report.nativeTwoMap.stage = 'native coordinator restart complete'
+    return 'coop_two_map_native_restart_passed'
+}
+
 function Invoke-CoopNativeTwoMapProbe {
     param([string] $Program, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout, [switch] $Snapshots)
 
@@ -195,11 +265,7 @@ function Invoke-CoopNativeTwoMapProbe {
     $ProbeMode = if ($Snapshots) { '--native-snapshots' } else { '--native' }
     try { $null = Invoke-CheckpointStep 'coop-two-map-native' $Program (@($ProbeMode, $Engine) + $Maps) $Runtime $Timeout }
     catch { $ProcessError = $_.Exception.Message }
-    foreach ($Overlay in Get-ChildItem -LiteralPath $Runtime -Filter 'coop-native-*' -Directory) {
-        foreach ($File in Get-ChildItem -LiteralPath (Join-Path $Overlay.FullName 'logs') -File -ErrorAction SilentlyContinue) {
-            Copy-Item -LiteralPath $File.FullName -Destination (Join-Path $Bundle "logs/$($Overlay.Name)-$($File.Name)")
-        }
-    }
+    Copy-CoopNativeWorkerLogs $Runtime
     $LogPath = Join-Path $Bundle 'logs/coop-two-map-native.stdout.log'
     $Log = if (Test-Path -LiteralPath $LogPath) { [IO.File]::ReadAllText($LogPath) } else { '' }
     $Evidence = Get-CoopTwoMapEvidence $Log '' -NativeMaps $Maps -Snapshots:$Snapshots

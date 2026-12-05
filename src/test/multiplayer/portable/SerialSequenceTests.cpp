@@ -39,6 +39,11 @@ namespace CoopWorkerIpcTests
 bool Run();
 }
 
+namespace CoopTransferJournalTests
+{
+bool Run();
+}
+
 namespace CoopMapTransferTests
 {
 bool RunWorker();
@@ -359,6 +364,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-map-transfer") == 0)
 	{
 		return CoopMapTransferTests::RunTransfer() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-transfer-journal") == 0)
+	{
+		return CoopTransferJournalTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--verify-failure") == 0)
 	{

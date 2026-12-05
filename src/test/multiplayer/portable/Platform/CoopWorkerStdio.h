@@ -6,10 +6,22 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <process.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace CoopWorkerStdio
 {
+inline unsigned long long ProcessId() noexcept
+{
+#ifdef _WIN32
+	return static_cast<unsigned long long>(_getpid());
+#else
+	return static_cast<unsigned long long>(getpid());
+#endif
+}
+
 inline bool UseBinaryStreams() noexcept
 {
 #ifdef _WIN32

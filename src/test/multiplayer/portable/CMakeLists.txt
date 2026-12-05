@@ -15,6 +15,7 @@ add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp
     CoopMapTransferTests.cpp
+    CoopTransferJournalTests.cpp
     AuthoritativeMapTests.cpp
     LiveObjectLifecycleTests.cpp
     WorkerObjectPlanTests.cpp
@@ -87,6 +88,8 @@ add_test(NAME Multiplayer.Sequence COMMAND TestMultiplayerUnit)
 add_test(NAME Multiplayer.MapSyncDeadline COMMAND TestMultiplayerUnit --map-sync)
 add_test(NAME Multiplayer.CoopMapWorker COMMAND TestMultiplayerUnit --coop-map-worker)
 add_test(NAME Multiplayer.CoopMapTransfer COMMAND TestMultiplayerUnit --coop-map-transfer)
+add_test(NAME Multiplayer.CoopTransferJournal COMMAND TestMultiplayerUnit --coop-transfer-journal)
+set_tests_properties(Multiplayer.CoopTransferJournal PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.CoopWorkerIpc COMMAND TestMultiplayerUnit --coop-worker-ipc)
 add_test(NAME Multiplayer.AuthoritativeMap COMMAND TestMultiplayerUnit --authoritative-map)
 add_test(NAME Multiplayer.LiveObjectLifecycle COMMAND TestMultiplayerUnit --live-object-lifecycle)
@@ -208,6 +211,9 @@ if(IXRAY_COOP_WORKER_PROBE)
     endif()
     add_test(NAME Multiplayer.CoopWorkerProcesses COMMAND CoopWorkerProbe --synthetic)
     add_test(NAME Multiplayer.CoopWorkerSnapshotProcesses COMMAND CoopWorkerProbe --synthetic-snapshots)
+    add_test(NAME Multiplayer.CoopCoordinatorRestart COMMAND ${CMAKE_COMMAND} -DProbe=$<TARGET_FILE:CoopWorkerProbe>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/CoopCoordinatorRestart.cmake)
+    set_tests_properties(Multiplayer.CoopCoordinatorRestart PROPERTIES LABELS multiplayer TIMEOUT 45)
     set_tests_properties(Multiplayer.CoopWorkerProcesses Multiplayer.CoopWorkerSnapshotProcesses PROPERTIES LABELS multiplayer TIMEOUT 30)
 endif()
 

@@ -96,6 +96,27 @@ foreach ($InvalidSnapshot in @(
     Assert-Result ((Get-CoopTwoMapEvidence $InvalidSnapshot '' -NativeMaps $NativeMaps -Snapshots).status -ceq 'failed') 'The snapshot checkpoint rejects absent, incorrect or out-of-order state evidence.'
 }
 
+$Written = @'
+COOP-003 restart phase=saved cut=before map=0 coordinator=17 source=21 target=22
+COOP-003 restart phase=saved cut=after map=1 coordinator=17 source=23 target=24
+'@
+$Recovered = @'
+COOP-003 restart phase=recovered cut=before map=0 coordinator=18 worker=25 incarnation=2
+COOP-003 restart phase=recovered cut=after map=1 coordinator=18 worker=26 incarnation=2
+'@
+$RestartEvidence = Get-CoopRestartEvidence $Written $Recovered
+Assert-Result ($RestartEvidence.status -ceq 'ready' -and @($RestartEvidence.recoveries).Count -eq 2) 'A coordinator restart must recover the correct map for both cut points.'
+Assert-Result ((Get-CoopRestartEvidence 'COOP-003 restart phase=missing' '').status -ceq 'missing') 'The test-only coordinator reports its missing durable record.'
+foreach ($Invalid in @(
+    $Recovered.Replace('cut=before map=0', 'cut=before map=1'),
+    $Recovered.Replace('coordinator=18', 'coordinator=17'),
+    $Recovered.Replace('worker=25', 'worker=21'),
+    $Recovered.Replace('incarnation=2', 'incarnation=1'),
+    ($Recovered -replace '(?m)^.*cut=after.*$', '')
+)) {
+    Assert-Result ((Get-CoopRestartEvidence $Written $Invalid).status -ceq 'failed') 'Recovery must bind the durable choice to a new coordinator and worker.'
+}
+
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))
@@ -132,6 +153,18 @@ try {
     }
     $Result = Invoke-CoopNativeTwoMapProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Snapshots
     Assert-Result ($Result -ceq 'coop_two_map_native_snapshots_passed' -and $Report.nativeTwoMap.evidence.snapshotOutcome -ceq 'ready') 'The wrapper reports native snapshot evidence separately.'
+
+    $Stages = [Collections.Generic.List[string]]::new()
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        $Stages.Add($Steps[1])
+        Assert-Result ($Name -ceq "coop-restart-$($Steps[1])" -and $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            $Steps[0] -ceq '--native-journal' -and $Steps[2] -ceq (Join-Path $Bundle 'restart-journals') -and
+            ($Steps[3..5] -join '|') -ceq 'isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'Each coordinator receives the same isolated journal directory and map pair.'
+        $Output = if ($Steps[1] -ceq 'write') { $Written } else { $Recovered }
+        Set-Content -LiteralPath (Join-Path $Bundle "logs/$Name.stdout.log") -Value $Output
+    }
+    $Result = Invoke-CoopNativeRestartProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
+    Assert-Result ($Result -ceq 'coop_two_map_native_restart_passed' -and ($Stages -join '|') -ceq 'write|recover') 'The runner waits for the old coordinator before starting recovery.'
 }
 finally { Remove-Item -LiteralPath $Bundle -Recurse -Force }
 

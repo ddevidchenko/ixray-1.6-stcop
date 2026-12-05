@@ -25,10 +25,11 @@ public:
 	void Stop() noexcept { Map.Stop(); }
 	[[nodiscard]] bool IsReady() const noexcept { return Map.IsFixedStepReady(); }
 	[[nodiscard]] u64 CompletedTick() const noexcept { return Map.CompletedFixedTick(); }
+	[[nodiscard]] const AuthoritativeMap& Authority() const noexcept { return Map; }
 
-	template <class Schedule, class Physics, class Publish>
+	template <class Schedule, class Physics, class Capture, class Weapons, class Publish>
 	[[nodiscard]] std::optional<FixedStepClock::Update> Advance(TimePoint Now, bool Paused, Schedule ScheduleTick,
-		Physics PhysicsStep, Publish PublishTick) noexcept
+		Physics PhysicsStep, Capture CapturePoses, Weapons RunWeapons, Publish PublishTick) noexcept
 	{
 		if (Now < LastUpdate || !IsReady())
 		{
@@ -51,6 +52,8 @@ public:
 			{
 			case TickPhase::Decisions: return ScheduleTick(Phase.Tick);
 			case TickPhase::Physics: return PhysicsStep(Phase.Tick, Phase.PhysicsSubstep);
+			case TickPhase::PoseHistory: return CapturePoses(Phase.Tick);
+			case TickPhase::Weapons: return RunWeapons(Phase.Tick);
 			default: return true;
 			}
 		}, PublishTick);

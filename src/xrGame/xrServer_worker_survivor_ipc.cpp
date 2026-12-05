@@ -1,7 +1,8 @@
 #include "StdAfx.h"
 #include "Actor.h"
 #include "xrServer.h"
-#include "Multiplayer/WorkerFirearmExecution.h"
+#include "Inventory.h"
+#include "WeaponMagazined.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "level_graph.h"
@@ -25,6 +26,22 @@ Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 	// The autonomous combat checkpoint also exercises the reference-only fixture leases.
 	auto* Survivors = WorkerStalkerProbe.Phase == StalkerProbePhase::Inactive ? &WorkerIpcSurvivors : nullptr;
 	return PollNativeWorkerTransport(Grid->header().vertex_count(), Survivors);
+}
+
+const Multiplayer::AuthoritativeMap* xrServer::WorkerTickAuthority() const noexcept
+{
+	const auto& Driver = Level().WorkerTicks;
+	return Driver && Driver->IsReady() ? &Driver->Authority() : nullptr;
+}
+
+void xrServer::CaptureWorkerFirearmPoses(u64 Tick) noexcept
+{
+	WorkerIpcSurvivors.CaptureFirearmPoses(Tick);
+}
+
+void xrServer::RunWorkerWeapons() noexcept
+{
+	WorkerIpcSurvivors.RunWeapons();
 }
 
 bool xrServer::IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding& Binding) noexcept
@@ -197,7 +214,7 @@ std::optional<Multiplayer::EntityRef> xrServer::WorkerSurvivors::BodyFor(const M
 	{
 		return {};
 	}
-	return Multiplayer::EntityRef{Resident->Body.Id, static_cast<u32>(Resident->Body.Birth), Resident->Subject.Life};
+	return Resident->Address().Body;
 }
 
 bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
@@ -219,11 +236,161 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 	}
 	switch (Address.Operation)
 	{
-	case GameplayOperation::BindInput: return Actor->BindWorkerInput(Address.ConnectionEpoch);
-	case GameplayOperation::SubmitInput: return Actor->StageWorkerInput(Address.ConnectionEpoch, Request.Input);
+	case GameplayOperation::BindInput:
+	{
+		const auto* Authority = Server.WorkerTickAuthority();
+		if (!Authority || !Actor->BindWorkerInput(Address.ConnectionEpoch))
+		{
+			return false;
+		}
+		if (!Resident->Firearm || Resident->Firearm->Epoch() != Address.ConnectionEpoch)
+		{
+			ReleaseFirearm(*Resident);
+			constexpr auto ActionLifetime = std::chrono::seconds{1} / Multiplayer::FixedStepClock::Period;
+			Resident->Firearm = xr_make_unique<Multiplayer::Coop::WorkerPlayerFirearm>(*Authority, Resident->Address(),
+				Address.ConnectionEpoch, static_cast<u32>(ActionLifetime));
+		}
+		return true;
+	}
+	case GameplayOperation::SubmitInput:
+		if (!Resident->Firearm || !Actor->StageWorkerInput(Address.ConnectionEpoch, Request.Input))
+		{
+			return false;
+		}
+		(void)Resident->Firearm->StageInput({Resident->Address(), Address.ConnectionEpoch, Request.Input});
+		return true;
 	case GameplayOperation::ReadActor:
 		Reply.Snapshot = Actor->SampleWorkerActor(Tick);
 		return true;
 	}
 	return false;
 }
+
+Multiplayer::Coop::WorkerPlayerFirearm* xrServer::WorkerSurvivors::FirearmFor(const Multiplayer::Coop::Ipc::MapActor& Actor) noexcept
+{
+	const auto Entry = std::ranges::find(Residents, Actor, &Resident::Address);
+	return Entry == Residents.end() ? nullptr : Entry->Firearm.get();
+}
+
+void xrServer::WorkerSurvivors::StageAction(const Multiplayer::Coop::Ipc::MapActionInput& Input) noexcept
+{
+	if (auto* Firearm = FirearmFor(Input.Actor))
+	{
+		(void)Firearm->StageAction(Input);
+	}
+}
+
+std::optional<Multiplayer::Coop::ActionResultSubmission> xrServer::WorkerSurvivors::PeekActionResult(
+	const Multiplayer::Coop::Ipc::MapActor& Actor, u32 Epoch) noexcept
+{
+	const auto* Firearm = FirearmFor(Actor);
+	return Firearm ? Firearm->PeekSubmission(Epoch) : std::nullopt;
+}
+
+void xrServer::WorkerSurvivors::ConfirmActionResult(const Multiplayer::Coop::Ipc::MapActor& Actor,
+	const Multiplayer::Coop::ActionResultSubmission& Receipt) noexcept
+{
+	if (auto* Firearm = FirearmFor(Actor))
+	{
+		(void)Firearm->ConfirmSubmission(Receipt);
+	}
+}
+
+std::optional<xrServer::WorkerSurvivors::EquippedFirearm> xrServer::WorkerSurvivors::FindEquippedFirearm(const Resident& Entry) noexcept
+{
+	CSE_ALifeCreatureActor* Record = nullptr;
+	auto* Shooter = Server.FindLiveWorkerSurvivor(Entry.Body, Record);
+	auto* Item = Shooter ? Shooter->inventory().ActiveItem() : nullptr;
+	auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
+	if (!Weapon)
+	{
+		return {};
+	}
+	const auto Life = Server.WorkerCombatantAt(Weapon->ID(), u64(-1));
+	if (!Life)
+	{
+		return {};
+	}
+	const Multiplayer::Coop::WorkerFirearmBinding Binding{Entry.Address().Body, Life->Id, Life->Birth};
+	if (!Server.IsWorkerFirearmBindingCurrent(Binding))
+	{
+		return {};
+	}
+	return EquippedFirearm{Binding, *Shooter, *Weapon};
+}
+
+void xrServer::WorkerSurvivors::ReleaseFirearm(Resident& Entry) noexcept
+{
+	if (!Entry.Firearm)
+	{
+		return;
+	}
+	const auto Binding = Entry.Firearm->WeaponBinding();
+	Entry.Firearm->ForgetWeapon();
+	if (!Binding || Server.WorkerCombatantAt(Binding->WeaponId, u64(-1)) !=
+		Multiplayer::WorkerCombatant{Binding->WeaponId, Binding->WeaponBirth})
+	{
+		return;
+	}
+	auto* Object = Level().Objects.net_Find(Binding->WeaponId);
+	auto* GameObject = Object ? Object->cast_game_object() : nullptr;
+	if (auto* Weapon = GameObject ? GameObject->cast_weapon_magazined() : nullptr)
+	{
+		Weapon->ReleaseWorkerFirearm(*Binding);
+	}
+}
+
+void xrServer::WorkerSurvivors::CaptureFirearmPoses(u64 Tick) noexcept
+{
+	for (auto& Entry : Residents)
+	{
+		if (!Entry.Firearm)
+		{
+			continue;
+		}
+		const auto Equipped = FindEquippedFirearm(Entry);
+		if (!Equipped || Entry.Firearm->WeaponBinding() != Equipped->Binding)
+		{
+			ReleaseFirearm(Entry);
+		}
+		if (!Equipped)
+		{
+			continue;
+		}
+		if (!Equipped->Weapon.BindWorkerFirearm(Equipped->Binding))
+		{
+			ReleaseFirearm(Entry);
+			continue;
+		}
+		if (!Entry.Firearm->BindWeapon(Equipped->Binding, Equipped->Weapon))
+		{
+			Equipped->Weapon.ReleaseWorkerFirearm(Equipped->Binding);
+			continue;
+		}
+		Fvector Origin, Direction;
+		if (Equipped->Shooter.SampleWorkerMuzzle(Equipped->Weapon, Origin, Direction))
+		{
+			(void)Entry.Firearm->CapturePose({Tick, Equipped->Binding,
+				{Origin.x, Origin.y, Origin.z}, {Direction.x, Direction.y, Direction.z}});
+		}
+	}
+}
+
+void xrServer::WorkerSurvivors::RunWeapons() noexcept
+{
+	for (auto& Entry : Residents)
+	{
+		if (!Entry.Firearm)
+		{
+			continue;
+		}
+		const auto Equipped = FindEquippedFirearm(Entry);
+		const auto Current = Equipped ? std::optional{Equipped->Binding} : std::nullopt;
+		if (Entry.Firearm->WeaponBinding() != Current)
+		{
+			ReleaseFirearm(Entry);
+		}
+		Entry.Firearm->RunWeapons(Current);
+	}
+}
+

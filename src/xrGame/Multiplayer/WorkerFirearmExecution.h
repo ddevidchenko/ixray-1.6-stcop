@@ -88,6 +88,8 @@ public:
 	WorkerFirearmExecution(const WorkerFirearmExecution&) = delete;
 	WorkerFirearmExecution& operator=(const WorkerFirearmExecution&) = delete;
 
+	[[nodiscard]] const WorkerFirearmBinding& GetBinding() const noexcept { return Binding; }
+
 	[[nodiscard]] bool CapturePose(WorkerFirearmPose Sample) noexcept
 	{
 		const auto Phase = Authority.ActiveTickPhase();

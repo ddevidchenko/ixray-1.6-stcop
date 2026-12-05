@@ -53,6 +53,25 @@ bool CWeaponMagazined::BindWorkerFirearm(const WorkerFirearmBinding& Binding) no
 	return true;
 }
 
+bool CWeaponMagazined::SampleWorkerMuzzle(const Fmatrix& SolvedOwnerPose, Fvector& Origin) noexcept
+{
+	// Evaluate the world attachment on every simulation tick, including catch-up ticks in one frame.
+	if (!WorkerFirearm || !UpdateWeaponAttachment(&SolvedOwnerPose))
+	{
+		return false;
+	}
+	XFORM().transform_tiny(Origin, vLoadedFirePoint);
+	return true;
+}
+
+void CWeaponMagazined::ReleaseWorkerFirearm(const WorkerFirearmBinding& Binding) noexcept
+{
+	if (WorkerFirearm && WorkerFirearm->GetBinding() == Binding)
+	{
+		ReleaseWorkerFirearm();
+	}
+}
+
 void CWeaponMagazined::ReleaseWorkerFirearm() noexcept
 {
 	if (WorkerFirearm)

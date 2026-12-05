@@ -3,6 +3,7 @@
 #include "ActorCondition.h"
 #include "CharacterPhysicsSupport.h"
 #include "Inventory.h"
+#include "WeaponMagazined.h"
 #include "antigas.h"
 #include "../xrNetServer/Multiplayer/CoopWorkerGameplay.h"
 
@@ -47,6 +48,19 @@ Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick) noexce
 	const Fvector Velocity = Movement->CharacterExist() ? Movement->GetVelocity() : Fvector{};
 	return {Tick, {Position().x, Position().y, Position().z}, {Velocity.x, Velocity.y, Velocity.z},
 		r_torso.yaw, r_torso.pitch, WorkerInput.LastApplied(), g_Alive()};
+}
+
+bool CActor::SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept
+{
+	auto* Movement = character_physics_support()->movement();
+	if (!Movement->CharacterExist())
+	{
+		return false;
+	}
+	Fmatrix SolvedPose = XFORM();
+	Movement->GetCharacterPosition(SolvedPose.c);
+	Direction.setHP(r_torso.yaw, r_torso.pitch);
+	return Weapon.SampleWorkerMuzzle(SolvedPose, Origin);
 }
 
 void CActor::UpdateWorkerMovement()

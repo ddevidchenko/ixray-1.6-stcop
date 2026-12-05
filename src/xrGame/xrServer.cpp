@@ -275,7 +275,7 @@ bool xrServer::PrepareWorkerFrame()
 	{
 		return false;
 	}
-	// The fixed driver owns scheduling and physics. The actor and weapon paths still use frame time.
+	// Legacy object updates and bullet travel still use frame time.
 	Level().BulletManager().Update(Device.fTimeDelta);
 	Level().UpdateLiveObjects();
 	return TickWorkerProbe();

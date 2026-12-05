@@ -639,6 +639,8 @@ bool CLevel::AdvanceWorkerFrame()
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
 		[](u64) { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },
+		[this](u64 Tick) { Server->CaptureWorkerFirearmPoses(Tick); return true; },
+		[this](u64) { Server->RunWorkerWeapons(); return true; },
 		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
 }
 

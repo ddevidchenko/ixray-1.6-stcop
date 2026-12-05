@@ -23,6 +23,7 @@ class CWeaponMagazined : public CWeapon, public Multiplayer::Coop::IWorkerFirear
 	std::optional<u64> WorkerBulletTick;
 	std::optional<u64> PreviousWorkerBulletTick;
 
+	void ReleaseWorkerFirearm() noexcept;
 	[[nodiscard]] bool IsWorkerFirearmCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] bool SupportsWorkerCartridge() noexcept;
 	[[nodiscard]] Multiplayer::Coop::ActionDecision EmitWorkerCartridge(const Multiplayer::Coop::WorkerFirearmPose&,
@@ -120,7 +121,8 @@ public:
 
 	// Acquire at a worker boundary and execute through WorkerFirearmExecution.
 	[[nodiscard]] bool BindWorkerFirearm(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
-	void ReleaseWorkerFirearm() noexcept;
+	void ReleaseWorkerFirearm(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	[[nodiscard]] bool SampleWorkerMuzzle(const Fmatrix& SolvedOwnerPose, Fvector& Origin) noexcept;
 	[[nodiscard]] Multiplayer::Coop::ActionDecision Advance(const Multiplayer::Coop::WorkerFirearmStep&) noexcept override;
 
 	virtual void	Load(const char* section);

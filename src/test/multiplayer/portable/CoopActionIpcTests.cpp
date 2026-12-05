@@ -1,4 +1,5 @@
-#include "../../../xrGame/Multiplayer/FixedTickPlayerActions.h"
+#include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
+#include "../../../xrGame/Multiplayer/WorkerPlayerFirearm.h"
 #include "CoopWorkerEndpoint.h"
 
 #include <algorithm>
@@ -17,6 +18,7 @@ constexpr WorldIdentity World{45, 1};
 constexpr MapWorker Worker{0, 7};
 constexpr MapActor Actor{2, 4, {6, 8, 1}};
 constexpr u32 Epoch = 5;
+constexpr WorkerFirearmBinding Weapon{Actor.Body, 11, 12};
 constexpr MapActionInput Action{Actor, Epoch, {0, 911, InputActionKind::FirePress, 0}};
 
 bool Expect(const char* Detail, bool Passed)
@@ -28,20 +30,18 @@ bool Expect(const char* Detail, bool Passed)
 	return Passed;
 }
 
-class WorkerActions final : public IWorkerSurvivors
+class WorkerActions final : public IWorkerSurvivors, private IWorkerFirearmExecutor
 {
 public:
-	WorkerActions() { (void)Map.Initialize([] { return true; }); }
-
 	bool Restore(const WorkerCommand&, xr_span<const u8>) noexcept override { return true; }
 	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override { return SnapshotPayload{1}; }
 	std::optional<EntityRef> BodyFor(const WorkerCommand&) noexcept override { return Actor.Body; }
-	std::optional<u32> CompletedGameplayTick() const noexcept override { return static_cast<u32>(Map.CompletedFixedTick()); }
+	std::optional<u32> CompletedGameplayTick() const noexcept override { return static_cast<u32>(Driver.CompletedTick()); }
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
 		if (Request.Address.Operation == GameplayOperation::BindInput)
 		{
-			Actions.emplace(Map, Actor, Request.Address.ConnectionEpoch, 8);
+			Firearm.emplace(Driver.Authority(), Actor, Request.Address.ConnectionEpoch, 8);
 			return true;
 		}
 		if (Request.Address.Operation == GameplayOperation::ReadActor)
@@ -50,33 +50,32 @@ public:
 			return true;
 		}
 		++StagedMovement;
-		return true;
+		return Firearm->StageInput({Actor, Request.Address.ConnectionEpoch, Request.Input});
 	}
 	void StageAction(const MapActionInput& Input) noexcept override
 	{
 		++StagedActions;
-		(void)Actions->Stage({Input.Actor, Input.ConnectionEpoch, Input.Action});
+		(void)Firearm->StageAction(Input);
 	}
-	std::optional<ActionResultSubmission> PeekActionResult(const MapActor&, u32) noexcept override
+	std::optional<ActionResultSubmission> PeekActionResult(const MapActor&, u32 ConnectionEpoch) noexcept override
 	{
-		return Actions->PeekSubmission();
+		return Firearm->PeekSubmission(ConnectionEpoch);
 	}
 	void ConfirmActionResult(const MapActor&, const ActionResultSubmission& Receipt) noexcept override
 	{
-		Confirmed += Actions->ConfirmSubmission(Receipt);
+		Confirmed += Firearm->ConfirmSubmission(Receipt);
 	}
 	void Advance()
 	{
-		(void)Map.TickFixedPhases(20ms, [&](TickPhaseContext Phase) {
-			if (Phase.Phase == TickPhase::Weapons)
-			{
-				(void)Actions->RunNext([&](u64, const InputAction&) {
-					++Executions;
-					return ActionDecision{true, 0, 25};
-				});
-			}
-			return true;
-		}, [](u64) {});
+		Now += 20ms;
+		(void)Driver.Advance(Now, false, [](u64) { return true; }, [](u64, u32) { return true; },
+			[&](u64 Tick) {
+				return Firearm->BindWeapon(Weapon, *this) &&
+					Firearm->CapturePose({Tick, Weapon, {1.f, 2.f, 3.f}, {0.f, 0.f, 1.f}});
+			}, [&](u64) {
+				Firearm->RunWeapons(Weapon);
+				return true;
+			}, [](u64) {});
 	}
 
 	int StagedActions = 0;
@@ -85,8 +84,19 @@ public:
 	int Executions = 0;
 
 private:
-	AuthoritativeMap Map{AuthoritativeMap::TickMode::FixedStep};
-	std::optional<FixedTickPlayerActions> Actions;
+	ActionDecision Advance(const WorkerFirearmStep& Step) noexcept override
+	{
+		if (Step.Intent.PressId)
+		{
+			++Executions;
+			return {true, 0, 25};
+		}
+		return {true};
+	}
+
+	WorkerFixedTickDriver::TimePoint Now{};
+	WorkerFixedTickDriver Driver{Now};
+	std::optional<WorkerPlayerFirearm> Firearm;
 };
 
 class Fixture
@@ -236,7 +246,8 @@ bool CheckRebind()
 	if (!Expect("the renewed binding owns the committed head", Result && Result->Capture &&
 		Result->Capture->Roster[0].ActionResult &&
 		Result->Capture->Roster[0].ActionResult->ConnectionEpoch == Epoch + 1 &&
-		Result->Capture->Roster[0].ActionResult->Result.Id == Actions[1].Action.Id))
+		Result->Capture->Roster[0].ActionResult->Result.Id == Actions[1].Action.Id &&
+		Result->Capture->Roster[0].ActionResult->Result.Outcome == ActionOutcome::Rejected && Host.Backend.Executions == 0))
 	{
 		return false;
 	}

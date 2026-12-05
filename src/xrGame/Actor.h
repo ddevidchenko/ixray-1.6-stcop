@@ -41,6 +41,7 @@ class CGameTaskRegistryWrapper;
 class CGameNewsRegistryWrapper;
 class CCharacterPhysicsSupport;
 class CActorCameraManager;
+class CWeaponMagazined;
 // refs
 class ENGINE_API CCameraBase;
 class ENGINE_API CBoneInstance;
@@ -162,6 +163,7 @@ public:
 	[[nodiscard]] bool BindWorkerInput(u32 Epoch) noexcept;
 	[[nodiscard]] bool StageWorkerInput(u32 Epoch, const Multiplayer::UserCommand& Input) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::ActorSnapshot SampleWorkerActor(u32 Tick) noexcept;
+	[[nodiscard]] bool SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept;
 	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }
 	[[nodiscard]] bool IsWorkerOwned() const { return Role == RuntimeRole::WorkerAuthority; }
 	void SetCoopReplica(Multiplayer::EntityRef Body);

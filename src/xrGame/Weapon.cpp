@@ -62,19 +62,24 @@ CWeapon::~CWeapon()
 
 void CWeapon::UpdateXForm	()
 {
+	(void)UpdateWeaponAttachment(nullptr);
+}
+
+bool CWeapon::UpdateWeaponAttachment(const Fmatrix* SolvedOwnerPose)
+{
 	if (!H_Parent())
-		return;
+		return false;
 
 	// Get access to entity and its visual
 	CGameObject* go = H_Parent()->cast_game_object();
 	if (go == nullptr)
 	{
-		return;
+		return false;
 	}
 
 	if (go->cast_trader())
 	{
-		return;
+		return false;
 	}
 
 	if (!go->cast_entity_alive()) {
@@ -82,20 +87,24 @@ void CWeapon::UpdateXForm	()
 			UpdatePosition(H_Parent()->XFORM());
 			UpdatePosition_alt(H_Parent()->XFORM());
 		}
-		return;
+		return false;
 	} 
 
 	const CInventoryOwner* parent = go->cast_inventory_owner(); //smart_cast<const CInventoryOwner*>(go);
 	if (!parent)
-		return;
+		return false;
 
 	if (!m_can_be_strapped_rifle) {
 		if (parent->attached(this))
-			return;
+			return false;
 	}
 
 	IKinematics*			V = PKinematics(go->Visual());
-	VERIFY					(V);
+	VERIFY					(V || SolvedOwnerPose);
+	if (!V)
+	{
+		return false;
+	}
 
 	// Get matrices
 	u16						boneL = BI_NONE, boneR = BI_NONE, boneR2 = BI_NONE;
@@ -122,10 +131,16 @@ void CWeapon::UpdateXForm	()
 			m_strapped_mode_rifle = false;
 	}
 
-	if (boneR == BI_NONE)		return;
+	if (boneR == BI_NONE)		return false;
 
 	if ((HandDependence() == hd1Hand) || (GetState() == eReload) || (!go->cast_entity_alive()->g_Alive()))
 		boneL				= boneR2;
+
+	if (SolvedOwnerPose && (boneL >= V->LL_BoneCount() || boneR >= V->LL_BoneCount()))
+	{
+		return false;
+	}
+	const Fmatrix& OwnerPose = SolvedOwnerPose ? *SolvedOwnerPose : go->XFORM();
 
 	Fmatrix mL, mR;
 	if (go->cast_actor()) {
@@ -144,26 +159,39 @@ void CWeapon::UpdateXForm	()
 	D.sub					(mL.c,mR.c);	
 
 	if(fis_zero(D.magnitude())) {
-		mRes.set			(go->XFORM());
-		mRes.c.set			(mR.c);
+		mRes.set			(OwnerPose);
+		if (SolvedOwnerPose)
+		{
+			OwnerPose.transform_tiny(mRes.c, mR.c);
+		}
+		else
+		{
+			mRes.c.set(mR.c);
+		}
 	}
 	else {		
 		D.normalize			();
 
 		R.crossproduct		(mR.j,D);
+		if (SolvedOwnerPose && fis_zero(R.magnitude()))
+		{
+			return false;
+		}
 		R.normalize			();
 
 		N.crossproduct		(D,R);			
 		N.normalize			();
 
 		mRes.set			(R,N,D,mR.c);
-		mRes.mulA_43		(go->XFORM());
+		mRes.mulA_43		(OwnerPose);
 	}
 
 	if (IsSidearmPhysicalSlot(CurrSlot()))
 		UpdatePosition_alt(mRes);
 	else
 		UpdatePosition(mRes);
+
+	return true;
 }
 
 void CWeapon::UpdateFireDependencies_internal(bool need_invalidate)

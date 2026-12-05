@@ -634,6 +634,7 @@ protected:
 	virtual void UpdatePosition(const Fmatrix& transform);
 	virtual void UpdatePosition_alt(const Fmatrix& transform);
 	virtual void UpdateXForm();
+	[[nodiscard]] bool UpdateWeaponAttachment(const Fmatrix* SolvedOwnerPose);
 
 	virtual void UpdateHudAdditonal(Fmatrix&);
 

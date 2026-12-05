@@ -13,8 +13,13 @@ Multiplayer::WorkerObjectRole xrServer::WorkerRole(const CSE_Abstract& Record) c
 
 bool xrServer::RegisterWorkerActor(CSE_ALifeCreatureActor& Record)
 {
+	return Record.m_holderID == u16(-1) && RegisterWorkerRecord(Record, true);
+}
+
+bool xrServer::RegisterWorkerRecord(CSE_Abstract& Record, bool Survivor)
+{
 	if (!StandaloneMapWorker || Record.ID != u16(-1) || Record.ID_Parent != u16(-1) || Record.owner ||
-		!Record.children.empty() || Record.m_holderID != u16(-1) || Record.s_flags.is(M_SPAWN_OBJECT_PHANTOM) || Record.RespawnTime ||
+		!Record.children.empty() || Record.s_flags.is(M_SPAWN_OBJECT_PHANTOM) || Record.RespawnTime ||
 		!Record.m_gameType.MatchType(static_cast<u16>(game->Type())) || !game->OnPreCreate(&Record))
 	{
 		return false;
@@ -22,8 +27,11 @@ bool xrServer::RegisterWorkerActor(CSE_ALifeCreatureActor& Record)
 
 	Record.ID = PerformIDgen(Record.ID);
 	Record.s_RP = 0xfe; // Use the supplied position.
-	Record.s_flags.set(M_SPAWN_OBJECT_ASPLAYER, true);
-	WorkerActorIds.insert(Record.ID);
+	Record.s_flags.set(M_SPAWN_OBJECT_ASPLAYER, Survivor);
+	if (Survivor)
+	{
+		WorkerActorIds.insert(Record.ID);
+	}
 	RegisterServerEntity(&Record);
 	game->OnCreate(Record.ID);
 	game->OnPostCreate(Record.ID);

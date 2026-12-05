@@ -5,6 +5,7 @@
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponAmmo.h"
+#include "eatable_item.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
 bool xrServer::TickWorkerSnapshotProbe()
@@ -77,8 +78,14 @@ bool xrServer::TickWorkerSnapshotProbe()
 		Invalid[4] = 2; // An unsupported snapshot version.
 		const float Health = Target->GetfHealth();
 		const u32 Money = Target->get_money();
-		if (RestoreWorkerSurvivor(*TargetLife, Invalid) || !Target->inventory().m_all.empty() ||
-			Target->GetfHealth() != Health || Target->get_money() != Money)
+		const u32 RegistryCount = GetEntitiesNum();
+		const u32 LiveCount = Map.Objects.o_count();
+		const auto RejectedWithoutMutation = [&](xr_span<const u8> Payload) {
+			return !RestoreWorkerSurvivor(*TargetLife, Payload) && Target->inventory().m_all.empty() &&
+				Target->GetfHealth() == Health && Target->get_money() == Money &&
+				GetEntitiesNum() == RegistryCount && Map.Objects.o_count() == LiveCount;
+		};
+		if (!RejectedWithoutMutation(Invalid))
 		{
 			return false;
 		}
@@ -87,15 +94,24 @@ bool xrServer::TickWorkerSnapshotProbe()
 		{
 			return false;
 		}
-		InvalidItem->Items.back().Section = "coop_snapshot_unknown_section";
+		const auto Medkit = std::ranges::find(InvalidItem->Items, "medkit", &SurvivorItem::Section);
+		if (Medkit == InvalidItem->Items.end())
+		{
+			return false;
+		}
+		Medkit->State = std::monostate{}; // Valid wire data, but the live medkit must have a use count.
+		const auto WrongPayload = EncodeSurvivorSnapshot(*InvalidItem);
+		Medkit->Section = "coop_snapshot_unknown_section";
 		const auto BadItems = EncodeSurvivorSnapshot(*InvalidItem);
-		if (!BadItems || RestoreWorkerSurvivor(*TargetLife, *BadItems) || !Target->inventory().m_all.empty() ||
-			Target->GetfHealth() != Health || Target->get_money() != Money)
+		if (!BadItems || !RejectedWithoutMutation(*BadItems) || !WrongPayload || !RejectedWithoutMutation(*WrongPayload))
 		{
 			return false;
 		}
 
-		if (!RestoreWorkerSurvivor(*TargetLife, Probe.Bytes) || CaptureWorkerSurvivor(*TargetLife) != Probe.Bytes ||
+		auto* TargetRecord = smart_cast<CSE_ALifeCreatureActor*>(ID_to_entity(TargetLife->Id));
+		if (!TargetRecord || !RestoreWorkerSurvivor(*TargetLife, Probe.Bytes) ||
+			TargetRecord->get_health() != Target->GetfHealth() || TargetRecord->m_dwMoney != Target->get_money() ||
+			CaptureWorkerSurvivor(*TargetLife) != Probe.Bytes ||
 			RestoreWorkerSurvivor(*TargetLife, Probe.Bytes))
 		{
 			return false;
@@ -149,6 +165,11 @@ bool xrServer::TickWorkerSnapshotProbe()
 				Weapon->SetAmmoElapsed(5);
 				Weapon->SetCondition(.625f);
 			}
+			else if (auto* Consumable = Item->cast_eatable_item())
+			{
+				Consumable->SetRemainingUses(1);
+				Item->SetCondition(.875f);
+			}
 		}
 		if (!Pistol || Rounds != 19)
 		{
@@ -182,6 +203,7 @@ bool xrServer::TickWorkerSnapshotProbe()
 	bool FirstAmmo = false;
 	bool SecondAmmo = false;
 	bool Equipped = false;
+	bool Medkit = false;
 	for (const auto& Item : Captured->Items)
 	{
 		if (const auto* Ammo = std::get_if<SurvivorAmmoBox>(&Item.State))
@@ -194,8 +216,12 @@ bool xrServer::TickWorkerSnapshotProbe()
 			Equipped |= Item.Section == "wpn_pm" && Weapon->Magazine == 5 && Item.Condition == .625f &&
 				Item.Place == SurvivorItemPlace::Slot && Item.Slot == Captured->ActiveSlot;
 		}
+		if (const auto* Consumable = std::get_if<SurvivorConsumable>(&Item.State))
+		{
+			Medkit |= Item.Section == "medkit" && Consumable->Uses == 1 && Item.Condition == .875f;
+		}
 	}
-	if (!FirstAmmo || !SecondAmmo || !Equipped || !RemoveWorkerActor(*SourceLife))
+	if (!FirstAmmo || !SecondAmmo || !Equipped || !Medkit || !RemoveWorkerActor(*SourceLife))
 	{
 		return false;
 	}

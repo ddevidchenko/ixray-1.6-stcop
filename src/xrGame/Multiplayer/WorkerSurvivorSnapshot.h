@@ -31,7 +31,6 @@ struct SurvivorConsumable
 struct SurvivorWeapon
 {
 	u16 Magazine{};
-	u16 Secondary{};
 	u16 Chamber{};
 	u8 AmmoTypes{};
 	u8 ChamberType{};
@@ -39,7 +38,6 @@ struct SurvivorWeapon
 	u8 Scope{};
 	u8 FireMode{};
 	bool Misfire{};
-	bool GrenadeMode{};
 	bool operator==(const SurvivorWeapon&) const = default;
 };
 
@@ -64,6 +62,7 @@ struct SurvivorSnapshot
 };
 
 using SurvivorSnapshotBytes = std::vector<u8>;
+// CSSN v1 uses fixed little-endian fields and a length-prefixed item list.
 [[nodiscard]] std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapshot& Snapshot);
 [[nodiscard]] std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes);
 }

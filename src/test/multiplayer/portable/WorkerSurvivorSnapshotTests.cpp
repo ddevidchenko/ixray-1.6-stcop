@@ -1,5 +1,7 @@
 #include "../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <limits>
 
@@ -27,7 +29,8 @@ SurvivorSnapshot Fixture()
 		{.Section = "medkit", .State = SurvivorConsumable{2}},
 		{.Section = "af_medusa", .Condition = .875f, .Place = SurvivorItemPlace::Belt},
 		{.Section = "wpn_ak74", .Condition = .625f, .Place = SurvivorItemPlace::Slot, .Slot = 3,
-			.State = SurvivorWeapon{.Magazine = 21, .Chamber = 1, .Misfire = true}}
+			.State = SurvivorWeapon{.Magazine = 21, .Chamber = 1, .AmmoTypes = 0x12, .ChamberType = 2,
+				.Addons = 1, .Scope = 2, .FireMode = 1, .Misfire = true}}
 	}};
 }
 
@@ -45,9 +48,10 @@ bool CheckRoundTrip()
 	{
 		return false;
 	}
-	Passed &= Expect("encoding writes a distinct signature and a little-endian v1 header",
-		Bytes->size() >= 6 && (*Bytes)[0] == 'C' && (*Bytes)[1] == 'S' && (*Bytes)[2] == 'S' &&
-		(*Bytes)[3] == 'N' && (*Bytes)[4] == 1 && (*Bytes)[5] == 0);
+	constexpr std::array<u8, 17> Header{'C', 'S', 'S', 'N', 1, 0, 6, 0,
+		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 3};
+	Passed &= Expect("v1 has a stable little-endian header",
+		Bytes->size() >= Header.size() && std::ranges::equal(xr_span(*Bytes).first(Header.size()), Header));
 	for (std::size_t Size = 0; Size < Bytes->size(); ++Size)
 	{
 		Passed &= Expect("no truncated actor or item record can be restored", !DecodeSurvivorSnapshot(xr_span(*Bytes).first(Size)));
@@ -58,8 +62,20 @@ bool CheckRoundTrip()
 	Invalid = *Bytes;
 	Invalid[4] = 2;
 	Passed &= Expect("unknown versions are rejected without interpreting their inventory", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
 	Invalid[0] = 0;
 	Passed &= Expect("bad signatures are rejected", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	Invalid[10] = 0xc0;
+	Invalid[11] = 0x7f;
+	Passed &= Expect("non-finite health from encoded bytes is rejected", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	Invalid.back() = 0x80;
+	Passed &= Expect("unknown firearm flags from encoded bytes are rejected", !DecodeSurvivorSnapshot(Invalid));
+	Invalid = *Bytes;
+	const auto FirstTag = Header.size() + 1 + Snapshot.Items.front().Section.size() + sizeof(u32) + 2;
+	Invalid[FirstTag] = 0xff;
+	Passed &= Expect("unknown inventory payload tags from encoded bytes are rejected", !DecodeSurvivorSnapshot(Invalid));
 	return Passed;
 }
 

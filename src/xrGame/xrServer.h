@@ -16,6 +16,7 @@
 
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
+class CActor;
 const u32 NET_Latency = 50; // time in (ms)
 
 // t-defs
@@ -105,7 +106,10 @@ private:
 	bool DrainWorkerLocalEvents();
 	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
 	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);
+	bool LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
 	bool UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
+	bool RegisterWorkerRecord(CSE_Abstract& Record, bool Survivor);
+	CActor* FindLiveWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record);
 	void RegisterServerEntity(CSE_Abstract* Entity);
 	CSE_Abstract* ProcessSpawnPacket(NET_Packet& Packet, xrClientData* Client, bool AttachToPlayer,
 		CSE_Abstract* Existing, const Multiplayer::WorkerLocalEvent* LocalEvent = nullptr);
@@ -368,6 +372,7 @@ public:
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);
 	[[nodiscard]] bool RemoveWorkerActor(Multiplayer::WorkerCombatant Actor);
+	// Call on the authoritative map lane. Restoration requires a fresh actor.
 	[[nodiscard]] std::optional<Multiplayer::SurvivorSnapshotBytes> CaptureWorkerSurvivor(Multiplayer::WorkerCombatant Actor);
 	[[nodiscard]] bool RestoreWorkerSurvivor(Multiplayer::WorkerCombatant Actor, xr_span<const u8> Bytes);
 	bool QueueWorkerLocalEvent(const NET_Packet& Packet);

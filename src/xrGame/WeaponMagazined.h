@@ -203,6 +203,17 @@ public:
 			void	SwitchGaussScreen();
 			bool	HasFireModes		() { return m_aFireModes.size() > 1; };
 	virtual	int		GetCurrentFireMode	() { return m_aFireModes[m_iCurFireMode]; };	
+	u8 GetFireModeIndex() const { return m_iCurFireMode; }
+	bool SetFireModeIndex(u8 Index)
+	{
+		if (Index >= m_aFireModes.size())
+		{
+			return false;
+		}
+		m_iCurFireMode = Index;
+		SetQueueSize(GetCurrentFireMode());
+		return true;
+	}
 
 	virtual void	save				(NET_Packet &output_packet);
 	virtual void	load				(IReader &input_packet);

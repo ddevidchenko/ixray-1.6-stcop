@@ -72,6 +72,23 @@ CSE_Abstract* xrServer::WorkerEventEntity(u16 Id, u64 Watermark)
 	return WorkerEvents.IsCurrent(Id, Watermark) ? ID_to_entity(Id) : nullptr;
 }
 
+bool xrServer::LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child)
+{
+	if (Child.ID_Parent != u16(-1) || std::ranges::find(Parent.children, Child.ID) != Parent.children.end())
+	{
+		return false;
+	}
+	Parent.children.push_back(Child.ID);
+	Child.ID_Parent = Parent.ID;
+	if (Level().AttachAuthoritativeObject(Child.ID, Parent.ID))
+	{
+		return true;
+	}
+	Child.ID_Parent = u16(-1);
+	Parent.children.pop_back();
+	return false;
+}
+
 bool xrServer::UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child)
 {
 	if (Child.ID_Parent != Parent.ID ||
@@ -115,20 +132,11 @@ void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
 	case ForcedTake:
 	{
 		auto* Item = WorkerEventEntity(Command.Item, Event.RegistryWatermark);
-		if (!Item || Item->ID_Parent != u16(-1) ||
-			std::ranges::find(Target->children, Item->ID) != Target->children.end())
-		{
-			break;
-		}
-
 		// Native holders enforce their inventory rules. The arena's OnTouch
 		// governs player pickups, and requires a participant for some items.
-		Target->children.push_back(Item->ID);
-		Item->ID_Parent = Target->ID;
-		if (!Map.AttachAuthoritativeObject(Item->ID, Target->ID))
+		if (Item)
 		{
-			Item->ID_Parent = u16(-1);
-			std::erase(Target->children, Item->ID);
+			LinkWorkerChild(*Target, *Item);
 		}
 		break;
 	}

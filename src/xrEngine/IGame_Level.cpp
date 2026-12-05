@@ -39,18 +39,12 @@ IGame_Level::~IGame_Level() noexcept
 	if (Core.ParamsData.test(ECoreParams::nes_texture_storing))
 		Device.m_pRender->ResourcesStoreNecessaryTextures();
 
+	DetachLevelPresentation();
 	xr_delete(pLevel);
 
 	// Render-level unload
 	Render->level_Unload();
 	xr_delete(m_pCameras);
-	// Unregister
-	if (!g_dedicated_server)
-	{
-		Device.seqRender.Remove(this);
-	}
-
-	Device.seqFrame.Remove(this);
 	CCameraManager::ResetPP();
 
 	Sound->set_geometry_occ(nullptr);
@@ -70,12 +64,16 @@ IGame_Level::~IGame_Level() noexcept
 
 void IGame_Level::net_Stop			()
 {
+	CloseLevelRuntime();
+}
+
+void IGame_Level::CloseLevelRuntime()
+{
+	DetachLevelPresentation();
 	for (int i=0; i<6; i++)
 		Objects.Update			(false);
 	// Destroy all objects
 	Objects.Unload				( );
-	IR_Release					( );
-
 	bReady						= false;	
 }
 
@@ -268,7 +266,17 @@ void IGame_Level::LoadCompiledMapRender(IReader& Stream)
 
 bool IGame_Level::Load(u32 LevelId)
 {
-	PROF_EVENT("IGame_Level::Load");
+	if (!LoadLevelResources(LevelId))
+	{
+		return false;
+	}
+	AttachLevelPresentation(true);
+	return true;
+}
+
+bool IGame_Level::LoadLevelResources(u32 LevelId)
+{
+	PROF_EVENT("IGame_Level::LoadLevelResources");
 	CReaderGuarded LevelStream(OpenCompiledMap(LevelId));
 	if (!LevelStream)
 	{
@@ -288,17 +296,42 @@ bool IGame_Level::Load(u32 LevelId)
 	}
 	Objects.Load				();
 
-	// Done
-	bReady						= true;
+	bReady = true;
+	return true;
+}
 
-	if (!g_dedicated_server) {
-		IR_Capture();
-
+void IGame_Level::AttachLevelPresentation(bool CaptureInput)
+{
+	if (PresentationAttached)
+	{
+		return;
+	}
+	if (!g_dedicated_server)
+	{
+		if (CaptureInput)
+		{
+			IR_Capture();
+			PresentationInputCaptured = true;
+		}
 		Device.seqRender.Add(this);
 	}
+	Device.seqFrame.Add(this);
+	PresentationAttached = true;
+}
 
-	Device.seqFrame.Add			(this);
-	return true;	
+void IGame_Level::DetachLevelPresentation()
+{
+	Device.seqFrame.Remove(this);
+	if (!g_dedicated_server)
+	{
+		Device.seqRender.Remove(this);
+		if (PresentationInputCaptured)
+		{
+			IR_Release();
+			PresentationInputCaptured = false;
+		}
+	}
+	PresentationAttached = false;
 }
 
 int		psNET_DedicatedSleep	= 5;

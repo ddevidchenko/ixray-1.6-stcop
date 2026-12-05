@@ -28,6 +28,33 @@ foreach ($Invalid in @(
     Assert-Result ((Get-W0RenderedMapOutcome $Invalid 'mp_atp') -ceq 'failed') 'Missing, duplicated, misrouted or network-dependent evidence fails the standalone map probe.'
 }
 
+& {
+    $Bundle = 'bundle'
+    $Report = @{ runtime = @{} }
+    function Start-W0Process {
+        param($Name, $Executable, $Arguments, $Runtime, $UserSettings)
+        Assert-Result ($Name -ceq 'rendered-map' -and $Executable -ceq (Join-Path 'bin' 'xrEngine.exe') -and $Runtime -ceq 'runtime' -and
+            ($Arguments -join '|') -ceq '-r2|-coop_rendered_map_probe|-start|client(mp_atp)' -and
+            ($UserSettings -join '|') -ceq 'rs_fullscreen 0') 'The standalone checkpoint opens the rendered client through the engine command line.'
+        $Process = [pscustomobject] @{}
+        Add-Member -InputObject $Process -MemberType ScriptMethod -Name WaitForExit -Value { param($Timeout) $Timeout -eq 90000 }
+        return [pscustomobject] @{ process = $Process; entry = @{} }
+    }
+    function Complete-W0Processes {
+        param($Children, $Runtime)
+        Assert-Result ($Children.Count -eq 1 -and $Runtime -ceq 'runtime') 'Only the standalone client is owned by this checkpoint.'
+        $Children[0].entry.engineLog = 'logs/rendered-map.engine.log'
+        $Children[0].entry.exitCode = 0
+    }
+    function Get-W0Log {
+        param($Path)
+        Assert-Result ($Path -ceq (Join-Path 'bundle' 'logs/rendered-map.engine.log')) 'The runner reads the staged engine log after the client exits.'
+        return $MapProbe
+    }
+    $Result = Invoke-W0Runtime 'runtime' 'mp_atp' @{ clientTimeoutSeconds = 90 } 'RenderedMapLifecycle' 'bin'
+    Assert-Result ($Result -ceq 'coop_rendered_map_lifecycle_passed' -and $Report.runtime.renderedMapLifecycle -ceq 'ready') 'The W0 runtime dispatches and records the rendered lifecycle check.'
+}
+
 $BindFailure = '[SteamNetServer] Failed to listen on port 5446'
 $StartupFailure = 'Failed to start server.'
 Assert-Result ((Get-W0ListenerOutcome $BindFailure 5446) -ceq 'pending') 'A low-level bind error needs a propagated startup failure.'

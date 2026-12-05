@@ -23,24 +23,72 @@ enum class ClientMapOpenResult
 class ClientMapLifecycle
 {
 public:
-	[[nodiscard]] ClientMapOpenResult Open(ClientMapAssignment, auto, auto, auto)
+	[[nodiscard]] ClientMapOpenResult Open(ClientMapAssignment Assignment, auto Load, auto StartPhysics, auto Release)
 	{
-		return ClientMapOpenResult::InvalidState;
+		if (State != Phase::Empty)
+		{
+			return ClientMapOpenResult::InvalidState;
+		}
+		if (!Assignment.Name || !*Assignment.Name || !Assignment.Version || !*Assignment.Version)
+		{
+			return ClientMapOpenResult::InvalidAssignment;
+		}
+
+		const auto Result = Load(Assignment);
+		if (Result != ClientMapOpenResult::Opened)
+		{
+			if (Result == ClientMapOpenResult::LoadFailed)
+			{
+				State = Phase::Closed;
+				Release();
+			}
+			return Result;
+		}
+		if (!StartPhysics())
+		{
+			State = Phase::Closed;
+			Release();
+			return ClientMapOpenResult::PhysicsFailed;
+		}
+		State = Phase::Loaded;
+		return ClientMapOpenResult::Opened;
 	}
 
-	[[nodiscard]] bool PrepareRendering(auto)
+	[[nodiscard]] bool PrepareRendering(auto Prepare)
 	{
-		return false;
+		if (State != Phase::Loaded)
+		{
+			return false;
+		}
+		Prepare();
+		State = Phase::Prepared;
+		return true;
 	}
 
-	[[nodiscard]] bool AttachPresentation(auto)
+	[[nodiscard]] bool AttachPresentation(auto Attach)
 	{
-		return false;
+		if (State != Phase::Prepared)
+		{
+			return false;
+		}
+		Attach();
+		State = Phase::Attached;
+		return true;
 	}
 
-	[[nodiscard]] bool Close(auto)
+	[[nodiscard]] bool Close(auto Release)
 	{
-		return false;
+		if (State == Phase::Empty || State == Phase::Closed)
+		{
+			return false;
+		}
+		State = Phase::Closed;
+		Release();
+		return true;
 	}
+
+private:
+	enum class Phase { Empty, Loaded, Prepared, Attached, Closed };
+	Phase State = Phase::Empty;
 };
 }

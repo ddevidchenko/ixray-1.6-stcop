@@ -66,10 +66,16 @@ protected:
 	// Own the returned stream with CReaderGuarded while loading the compiled render data.
 	[[nodiscard]] IReader* OpenCompiledMap(u32 LevelId);
 	void LoadCompiledMapRender(IReader& Stream);
+	[[nodiscard]] bool LoadLevelResources(u32 LevelId);
+	void AttachLevelPresentation(bool CaptureInput);
+	void DetachLevelPresentation();
+	void CloseLevelRuntime();
 	void UpdateLiveObjects();
 
 private:
 	u32 PreparedCollisionLevel = u32(-1);
+	bool PresentationAttached = false;
+	bool PresentationInputCaptured = false;
 
 public:
 	struct ScheduledCallbackItem

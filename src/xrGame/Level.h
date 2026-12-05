@@ -14,6 +14,7 @@
 
 #include "Level_network_map_sync.h"
 #include "Multiplayer/LegacyClientStartup.h"
+#include "Multiplayer/ClientMapLifecycle.h"
 
 #include <limits>
 #include "secure_messaging.h"
@@ -284,6 +285,20 @@ protected:
 	bool OpenServerAdmission();
 	bool FinishMapWorkerStartup();
 	bool PrepareMapWorkerLevel();
+	struct ClientMapOptions
+	{
+		bool ReusePreparedPhysics = false;
+		bool VerifyVersion = true;
+	};
+	[[nodiscard]] Multiplayer::ClientMapOpenResult OpenClientMap(Multiplayer::ClientMapAssignment Assignment, ClientMapOptions Options);
+	[[nodiscard]] bool PrepareClientMapRendering();
+	[[nodiscard]] bool AttachClientMapPresentation(bool CaptureInput);
+	[[nodiscard]] bool CloseClientMap();
+	void ReleaseClientMapRuntime();
+	Multiplayer::ClientMapLifecycle ClientMap;
+	void StartLegacyClientProcessing();
+	void StopLegacyClientProcessing();
+	bool LegacyClientProcessing = false;
 	bool RunRenderedMapProbe();
 	bool RenderedMapProbe = false;
 	bool MapWorkerStartup = false;

@@ -133,6 +133,7 @@ void CLevel::net_Stop()
 {
 	if (RenderedMapProbe)
 	{
+		(void)CloseClientMap();
 		return;
 	}
 	if (MapWorkerStartup)
@@ -150,6 +151,7 @@ void CLevel::net_Stop()
 		return;
 	}
 
+	StopLegacyClientProcessing();
 	Msg("- Disconnect");
 	const u64 ClosingArena = ai().ArenaWorkGeneration();
 	if (ai().StopArenaNavigation())
@@ -193,7 +195,10 @@ void CLevel::net_Stop()
 	//WARNING ! remove_objects() uses this flag, so position of this line must e here ..
 	game_configured				= false;
 	
-	IGame_Level::net_Stop		();
+	if (!CloseClientMap())
+	{
+		IGame_Level::net_Stop();
+	}
 	IPureClient::Disconnect		();
 
 	if (Server) 
@@ -392,6 +397,31 @@ struct _NetworkProcessor	: public pureFrame
 
 pureFrame*	g_pNetProcessor	= &NET_processor;
 
+void CLevel::StartLegacyClientProcessing()
+{
+	Device.seqFrameMT.Remove(g_pNetProcessor);
+	Device.seqFrame.Remove(g_pNetProcessor);
+	if (psDeviceFlags.test(mtNetwork))
+	{
+		Device.seqFrameMT.Add(g_pNetProcessor, REG_PRIORITY_HIGH + 2);
+	}
+	else
+	{
+		Device.seqFrame.Add(g_pNetProcessor, REG_PRIORITY_LOW - 2);
+	}
+	LegacyClientProcessing = true;
+}
+
+void CLevel::StopLegacyClientProcessing()
+{
+	if (LegacyClientProcessing)
+	{
+		Device.seqFrameMT.Remove(g_pNetProcessor);
+		Device.seqFrame.Remove(g_pNetProcessor);
+		LegacyClientProcessing = false;
+	}
+}
+
 void CLevel::BeginClientConnection()
 {
 	ClientStartup.Cancel();
@@ -499,6 +529,7 @@ void CLevel::FailClientConnection(Multiplayer::LegacyStartupStatus Status)
 
 void CLevel::StopClientStartup()
 {
+	StopLegacyClientProcessing();
 	connected_to_server = false;
 	m_bConnectResult = false;
 	ClientStartup.Cancel();

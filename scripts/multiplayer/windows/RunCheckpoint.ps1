@@ -58,7 +58,7 @@ if ($ImportMode -ne [bool] $AnomalyRoot) {
 if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
     throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
 }
-if ($RuntimeCase -in @('StalkerGameplay', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot') -and $Mode -ne 'BaselineRuntime') {
+if ($RuntimeCase -in @('StalkerGameplay', 'MapAuthority', 'MapObjects', 'RenderedMapLifecycle', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot') -and $Mode -ne 'BaselineRuntime') {
     throw "-RuntimeCase $RuntimeCase requires -Mode BaselineRuntime."
 }
 if (($NavigationFault -ne 'None' -or $Shipping) -and ($Mode -ne 'BaselineRuntime' -or $RuntimeCase -ne 'StalkerNavigation')) {

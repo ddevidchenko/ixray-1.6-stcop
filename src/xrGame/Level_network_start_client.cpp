@@ -13,8 +13,6 @@
 
 #include "../xrPhysics/IPHWorld.h"
 
-extern	pureFrame*				g_pNetProcessor;
-
 bool CLevel::net_Start_client	( const char* options )
 {
 	return false;
@@ -93,27 +91,26 @@ bool	CLevel::net_start_client3				()
 	PROF_EVENT("CLevel::net_start_client3");
 	if(connected_to_server)
 	{
-		const char*					level_name = nullptr;
-		const char*					level_ver = nullptr;
-		const char*					download_url = nullptr;
-
-		if (psNET_direct_connect)	//single
+		shared_str LevelName;
+		shared_str LevelVersion;
+		if (psNET_direct_connect)
 		{
-			shared_str const & server_options = Server->GetConnectOptions();
-			level_name	= name().c_str();//Server->level_name		(server_options).c_str();
-			level_ver	= Server->level_version		(server_options).c_str(); //1.0
-		} else					//multiplayer
+			LevelName = name();
+			LevelVersion = Server->level_version(Server->GetConnectOptions());
+		}
+		else
 		{
-			level_name		= get_net_DescriptionData().map_name;
-			level_ver		= get_net_DescriptionData().map_version;
-			download_url	= get_net_DescriptionData().download_url;
+			const auto& Description = get_net_DescriptionData();
+			LevelName = Description.map_name;
+			LevelVersion = Description.map_version;
+			map_data.m_map_download_url = Description.download_url;
 		}
 		// Dedicated DM already started map physics. Preserve the mounted map
 		// and its collision for the internal client.
 		const auto* ServerGame = Server && Server->game ? Server->game->cast_game_sv_mp() : nullptr;
 		const bool PreparedMap = g_dedicated_server && ServerGame && ServerGame->Type() == eGameIDDeathmatch;
-		if (PreparedMap && (!MapPhysicsCommander || xr_strcmp(level_name, map_data.m_name.c_str()) ||
-			xr_strcmp(level_ver, map_data.m_map_version.c_str()) || (ServerGame->RequiresBotNavigation() && !ai().ArenaNavigationReady())))
+		if (PreparedMap && (!MapPhysicsCommander || xr_strcmp(LevelName.c_str(), map_data.m_name.c_str()) ||
+			xr_strcmp(LevelVersion.c_str(), map_data.m_map_version.c_str()) || (ServerGame->RequiresBotNavigation() && !ai().ArenaNavigationReady())))
 		{
 			Msg("! The internal client could not attach to the prepared dedicated map");
 			StopClientStartup();
@@ -124,44 +121,32 @@ bool	CLevel::net_start_client3				()
 			rescan_mp_archives();
 		}
 
-		// Determine internal level-ID
-		int						level_id = pApp->Level_ID(level_name, level_ver, true);
-		if (level_id==-1)	
+		using Multiplayer::ClientMapOpenResult;
+		deny_m_spawn = false;
+		const auto Result = OpenClientMap({LevelName.c_str(), LevelVersion.c_str()},
+			{.ReusePreparedPhysics = PreparedMap, .VerifyVersion = false});
+		if (Result == ClientMapOpenResult::MapNotFound)
 		{
-			Disconnect			();
-
+			Disconnect();
 			connected_to_server = false;
+			const char* Download = map_data.m_map_download_url.c_str();
 			Msg("! Level (name:%s), (version:%s), not found, try to download from:%s",
-				level_name, level_ver, download_url);
-			map_data.m_name					= level_name;
-			map_data.m_map_version			= level_ver;
-			map_data.m_map_download_url		= download_url;
-			map_data.m_map_loaded			= false;
+				LevelName.c_str(), LevelVersion.c_str(), Download ? Download : "");
+			map_data.m_name = LevelName;
+			map_data.m_map_version = LevelVersion;
+			map_data.m_map_loaded = false;
 			return false;
 		}
-#ifdef DEBUG
-		Msg("--- net_start_client3: level_id [%d], level_name[%s], level_version[%s]", level_id, level_name, level_ver);
-#endif // #ifdef DEBUG
-		map_data.m_name					= level_name;
-		map_data.m_map_version			= level_ver;
-		map_data.m_map_download_url		= download_url;
-		map_data.m_map_loaded			= true;
-		
-		deny_m_spawn			= false;
-		// Load level
-		if (!Load(u32(level_id)))
+		if (Result != ClientMapOpenResult::Opened)
 		{
-			Msg("! Loading level '%s' failed", level_name);
+			Msg("! Loading level '%s' failed", LevelName.c_str() ? LevelName.c_str() : "");
 			StopClientStartup();
 			return true;
 		}
 		map_data.m_level_geom_crc32 = 0;
 		if (!IsGameTypeSingle())
-			CalculateLevelCrc32		();
-
-		if (!PreparedMap && !StartMapPhysics())
 		{
-			StopClientStartup();
+			CalculateLevelCrc32();
 		}
 	}
 	return true;
@@ -181,13 +166,7 @@ bool CLevel::net_start_client4()
 				map_data.m_name.c_str(), MapProbePhysics == physics_world() ? "reused" : "replaced");
 		}
 
-		// Send network to single or multithreaded mode
-		// *note: release version always has "mt_*" enabled
-		Device.seqFrameMT.Remove(g_pNetProcessor);
-		Device.seqFrame.Remove(g_pNetProcessor);
-		if (psDeviceFlags.test(mtNetwork))	Device.seqFrameMT.Add(g_pNetProcessor, REG_PRIORITY_HIGH + 2);
-		else								Device.seqFrame.Add(g_pNetProcessor, REG_PRIORITY_LOW - 2);
-
+		StartLegacyClientProcessing();
 	}
 	return true;
 }
@@ -209,12 +188,10 @@ bool CLevel::net_start_client5()
 	PROF_EVENT("CLevel::net_start_client5");
 	if (connected_to_server)
 	{
-		if (!g_dedicated_server)
+		if (!PrepareClientMapRendering())
 		{
-			g_pGamePersistent->SetLoadStageTitle("st_loading_textures");
-			g_pGamePersistent->LoadTitle();
-			Device.m_pRender->DeferredLoad(false);
-			Device.m_pRender->ResourcesDeferredUpload();
+			StopClientStartup();
+			return true;
 		}
 		sended_request_connection_data = false;
 		deny_m_spawn = true;
@@ -243,19 +220,23 @@ bool CLevel::net_start_client6()
 			g_hud->OnConnected();
 		}
 
-		if (game)
+		if (!g_dedicated_server && game)
 		{
-			if (!g_dedicated_server)
-			{
-				game->OnConnected();
-			}
-
-			if (game->Type() != eGameIDSingle)
-			{
-				m_file_transfer = new file_transfer::client_site();
-			}
+			game->OnConnected();
 		}
 
+		if (!AttachClientMapPresentation(true))
+		{
+			StopClientStartup();
+			net_start_result_total = false;
+			pApp->LoadEnd();
+			return true;
+		}
+
+		if (game && game->Type() != eGameIDSingle)
+		{
+			m_file_transfer = new file_transfer::client_site();
+		}
 		g_pGamePersistent->SetLoadStageTitle("st_client_synchronising");
 		pApp->LoadForceFinish();
 		g_pGamePersistent->LoadTitle();

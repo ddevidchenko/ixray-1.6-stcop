@@ -1,6 +1,9 @@
 #pragma once
 
-#include "AuthoredAnomalyDefinition.h"
+#include "AuthoredAnomalyTypes.h"
+#include "../../xrCore/_stl_extensions_nonalloc.h"
+
+#include <expected>
 
 class CInifile;
 class CPatrolPathStorage;

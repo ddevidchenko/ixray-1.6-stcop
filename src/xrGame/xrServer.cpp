@@ -1132,8 +1132,13 @@ void xrServer::entity_Destroy(CSE_Abstract*& P)
 		RetiredWorkerIds.push_back(P->ID);
 		WorkerActorIds.erase(P->ID);
 		WorkerCombat.Retire(P->ID);
-		xrCriticalSectionGuard Guard(WorkerEventLock);
-		WorkerEvents.Retire(P->ID);
+		u64 Birth;
+		{
+			xrCriticalSectionGuard Guard(WorkerEventLock);
+			Birth = WorkerEvents.Birth(P->ID, u64(-1));
+			WorkerEvents.Retire(P->ID);
+		}
+		WorkerAnomalies.RetireObject({P->ID, Birth});
 	}
 	entities.erase(P->ID);
 	m_tID_Generator.vfFreeID(P->ID, Device.TimerAsync());
@@ -2560,6 +2565,7 @@ void xrServer::Disconnect()
 			WorkerEvents.Close();
 		}
 		CHECK_OR_EXIT(ReconcileWorkerObjects(true), "Could not drain the standalone map worker's live objects");
+		WorkerAnomalies.Clear();
 	}
 	if (m_file_transfers)
 	{

@@ -105,6 +105,20 @@ CSE_Abstract* xrServer::WorkerEventEntity(u16 Id, u64 Watermark)
 	return WorkerEvents.IsCurrent(Id, Watermark) ? ID_to_entity(Id) : nullptr;
 }
 
+bool xrServer::AttachWorkerObject(u16 Child, u16 Parent)
+{
+	const auto Life = WorkerCombatantAt(Child, u64(-1));
+	if (!Level().AttachAuthoritativeObject(Child, Parent))
+	{
+		return false;
+	}
+	if (Life)
+	{
+		(void)WorkerAnomalies.ReleaseArtefact(*Life);
+	}
+	return true;
+}
+
 bool xrServer::LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child)
 {
 	if (Child.ID_Parent != u16(-1) || std::ranges::find(Parent.children, Child.ID) != Parent.children.end())
@@ -113,7 +127,7 @@ bool xrServer::LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child)
 	}
 	Parent.children.push_back(Child.ID);
 	Child.ID_Parent = Parent.ID;
-	if (Level().AttachAuthoritativeObject(Child.ID, Parent.ID))
+	if (AttachWorkerObject(Child.ID, Parent.ID))
 	{
 		return true;
 	}

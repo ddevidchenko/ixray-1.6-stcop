@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "WorkerAnomalyAssets.h"
+#include "AuthoredAnomalyDefinition.h"
 #include "../patrol_path.h"
 #include "../patrol_path_storage.h"
 

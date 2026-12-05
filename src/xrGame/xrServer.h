@@ -14,6 +14,8 @@
 #include "Multiplayer/WorkerTargetHistory.h"
 #include "Multiplayer/WorkerDynamicObstacleDecisions.h"
 #include "Multiplayer/WorkerObjectRole.h"
+#include "Multiplayer/WorkerAnomalyAssets.h"
+#include "Multiplayer/WorkerAnomalyState.h"
 #include "Multiplayer/FixedTickPlayerInput.h"
 #include "Multiplayer/WorkerPlayerFirearm.h"
 #include "../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.h"
@@ -111,6 +113,9 @@ private:
 	xrCriticalSection WorkerEventLock;
 	Multiplayer::WorkerLocalEvents WorkerEvents;
 	Multiplayer::WorkerCombatScores WorkerCombat;
+	template <class Key, class Value>
+	using WorkerAnomalyTable = xr_hash_map<Key, Value>;
+	Multiplayer::WorkerAnomalyState<Multiplayer::WorkerAnomalyDefinition, WorkerAnomalyTable> WorkerAnomalies;
 	struct WorkerLoadedProjectile
 	{
 		Multiplayer::Coop::WorkerProjectileLaunch Launch;
@@ -131,6 +136,7 @@ private:
 	bool ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane);
 	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
 	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);
+	bool AttachWorkerObject(u16 Child, u16 Parent);
 	bool LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
 	bool UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
 	bool RegisterWorkerRecord(CSE_Abstract& Record, bool Survivor);

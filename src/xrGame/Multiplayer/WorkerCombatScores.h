@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../xrCore/ScalarTypes.h"
+#include "WorkerObjectLifetime.h"
 
 #include <optional>
 #include <unordered_map>
@@ -8,12 +8,7 @@
 
 namespace Multiplayer
 {
-struct WorkerCombatant
-{
-	u16 Id;
-	u64 Birth;
-	bool operator==(const WorkerCombatant&) const = default;
-};
+using WorkerCombatant = WorkerObjectLifetime;
 
 struct WorkerCombatScore
 {

@@ -82,7 +82,7 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 			}
 			break;
 		case WorkerObjectAction::Attach:
-			Applied = Map.AttachAuthoritativeObject(Change.Id, Change.Parent);
+			Applied = AttachWorkerObject(Change.Id, Change.Parent);
 			break;
 		}
 		if (!Applied)

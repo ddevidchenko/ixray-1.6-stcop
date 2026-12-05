@@ -29,6 +29,7 @@ public:
 	virtual	void				move_along_path				(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta);
 	virtual	void				remove_links				(CObject *object);
 	virtual	void				Load						( const char* section );
+	void reinit() override;
 			float				is_going_through			( Fmatrix const& matrix, Fvector const& vector, float max_distance ) const;
 			void				on_death					( );
 

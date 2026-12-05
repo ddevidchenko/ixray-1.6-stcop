@@ -1,5 +1,6 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
+#include "../../../xrGame/Multiplayer/StaticObstacleRefresh.h"
 #include "../../../xrPhysics/PHCharacterAvoidanceTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
 #include "../../../xrGame/Multiplayer/ArenaMovement.h"
@@ -341,6 +342,103 @@ bool CheckLegacyBlockerLifetimes()
 		!Blocker.AllowsPassage(Object, Start + 1225, nullptr));
 }
 
+bool CheckWorkerStaticObstacleRefresh()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		Driver TickDriver(Start);
+		const auto& Authority = TickDriver.Authority();
+		WorkerStaticObstacleRefresh Refresh;
+		std::chrono::milliseconds Wall{};
+		std::vector<u64> WideScans;
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(5000 + Wall.count());
+			return TickDriver.Advance(Start + Wall, Paused, NoOp, NoOp, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+				const float Radius = Refresh.Radius(Clock);
+				Valid &= Radius == 2.f || Radius == 100.f;
+				if (Radius == 100.f)
+				{
+					WideScans.push_back(Tick);
+				}
+				return true;
+			}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+		};
+		constexpr auto Duration = 2080ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 800ms)
+			{
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(5000ms, false);
+				Valid &= TickDriver.CompletedTick() == 40 && WideScans.empty();
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return WideScans;
+	};
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(80ms, true);
+	return Expect("worker static obstacle scans widen once per simulation second through catch-up and pauses",
+		Valid && Regular == std::vector<u64>{50, 100} && CatchUp == Regular && Paused == Regular);
+}
+
+bool CheckLateWorkerObstacleRefresh()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerStaticObstacleRefresh Refresh;
+	WorkerStaticObstacleRefresh OtherStalker;
+	bool Valid = true;
+	bool OneWideScan = true;
+	bool FreshStalker = true;
+	std::vector<u64> WideScans;
+	for (u64 Index = 1; Index <= 126; ++Index)
+	{
+		Valid &= TickDriver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOp, NoOp, [&](u64 Tick) {
+			const auto Clock = PerceptionClock::Worker(5000, &Authority);
+			if (Tick < 75)
+			{
+				return true;
+			}
+			if (Tick == 126)
+			{
+				Refresh = {};
+			}
+			if (Refresh.Radius(Clock) == 100.f)
+			{
+				WideScans.push_back(Tick);
+				OneWideScan &= Refresh.Radius(Clock) == 2.f;
+			}
+			if (Tick == 75)
+			{
+				FreshStalker = OtherStalker.Radius(Clock) == 100.f;
+			}
+			return true;
+		}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+	}
+
+	bool Passed = Expect("a late route widens once and starts its next interval from the scan it actually runs",
+		Valid && OneWideScan && WideScans == std::vector<u64>{75, 125, 126});
+	Passed &= Expect("each worker stalker owns its own wide refresh cadence", FreshStalker);
+	return Passed;
+}
+
+bool CheckFrameObstacleRefreshRadius()
+{
+	return Expect("frame obstacle refresh keeps the legacy radius boundary",
+		FrameObstacleRefreshRadius(1001) == 2.f && FrameObstacleRefreshRadius(1002) == 100.f &&
+		FrameObstacleRefreshRadius(20000) == 100.f);
+}
+
 bool CheckSolvedRoute()
 {
 	constexpr std::array Path{
@@ -497,6 +595,9 @@ bool CheckPartitionedFrames()
 bool Run()
 {
 	bool Passed = CheckSolvedRoute();
+	Passed &= CheckWorkerStaticObstacleRefresh();
+	Passed &= CheckLateWorkerObstacleRefresh();
+	Passed &= CheckFrameObstacleRefreshRadius();
 	Passed &= CheckWorkerBlockerLifetimes();
 	Passed &= CheckWorkerBlockerProbes();
 	Passed &= CheckPartitionedBlockerExpiry();

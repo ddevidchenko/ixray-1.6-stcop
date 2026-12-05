@@ -228,6 +228,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker blocker contact and passage expiry use physics substeps.** Contacts from the owned collision pass become visible when the substep completes. At 150 Hz a contact expires after 38 elapsed substeps, and a passage grant covers the next 180 substeps. Portable tests cover probes, catch-up and pauses. Native collision behavior remains pending at W3. [Physics timing](../../src/xrPhysics/PHCharacterAvoidanceTiming.h) [Native step ownership](../../src/xrPhysics/PHWorld.cpp)
 
+**COOP-004 worker stalker static obstacle refresh uses simulation time.** Each stalker chooses one refresh radius per static obstacle update in `Prepare`. A 100 m refresh becomes eligible after one simulation second, and the next interval starts when that refresh runs. Other scans use the 2 m radius. Portable tests cover late scans, catch-up and pauses. Native obstacle refresh remains pending at W3. [Refresh policy](../../src/xrGame/Multiplayer/StaticObstacleRefresh.h) [Native obstacle queries](../../src/xrGame/static_obstacles_avoider.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

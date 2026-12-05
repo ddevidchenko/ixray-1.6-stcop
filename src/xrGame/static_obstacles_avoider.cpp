@@ -13,6 +13,7 @@
 #include "stalker_movement_manager_obstacles.h"
 #include "ai/stalker/ai_stalker.h"
 #include "moving_object.h"
+#include "../xrEngine/device.h"
 
 const CAI_Stalker &static_obstacles_avoider::object	() const
 {
@@ -62,58 +63,66 @@ bool static_obstacles_avoider::new_obstacles_found			() const
 	return							(true);
 }
 
-bool static_obstacles_avoider::refresh_objects				()
+bool static_obstacles_avoider::refresh_objects(float Radius)
 {
-	float							update_radius = m_active_query.refresh_radius();
-	if (!m_active_query.objects_changed(object().Position(),update_radius))
-		return						(true);
-
-	m_temp_query.copy				(m_active_query);
-
-	if (!m_active_query.refresh_objects())
-		return						(true);
-
-	if (!m_movement_manager->can_build_restricted_path(m_active_query)) {
-		m_active_query.swap			(m_temp_query);
-		
-		if (m_inactive_query == m_active_query)
-			m_inactive_query.refresh_objects	();
-
-		return						(false);
+	if (!m_active_query.objects_changed(object().Position(), Radius))
+	{
+		return true;
 	}
 
-	m_inactive_query.update_objects	(object().Position(),update_radius);
+	m_temp_query.copy(m_active_query);
 
-	m_need_path_to_rebuild			= true;
-	return							(true);
+	if (!m_active_query.refresh_objects())
+	{
+		return true;
+	}
+
+	if (!m_movement_manager->can_build_restricted_path(m_active_query))
+	{
+		m_active_query.swap(m_temp_query);
+		if (m_inactive_query == m_active_query)
+		{
+			m_inactive_query.refresh_objects();
+		}
+		return false;
+	}
+
+	m_inactive_query.update_objects(object().Position(), Radius);
+	m_need_path_to_rebuild = true;
+	return true;
 }
 
-bool static_obstacles_avoider::process_query				(const bool &change_path_state)
+bool static_obstacles_avoider::process_query(const bool& ChangePathState)
+{
+	const float Radius = ChangePathState ? Multiplayer::FrameObstacleRefreshRadius(Device.dwTimeGlobal) : 0.f;
+	return ProcessQuery(ChangePathState, Radius);
+}
+
+bool static_obstacles_avoider::ProcessQuery(bool ChangePathState, float Radius)
 {
 	if (!new_obstacles_found())
-		return						(change_path_state ? refresh_objects() : true);
-
-	bool							active_query_actual = change_path_state ? (m_active_query == m_inactive_query) : true;
-	if (
-			!m_inactive_query.merge(
-				object().Position(),
-				change_path_state ? m_inactive_query.refresh_radius() : 0.f,
-				m_current_iteration
-			)
-		)
 	{
-		if (active_query_actual)
-			m_active_query.copy		(m_inactive_query);
+		return !ChangePathState || refresh_objects(Radius);
+	}
 
-		return						(change_path_state ? refresh_objects() : true);
+	const bool ActiveQueryActual = !ChangePathState || m_active_query == m_inactive_query;
+	if (!m_inactive_query.merge(object().Position(), Radius, m_current_iteration))
+	{
+		if (ActiveQueryActual)
+		{
+			m_active_query.copy(m_inactive_query);
+		}
+		return !ChangePathState || refresh_objects(Radius);
 	}
 
 	if (!m_movement_manager->can_build_restricted_path(m_inactive_query))
-		return						(change_path_state ? refresh_objects() : false);
+	{
+		return ChangePathState && refresh_objects(Radius);
+	}
 
-	m_active_query.copy				(m_inactive_query);
-	m_need_path_to_rebuild			= true;
-	return							(true);
+	m_active_query.copy(m_inactive_query);
+	m_need_path_to_rebuild = true;
+	return true;
 }
 
 void static_obstacles_avoider::on_before_query				()
@@ -128,6 +137,13 @@ void static_obstacles_avoider::update						()
 	on_before_query					();
 	query							();
 	process_query					(true);
+}
+
+void static_obstacles_avoider::UpdateWorkerStatic(const Multiplayer::PerceptionClock& Clock)
+{
+	on_before_query();
+	query();
+	ProcessQuery(true, WorkerRefresh.Radius(Clock));
 }
 
 void static_obstacles_avoider::remove_links					(CObject *object)

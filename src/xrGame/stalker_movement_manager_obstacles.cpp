@@ -52,6 +52,12 @@ void stalker_movement_manager_obstacles::Load	( const char* section )
 	level_path_builder().use_delay_after_fail	( false );
 }
 
+void stalker_movement_manager_obstacles::reinit()
+{
+	inherited::reinit();
+	m_static_obstacles.ResetWorkerRefresh();
+}
+
 CRestrictedObject *stalker_movement_manager_obstacles::create_restricted_object	()
 {
 	m_restricted_object				= 
@@ -173,7 +179,14 @@ bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Phys
 		}
 	}
 
-	m_static_obstacles.update();
+	if (WorkerRoutePreparing())
+	{
+		m_static_obstacles.UpdateWorkerStatic(Level().WorkerPerceptionClock());
+	}
+	else
+	{
+		m_static_obstacles.update();
+	}
 	if (
 #ifndef MASTER_GOLD
 		(!psAI_Flags.test(aiObstaclesAvoidingStatic) && m_dynamic_obstacles.need_path_to_rebuild()) ||

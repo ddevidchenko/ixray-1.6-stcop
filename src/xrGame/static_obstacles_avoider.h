@@ -9,7 +9,7 @@
 #pragma once
 
 #include "obstacles_query.h"
-#include "refreshable_obstacles_query.h"
+#include "Multiplayer/StaticObstacleRefresh.h"
 
 class CAI_Stalker;
 class stalker_movement_manager_obstacles;
@@ -22,16 +22,18 @@ private:
 
 protected:
 	obstacles_query							m_current_iteration;
-	refreshable_obstacles_query				m_inactive_query;
-	refreshable_obstacles_query				m_active_query;
+	obstacles_query							m_inactive_query;
+	obstacles_query							m_active_query;
 
 private:
 	obstacles_query							m_last_iteration;
 	obstacles_query							m_temp_query;
+	Multiplayer::WorkerStaticObstacleRefresh WorkerRefresh;
 
 private:
 			bool							new_obstacles_found		() const;
-			bool							refresh_objects			();
+			bool							refresh_objects			(float Radius);
+	bool ProcessQuery(bool ChangePathState, float Radius);
 
 protected:
 	virtual	void							query					();
@@ -52,6 +54,8 @@ public:
 			void							query					(const Fvector &start_position, const Fvector &dest_position);
 	virtual	bool							process_query			(const bool &change_path_state);
 			void							update					();
+	void UpdateWorkerStatic(const Multiplayer::PerceptionClock& Clock);
+	void ResetWorkerRefresh() noexcept { WorkerRefresh = {}; }
 			void							remove_links			(CObject *object);
 };
 

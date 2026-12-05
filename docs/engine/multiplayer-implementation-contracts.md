@@ -412,6 +412,12 @@ In a capture reply, byte 43 counts result heads and byte 44 is zero. Heads follo
 
 The worker decodes the complete request before staging inputs. It matches world, worker incarnation, active lease, exact body and accepted input epoch before applying receipts and actions. It applies receipts first, so a retry can renew delivery demand for an outcome confirmed in the same exchange. The coordinator routes each head to its owning ready peer. After the reliable transport accepts it, the coordinator echoes the receipt while the worker still offers that head. Worker captures of the same demand keep that receipt available without repeating the LAN send. The receipt confirms transport acceptance, and the worker still owns outcome retention and serial retirement. [Map IPC codec](../../src/xrNetServer/Multiplayer/CoopWorkerMapGameplay.cpp) [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp)
 
+#### Worker firearm execution
+
+The map owner keeps one local executor per live shooter and firearm binding. The binding includes the exact shooter life and the firearm's object ID and registry birth. Equipment changes establish a new binding. The owner samples the muzzle after physics in `PoseHistory`, using the active tick as its stamp. The first valid sample is retained for that tick. Coordinates must be finite and the direction must be nonzero. The executor supplies a normalized direction to its backend.
+
+During `Weapons`, the owner supplies the same tick and binding with the held trigger state and any admitted discrete press. An idle or release state can advance the backend once as well. A valid call consumes that binding's execution slot for the tick, even when the backend rejects the action. Stale intent or pose, another binding, and repeat calls leave the backend untouched. The backend uses the tick stamp and fixed tick duration for cadence and owns ammunition and shot creation. The existing player action window deduplicates incoming press IDs and publishes outcomes after commit. [Execution interface](../../src/xrGame/Multiplayer/WorkerFirearmExecution.h) [Action window](../../src/xrGame/Multiplayer/FixedTickPlayerActions.h)
+
 ### Human and native-NPC state
 
 Use distinct typed human and stalker records under a common combatant envelope; do not serialize either class's memory layout or call the actor importer on a stalker. A first record contains:

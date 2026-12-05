@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActionDecision.h"
 #include "AuthoritativeMap.h"
 #include "../../xrNetServer/Multiplayer/ActionResult.h"
 #include "../../xrNetServer/Multiplayer/CoopWorkerMapGameplay.h"
@@ -7,13 +8,6 @@
 namespace Multiplayer::Coop
 {
 using PlayerActionInput = Ipc::MapActionInput;
-
-struct ActionDecision
-{
-	bool Accepted;
-	u16 Reason = 0;
-	std::optional<u64> ShotId;
-};
 
 enum class ActionReceiptStatus { Queued, Retry, OutsideWindow, Invalid };
 

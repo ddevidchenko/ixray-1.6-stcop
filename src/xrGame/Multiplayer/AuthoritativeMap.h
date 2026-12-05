@@ -78,19 +78,18 @@ public:
 	{
 		const auto ExecuteTick = [&](u64 Tick) {
 			const bool Advanced = Detail::RunAuthoritativeTickPhases(Tick, [&](TickPhaseContext Context) {
+				if (Context.Phase != TickPhase::Boundary)
+				{
+					CurrentPhase = Context;
+				}
 				const bool Completed = ExecutePhase(Context);
 				if (!Completed && Context.Phase != TickPhase::Boundary)
 				{
 					Stop();
 				}
-				const bool Continue = Completed && Map == MapState::Ready;
-				if (Continue && Context.Phase == TickPhase::Boundary)
-				{
-					PhasedTick = Tick;
-				}
-				return Continue;
+				return Completed && Map == MapState::Ready;
 			});
-			PhasedTick.reset();
+			CurrentPhase.reset();
 			return Advanced;
 		};
 		return AdvanceFixed(Elapsed, ExecuteTick, PublishTick);
@@ -98,9 +97,16 @@ public:
 
 	[[nodiscard]] bool IsFixedStepReady() const noexcept { return Mode == TickMode::FixedStep && Map == MapState::Ready; }
 	[[nodiscard]] u64 CompletedFixedTick() const noexcept { return Clock.CompletedTick; }
+	// A refused boundary has no active tick. Publication runs after the phase is cleared.
+	[[nodiscard]] std::optional<TickPhaseContext> ActiveTickPhase() const noexcept
+	{
+		return IsFixedStepReady() ? CurrentPhase : std::nullopt;
+	}
+
 	[[nodiscard]] std::optional<u64> ActivePhasedTick() const noexcept
 	{
-		return IsFixedStepReady() ? PhasedTick : std::nullopt;
+		const auto Phase = ActiveTickPhase();
+		return Phase ? std::optional(Phase->Tick) : std::nullopt;
 	}
 
 	// Reset between updates, retaining the completed tick as the map's time anchor.
@@ -176,7 +182,7 @@ private:
 	}
 
 	FixedStepClock Clock;
-	std::optional<u64> PhasedTick;
+	std::optional<TickPhaseContext> CurrentPhase;
 	TickMode Mode = TickMode::Manual;
 	MapState Map = MapState::Empty;
 	AdmissionState Admission = AdmissionState::Closed;

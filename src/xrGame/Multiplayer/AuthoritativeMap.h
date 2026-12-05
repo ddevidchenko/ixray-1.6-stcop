@@ -2,6 +2,9 @@
 
 #include "../../xrCore/_stl_extensions_nonalloc.h"
 
+#include "FixedStepClock.h"
+
+#include <optional>
 #include <type_traits>
 
 namespace Multiplayer
@@ -10,6 +13,11 @@ namespace Multiplayer
 class AuthoritativeMap
 {
 public:
+	enum class TickMode { Manual, FixedStep };
+
+	AuthoritativeMap() = default;
+	explicit AuthoritativeMap(TickMode TickPolicy) noexcept : Mode(TickPolicy) {}
+
 	template <class Prepare>
 	bool Initialize(Prepare PrepareMap)
 	{
@@ -26,7 +34,7 @@ public:
 	template <class Open>
 	bool OpenAdmission(Open OpenTransport)
 	{
-		if (Map != MapState::Ready || Admission != AdmissionState::Closed || Ticking)
+		if (Mode != TickMode::Manual || Map != MapState::Ready || Admission != AdmissionState::Closed || Ticking)
 		{
 			return false;
 		}
@@ -39,7 +47,7 @@ public:
 	template <class Advance>
 	bool Tick(Advance AdvanceMap)
 	{
-		return Admission == AdmissionState::Closed && RunTick([&] {
+		return Mode == TickMode::Manual && Admission == AdmissionState::Closed && RunTick([&] {
 			if constexpr (std::is_void_v<decltype(AdvanceMap())>)
 			{
 				AdvanceMap();
@@ -50,6 +58,34 @@ public:
 				return AdvanceMap();
 			}
 		});
+	}
+
+	// The callback confirms one tick. The clock records it while the map is ready.
+	// A declined tick stays due for the next update.
+	template <class Advance>
+	[[nodiscard]] std::optional<FixedStepClock::Update> TickFixed(FixedStepClock::Duration Elapsed, Advance AdvanceMap)
+	{
+		if (Mode != TickMode::FixedStep || Elapsed < FixedStepClock::Duration::zero())
+		{
+			return {};
+		}
+		std::optional<FixedStepClock::Update> Result;
+		RunTick([&] {
+			Result = Clock.Advance(Elapsed, [&](u64 Tick) { return AdvanceMap(Tick) && Map == MapState::Ready; });
+			return true;
+		});
+		return Result;
+	}
+
+	// Reset between updates, retaining the completed tick as the map's time anchor.
+	[[nodiscard]] bool ResetFixedStepClock() noexcept
+	{
+		if (Mode != TickMode::FixedStep || Map != MapState::Ready || Ticking)
+		{
+			return false;
+		}
+		Clock.ClearDebt();
+		return true;
 	}
 
 	template <class Input, class Advance, class Output>
@@ -74,6 +110,7 @@ public:
 	{
 		Admission = AdmissionState::Closed;
 		Map = MapState::Stopped;
+		Clock.ClearDebt();
 	}
 
 private:
@@ -97,6 +134,8 @@ private:
 		return AdvanceMap();
 	}
 
+	FixedStepClock Clock;
+	TickMode Mode = TickMode::Manual;
 	MapState Map = MapState::Empty;
 	AdmissionState Admission = AdmissionState::Closed;
 	bool Ticking = false;

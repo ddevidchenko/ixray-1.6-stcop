@@ -2,12 +2,15 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 namespace AuthoritativeMapTests
 {
 namespace
 {
 using Multiplayer::AuthoritativeMap;
+using Multiplayer::FixedStepClock;
+using namespace std::chrono_literals;
 using Multiplayer::MapLifecycleProbeRequested;
 using Multiplayer::MapWorkerRequested;
 
@@ -101,6 +104,132 @@ bool CheckStopDuringCallbacks()
 	return Passed;
 }
 
+bool CheckFixedStepPartitions()
+{
+	AuthoritativeMap Regular(AuthoritativeMap::TickMode::FixedStep);
+	AuthoritativeMap Irregular(AuthoritativeMap::TickMode::FixedStep);
+	if (!Regular.Initialize([] { return true; }) || !Irregular.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<u64> RegularTicks;
+	std::vector<u64> IrregularTicks;
+	const auto StepRegular = [&](u64 Tick) { RegularTicks.push_back(Tick); return true; };
+	const auto StepIrregular = [&](u64 Tick) { IrregularTicks.push_back(Tick); return true; };
+	bool Passed = true;
+	for (u64 Index = 1; Index <= 25; ++Index)
+	{
+		const auto RegularFirst = Regular.TickFixed(20ms, StepRegular);
+		const auto RegularSecond = Regular.TickFixed(20ms, StepRegular);
+		const auto IrregularFirst = Irregular.TickFixed(33ms, StepIrregular);
+		const auto IrregularSecond = Irregular.TickFixed(7ms, StepIrregular);
+		Passed &= RegularFirst == FixedStepClock::Update{1, 2 * Index - 1, 0ns, 0ns} &&
+			RegularSecond == FixedStepClock::Update{1, 2 * Index, 0ns, 0ns} &&
+			IrregularFirst == FixedStepClock::Update{1, 2 * Index - 1, 13ms, 0ns} &&
+			IrregularSecond == FixedStepClock::Update{1, 2 * Index, 0ns, 0ns};
+	}
+	Passed = Expect("equal elapsed time with different frame partitions gives exactly 50 ticks with no drift",
+		Passed && RegularTicks.size() == 50 && RegularTicks == IrregularTicks);
+	Passed &= Expect("a sub-tick remainder is retained to the exact step boundary",
+		Irregular.TickFixed(20ms - 1ns, StepIrregular) == FixedStepClock::Update{0, 50, 20ms - 1ns, 0ns} &&
+		Irregular.TickFixed(1ns, StepIrregular) == FixedStepClock::Update{1, 51, 0ns, 0ns} &&
+		IrregularTicks.size() == 51 && IrregularTicks.back() == 51);
+	return Passed;
+}
+
+bool CheckFixedStepBudget()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<u64> Ticks;
+	const auto Step = [&](u64 Tick) { Ticks.push_back(Tick); return true; };
+	const auto Partial = Map.TickFixed(15ms, Step);
+	const auto Overload = Map.TickFixed(230ms, Step);
+	bool Passed = Expect("overload caps accumulated debt at eight ticks before running at most four",
+		Partial == FixedStepClock::Update{0, 0, 15ms, 0ns} && Overload == FixedStepClock::Update{4, 4, 80ms, 85ms} &&
+		Ticks == std::vector<u64>{1, 2, 3, 4});
+	Passed &= Expect("negative elapsed time is rejected without spending due ticks",
+		!Map.TickFixed(-1ns, Step) && Ticks == std::vector<u64>{1, 2, 3, 4});
+	const auto Drain = Map.TickFixed(0ms, Step);
+	const auto Idle = Map.TickFixed(0ms, Step);
+	Passed &= Expect("the next update drains retained debt without skipping tick IDs or advancing through discarded time",
+		Drain == FixedStepClock::Update{4, 8, 0ns, 0ns} && Idle == FixedStepClock::Update{0, 8, 0ns, 0ns} &&
+		Ticks == std::vector<u64>{1, 2, 3, 4, 5, 6, 7, 8});
+	const auto ExactlyFull = Map.TickFixed(160ms, Step);
+	const auto HugeElapsed = Map.TickFixed(FixedStepClock::Duration::max(), Step);
+	Passed &= Expect("the exact debt limit drops no time and a maximum duration cannot overflow the accumulator",
+		ExactlyFull == FixedStepClock::Update{4, 12, 80ms, 0ns} &&
+		HugeElapsed == FixedStepClock::Update{4, 16, 80ms, FixedStepClock::Duration::max() - 80ms});
+	return Passed;
+}
+
+bool CheckFixedStepLifecycle()
+{
+	AuthoritativeMap Manual;
+	AuthoritativeMap Failed(AuthoritativeMap::TickMode::FixedStep);
+	AuthoritativeMap Fixed(AuthoritativeMap::TickMode::FixedStep);
+	const auto Step = [](u64) { return true; };
+	int LegacyCalls = 0;
+	const auto Legacy = [&] { ++LegacyCalls; };
+	bool Passed = Expect("fixed stepping requires an initialized opt-in map",
+		!Fixed.TickFixed(20ms, Step) && !Fixed.ResetFixedStepClock() && Manual.Initialize([] { return true; }) &&
+		!Manual.TickFixed(20ms, Step) && !Manual.ResetFixedStepClock() &&
+		!Failed.Initialize([] { return false; }) && !Failed.TickFixed(20ms, Step));
+	Passed &= Expect("fixed mode cannot open legacy admission or take a manual tick",
+		Fixed.Initialize([&] { return !Fixed.TickFixed(20ms, Step); }) &&
+		!Fixed.OpenAdmission([&] { Legacy(); return true; }) && !Fixed.Tick(Legacy) &&
+		!Fixed.TickWithClients(Legacy, Legacy, Legacy) && LegacyCalls == 0);
+	Passed &= Expect("rejected startup updates leave the newly initialized clock empty",
+		Fixed.TickFixed(0ns, Step) == FixedStepClock::Update{0, 0, 0ns, 0ns});
+
+	bool NestedRejected = true;
+	std::vector<u64> TickAttempts;
+	const auto Stopped = Fixed.TickFixed(80ms, [&](u64 Tick) {
+		TickAttempts.push_back(Tick);
+		NestedRejected &= !Fixed.TickFixed(20ms, Step) && !Fixed.ResetFixedStepClock();
+		if (Tick == 2)
+		{
+			Fixed.Stop();
+		}
+		return true;
+	});
+	Passed &= Expect("nested updates and reset are rejected and a stop discards debt before any later catch-up tick",
+		NestedRejected && Stopped == FixedStepClock::Update{1, 1, 0ns, 0ns} && TickAttempts == std::vector<u64>{1, 2} &&
+		!Fixed.TickFixed(20ms, Step) && !Fixed.ResetFixedStepClock());
+	return Passed;
+}
+
+bool CheckFixedStepCommitAndReset()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<u64> TickAttempts;
+	const auto Partial = Map.TickFixed(63ms, [&](u64 Tick) {
+		TickAttempts.push_back(Tick);
+		return Tick == 1;
+	});
+	bool Passed = Expect("a declined tick never consumes debt or advances the completed tick",
+		Partial == FixedStepClock::Update{1, 1, 43ms, 0ns} && TickAttempts == std::vector<u64>{1, 2});
+	const auto Retry = Map.TickFixed(0ns, [&](u64 Tick) { TickAttempts.push_back(Tick); return true; });
+	Passed &= Expect("a retry starts with the same due tick and retains sub-tick debt",
+		Retry == FixedStepClock::Update{2, 3, 3ms, 0ns} && TickAttempts == std::vector<u64>{1, 2, 2, 3});
+
+	const auto Decline = Map.TickFixed(20ms, [](u64) { return false; });
+	const bool Reset = Map.ResetFixedStepClock();
+	const auto Step = [](u64) { return true; };
+	Passed &= Expect("a boundary reset clears due ticks and fractions while keeping the map's tick sequence",
+		Decline == FixedStepClock::Update{0, 3, 23ms, 0ns} && Reset &&
+		Map.TickFixed(19ms, Step) == FixedStepClock::Update{0, 3, 19ms, 0ns} &&
+		Map.TickFixed(1ms, Step) == FixedStepClock::Update{1, 4, 0ns, 0ns});
+	return Passed;
+}
+
 bool CheckWorkerMode()
 {
 	AuthoritativeMap Map;
@@ -135,6 +264,10 @@ bool Run()
 	Passed &= CheckStopDuringCallbacks();
 	Passed &= CheckProbeOption();
 	Passed &= CheckWorkerMode();
+	Passed &= CheckFixedStepPartitions();
+	Passed &= CheckFixedStepBudget();
+	Passed &= CheckFixedStepLifecycle();
+	Passed &= CheckFixedStepCommitAndReset();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

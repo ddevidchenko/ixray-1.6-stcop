@@ -318,12 +318,8 @@ void	IGame_Level::OnRender		( )
 }
 
 
-void IGame_Level::OnFrame()
+void IGame_Level::UpdateLiveObjects()
 {
-	PROF_EVENT("IGame_Level::OnFrame");
-
-	VERIFY(bReady);
-
 	if (IAnimNotifyHandler::IsValid())
 	{
 		IAnimNotifyHandler::Get().Update();
@@ -340,6 +336,14 @@ void IGame_Level::OnFrame()
 	});
 
 	Objects.Update(false);
+}
+
+void IGame_Level::OnFrame()
+{
+	PROF_EVENT("IGame_Level::OnFrame");
+
+	VERIFY(bReady);
+	UpdateLiveObjects();
 	g_hud->OnFrame();
 
 	// Ambience

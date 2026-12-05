@@ -407,7 +407,7 @@ public:
 		if(!op_client[0] && strstr(op_server,"single"))
 			xr_strcpy(op_client, "localhost");
 
-		if (0 == xr_strlen(op_client) && 0 == xr_strlen(op_demo))
+		if (!op_client[0] && !op_demo[0] && (!g_dedicated_server || !op_server[0]))
 		{
 			Msg("! Can't start game without client. Arguments: '%s'.",args);
 			return;

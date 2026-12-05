@@ -9,6 +9,7 @@ namespace
 {
 using Multiplayer::AuthoritativeMap;
 using Multiplayer::MapLifecycleProbeRequested;
+using Multiplayer::MapWorkerRequested;
 
 bool Expect(const char* Description, bool Condition)
 {
@@ -100,6 +101,20 @@ bool CheckStopDuringCallbacks()
 	return Passed;
 }
 
+bool CheckWorkerMode()
+{
+	AuthoritativeMap Map;
+	const bool TickFailed = Map.Initialize([] { return true; }) && !Map.Tick([] { return false; }) &&
+		Map.Tick([] { return true; });
+	return Expect("a failed native worker tick propagates its result and releases the tick guard", TickFailed) &&
+		Expect("only an exact unambiguous option selects client-free worker startup",
+			MapWorkerRequested("arena/deathmatch/coop_map_worker=1") &&
+			!MapWorkerRequested("arena/deathmatch/coop_map_worker=0") &&
+			!MapWorkerRequested("arena/deathmatch/coop_map_worker=10") &&
+			!MapWorkerRequested("arena/deathmatch/coop_map_worker=1/coop_map_worker=1") &&
+			!MapWorkerRequested("arena/deathmatch/coop_map_lifecycle_probe=1"));
+}
+
 bool CheckProbeOption()
 {
 	return Expect("only a complete dedicated-lifecycle option selects the Windows probe",
@@ -119,6 +134,7 @@ bool Run()
 	Passed &= CheckFailuresAndReentry();
 	Passed &= CheckStopDuringCallbacks();
 	Passed &= CheckProbeOption();
+	Passed &= CheckWorkerMode();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

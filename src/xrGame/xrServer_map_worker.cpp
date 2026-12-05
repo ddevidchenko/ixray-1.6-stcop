@@ -1,0 +1,205 @@
+#include "StdAfx.h"
+#include "xrServer.h"
+#include "Level.h"
+#include "InventoryBox.h"
+#include "Multiplayer/WorkerObjectPlan.h"
+#include "xrServer_Objects_ALife_All.h"
+
+bool xrServer::ReconcileWorkerObjects(bool Unloading)
+{
+	using namespace Multiplayer;
+	auto& Map = Level();
+	auto& Objects = Map.Objects;
+	Objects.FlushDestroyedObjects();
+
+	xr_vector<WorkerObjectLink> Live;
+	Live.reserve(Objects.o_count());
+	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+	{
+		auto* Object = Objects.o_get_by_iterator(Index);
+		const auto* Parent = Object->H_Parent();
+		Live.push_back({Object->ID(), Parent ? Parent->ID() : LiveObjects::InvalidId});
+	}
+
+	xr_vector<WorkerObjectLink> Registry;
+	if (!Unloading)
+	{
+		Registry.reserve(entities.size());
+		for (const auto& [Id, Entity] : entities)
+		{
+			if (!Entity || Id != Entity->ID || Entity->owner)
+			{
+				Msg("! Invalid standalone map registry record for id=%u", unsigned(Id));
+				return false;
+			}
+			if (!Entity->s_flags.is(M_SPAWN_OBJECT_PHANTOM) && !Entity->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+			{
+				Registry.push_back({Id, Entity->ID_Parent});
+			}
+		}
+	}
+
+	xr_vector<u16> Retired;
+	Retired.swap(RetiredWorkerIds);
+	const auto Plan = PlanWorkerObjects(Live, Registry, Retired);
+	if (!Plan)
+	{
+		Msg("! Invalid parent hierarchy in the standalone map worker");
+		return false;
+	}
+	for (const auto& Change : *Plan)
+	{
+		bool Applied = false;
+		switch (Change.Action)
+		{
+		case WorkerObjectAction::Detach:
+			Applied = Map.DetachAuthoritativeObject(Change.Id);
+			break;
+		case WorkerObjectAction::Remove:
+			Applied = Map.RemoveAuthoritativeObject(Change.Id);
+			Objects.FlushDestroyedObjects();
+			break;
+		case WorkerObjectAction::Spawn:
+			if (auto* Entity = ID_to_entity(Change.Id))
+			{
+				Applied = Map.SpawnAuthoritativeObject(*Entity);
+			}
+			break;
+		case WorkerObjectAction::Attach:
+			Applied = Map.AttachAuthoritativeObject(Change.Id, Change.Parent);
+			break;
+		}
+		if (!Applied)
+		{
+			Msg("! Standalone map worker could not apply object change action=%u id=%u",
+				unsigned(Change.Action), unsigned(Change.Id));
+			return false;
+		}
+	}
+	return true;
+}
+
+bool xrServer::SeedWorkerProbe()
+{
+	if (!strstr(Core.Params, "-coop_map_worker_probe"))
+	{
+		return true;
+	}
+
+	Fvector Position;
+	Level().ObjectSpace.GetBoundingVolume().getcenter(Position);
+	const auto Register = [&](const char* Section, u16 Parent) -> CSE_Abstract* {
+		if (!pSettings->line_exist(Section, "class"))
+		{
+			return nullptr;
+		}
+		auto* Record = entity_Create(Section);
+		if (!Record)
+		{
+			return nullptr;
+		}
+		Record->m_gameType.m_GameType.assign(eGameIDDeathmatch);
+		Record->ID_Parent = Parent;
+		Record->o_Position = Position;
+		NET_Packet Spawn;
+		Record->Spawn_Write(Spawn, false);
+		F_entity_Destroy(Record);
+		u16 Message;
+		Spawn.r_begin(Message);
+		if (Message != M_SPAWN)
+		{
+			return nullptr;
+		}
+		ClientID Source;
+		Source.set(0); // Match authored level spawns, which have no owning client.
+		return Process_spawn(Spawn, Source);
+	};
+
+	auto* Box = Register("inventory_box", Multiplayer::LiveObjects::InvalidId);
+	if (!Box || !smart_cast<CSE_ALifeInventoryBox*>(Box))
+	{
+		Msg("! Standalone map worker fixture is missing inventory_box");
+		return false;
+	}
+	auto* Item = Register("bandage", Box->ID);
+	if (!Item || !Item->cast_inventory_item())
+	{
+		Msg("! Standalone map worker fixture is missing bandage");
+		return false;
+	}
+
+	WorkerProbe.Box = Box->ID;
+	WorkerProbe.Item = Item->ID;
+	WorkerProbe.Phase = WorkerProbePhase::Initial;
+	return true;
+}
+
+bool xrServer::PrepareWorkerProbeTick()
+{
+	if (WorkerProbe.Phase != WorkerProbePhase::Physics || physics_world()->StepsNum() <= WorkerProbe.FirstPhysicsStep)
+	{
+		return true;
+	}
+
+	auto* Record = ID_to_entity(WorkerProbe.Box);
+	if (!Record)
+	{
+		return false;
+	}
+	Perform_destroy(Record, net_flags(true, true));
+	WorkerProbe.Phase = WorkerProbePhase::Removal;
+	return true;
+}
+
+bool xrServer::TickWorkerProbe()
+{
+	if (WorkerProbe.Phase == WorkerProbePhase::Inactive || WorkerProbe.Phase == WorkerProbePhase::Complete)
+	{
+		return true;
+	}
+
+	++WorkerProbe.Tick;
+	const auto Steps = physics_world()->StepsNum();
+	const auto Trace = [&](const char* Phase) {
+		Msg("COOP-003 native worker: map=%s phase=%s tick=%u steps=%llu clients=%u",
+			PreparedMapDescription.map_name, Phase, WorkerProbe.Tick, static_cast<unsigned long long>(Steps), GetClientsCount());
+	};
+
+	auto& Objects = Level().Objects;
+	switch (WorkerProbe.Phase)
+	{
+	case WorkerProbePhase::Initial:
+	{
+		auto* ItemRecord = ID_to_entity(WorkerProbe.Item);
+		auto* ItemObject = Objects.net_Find(WorkerProbe.Item);
+		auto* BoxObject = Objects.net_Find(WorkerProbe.Box);
+		auto* Box = BoxObject ? BoxObject->cast_inventory_box() : nullptr;
+		if (!ItemRecord || ItemRecord->ID_Parent != WorkerProbe.Box || !Box || Box->IsEmpty() ||
+			!ItemObject || ItemObject->H_Parent() != BoxObject)
+		{
+			return false;
+		}
+		WorkerProbe.FirstPhysicsStep = Steps;
+		Trace("attached");
+		WorkerProbe.Phase = WorkerProbePhase::Physics;
+		break;
+	}
+	case WorkerProbePhase::Removal:
+		if (ID_to_entity(WorkerProbe.Box) || ID_to_entity(WorkerProbe.Item) ||
+			Objects.net_Find(WorkerProbe.Box) || Objects.net_Find(WorkerProbe.Item))
+		{
+			return false;
+		}
+		Trace("removed");
+		WorkerProbe.Phase = WorkerProbePhase::Continued;
+		break;
+	case WorkerProbePhase::Continued:
+		Trace("running");
+		WorkerProbe.Phase = WorkerProbePhase::Complete;
+		break;
+	default:
+		break;
+	}
+	return true;
+}
+

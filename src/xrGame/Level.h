@@ -282,11 +282,14 @@ protected:
 	bool				net_start1				();
 	bool				net_start2				();
 	bool OpenServerAdmission();
+	bool FinishMapWorkerStartup();
+	bool PrepareMapWorkerLevel();
+	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();
 	CObject* CreateLiveObject(CSE_Abstract& Record);
 	void FailServerStartup();
-	[[nodiscard]] bool StartMapPhysics();
+	[[nodiscard]] bool StartMapPhysics(bool PrimaryThread = false);
 	void StopMapPhysics();
 	u32 MapProbeTicks = 0;
 	const IPHWorld* MapProbePhysics = nullptr;
@@ -379,6 +382,7 @@ public:
 	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record);
 	[[nodiscard]] bool AttachAuthoritativeObject(u16 ChildId, u16 ParentId);
 	[[nodiscard]] bool RemoveAuthoritativeObject(u16 Id);
+	[[nodiscard]] bool DetachAuthoritativeObject(u16 Id);
 
 	// Save/Load/State
 	void						SLS_Load				(const char* name);		// Game Load
@@ -410,6 +414,7 @@ public:
 	//gets the time from the game simulation
 	
 	//возвращает время в милисекундах относительно начала игры
+	game_GameState* SimulationGame() const;
 	ALife::_TIME_ID GetStartGameTime();
 	virtual ALife::_TIME_ID GetGameTime();
 	ALife::_TIME_ID GetPdaTime();

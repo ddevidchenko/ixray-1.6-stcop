@@ -17,6 +17,7 @@ add_executable(TestMultiplayerUnit
     CoopMapTransferTests.cpp
     AuthoritativeMapTests.cpp
     LiveObjectLifecycleTests.cpp
+    WorkerObjectPlanTests.cpp
     CoopWorkerIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
@@ -85,7 +86,8 @@ add_test(NAME Multiplayer.CoopMapTransfer COMMAND TestMultiplayerUnit --coop-map
 add_test(NAME Multiplayer.CoopWorkerIpc COMMAND TestMultiplayerUnit --coop-worker-ipc)
 add_test(NAME Multiplayer.AuthoritativeMap COMMAND TestMultiplayerUnit --authoritative-map)
 add_test(NAME Multiplayer.LiveObjectLifecycle COMMAND TestMultiplayerUnit --live-object-lifecycle)
-set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle PROPERTIES LABELS multiplayer)
+add_test(NAME Multiplayer.WorkerObjectRegistry COMMAND TestMultiplayerUnit --worker-object-registry)
+set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.LegacyStartup COMMAND TestMultiplayerUnit --legacy-startup)
 add_test(NAME Multiplayer.LegacyMultipacket COMMAND TestMultiplayerUnit --legacy-multipacket)

@@ -2,6 +2,8 @@
 
 #include "../../xrCore/_stl_extensions_nonalloc.h"
 
+#include <type_traits>
+
 namespace Multiplayer
 {
 // One lifecycle per server map. Its owner serializes startup, ticks and teardown.
@@ -38,8 +40,15 @@ public:
 	bool Tick(Advance AdvanceMap)
 	{
 		return Admission == AdmissionState::Closed && RunTick([&] {
-			AdvanceMap();
-			return true;
+			if constexpr (std::is_void_v<decltype(AdvanceMap())>)
+			{
+				AdvanceMap();
+				return true;
+			}
+			else
+			{
+				return AdvanceMap();
+			}
 		});
 	}
 
@@ -93,10 +102,8 @@ private:
 	bool Ticking = false;
 };
 
-inline bool MapLifecycleProbeRequested(xr_string_view Options) noexcept
+inline bool MapOptionEnabled(xr_string_view Options, xr_string_view Key) noexcept
 {
-	constexpr xr_string_view Key = "coop_map_lifecycle_probe";
-	constexpr xr_string_view Enabled = "coop_map_lifecycle_probe=1";
 	bool Found = false;
 	auto Separator = Options.find('/');
 	while (Separator != xr_string_view::npos)
@@ -106,7 +113,7 @@ inline bool MapLifecycleProbeRequested(xr_string_view Options) noexcept
 		const auto Option = Options.substr(0, Separator);
 		if (Option.substr(0, Option.find('=')) == Key)
 		{
-			if (Found || Option != Enabled)
+			if (Found || Option.substr(Key.size()) != "=1")
 			{
 				return false;
 			}
@@ -114,6 +121,16 @@ inline bool MapLifecycleProbeRequested(xr_string_view Options) noexcept
 		}
 	}
 	return Found;
+}
+
+inline bool MapLifecycleProbeRequested(xr_string_view Options) noexcept
+{
+	return MapOptionEnabled(Options, "coop_map_lifecycle_probe");
+}
+
+inline bool MapWorkerRequested(xr_string_view Options) noexcept
+{
+	return MapOptionEnabled(Options, "coop_map_worker");
 }
 }
 

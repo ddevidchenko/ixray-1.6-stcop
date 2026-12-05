@@ -131,6 +131,20 @@ extern CUISequencer * g_tutorial2;
 
 void CLevel::net_Stop()
 {
+	if (MapWorkerStartup)
+	{
+		Device.seqFrame.Remove(this);
+		bReady = false;
+		if (Server)
+		{
+			Server->Disconnect();
+			xr_delete(Server);
+		}
+		ai().StopArenaNavigation();
+		StopMapPhysics();
+		return;
+	}
+
 	Msg("- Disconnect");
 	const u64 ClosingArena = ai().ArenaWorkGeneration();
 	if (ai().StopArenaNavigation())

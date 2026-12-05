@@ -25,6 +25,11 @@
                 "step": "authoritative-map"
             },
             {
+                "name": "Multiplayer.WorkerObjectRegistry",
+                "successMessage": "Worker object registry checks passed",
+                "step": "worker-object-registry"
+            },
+            {
                 "name": "Multiplayer.LiveObjectLifecycle",
                 "successMessage": "Live object lifecycle checks passed",
                 "step": "live-object-lifecycle"

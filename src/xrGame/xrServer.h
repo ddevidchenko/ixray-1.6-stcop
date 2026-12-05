@@ -85,6 +85,22 @@ private:
 	bool InitializeMapState(shared_str& Options);
 	void AdvanceMapRules();
 	void PublishClientUpdates();
+	bool StandaloneMapWorker = false;
+	xr_vector<u16> RetiredWorkerIds;
+	bool ReconcileWorkerObjects(bool Unloading = false);
+	bool SeedWorkerProbe();
+	bool PrepareWorkerProbeTick();
+	bool TickWorkerProbe();
+
+	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, Complete };
+	struct
+	{
+		WorkerProbePhase Phase = WorkerProbePhase::Inactive;
+		u16 Box = u16(-1);
+		u16 Item = u16(-1);
+		u32 Tick = 0;
+		u64 FirstPhysicsStep = 0;
+	} WorkerProbe;
 
 	xrS_entities				entities;
 	xr_multiset<svs_respawn>	q_respawn;

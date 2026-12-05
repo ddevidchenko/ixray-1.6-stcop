@@ -82,6 +82,22 @@ bool CLevel::PrepareDedicatedArena(const GameDescriptionData& Description)
 	return true;
 }
 
+bool CLevel::PrepareMapWorkerLevel()
+{
+	const int LevelId = pApp->Level_ID(map_data.m_name.c_str(), map_data.m_map_version.c_str(), true);
+	if (LevelId < 0)
+	{
+		return false;
+	}
+	CReaderGuarded Stream(OpenCompiledMap(u32(LevelId)));
+	if (!Stream || !Load_GameSpecific_Before())
+	{
+		return false;
+	}
+	Objects.Load();
+	return true;
+}
+
 bool CLevel::Load_GameSpecific_Before()
 {
 	// AI space

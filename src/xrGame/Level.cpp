@@ -216,7 +216,7 @@ CLevel::CLevel():
 
 extern CAI_Space *g_ai_space;
 
-bool CLevel::StartMapPhysics()
+bool CLevel::StartMapPhysics(bool PrimaryThread)
 {
 	if (physics_world())
 	{
@@ -225,7 +225,8 @@ bool CLevel::StartMapPhysics()
 	}
 
 	auto Commander = xr_make_unique<CPHCommander>();
-	create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
+	// The worker runs its registry and object tick at normal frame priority, before physics.
+	create_physics_world(!PrimaryThread && psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
 	auto* World = physics_world();
 	World->set_update_callback(Commander.get());
 	World->set_default_contact_shotmark(ContactShotMark);
@@ -606,6 +607,16 @@ void CLevel::MakeReconnect()
 
 void CLevel::OnFrame()
 {
+	if (MapWorkerStartup)
+	{
+		if (!Server->TickAuthoritativeMap())
+		{
+			Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
+			g_pEventManager->Event.Defer("KERNEL:disconnect");
+		}
+		return;
+	}
+
 #ifdef DEBUG
 	DBG_RenderUpdate();
 #endif // #ifdef DEBUG
@@ -1187,14 +1198,23 @@ void CLevel::SetNumCrSteps(u32 NumSteps)
 	}
 };
 
+game_GameState* CLevel::SimulationGame() const
+{
+	if (MapWorkerStartup)
+	{
+		return Server ? Server->game : nullptr;
+	}
+	return game;
+}
+
 ALife::_TIME_ID CLevel::GetStartGameTime()
 {
-	return			(game->GetStartGameTime());
+	return SimulationGame()->GetStartGameTime();
 }
 
 ALife::_TIME_ID CLevel::GetGameTime()
 {
-	return			(game->GetGameTime());
+	return SimulationGame()->GetGameTime();
 }
 
 ALife::_TIME_ID CLevel::GetPdaTime()
@@ -1208,7 +1228,7 @@ ALife::_TIME_ID CLevel::GetPdaTime()
 
 ALife::_TIME_ID CLevel::GetEnvironmentGameTime() const
 {
-    return (game->GetEnvironmentGameTime());
+	return SimulationGame()->GetEnvironmentGameTime();
 }
 
 u8 CLevel::GetDayTime() 
@@ -1231,16 +1251,16 @@ u32 CLevel::GetGameDayTimeMS()
 
 float CLevel::GetEnvironmentTimeFactor() const
 {
-    if (!game)
-        return 0.0f;
-    return game->GetEnvironmentGameTimeFactor();
+	auto* Simulation = SimulationGame();
+	return Simulation ? Simulation->GetEnvironmentGameTimeFactor() : 0.0f;
 }
 
 void CLevel::SetEnvironmentTimeFactor(const float fTimeFactor)
 {
-    if (!game)
-        return;
-    game->SetEnvironmentGameTimeFactor(fTimeFactor);
+	if (auto* Simulation = SimulationGame())
+	{
+		Simulation->SetEnvironmentGameTimeFactor(fTimeFactor);
+	}
 }
 
 float CLevel::GetEnvironmentGameDayTimeSec() const
@@ -1255,25 +1275,25 @@ void CLevel::GetGameDateTime	(u32& year, u32& month, u32& day, u32& hours, u32& 
 
 float CLevel::GetGameTimeFactor()
 {
-    return game->GetGameTimeFactor();
+	return SimulationGame()->GetGameTimeFactor();
 }
 
 void CLevel::SetGameTimeFactor(const float fTimeFactor)
 {
-	game->SetGameTimeFactor(fTimeFactor);
+	SimulationGame()->SetGameTimeFactor(fTimeFactor);
 }
 
 void CLevel::SetGameTimeFactor(ALife::_TIME_ID GameTime, const float fTimeFactor)
 {
-	game->SetGameTimeFactor(GameTime, fTimeFactor);
+	SimulationGame()->SetGameTimeFactor(GameTime, fTimeFactor);
 }
 
 void CLevel::SetEnvironmentGameTimeFactor(u64 const& GameTime, float const& fTimeFactor)
 {
-	if (!game)
-		return;
-
-	game->SetEnvironmentGameTimeFactor(GameTime, fTimeFactor);
+	if (auto* Simulation = SimulationGame())
+	{
+		Simulation->SetEnvironmentGameTimeFactor(GameTime, fTimeFactor);
+	}
 }
 
 bool CLevel::IsServer ()
@@ -1319,7 +1339,8 @@ void CLevel::OnSessionTerminate		(const char* reason)
 
 u32	GameID()
 {
-	return Game().Type();
+	const auto* Simulation = Level().SimulationGame();
+	return Simulation ? Simulation->Type() : eGameIDNoGame;
 }
 
 #include "CustomDetectorZones.h"

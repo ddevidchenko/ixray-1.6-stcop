@@ -253,9 +253,23 @@ void xrServer::Update()
 bool xrServer::TickAuthoritativeMap()
 {
 	return MapLifecycle.Tick([this] {
+		if (StandaloneMapWorker && GetClientsCount() != 0)
+		{
+			return false;
+		}
 		VERIFY(verify_entities());
 		AdvanceMapRules();
 		VERIFY(verify_entities());
+		if (StandaloneMapWorker)
+		{
+			if (!PrepareWorkerProbeTick() || !ReconcileWorkerObjects())
+			{
+				return false;
+			}
+			Level().UpdateLiveObjects();
+			return TickWorkerProbe();
+		}
+		return true;
 	});
 }
 
@@ -1104,6 +1118,10 @@ void xrServer::entity_Destroy(CSE_Abstract*& P)
 	}
 #endif
 	R_ASSERT(P);
+	if (StandaloneMapWorker)
+	{
+		RetiredWorkerIds.push_back(P->ID);
+	}
 	entities.erase(P->ID);
 	m_tID_Generator.vfFreeID(P->ID, Device.TimerAsync());
 
@@ -2308,6 +2326,12 @@ bool xrServer::InitializeMapState(shared_str& Options)
 	using namespace Multiplayer::DedicatedArena;
 	auto* ServerGame = game->cast_game_sv_mp();
 	const bool DedicatedDeathmatch = g_dedicated_server && ServerGame && game->Type() == eGameIDDeathmatch;
+	StandaloneMapWorker = Multiplayer::MapWorkerRequested(Options.c_str());
+	if (StandaloneMapWorker && !DedicatedDeathmatch)
+	{
+		Msg("! Standalone map workers require dedicated Deathmatch.");
+		return false;
+	}
 	const auto Navigation = ParseMode(DedicatedDeathmatch, *Options);
 	using namespace Multiplayer::LocalBotMatch;
 	const auto BotOptions = ParseBotSettings(*Options, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*Options));
@@ -2358,12 +2382,24 @@ bool xrServer::InitializeMapState(shared_str& Options)
 	{
 		return false;
 	}
-	return !DedicatedDeathmatch || Level().StartMapPhysics();
+	if (!StandaloneMapWorker)
+	{
+		return !DedicatedDeathmatch || Level().StartMapPhysics();
+	}
+	if (!Level().PrepareMapWorkerLevel() || !Level().StartMapPhysics(true))
+	{
+		return false;
+	}
+	return SeedWorkerProbe() && ReconcileWorkerObjects();
 }
 
 xrServer::EConnect xrServer::OpenClientAdmission()
 {
 	PROF_EVENT("xrServer::OpenClientAdmission");
+	if (StandaloneMapWorker)
+	{
+		return ErrConnect;
+	}
 	return MapLifecycle.OpenAdmission([this] {
 		const shared_str Options = GetConnectOptions();
 		auto Description = PreparedMapDescription;
@@ -2485,6 +2521,10 @@ void xrServer::ProcessClientDigest(xrClientData* xrCL, NET_Packet* P)
 void xrServer::Disconnect()
 {
 	MapLifecycle.Stop();
+	if (StandaloneMapWorker)
+	{
+		CHECK_OR_EXIT(ReconcileWorkerObjects(true), "Could not drain the standalone map worker's live objects");
+	}
 	if (m_file_transfers)
 	{
 		deinitialize_screenshot_proxies();

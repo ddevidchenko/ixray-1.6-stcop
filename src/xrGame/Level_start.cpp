@@ -45,6 +45,20 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 
 	pApp->LoadBegin				();
 
+	m_caServerOptions = op_server;
+	MapWorkerStartup = Multiplayer::MapWorkerRequested(op_server ? op_server : "");
+	if (MapWorkerStartup)
+	{
+		g_loading_events.emplace_back(this, &CLevel::net_start1);
+		g_loading_events.emplace_back(this, &CLevel::net_start2);
+		g_loading_events.emplace_back(this, &CLevel::FinishMapWorkerStartup);
+		return true;
+	}
+	if (g_dedicated_server && (!op_client || !*op_client))
+	{
+		op_client = "localhost";
+	}
+
 	string64	player_name;
 	GetPlayerName_FromRegistry( player_name, sizeof(player_name) );
 
@@ -83,7 +97,6 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 			m_caClientOptions			= op_client;
 		};
 	};
-	m_caServerOptions			    = op_server;
 	//---------------------------------------------------------------------
 	if (!IsDemoPlay())
 	{
@@ -184,6 +197,21 @@ bool CLevel::net_start2()
 	{
 		g_pGamePersistent->LoadTitle(true, map_data.m_name);
 	}
+	return true;
+}
+
+bool CLevel::FinishMapWorkerStartup()
+{
+	pApp->LoadEnd();
+	if (!net_start_result_total || !Server)
+	{
+		Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
+		g_pEventManager->Event.Defer("KERNEL:disconnect");
+		return true;
+	}
+
+	bReady = true;
+	Device.seqFrame.Add(this);
 	return true;
 }
 

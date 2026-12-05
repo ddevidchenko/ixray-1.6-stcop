@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace WorkerObjectPlanTests
+{
+bool Run();
+}
+
 namespace LiveObjectLifecycleTests
 {
 bool Run();
@@ -304,6 +309,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-object-registry") == 0)
+	{
+		return WorkerObjectPlanTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--live-object-lifecycle") == 0)
 	{
 		return LiveObjectLifecycleTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;

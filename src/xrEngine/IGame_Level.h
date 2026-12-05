@@ -66,6 +66,7 @@ protected:
 	// Own the returned stream with CReaderGuarded while loading the compiled render data.
 	[[nodiscard]] IReader* OpenCompiledMap(u32 LevelId);
 	void LoadCompiledMapRender(IReader& Stream);
+	void UpdateLiveObjects();
 
 private:
 	u32 PreparedCollisionLevel = u32(-1);

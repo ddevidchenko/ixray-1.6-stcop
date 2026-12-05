@@ -56,21 +56,26 @@ public:
 
 	bool DetachForRemoval(CObject& Parent, CObject& Child) const
 	{
-		ApplyOwnership(Parent, Child, GE_OWNERSHIP_REJECT);
+		return Detach(Parent, Child, true);
+	}
+
+	static bool Detach(CObject& Parent, CObject& Child, bool Removing)
+	{
+		ApplyOwnership(Parent, Child, GE_OWNERSHIP_REJECT, Removing);
 		return Child.H_Parent() == nullptr;
 	}
 
 	static void ScheduleRemoval(CObject& Object) { Object.setDestroy(true); }
 
 private:
-	static void ApplyOwnership(CObject& Parent, const CObject& Child, u16 Event)
+	static void ApplyOwnership(CObject& Parent, const CObject& Child, u16 Event, bool Removing = false)
 	{
 		if (auto* GameParent = Parent.cast_game_object())
 		{
 			NET_Packet Packet;
 			Packet.write_start();
 			Packet.w_u16(Child.ID());
-			if (Event == GE_OWNERSHIP_REJECT)
+			if (Removing)
 			{
 				Packet.w_u8(1); // The child is being removed. Do not create a dropped physics shell.
 			}
@@ -119,6 +124,17 @@ bool CLevel::RemoveAuthoritativeObject(u16 Id)
 {
 	LevelObjectStore Store(Objects);
 	return CanManageAuthoritativeObjects() && Multiplayer::LiveObjects::Remove(Store, Id);
+}
+
+bool CLevel::DetachAuthoritativeObject(u16 Id)
+{
+	auto* Child = Objects.net_Find(Id);
+	if (!CanManageAuthoritativeObjects() || !Child || Child->getDestroy())
+	{
+		return false;
+	}
+	auto* Parent = Child->H_Parent();
+	return !Parent || LevelObjectStore::Detach(*Parent, *Child, false);
 }
 
 const char* CLevel::ProbeLiveObjects()

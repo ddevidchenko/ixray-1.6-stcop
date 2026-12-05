@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <expected>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -240,7 +241,8 @@ public:
 		return {};
 	}
 
-	std::expected<void, WorkerLocalError> Push(xr_span<const u8> Packet)
+	// Locally sampled commands can require the target's exact birth at admission.
+	std::expected<void, WorkerLocalError> Push(xr_span<const u8> Packet, std::optional<u64> TargetBirth = {})
 	{
 		if (const auto State = Status(); !State)
 		{
@@ -250,6 +252,11 @@ public:
 		if (!Command)
 		{
 			return std::unexpected(Command.error());
+		}
+
+		if (TargetBirth && (!*TargetBirth || Birth(Command->Target, *TargetBirth) != *TargetBirth))
+		{
+			return {};
 		}
 
 		const bool KeepPacket = Command->Action == WorkerLocalAction::Spawn || Command->Action == WorkerLocalAction::Hit;

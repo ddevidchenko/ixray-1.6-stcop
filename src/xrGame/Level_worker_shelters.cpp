@@ -7,7 +7,7 @@
 
 bool CLevel::LoadWorkerEmissionShelters()
 {
-	WorkerEmissionShelterNames.clear();
+	WorkerEmissionShelterNames.reset();
 	luabind::functor<luabind::object> ReadCatalog;
 	if (!ai().script_engine().functor("level_weathers.get_worker_emission_shelter_config", ReadCatalog))
 	{
@@ -36,6 +36,7 @@ bool CLevel::LoadWorkerEmissionShelters()
 		return false;
 	}
 
+	auto& Names = WorkerEmissionShelterNames.emplace();
 	for (const auto& Entry : Config.r_section("list").Data)
 	{
 		const char* Name = Entry.first.c_str();
@@ -47,7 +48,7 @@ bool CLevel::LoadWorkerEmissionShelters()
 		}
 		if (Multiplayer::WorkerEmissionShelter::Allows(Rule))
 		{
-			WorkerEmissionShelterNames.insert(Entry.first);
+			Names.insert(Entry.first);
 		}
 	}
 	return true;
@@ -55,8 +56,8 @@ bool CLevel::LoadWorkerEmissionShelters()
 
 bool CLevel::IsInWorkerEmissionShelter(const Fvector& Position)
 {
-	return MapWorkerStartup && Multiplayer::WorkerEmissionShelter::Contains(
-		Objects, WorkerEmissionShelterNames, Position, [](CObject& Object, const Fvector& Point) {
+	return MapWorkerStartup && WorkerEmissionShelterNames && Multiplayer::WorkerEmissionShelter::Contains(
+		Objects, *WorkerEmissionShelterNames, Position, [](CObject& Object, const Fvector& Point) {
 			auto* Restrictor = Object.cast_restrictor();
 			if (!Restrictor)
 			{

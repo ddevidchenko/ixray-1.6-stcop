@@ -122,6 +122,7 @@ private:
 	xr_vector<Multiplayer::WorkerCombatant> WorkerFlights;
 	[[nodiscard]] std::optional<WorkerLoadedProjectile> FindWorkerLoadedProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	void ResolveWorkerProjectiles();
+	[[nodiscard]] bool QueueWorkerEmissionImpact();
 	std::optional<Multiplayer::WorkerCombatant> WorkerCombatantAt(u16 Id, u64 Watermark);
 	void ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
 	void ApplyWorkerDeath(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
@@ -495,7 +496,7 @@ public:
 	void CaptureWorkerPoses(u64 Tick) noexcept;
 	[[nodiscard]] std::optional<Fvector> WorkerTargetLead(const CGameObject& Target) noexcept;
 	void RunWorkerWeapons() noexcept;
-	[[nodiscard]] bool ResolveWorkerCombat();
+	[[nodiscard]] bool ResolveWorkerCombat(bool EmissionImpact);
 	[[nodiscard]] std::optional<Multiplayer::Coop::WorkerProjectileLaunch> SampleWorkerProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	[[nodiscard]] bool CommitWorkerProjectile(CWeaponMagazined& Weapon, const Multiplayer::Coop::WorkerProjectileLaunch& Sample,
 		const Fvector& Origin, const Fvector& Direction);

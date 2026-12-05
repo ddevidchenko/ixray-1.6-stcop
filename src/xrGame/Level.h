@@ -335,7 +335,7 @@ protected:
 		shared_str NightEffect;
 	};
 	std::optional<WorkerEmission> Emission;
-	xr_hash_set<shared_str> WorkerEmissionShelterNames;
+	std::optional<xr_hash_set<shared_str>> WorkerEmissionShelterNames;
 	bool LoadWorkerEmissionShelters();
 	bool PrepareWorkerEmission();
 	void AdvanceWorkerEmission(u64 Tick);

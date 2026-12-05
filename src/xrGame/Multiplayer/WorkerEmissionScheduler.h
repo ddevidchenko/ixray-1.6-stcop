@@ -78,6 +78,16 @@ public:
 		return Elapsed - Durations.ImpactTicks < Durations.RecoveryTicks ? WorkerEmissionPhase::Recovery : WorkerEmissionPhase::Idle;
 	}
 
+	[[nodiscard]] bool TakeImpact(u64 Tick) noexcept
+	{
+		if (!Active || Active->ImpactTaken || LastTick != Tick || Tick - Active->StartTick != Durations.WarningTicks)
+		{
+			return false;
+		}
+		Active->ImpactTaken = true;
+		return true;
+	}
+
 	template <class StartEffect>
 	void Advance(u64 Tick, u64 GameTime, u64 PlayingEffect, StartEffect TryStart)
 	{
@@ -115,6 +125,7 @@ private:
 	{
 		u64 StartTick;
 		u64 Effect;
+		bool ImpactTaken = false;
 	};
 
 	WorkerEmissionScheduler(u64 GameTime, WorkerEmissionInterval Initial, WorkerEmissionInterval Repeat, WorkerEmissionPhaseDurations Durations, u32 Seed) : Repeat(Repeat), Durations(Durations), Random(Seed), LastGameTime(GameTime), Remaining(Delay(Initial))

@@ -4,6 +4,7 @@
 #include "FDemoPlay.h"
 #include "../xrEngine/Environment.h"
 #include "Multiplayer/WorkerBoundary.h"
+#include "Multiplayer/WorkerEmissionImpact.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/Engine.h"
 #include "ParticlesObject.h"
@@ -719,7 +720,11 @@ bool CLevel::AdvanceWorkerFrame()
 			Server->RunWorkerWeapons();
 			return BulletManager().AdvanceWorkerTick(WorkerTicks->Authority());
 		},
-		[this](u64) { return Server->ResolveWorkerCombat(); },
+		[this](u64 Tick) {
+			const bool Impact = Multiplayer::TakeWorkerEmissionImpact(
+				Emission ? &Emission->Scheduler : nullptr, Tick, WorkerEmissionShelterNames.has_value());
+			return Server->ResolveWorkerCombat(Impact);
+		},
 		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
 }
 

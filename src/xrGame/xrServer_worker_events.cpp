@@ -76,10 +76,10 @@ bool xrServer::ApplyWorkerBoundary()
 	});
 }
 
-bool xrServer::ResolveWorkerCombat()
+bool xrServer::ResolveWorkerCombat(bool EmissionImpact)
 {
 	ResolveWorkerProjectiles();
-	return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::Combat);
+	return (!EmissionImpact || QueueWorkerEmissionImpact()) && ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::Combat);
 }
 
 void xrServer::RegisterServerEntity(CSE_Abstract* Entity)

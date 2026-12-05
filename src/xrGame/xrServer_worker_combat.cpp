@@ -2,10 +2,16 @@
 #include "xrServer.h"
 #include "Level.h"
 #include "Entity.h"
+#include "entity_alive.h"
 #include "Actor.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
+#include "Multiplayer/WorkerEmissionImpact.h"
 #include "Hit.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../Include/xrRender/Kinematics.h"
+
+#include <algorithm>
 
 namespace
 {
@@ -29,6 +35,61 @@ std::optional<Multiplayer::WorkerCombatant> xrServer::WorkerCombatantAt(u16 Id, 
 		return std::nullopt;
 	}
 	return Multiplayer::WorkerCombatant{Id, Birth};
+}
+
+bool xrServer::QueueWorkerEmissionImpact()
+{
+	using namespace Multiplayer;
+	xr_vector<WorkerCombatant> Residents;
+	for (const auto& [Id, Entity] : entities)
+	{
+		const auto* Creature = Entity ? Entity->cast_creature_abstract() : nullptr;
+		if (!Creature || !Creature->g_Alive())
+		{
+			continue;
+		}
+		if (const auto Life = WorkerCombatantAt(Id, u64(-1)))
+		{
+			Residents.push_back(*Life);
+		}
+	}
+	std::ranges::sort(Residents, {}, &WorkerCombatant::Id);
+
+	auto& Map = Level();
+	return QueueWorkerEmissionDamage(Residents, [&Map](WorkerCombatant Life) -> std::optional<Fvector> {
+		auto* Object = Map.Objects.net_Find(Life.Id);
+		auto* Body = Object ? Object->cast_entity_alive() : nullptr;
+		if (!CanApplyWorkerDamage(Body) || !Body->Ready() || Body->object_removed() || !Body->g_Alive())
+		{
+			return std::nullopt;
+		}
+
+		Fvector Position = Body->Position();
+		if (auto* Physics = Body->character_physics_support(); Physics && !Body->animation_movement_controlled() &&
+			Physics->movement()->CanDriveArenaCharacter())
+		{
+			Physics->movement()->GetCharacterPosition(Position);
+		}
+		return Position;
+	}, [&Map](const Fvector& Position) { return Map.IsInWorkerEmissionShelter(Position); }, [this](WorkerCombatant Life) {
+		SHit Hit(WorkerEmissionImpactPower, Fvector().set(0.f, 0.f, 1.f), nullptr, BI_NONE,
+			Fvector().set(0.f, 0.f, 0.f), 0.f, ALife::eHitTypeTelepatic, 0.f, false);
+		Hit.GenHeader(GE_HIT, Life.Id);
+		Hit.whoID = u16(-1);
+		Hit.weaponID = u16(-1);
+		NET_Packet Packet;
+		Hit.Write_Packet(Packet);
+
+		const auto Queued = [&] {
+			xrCriticalSectionGuard Guard(WorkerEventLock);
+			return WorkerEvents.Push({Packet.B.data, Packet.B.count}, Life.Birth);
+		}();
+		if (!Queued)
+		{
+			Msg("! Could not queue worker emission damage (reason=%u)", unsigned(Queued.error()));
+		}
+		return Queued.has_value();
+	});
 }
 
 void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event)

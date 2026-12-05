@@ -20,11 +20,11 @@ IC	CAgentManager &CAgentCorpseManager::object	() const
 	return						(*m_object);
 }
 
-IC	void CAgentCorpseManager::register_corpse	(CAI_Stalker *corpse)
+IC	void CAgentCorpseManager::register_corpse	(CAI_Stalker *corpse, const Multiplayer::PerceptionClock& Clock)
 {
 	MEMBER_CORPSES::iterator	I = std::find(m_corpses.begin(),m_corpses.end(),corpse);
 	VERIFY2						(I == m_corpses.end(),"Cannot register corpse more than a time!");
-	m_corpses.push_back			(CMemberCorpse(corpse,0,Device.dwTimeGlobal));
+	m_corpses.emplace_back(corpse, nullptr, Clock);
 }
 
 IC	CAgentCorpseManager::MEMBER_CORPSES &CAgentCorpseManager::corpses	()

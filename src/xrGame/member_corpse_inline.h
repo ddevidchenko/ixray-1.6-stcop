@@ -8,11 +8,9 @@
 
 #pragma once
 
-IC	CMemberCorpse::CMemberCorpse		(CAI_Stalker *corpse, CAI_Stalker *reactor, u32 time)
+IC CMemberCorpse::CMemberCorpse(CAI_Stalker* Corpse, CAI_Stalker* Reactor, const Multiplayer::PerceptionClock& Clock)
+	: m_corpse(Corpse), m_reactor(Reactor), ReportedAt(Clock)
 {
-	m_corpse	= corpse;
-	m_reactor	= reactor;
-	m_time		= time;
 }
 
 IC	bool CMemberCorpse::operator==		(CAI_Stalker *corpse) const
@@ -35,7 +33,7 @@ IC	CAI_Stalker	*CMemberCorpse::reactor	() const
 	return		(m_reactor);
 }
 
-IC	u32	CMemberCorpse::time				() const
+IC const Multiplayer::SquadReactionTiming& CMemberCorpse::time() const
 {
-	return		(m_time);
+	return ReportedAt;
 }

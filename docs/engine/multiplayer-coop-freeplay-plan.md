@@ -218,6 +218,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker squad grenade reactions use the perception clock.** The worker squad’s one-second planner cadence and the interval from detection to reaction use simulation time. A friendly grenade alarm ages the fuse estimate captured at detection and keeps its configured playback delay. Portable checks cover catch-up, pauses and a cancelled fuse. Native grenade reactions remain pending at W3. [Squad timing](../../src/xrGame/Multiplayer/SquadTiming.h) [Native reaction](../../src/xrGame/ai/stalker/ai_stalker_misc.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 worker stalker squad wound and death reactions use the perception clock.** The worker stamps the first pending report and carries it through reactor assignment. The member can respond after two simulation seconds, or on its assignment turn if the delay has already elapsed. Portable checks cover catch-up, pauses and late assignment. Native reaction audio remains pending at W3. [Squad timing](../../src/xrGame/Multiplayer/SquadTiming.h) [Native reaction](../../src/xrGame/ai/stalker/ai_stalker_misc.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

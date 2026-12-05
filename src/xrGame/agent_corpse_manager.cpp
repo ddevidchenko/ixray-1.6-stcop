@@ -88,7 +88,7 @@ void CAgentCorpseManager::react_on_member_death			()
 
 			CMemberOrder::CMemberDeathReaction	&reaction = object().member().member((*I).reactor()).member_death_reaction();
 			reaction.m_member		= (*I).corpse();
-			reaction.m_time			= (*I).time();
+			reaction.Timing			= (*I).time();
 			reaction.m_processing	= true;
 		}
 

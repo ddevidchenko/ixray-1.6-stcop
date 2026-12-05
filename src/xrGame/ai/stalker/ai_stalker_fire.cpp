@@ -1001,7 +1001,7 @@ void CAI_Stalker::notify_on_wounded_or_killed	(CObject *object)
 	if (std::find(corpses.begin(),corpses.end(),this) != corpses.end())
 		return;
 
-	agent_manager().corpse().register_corpse(this);
+	agent_manager().corpse().register_corpse(this, memory().Perception());
 }
 
 void CAI_Stalker::notify_on_wounded_or_killed	()

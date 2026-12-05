@@ -21,7 +21,7 @@ class CMemberOrder {
 public:
 	struct CMemberDeathReaction {
 		CAI_Stalker				*m_member;
-		u32						m_time;
+		Multiplayer::SquadReactionTiming Timing;
 		bool					m_processing;
 
 		IC			CMemberDeathReaction()
@@ -32,7 +32,7 @@ public:
 		IC	void	clear				()
 		{
 			m_member			= 0;
-			m_time				= 0;
+			Timing = {};
 			m_processing		= false;
 		}
 	};

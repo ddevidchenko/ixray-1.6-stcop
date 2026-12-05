@@ -32,7 +32,6 @@
 #include "../../visual_memory_manager.h"
 #include "../../agent_enemy_manager.h"
 
-const u32 TOLLS_INTERVAL					= 2000;
 const u32 GRENADE_INTERVAL					= 0;
 const float FRIENDLY_GRENADE_ALARM_DIST		= 5.f;
 const u32 DANGER_INFINITE_INTERVAL			= 60000000;
@@ -162,23 +161,21 @@ void CAI_Stalker::react_on_grenades()
 	Reaction.clear();
 }
 
-void CAI_Stalker::react_on_member_death	()
+void CAI_Stalker::react_on_member_death()
 {
-	CMemberOrder::CMemberDeathReaction	&reaction = agent_manager().member().member(this).member_death_reaction();
-	if (!reaction.m_processing)
+	auto& Reaction = agent_manager().member().member(this).member_death_reaction();
+	if (!Reaction.m_processing || !Reaction.Timing.Due(memory().Perception(), Multiplayer::MemberDeathReactionDelay))
+	{
 		return;
-
-	if (Device.dwTimeGlobal < reaction.m_time + TOLLS_INTERVAL)
-		return;
-
-	if (agent_manager().member().group_behaviour()) {
-		if (!reaction.m_member->g_Alive())
-			sound().play		( StalkerSpace::eStalkerSoundTolls, 3000, 2000 );
-		else
-			sound().play		( StalkerSpace::eStalkerSoundWounded, 3000, 2000 );
 	}
 
-	reaction.clear				();
+	if (agent_manager().member().group_behaviour())
+	{
+		const auto Sound = Reaction.m_member->g_Alive() ? StalkerSpace::eStalkerSoundWounded : StalkerSpace::eStalkerSoundTolls;
+		sound().play(Sound, 3000, 2000);
+	}
+
+	Reaction.clear();
 }
 
 void CAI_Stalker::process_enemies		()

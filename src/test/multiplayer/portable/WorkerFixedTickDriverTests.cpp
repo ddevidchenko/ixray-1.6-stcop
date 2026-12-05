@@ -180,6 +180,91 @@ bool CheckWorkerGrenadeAlarmEdges()
 	return Passed;
 }
 
+bool CheckFrameSquadDeathReaction()
+{
+	const SquadReactionTiming Reported(PerceptionClock(4100));
+	const auto Assigned = Reported;
+	return Expect("ordinary squad wound and death reactions wait two seconds from the report",
+		!Assigned.Due(PerceptionClock(6099), MemberDeathReactionDelay) &&
+		Assigned.Due(PerceptionClock(6100), MemberDeathReactionDelay) &&
+		Assigned.Due(PerceptionClock(6101), MemberDeathReactionDelay));
+}
+
+bool CheckWorkerSquadDeathReaction()
+{
+	struct Observations
+	{
+		u64 Assigned = 0;
+		std::vector<u64> Reactions;
+		bool AdvanceSucceeded = true;
+		bool PausePreserved = true;
+		bool operator==(const Observations&) const = default;
+	};
+
+	const auto Sample = [](std::chrono::milliseconds FrameSize, bool Pause, u64 EligibleTick) {
+		WorkerFixedTickDriver Driver{Start};
+		SquadUpdateTiming Squad;
+		std::optional<SquadReactionTiming> Reported;
+		std::optional<SquadReactionTiming> Assigned;
+		Observations Result;
+		std::chrono::milliseconds Wall{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(Wall.count());
+			return Driver.Advance(Start + Wall, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Driver.Authority());
+				if (Squad.TryBegin(Clock) && Reported && Tick >= EligibleTick)
+				{
+					Assigned = Reported;
+					Reported.reset();
+					Result.Assigned = Tick;
+				}
+				if (Assigned && Assigned->Due(Clock, MemberDeathReactionDelay))
+				{
+					Result.Reactions.push_back(Tick);
+					Assigned.reset();
+				}
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, [&](u64 Tick) {
+				if (Tick == 2)
+				{
+					Reported.emplace(PerceptionClock::Worker(FrameTime, &Driver.Authority()));
+				}
+				return true;
+			}, [](u64) {}).has_value();
+		};
+
+		constexpr auto Duration = 3120ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 2000ms)
+			{
+				Result.AdvanceSucceeded &= Advance(3000ms, true);
+				Result.AdvanceSucceeded &= Advance(5000ms, false);
+				const auto Clock = PerceptionClock::Worker(static_cast<u32>(Wall.count()), &Driver.Authority());
+				Result.PausePreserved = Driver.CompletedTick() == 100 && Assigned && !Assigned->Due(Clock, MemberDeathReactionDelay);
+			}
+			Result.AdvanceSucceeded &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Result;
+	};
+
+	const auto Regular = Sample(20ms, false, 1);
+	const auto CatchUp = Sample(80ms, false, 1);
+	const auto Paused = Sample(20ms, true, 1);
+	const Observations Expected{50, {102}};
+	bool Passed = Expect("worker reaction delay is measured from the report in ResolveAndCommit",
+		Regular == Expected);
+	Passed &= Expect("worker reports and deadlines retain their tick ages during catch-up",
+		CatchUp == Expected);
+	Passed &= Expect("pausing a worker preserves the age of an already assigned reaction",
+		Paused == Expected);
+	const auto LateAssignment = Sample(80ms, false, 150);
+	Passed &= Expect("a reaction already past its deadline is due on its assignment tick",
+		LateAssignment == Observations{150, {150}});
+	return Passed;
+}
+
 bool CheckDangerLocationRefresh()
 {
 	DangerLocationTiming Warning(60);
@@ -958,6 +1043,8 @@ bool Run()
 	const bool FrameGrenades = CheckFrameSquadGrenadeTiming();
 	const bool WorkerGrenades = CheckWorkerSquadGrenadeTiming();
 	const bool WorkerAlarmEdges = CheckWorkerGrenadeAlarmEdges();
+	const bool FrameDeathReaction = CheckFrameSquadDeathReaction();
+	const bool WorkerDeathReaction = CheckWorkerSquadDeathReaction();
 	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
@@ -965,7 +1052,7 @@ bool Run()
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
-		FrameGrenades && WorkerGrenades && WorkerAlarmEdges;
+		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction;
 }
 }
 

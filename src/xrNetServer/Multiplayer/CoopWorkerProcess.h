@@ -11,7 +11,7 @@ namespace Multiplayer::Coop::Ipc
 class WorkerProcess
 {
 public:
-	WorkerProcess(MapWorker Worker, const char* const* Arguments) noexcept;
+	WorkerProcess(MapWorker Worker, const char* const* Arguments, u32 GracefulStopMs = 500) noexcept;
 	~WorkerProcess();
 	WorkerProcess(const WorkerProcess&) = delete;
 	WorkerProcess& operator=(const WorkerProcess&) = delete;
@@ -25,6 +25,7 @@ private:
 	[[nodiscard]] std::optional<int> WaitForExit(u32 TimeoutMs) noexcept;
 
 	MapWorker Worker;
+	u32 GracefulStopMs;
 	SDL_Process* Child = nullptr;
 	SDL_IOStream* Input = nullptr;
 	SDL_IOStream* Output = nullptr;

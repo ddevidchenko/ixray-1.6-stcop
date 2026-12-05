@@ -1,4 +1,5 @@
 #include "CoopWorkerProcess.h"
+#include "CoopWorkerEndpoint.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
 #include "../../../utils/ArenaNavPack/CFormReader.h"
@@ -125,37 +126,24 @@ int WorkerMain(MapWorker Identity, xr_string_view Directory)
 	std::fprintf(stderr, "COOP-003 worker map=%u incarnation=%llu grid_nodes=%zu collision_faces=%zu\n", Identity.Map,
 		static_cast<unsigned long long>(Identity.Incarnation), Grid->GetNodes().size(), Faces->size());
 
-	WorkerAuthority Moving(Traveller, Identity);
-	WorkerAuthority Staying(Companion, Identity);
+	WorkerEndpoint Endpoint(Identity);
 	for (;;)
 	{
-		std::size_t Received = 0;
-		const auto Bytes = ReadFrame([&](xr_span<u8> Buffer) {
+		const auto Result = Endpoint.Poll(static_cast<u32>(Grid->GetNodes().size()), [](xr_span<u8> Buffer) {
 			const auto Count = std::fread(Buffer.data(), 1, Buffer.size(), stdin);
-			Received += Count;
-			return Count;
+			if (std::ferror(stdin))
+			{
+				return PipeRead{PipeStatus::Error};
+			}
+			return PipeRead{Count ? PipeStatus::Data : PipeStatus::Closed, Count};
+		}, [](const Frame& Reply) {
+			return std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() && std::fflush(stdout) == 0;
 		});
-		if (!Bytes)
+		if (Result == WorkerPoll::Closed)
 		{
-			Require(!Received && std::feof(stdin) && !std::ferror(stdin), "worker input ended within a frame");
 			return 0;
 		}
-		const auto Command = DecodeCommand(*Bytes);
-		Require(Command && Command->Lease.Worker == Identity, "worker received a malformed or incorrectly addressed command");
-		WorkerAuthority& Authority = Command->Subject == Companion ? Staying : Moving;
-		const bool ValidArrival = Command->Arrival <= Grid->GetNodes().size();
-		WorkerReply Reply{*Command, false, 0};
-		if (Command->Operation != WorkerOperation::Prepare || ValidArrival)
-		{
-			Require(ValidArrival, "worker received a grant for an unavailable arrival");
-			const u64 FrozenSnapshot = Command->Operation == WorkerOperation::Fence ? 100 + Command->Transfer : 0;
-			const auto Applied = Authority.Apply(*Command, FrozenSnapshot);
-			Require(Applied.has_value(), "worker rejected an unexpected lease operation");
-			Reply = Applied->Reply;
-		}
-		const auto Response = EncodeReply(Reply);
-		Require(std::fwrite(Response.data(), 1, Response.size(), stdout) == Response.size() && std::fflush(stdout) == 0,
-			"worker output pipe closed within a reply");
+		Require(Result != WorkerPoll::Failed, "worker could not apply the command or return its reply");
 	}
 }
 
@@ -311,7 +299,7 @@ public:
 		else
 		{
 			const auto Restored = Send(Moving, Source, WorkerOperation::Activate);
-			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == (Native ? InitialSnapshot : 101) &&
+			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == InitialSnapshot &&
 				Restored.Command.Arrival == 0 && Restored.Command.Lease.Generation > 1 && Moving.CanPublish(Traveller, Restored.Command.Lease),
 				"uncommitted source was not recovered");
 			std::printf("COOP-003 fault before-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=0\n",
@@ -334,7 +322,7 @@ private:
 			const auto Server = "server(" + Input.Directory + "/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)";
 			const char* Args[]{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
 				"-overlaypath", Overlay.c_str(), "-coop_map_worker_stalker_probe", "-start", Server.c_str(), nullptr};
-			return WorkerProcess(Identity, Args);
+			return WorkerProcess(Identity, Args, 5000);
 		}
 		const char* Args[]{Executable.c_str(), "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
 		return WorkerProcess(Identity, Args);

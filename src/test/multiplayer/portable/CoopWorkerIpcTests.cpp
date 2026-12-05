@@ -173,14 +173,19 @@ bool CheckEndpoint()
 	Passed &= Expect("a delayed activation cannot reopen the fenced lease",
 		Send(Endpoint, Grant, 83) == WorkerPoll::Failed && !Reply);
 
-	WorkerEndpoint Replacement({Swamps.Map, Swamps.Incarnation + 1});
+	const MapWorker ReplacementIdentity{Swamps.Map, Swamps.Incarnation + 1};
+	WorkerEndpoint WrongIncarnation(ReplacementIdentity);
 	Passed &= Expect("an old incarnation cannot address a replacement process",
-		Send(Replacement, Grant, 83) == WorkerPoll::Failed && !Reply);
+		Send(WrongIncarnation, Grant, 83) == WorkerPoll::Failed && !Reply);
 	auto Restore = Grant;
 	Restore.Lease.Worker.Incarnation++;
 	Restore.Lease.Generation++;
+	WorkerEndpoint InvalidArrival(ReplacementIdentity);
 	Passed &= Expect("recovery cannot activate a destination node that is absent from the live grid",
-		Send(Replacement, Restore, 82) == WorkerPoll::Failed && !Reply);
+		Send(InvalidArrival, Restore, 82) == WorkerPoll::Failed && !Reply);
+	Passed &= Expect("a correct command cannot reopen a failed pipe",
+		Send(InvalidArrival, Restore, 83) == WorkerPoll::Failed && !Reply);
+	WorkerEndpoint Replacement(ReplacementIdentity);
 	Passed &= Expect("a new worker can recover the committed fixture checkpoint without a local prepare",
 		Send(Replacement, Restore, 83) == WorkerPoll::Replied && Reply && Reply->Accepted);
 	auto ForeignWorld = Restore;
@@ -192,12 +197,16 @@ bool CheckEndpoint()
 	const auto Close = [](xr_span<u8>) { return PipeRead{PipeStatus::Closed}; };
 	Passed &= Expect("EOF between messages permits a clean stop",
 		Stream.Poll(83, Close, Write) == WorkerPoll::Closed);
+	Passed &= Expect("a clean EOF seals the worker endpoint",
+		Send(Stream, Prepare, 83) == WorkerPoll::Closed && !Reply);
+	WorkerEndpoint Oversize(Swamps);
+	WorkerEndpoint Truncated(Swamps);
 	Passed &= Expect("oversize reads and EOF inside a frame fail",
-		Stream.Poll(83, [](xr_span<u8> Out) { return PipeRead{PipeStatus::Data, Out.size() + 1}; }, Write) ==
+		Oversize.Poll(83, [](xr_span<u8> Out) { return PipeRead{PipeStatus::Data, Out.size() + 1}; }, Write) ==
 			WorkerPoll::Failed &&
-		Stream.Poll(83, [](xr_span<u8> Out) { Out[0] = 'C'; return PipeRead{PipeStatus::Data, 1}; }, Write) ==
+		Truncated.Poll(83, [](xr_span<u8> Out) { Out[0] = 'C'; return PipeRead{PipeStatus::Data, 1}; }, Write) ==
 			WorkerPoll::Waiting &&
-		Stream.Poll(83, Close, Write) == WorkerPoll::Failed);
+		Truncated.Poll(83, Close, Write) == WorkerPoll::Failed);
 	WorkerEndpoint BrokenOutput(Swamps);
 	Passed &= Expect("a failed reply write is a terminal transport error for the owning map worker",
 		BrokenOutput.Poll(83, [&](xr_span<u8> Output) {

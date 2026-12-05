@@ -1,4 +1,5 @@
 #include "CoopWorkerIpc.h"
+#include "CoopWorkerEndpoint.h"
 #include "WireEndian.h"
 
 namespace Multiplayer::Coop::Ipc
@@ -137,6 +138,69 @@ bool ReceiveReply(MapTransfer& Transfer, MapWorker Worker, xr_span<const u8> Byt
 {
 	const auto Reply = DecodeReply(Bytes);
 	return Reply && Reply->Command.Lease.Worker == Worker && Transfer.AcceptReply(*Reply);
+}
+
+std::optional<WorkerReply> WorkerEndpoint::Apply(const WorkerCommand& Command, u32 ArrivalNodes) noexcept
+{
+	if (Command.Lease.Worker != Identity || (World && *World != Command.Subject.World))
+	{
+		return {};
+	}
+
+	const auto Reject = [&]() -> std::optional<WorkerReply> {
+		if (Command.Operation == WorkerOperation::Prepare)
+		{
+			return WorkerReply{Command, false, 0};
+		}
+		return {};
+	};
+	if (Command.Arrival > ArrivalNodes)
+	{
+		return Reject();
+	}
+
+	std::optional<Resident>* Free = nullptr;
+	Resident* Current = nullptr;
+	for (auto& Slot : Residents)
+	{
+		if (Slot && Slot->Subject == Command.Subject)
+		{
+			Current = &*Slot;
+			break;
+		}
+		if (!Slot && !Free)
+		{
+			Free = &Slot;
+		}
+	}
+	const bool New = !Current;
+	if (New)
+	{
+		if (!Free || Command.Operation == WorkerOperation::Fence)
+		{
+			return Reject();
+		}
+		Current = &Free->emplace(Command.Subject, Identity);
+	}
+
+	// These leases carry an immutable fixture checkpoint supplied by the coordinator.
+	// The production survivor adapter will replace it with a captured world record.
+	const auto Frozen = Command.Operation == WorkerOperation::Fence ? Current->Checkpoint : 0;
+	const auto Applied = Current->Authority.Apply(Command, Frozen);
+	if (!Applied)
+	{
+		if (New)
+		{
+			Free->reset();
+		}
+		return Reject();
+	}
+	World = Command.Subject.World;
+	if (Applied->LeaseChanged && Command.Operation == WorkerOperation::Activate)
+	{
+		Current->Checkpoint = Command.Snapshot;
+	}
+	return Applied->Reply;
 }
 }
 

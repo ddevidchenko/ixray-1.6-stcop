@@ -29,6 +29,7 @@
 #include "FreeMP/game_sv_freemp.h"
 
 #include "../xrNetServer/NET_AuthCheck.h"
+#include "../xrNetServer/CoopWorkerTransport.h"
 #include "../xrNetServer/Multiplayer/LoopbackListener.h"
 
 #include "../xrEngine/XR_IOConsole.h"
@@ -2348,6 +2349,11 @@ bool xrServer::InitializeMapState(shared_str& Options)
 		return false;
 	}
 	const auto Navigation = ParseMode(DedicatedDeathmatch, *Options);
+	if (Multiplayer::Coop::Ipc::NativeWorkerTransportOpen() && Navigation != Mode::Bots)
+	{
+		Msg("! Native map worker IPC requires a loaded arena navigation graph (bots=1)");
+		return false;
+	}
 	using namespace Multiplayer::LocalBotMatch;
 	const auto BotOptions = ParseBotSettings(*Options, Navigation == Mode::Bots && Multiplayer::UsesLoopbackListener(*Options));
 	if (!BotOptions)

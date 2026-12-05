@@ -8,6 +8,7 @@
 #include "Level.h"
 #include "HUDManager.h"
 #include "xrServer.h"
+#include "../xrNetServer/CoopWorkerTransport.h"
 #include "NET_Queue.h"
 #include "game_cl_base.h"
 #include "entity_alive.h"
@@ -611,10 +612,33 @@ void CLevel::OnFrame()
 
 	if (MapWorkerStartup)
 	{
+		using namespace Multiplayer::Coop::Ipc;
+		const bool Owned = NativeWorkerTransportOpen();
 		if (!Server->TickAuthoritativeMap())
 		{
 			Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
-			g_pEventManager->Event.Defer("KERNEL:disconnect");
+			if (Owned)
+			{
+				Console->Execute("quit");
+			}
+			else
+			{
+				g_pEventManager->Event.Defer("KERNEL:disconnect");
+			}
+			return;
+		}
+		if (Owned)
+		{
+			const auto* Grid = ai().get_level_graph();
+			const auto Result = Grid ? PollNativeWorkerTransport(Grid->header().vertex_count()) : WorkerPoll::Failed;
+			if (Result == WorkerPoll::Closed || Result == WorkerPoll::Failed)
+			{
+				if (Result == WorkerPoll::Failed)
+				{
+					Msg("! COOP-003 native IPC failed: map=%s", map_data.m_name.c_str());
+				}
+				Console->Execute("quit");
+			}
 		}
 		return;
 	}

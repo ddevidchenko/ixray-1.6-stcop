@@ -6,7 +6,8 @@
 
 namespace Multiplayer::Coop::Ipc
 {
-WorkerProcess::WorkerProcess(MapWorker Worker, const char* const* Arguments) noexcept : Worker(Worker)
+WorkerProcess::WorkerProcess(MapWorker Worker, const char* const* Arguments, u32 GracefulStopMs) noexcept
+	: Worker(Worker), GracefulStopMs(GracefulStopMs)
 {
 	if (Worker.Incarnation && Arguments && Arguments[0])
 	{
@@ -30,7 +31,7 @@ WorkerProcess::~WorkerProcess()
 	{
 		SDL_CloseIO(Input); // EOF requests a normal shutdown of the worker.
 	}
-	if (!WaitForExit(500))
+	if (!WaitForExit(GracefulStopMs))
 	{
 		(void)ForceStop(5000);
 	}

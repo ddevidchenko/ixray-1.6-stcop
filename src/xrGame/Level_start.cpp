@@ -2,6 +2,7 @@
 #include "Level.h"
 #include "Level_Bullet_Manager.h"
 #include "xrServer.h"
+#include "../xrNetServer/CoopWorkerTransport.h"
 #include "game_cl_base.h"
 #include "xrMessages.h"
 #include "xrGameSpyServer.h"
@@ -46,7 +47,16 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 	pApp->LoadBegin				();
 
 	m_caServerOptions = op_server;
-	MapWorkerStartup = Multiplayer::MapWorkerRequested(op_server ? op_server : "");
+	const bool RequestedWorker = Multiplayer::MapWorkerRequested(op_server ? op_server : "");
+	const bool OwnedWorker = Multiplayer::Coop::Ipc::NativeWorkerTransportOpen();
+	MapWorkerStartup = RequestedWorker || OwnedWorker;
+	if (OwnedWorker && !RequestedWorker)
+	{
+		Msg("! Native map worker IPC requires a standalone map worker session");
+		pApp->LoadEnd();
+		Console->Execute("quit");
+		return false;
+	}
 	if (MapWorkerStartup)
 	{
 		g_loading_events.emplace_back(this, &CLevel::net_start1);
@@ -206,7 +216,14 @@ bool CLevel::FinishMapWorkerStartup()
 	if (!net_start_result_total || !Server)
 	{
 		Msg("COOP-003 native worker: map=%s phase=failed", map_data.m_name.c_str());
-		g_pEventManager->Event.Defer("KERNEL:disconnect");
+		if (Multiplayer::Coop::Ipc::NativeWorkerTransportOpen())
+		{
+			Console->Execute("quit");
+		}
+		else
+		{
+			g_pEventManager->Event.Defer("KERNEL:disconnect");
+		}
 		return true;
 	}
 

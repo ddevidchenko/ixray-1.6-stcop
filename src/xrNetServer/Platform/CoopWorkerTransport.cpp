@@ -2,6 +2,7 @@
 #include "../CoopWorkerTransport.h"
 
 #if defined(IXR_WINDOWS) && defined(XR_MP_BUILD)
+#include <algorithm>
 #include <cstdio>
 #include <io.h>
 #endif
@@ -47,6 +48,7 @@ public:
 	WorkerPoll Poll(u32 ArrivalNodes) noexcept
 	{
 		return Endpoint.Poll(ArrivalNodes, [this](xr_span<u8> Buffer) { return Read(Buffer); }, [this](const Frame& Reply) {
+			// The coordinator waits for this frame before sending another command.
 			DWORD Written = 0;
 			return WriteFile(Output, Reply.data(), static_cast<DWORD>(Reply.size()), &Written, nullptr) && Written == Reply.size();
 		});

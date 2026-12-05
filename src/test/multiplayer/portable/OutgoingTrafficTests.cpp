@@ -27,6 +27,7 @@ static bool CheckClassification()
 	};
 	constexpr Case Cases[] = {
 		{ClientHello, Control}, {ServerWelcome, Control}, {AdmissionReject, Control}, {CoopAdmissionGrant, Control},
+		{CoopMapAssignment, Control}, {CoopControlReady, Control},
 		{ClientMapLoaded, Control}, {ReadyAcknowledgement, Control},
 		{BaselineBegin, Control}, {BaselineChunk, Bulk}, {BaselineEnd, Control},
 		{ServerJoinBarrier, Control}, {CatchUpStateEvent, Control},

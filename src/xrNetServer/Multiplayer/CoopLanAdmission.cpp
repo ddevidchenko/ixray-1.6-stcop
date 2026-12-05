@@ -13,28 +13,45 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr std::size_t GrantPayloadSize = 32;
 constexpr u64 InitialSnapshotReference = 1;
+}
 
+namespace Detail
+{
 bool ValidGrant(const LanGrant& Grant) noexcept
 {
 	return Grant.Survivor.IsBound() && Grant.ConnectionEpoch && Grant.Lease.Worker.Incarnation && Grant.Lease.Generation;
 }
-}
 
-std::optional<std::size_t> EncodeLanGrant(const LanGrant& Grant, xr_span<u8> Output) noexcept
+void WriteGrant(const LanGrant& Grant, xr_span<u8, GrantPayloadSize> Bytes) noexcept
 {
-	if (!ValidGrant(Grant))
-	{
-		return {};
-	}
-	xr_array<u8, GrantPayloadSize> Payload;
-	const auto Bytes = xr_span(Payload);
 	WriteLittleEndian(Bytes.subspan<0, 8>(), Grant.Survivor.Profile);
 	WriteLittleEndian(Bytes.subspan<8, 4>(), Grant.Survivor.Life);
 	WriteLittleEndian(Bytes.subspan<12, 4>(), Grant.Lease.Worker.Map);
 	WriteLittleEndian(Bytes.subspan<16, 8>(), Grant.Lease.Worker.Incarnation);
 	WriteLittleEndian(Bytes.subspan<24, 8>(), Grant.Lease.Generation);
+}
+
+LanGrant ReadGrant(JoinIdentity Identity, u32 Sequence, xr_span<const u8, GrantPayloadSize> Payload) noexcept
+{
+	return {
+		{{Identity.ServerSession, Identity.WorldEpoch},
+			ReadLittleEndian<u64>(Payload.subspan<0, 8>()), ReadLittleEndian<u32>(Payload.subspan<8, 4>())},
+		{{ReadLittleEndian<u32>(Payload.subspan<12, 4>()), ReadLittleEndian<u64>(Payload.subspan<16, 8>())},
+			ReadLittleEndian<u64>(Payload.subspan<24, 8>())},
+		Identity.ConnectionEpoch, Sequence
+	};
+}
+}
+
+std::optional<std::size_t> EncodeLanGrant(const LanGrant& Grant, xr_span<u8> Output) noexcept
+{
+	if (!Detail::ValidGrant(Grant))
+	{
+		return {};
+	}
+	xr_array<u8, Detail::GrantPayloadSize> Payload;
+	Detail::WriteGrant(Grant, Payload);
 	const auto& World = Grant.Survivor.World;
 	const auto Size = Wire::Detail::EncodeBoundMessage(Wire::MessageType::CoopAdmissionGrant,
 		{World.ServerSession, World.WorldEpoch, Grant.ConnectionEpoch}, Grant.MessageSequence, Payload, Output);
@@ -43,20 +60,14 @@ std::optional<std::size_t> EncodeLanGrant(const LanGrant& Grant, xr_span<u8> Out
 
 std::optional<LanGrant> DecodeLanGrant(xr_span<const u8> Bytes) noexcept
 {
-	const auto Frame = Wire::Detail::DecodeBoundMessage(Bytes, Wire::MessageType::CoopAdmissionGrant, GrantPayloadSize, GrantPayloadSize);
+	const auto Frame = Wire::Detail::DecodeBoundMessage(Bytes, Wire::MessageType::CoopAdmissionGrant,
+		Detail::GrantPayloadSize, Detail::GrantPayloadSize);
 	if (!Frame)
 	{
 		return {};
 	}
-	const auto Payload = Frame->Payload;
-	const LanGrant Grant{
-		{{Frame->Identity.ServerSession, Frame->Identity.WorldEpoch},
-			ReadLittleEndian<u64>(Payload.subspan<0, 8>()), ReadLittleEndian<u32>(Payload.subspan<8, 4>())},
-		{{ReadLittleEndian<u32>(Payload.subspan<12, 4>()), ReadLittleEndian<u64>(Payload.subspan<16, 8>())},
-			ReadLittleEndian<u64>(Payload.subspan<24, 8>())},
-		Frame->Identity.ConnectionEpoch, Frame->MessageSequence
-	};
-	return ValidGrant(Grant) ? std::optional(Grant) : std::nullopt;
+	const auto Grant = Detail::ReadGrant(Frame->Identity, Frame->MessageSequence, Frame->Payload.first<Detail::GrantPayloadSize>());
+	return Detail::ValidGrant(Grant) ? std::optional(Grant) : std::nullopt;
 }
 
 LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot)
@@ -162,6 +173,21 @@ void LanAdmissions::Disconnect(TransportPeer Peer) noexcept
 	}
 }
 
+std::optional<EntityRef> LanAdmissions::BodyFor(TransportPeer Peer) const noexcept
+{
+	if (Peer.Handle)
+	{
+		for (const auto& Entry : Residents)
+		{
+			if (Entry && Entry->Peer == Peer)
+			{
+				return Entry->Body;
+			}
+		}
+	}
+	return {};
+}
+
 std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexcept
 {
 	const auto& State = Entry.Transfer.State();
@@ -205,10 +231,14 @@ xr_span<const u8> LanAdmissions::ActivationSnapshot() const noexcept
 std::expected<std::optional<LanReply>, LanActivationError> LanAdmissions::CompleteActivation(
 	MapWorker Worker, const Ipc::WorkerExchange& Result)
 {
-	if (!InFlight || Result.Reply.Command.Operation != WorkerOperation::Activate || !InFlight->Transfer.Accept(Worker, Result))
+	const auto& Body = Result.Reply.Body;
+	if (!InFlight || Result.Reply.Command.Operation != WorkerOperation::Activate ||
+		(Body && (!Body->IsAssigned() || Body->LifeId != Result.Reply.Command.Subject.Life)) ||
+		!InFlight->Transfer.Accept(Worker, Result))
 	{
 		return std::unexpected(LanActivationError::UnexpectedWorkerReply);
 	}
+	InFlight->Body = Body;
 	return Grant(*std::exchange(InFlight, nullptr));
 }
 }

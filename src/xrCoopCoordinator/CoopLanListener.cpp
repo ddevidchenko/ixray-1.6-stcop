@@ -1,6 +1,7 @@
 #include "CoopLanListener.h"
 #include "GnsReceive.h"
 #include "GnsReliableSend.h"
+#include "GnsSnapshotSend.h"
 #include "LoopbackListener.h"
 
 #include <SDL3/SDL_timer.h>
@@ -60,15 +61,38 @@ void LanListener::Close() noexcept
 	Count = 0;
 }
 
+ISteamNetworkingSockets* LanListener::PeerSocket(TransportPeer Peer) const noexcept
+{
+	auto* Sockets = Endpoint.Get().Sockets;
+	return Sockets && std::ranges::find(Peers(), Peer) != Peers().end() &&
+		Sockets->GetConnectionUserData(Peer.Handle) == static_cast<s64>(Peer.Generation) ? Sockets : nullptr;
+}
+
 ReliableSendAttempt LanListener::Send(TransportPeer Peer, xr_span<const u8> Packet) noexcept
 {
-	const auto View = Endpoint.Get();
-	if (!View.Sockets || std::ranges::find(Peers(), Peer) == Peers().end() ||
-		View.Sockets->GetConnectionUserData(Peer.Handle) != static_cast<s64>(Peer.Generation))
+	auto* Sockets = PeerSocket(Peer);
+	return Sockets ? SubmitGnsReliableFrame(*Sockets, Peer.Handle, Packet) : ReliableSendAttempt::Failed;
+}
+
+SnapshotSendAttempt LanListener::SendSnapshot(TransportPeer Peer, xr_span<const u8> Packet) noexcept
+{
+	auto* Sockets = PeerSocket(Peer);
+	return Sockets ? SubmitGnsSnapshot(*Sockets, Peer.Handle, Packet) : SnapshotSendAttempt::Failed;
+}
+
+void LanListener::Disconnect(TransportPeer Peer) noexcept
+{
+	auto ConnectedPeers = xr_span(Connected).first(Count);
+	const auto Entry = std::ranges::find(ConnectedPeers, Peer);
+	if (Entry == ConnectedPeers.end())
 	{
-		return ReliableSendAttempt::Failed;
+		return;
 	}
-	return SubmitGnsReliableFrame(*View.Sockets, Peer.Handle, Packet);
+	if (auto* Sockets = PeerSocket(Peer))
+	{
+		Sockets->CloseConnection(Peer.Handle, 0, nullptr, false);
+	}
+	*Entry = Connected[--Count];
 }
 
 void LanListener::Apply(const TransportEvent& Event, LanEventConsumer Consume, void* Context) noexcept

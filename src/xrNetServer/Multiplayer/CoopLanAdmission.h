@@ -3,6 +3,7 @@
 #include "AdmissionReject.h"
 #include "ClientHello.h"
 #include "CoopCoordinatorTransfer.h"
+#include "JoinTypes.h"
 #include "TransportInbox.h"
 
 #include <variant>
@@ -26,6 +27,14 @@ struct LanGrant
 [[nodiscard]] std::optional<std::size_t> EncodeLanGrant(const LanGrant& Grant, xr_span<u8> Output) noexcept;
 [[nodiscard]] std::optional<LanGrant> DecodeLanGrant(xr_span<const u8> Bytes) noexcept;
 
+namespace Detail
+{
+inline constexpr std::size_t GrantPayloadSize = 32;
+[[nodiscard]] bool ValidGrant(const LanGrant&) noexcept;
+void WriteGrant(const LanGrant&, xr_span<u8, GrantPayloadSize>) noexcept;
+[[nodiscard]] LanGrant ReadGrant(JoinIdentity, u32 Sequence, xr_span<const u8, GrantPayloadSize>) noexcept;
+}
+
 struct LanReply
 {
 	TransportPeer Peer;
@@ -44,6 +53,7 @@ public:
 
 	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
+	[[nodiscard]] std::optional<EntityRef> BodyFor(TransportPeer Peer) const noexcept;
 	[[nodiscard]] std::optional<WorkerCommand> BeginActivation() noexcept;
 	[[nodiscard]] bool AwaitingWorker() const noexcept { return InFlight != nullptr; }
 	[[nodiscard]] xr_span<const u8> ActivationSnapshot() const noexcept;
@@ -60,6 +70,7 @@ private:
 		TransportPeer Peer;
 		u32 Sequence;
 		CoordinatorTransfer Transfer;
+		std::optional<EntityRef> Body;
 	};
 
 	[[nodiscard]] std::optional<LanReply> Grant(const Resident& Entry) const noexcept;

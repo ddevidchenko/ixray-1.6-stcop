@@ -152,6 +152,30 @@ foreach ($Invalid in @(
     Assert-Result ((Get-CoopAdmissionEvidence $AdmissionLog ($ListenerWorkers + "`n" + $Invalid) $NativeMaps).status -ceq 'failed') 'Duplicate, mismatched and wrong-worker restores fail the checkpoint.'
 }
 
+$ReplicationLine = 'COOP-003 coordinator replication phase=verified first=1 second=2 capture=43 watermark=2'
+$ReplicationLog = @"
+COOP-003 coordinator phase=ready port=40100 workers=1
+COOP-003 coordinator GNS peers connected=2
+$ReplicationLine
+COOP-003 coordinator phase=stopped
+"@
+$ReplicationWorkerLog = @'
+COOP-003 map worker ready: map=mp_coop_source clients=0
+COOP-003 worker survivor restored: map=0 profile=1 life=1 lease=1 body=12 clients=0
+COOP-003 worker survivor restored: map=0 profile=2 life=1 lease=1 body=13 clients=0
+'@
+$SeenReplication = Get-CoopReplicationEvidence $ReplicationLog $ReplicationWorkerLog $NativeMaps[0]
+Assert-Result ($SeenReplication.status -ceq 'ready' -and $SeenReplication.actors.Count -eq 2 -and $SeenReplication.captureTick -eq 43) 'The coordinator checkpoint retains both native bodies and the late baseline tick.'
+foreach ($Bad in @(
+    $ReplicationLog.Replace($ReplicationLine, ''),
+    $ReplicationLog.Replace('workers=1', 'workers=2'),
+    $ReplicationLog.Replace('second=2', 'second=1'),
+    $ReplicationLog.Replace('watermark=2', 'watermark=0')
+)) {
+    Assert-Result ((Get-CoopReplicationEvidence $Bad $ReplicationWorkerLog $NativeMaps[0]).status -ceq 'failed') 'A missing or mismatched replication result cannot pass.'
+}
+Assert-Result ((Get-CoopReplicationEvidence $ReplicationLog ($ReplicationWorkerLog.Replace('body=13', 'body=12')) $NativeMaps[0]).status -ceq 'failed') 'Two distinct authoritative bodies are required.'
+
 $GameplayLog = @'
 COOP-003 native gameplay phase=verified actor=0 body=4 generation=11 tick=62 pid=50
 COOP-003 native gameplay phase=verified actor=1 body=5 generation=12 tick=75 pid=50
@@ -239,6 +263,20 @@ try {
     }
     $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Admission
     Assert-Result ($Result -ceq 'coop_coordinator_admission_passed' -and $Report.nativeTwoMap.evidence.actors.Count -eq 2) 'The runner records the two verified native survivor bodies.'
+
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-replication' -and $Program -ceq 'TestCoopCoordinator.exe' -and
+            $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            ($Steps -join '|') -ceq '--native-replication|isolated binary/CoopCoordinator.exe|isolated binary/xrServerCLI.exe|mp_coop_source') 'The replication probe receives exactly the source map.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-replication.stdout.log') -Value $ReplicationLog
+        $WorkerLogs = Join-Path $Bundle 'coop-native-coordinator-replication-0/logs'
+        $null = [IO.Directory]::CreateDirectory($WorkerLogs)
+        Set-Content -LiteralPath (Join-Path $WorkerLogs 'worker.log') -Value $ReplicationWorkerLog
+    }
+    Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-coordinator-*' | Remove-Item -Force
+    Get-ChildItem -LiteralPath $Bundle -Directory -Filter 'coop-native-coordinator-*' | Remove-Item -Recurse -Force
+    $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Replication
+    Assert-Result ($Result -ceq 'coop_coordinator_replication_passed' -and $Report.nativeTwoMap.evidence.actors.Count -eq 2) 'The runner publishes native replication evidence.'
 
     function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
         Assert-Result ($Name -ceq 'coop-worker-gameplay' -and $Program -ceq 'CoopWorkerProbe.exe' -and

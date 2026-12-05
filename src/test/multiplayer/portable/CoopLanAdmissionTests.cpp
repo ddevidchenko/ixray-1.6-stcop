@@ -1,4 +1,5 @@
 #include "CoopLanAdmission.h"
+#include "CoopMapMessages.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -148,9 +149,15 @@ bool CheckReconnectDuringActivation()
 	bool Ok = Expect("a returning peer can attach to the same in-flight activation",
 		!Join(Admissions, ReusedA, {1}, 9) && !Admissions.BeginActivation());
 	Admissions.Disconnect(A);
-	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}});
+	const EntityRef Body{14, 15, Command->Subject.Life};
+	const EntityRef WrongLife{14, 15, Command->Subject.Life + 1};
+	Ok &= Expect("a worker receipt for a different life cannot provide the playable body",
+		!Admissions.CompleteActivation(Source, {{*Command, true, 0, WrongLife}, {}}) &&
+		!Admissions.BodyFor(ReusedA) && Admissions.AwaitingWorker());
+	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0, Body}, {}});
 	Ok &= Expect("a delayed worker receipt grants only the current connection generation",
 		Confirmed && Granted(*Confirmed, ReusedA, {Command->Subject, Lease, 13, 9}) &&
+		Admissions.BodyFor(ReusedA) == Body && !Admissions.BodyFor(A) &&
 		!Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}}) && !Admissions.BeginActivation());
 	return Ok;
 }
@@ -170,6 +177,38 @@ bool CheckGrantCodec()
 	return Expect("zero leases and truncated grants cannot be sent or accepted",
 		!EncodeLanGrant(Invalid, Bytes) && !DecodeLanGrant(xr_span(Bytes).first(*Size - 1)));
 }
+bool CheckPlayableMessages()
+{
+	const LanGrant Grant{{World, 19, 9}, {{17, 81}, 92}, 55, 33};
+	const LanMapAssignment Assignment{Grant, {14, 7, 9}, "mp_source", "1.0"};
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Written = EncodeLanMapAssignment(Assignment, Bytes);
+	const auto Decoded = Written ? DecodeLanMapAssignment(xr_span(Bytes).first(*Written)) : std::nullopt;
+	bool Passed = Expect("playable assignment round-trips the worker scoped lease, body, map and version",
+		Decoded && Decoded->Grant == Grant && Decoded->Body == Assignment.Body &&
+		Decoded->MapName == "mp_source" && Decoded->MapVersion == "1.0");
+	if (Written)
+	{
+		const auto Packet = xr_span(Bytes).first(*Written);
+		Passed &= Expect("playable assignment requires exact framing and a distinct message kind",
+			!DecodeLanMapAssignment(Packet.first(Packet.size() - 1)) && !DecodeLanGrant(Packet));
+	}
+	auto Invalid = Assignment;
+	Invalid.MapName = "../other";
+	Passed &= Expect("a map name cannot embed a path", !EncodeLanMapAssignment(Invalid, Bytes));
+	Invalid = Assignment;
+	++Invalid.Body.LifeId;
+	Passed &= Expect("the assignment body must belong to the granted life", !EncodeLanMapAssignment(Invalid, Bytes));
+	const Wire::ServerJoinBarrier Ready{Assignment.Peer(), 4, {7, 9, 12, 14}};
+	const auto ReadySize = EncodeCoopControlReady(Ready, Bytes);
+	const auto Control = ReadySize ? DecodeCoopControlReady(xr_span(Bytes).first(*ReadySize)) : std::nullopt;
+	Passed &= Expect("input readiness is distinct from barrier declaration and acknowledgement",
+		Control && Control->Identity == Ready.Identity && Control->Barrier == Ready.Barrier &&
+		!Wire::DecodeServerJoinBarrier(xr_span(Bytes).first(*ReadySize)) &&
+		!Wire::DecodeReadyAcknowledgement(xr_span(Bytes).first(*ReadySize)));
+	return Passed;
+}
+
 }
 
 bool Run()
@@ -177,7 +216,7 @@ bool Run()
 	const bool Binding = CheckBinding();
 	const bool Disconnect = CheckDisconnectAndCapacity();
 	const bool Reconnect = CheckReconnectDuringActivation();
-	if (!CheckGrantCodec() || !Binding || !Disconnect || !Reconnect)
+	if (!CheckGrantCodec() || !CheckPlayableMessages() || !Binding || !Disconnect || !Reconnect)
 	{
 		return false;
 	}

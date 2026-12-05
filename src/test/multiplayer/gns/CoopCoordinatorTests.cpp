@@ -1,5 +1,8 @@
 #include "CoopLanListener.h"
 #include "CoopLanAdmission.h"
+#include "CoopMapMessages.h"
+#include "CoopWorkerInputState.h"
+#include "CombatantBarrier.h"
 #include "CoopWorkerEndpoint.h"
 #include "GnsReliableSend.h"
 #include "WorkerSurvivorSnapshot.h"
@@ -14,6 +17,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -205,9 +209,243 @@ bool CheckAdmissionPeers(const Client& A, const Client& B, u32 FirstGrantTimeout
 	return true;
 }
 
+template <class Consumer>
+bool ReceiveUntil(const Client& Peer, u32 Timeout, Consumer Consume)
+{
+	const auto View = Peer.Get();
+	return Until(Timeout, [&] {
+		for (u32 Count = 0; Count < 16; ++Count)
+		{
+			SteamNetworkingMessage_t* Raw = nullptr;
+			if (View.Sockets->ReceiveMessagesOnConnection(View.Connection, &Raw, 1) != 1)
+			{
+				return false;
+			}
+			const auto Release = [](SteamNetworkingMessage_t* Packet) { Packet->Release(); };
+			const std::unique_ptr<SteamNetworkingMessage_t, decltype(Release)> Packet(Raw, Release);
+			if (Consume(xr_span(static_cast<const u8*>(Packet->m_pData), static_cast<std::size_t>(Packet->m_cbSize))))
+			{
+				return true;
+			}
+		}
+		return false;
+	});
+}
+
+bool SendFrame(const Client& Peer, xr_span<const u8> Bytes, bool Control)
+{
+	const auto View = Peer.Get();
+	if (Control)
+	{
+		return SubmitGnsReliableFrame(*View.Sockets, View.Connection, Bytes) == ReliableSendAttempt::Accepted;
+	}
+	return SubmitGnsOutgoing(*View.Sockets, View.Connection, OutgoingTraffic::Command, Bytes) != GnsSendAttempt::Failed;
+}
+
+struct PlayablePeer
+{
+	JoinIdentity Identity;
+	EntityRef Body;
+	u64 Profile = 0;
+	std::optional<CombatantBaseline> Baseline;
+	std::optional<Wire::ServerJoinBarrier> Barrier;
+	u32 Sequence = 0;
+
+	bool SendInput(const Client& Peer, s8 Forward, s16 Pitch)
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const UserCommand Command{Sequence++, 0, Forward, 0, 0, Pitch, 0};
+		const auto Size = Wire::EncodePlayerInput({Identity, Sequence, Body}, xr_span(&Command, 1), {}, Bytes);
+		return Size && SendFrame(Peer, xr_span(Bytes).first(*Size), false);
+	}
+
+	bool Acknowledge(const Client& Peer, JoinBarrier Selected)
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = Wire::EncodeReadyAcknowledgement({Identity, 2, Selected}, Bytes);
+		return Size && SendFrame(Peer, xr_span(Bytes).first(*Size), true);
+	}
+};
+
+std::optional<PlayablePeer> OpenMap(const Client& Peer, LanJoinKey Key, xr_string_view Map, u32 Timeout, bool ProbeEarly)
+{
+	PlayablePeer Result;
+	if (!SendHello(Peer, Key, 1) || !ReceiveUntil(Peer, Timeout, [&](xr_span<const u8> Bytes) {
+		const auto Assignment = DecodeLanMapAssignment(Bytes);
+		if (!Assignment)
+		{
+			return false;
+		}
+		if (Assignment->MapName == Map && Assignment->MapVersion == "1.0" && Assignment->Grant.Lease == MapLease{{0, 1}, 1})
+		{
+			Result = {Assignment->Peer(), Assignment->Body, Assignment->Grant.Survivor.Profile};
+		}
+		return true;
+	}) || !Result.Profile)
+	{
+		return {};
+	}
+	if (ProbeEarly && (!Result.Acknowledge(Peer, {1, 1, 1, 1}) || !Result.SendInput(Peer, 127, 4096)))
+	{
+		return {};
+	}
+	Result.Sequence = 0;
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Loaded = Wire::EncodeClientMapLoaded({Result.Identity, 3}, Bytes);
+	if (!Loaded || !SendFrame(Peer, xr_span(Bytes).first(*Loaded), true))
+	{
+		return {};
+	}
+	xr_array<u8, MaxCombatantBaselineBytes> BaselineBytes;
+	xr_array<u8, MaxCombatantBaselineBytes> BarrierBytes;
+	BaselineStagingBudget Budget(BaselineBytes.size() + BarrierBytes.size(), 2);
+	BaselineStaging BaselineStage(Result.Identity, BaselineBytes, std::move(*Budget.TryReserve(BaselineBytes.size())));
+	std::optional<CombatantBarrierStaging> BarrierStage;
+	bool Invalid = false;
+	const bool Finished = ReceiveUntil(Peer, Timeout, [&](xr_span<const u8> Frame) {
+		if (const auto Begin = Wire::DecodeBaselineBegin(Frame))
+		{
+			Invalid = !BaselineStage.Begin(*Begin);
+		}
+		else if (const auto Chunk = Wire::DecodeBaselineChunk(Frame))
+		{
+			Invalid = !BaselineStage.AddChunk(*Chunk);
+		}
+		else if (const auto End = Wire::DecodeBaselineEnd(Frame))
+		{
+			const auto Staged = BaselineStage.Finish(*End);
+			if (Staged)
+			{
+				const auto Imported = CombatantBaseline::Decode(*Staged, Result.Identity, Staged->Manifest.GetBoundary());
+				if (Imported)
+				{
+					Result.Baseline = *Imported;
+				}
+			}
+			Invalid = !Result.Baseline;
+		}
+		else if (const auto Barrier = Wire::DecodeServerJoinBarrier(Frame))
+		{
+			Invalid = !Result.Baseline || BarrierStage.has_value() || Barrier->Identity != Result.Identity ||
+				Barrier->Barrier.BaselineId != Result.Baseline->GetBoundary().BaselineId;
+			if (!Invalid)
+			{
+				Result.Barrier = *Barrier;
+				BarrierStage.emplace(Result.Identity, Barrier->Barrier, BarrierBytes, std::move(*Budget.TryReserve(BarrierBytes.size())));
+			}
+		}
+		else if (const auto Chunk = Wire::DecodeCombatantBarrierChunk(Frame))
+		{
+			Invalid = !BarrierStage || !BarrierStage->AddChunk(*Chunk);
+			if (!Invalid)
+			{
+				if (const auto Captured = BarrierStage->Finish())
+				{
+					return std::ranges::any_of(Captured->GetRecords(), [&](const auto& Entry) {
+						return Wire::GetPublicCombatantState(Entry).Body == Result.Body;
+					});
+				}
+			}
+		}
+		else if (Wire::DecodeAdmissionReject(Frame) || DecodeCoopControlReady(Frame) || Wire::CombatantSnapshotBatch::Decode(Frame))
+		{
+			Invalid = true;
+		}
+		return Invalid;
+	});
+	return Finished && !Invalid && Result.Barrier ? std::optional(Result) : std::nullopt;
+}
+
+bool OpenControls(PlayablePeer& Actor, const Client& Peer, u32 Timeout)
+{
+	return Actor.Acknowledge(Peer, Actor.Barrier->Barrier) && ReceiveUntil(Peer, Timeout, [&](xr_span<const u8> Bytes) {
+		const auto Ready = DecodeCoopControlReady(Bytes);
+		return Ready && Ready->Identity == Actor.Identity && Ready->Barrier == Actor.Barrier->Barrier;
+	});
+}
+
+bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map, u32 Timeout)
+{
+	constexpr LanJoinKey KeyA{12, 4}, KeyB{78, 3};
+	auto First = OpenMap(A, KeyA, Map, Timeout, true);
+	if (!Expect("A receives a scoped one-actor baseline with neutral look despite early input",
+		First && First->Baseline->GetRecords().size() == 1 &&
+		Wire::GetPublicCombatantState(First->Baseline->GetRecords()[0]).AimPitch == 0))
+	{
+		return false;
+	}
+	const auto Original = Wire::GetPublicCombatantState(First->Baseline->GetRecords()[0]).Position;
+	const auto Distance = [&](const Wire::PublicCombatantState& State) {
+		return std::hypot(State.Position[0] - Original[0], State.Position[2] - Original[2]);
+	};
+	if (!Expect("A acknowledges the full barrier and receives worker-backed readiness", OpenControls(*First, A, Timeout)))
+	{
+		return false;
+	}
+	bool Moving = Until(5000, [&] {
+		return First->SendInput(A, 127, 1024) && ReceiveUntil(A, 75, [&](xr_span<const u8> Bytes) {
+			const auto Batch = Wire::CombatantSnapshotBatch::Decode(Bytes);
+			return Batch && Batch->GetHeader().Identity == First->Identity &&
+				std::ranges::any_of(Batch->GetRecords(), [&](const auto& Entry) {
+					const auto& State = Wire::GetPublicCombatantState(Entry);
+					return State.Body == First->Body && State.AimPitch == 1024 && Distance(State) > .35f;
+				});
+		});
+	});
+	if (!Expect("worker-owned movement reaches the client through live snapshots", Moving))
+	{
+		return false;
+	}
+	(void)First->SendInput(A, 0, 1024);
+	auto Second = OpenMap(B, KeyB, Map, Timeout, false);
+	if (!Expect("B joins later and sees A away from its original spawn in its baseline",
+		Second && First->Body != Second->Body && Second->Baseline->GetRecords().size() == 2 &&
+		std::ranges::any_of(Second->Baseline->GetRecords(), [&](const auto& Entry) {
+			const auto& State = Wire::GetPublicCombatantState(Entry);
+			return State.Body == First->Body && Distance(State) > .25f;
+		})))
+	{
+		return false;
+	}
+	std::optional<CatchUpSpawn> Spawn;
+	if (!Expect("A gets a reliable spawn with B's body on its existing baseline",
+		ReceiveUntil(A, Timeout, [&](xr_span<const u8> Bytes) {
+			const auto Event = DecodeCatchUpSpawn(Bytes);
+			if (Event && Event->Snapshot.State.Body == Second->Body && Event->Identity == First->Identity)
+			{
+				Spawn = *Event;
+			}
+			return Spawn.has_value();
+		}) && Spawn->BaselineId == First->Baseline->GetBoundary().BaselineId && OpenControls(*Second, B, Timeout)))
+	{
+		return false;
+	}
+	const bool Observed = Until(4000, [&] {
+		return Second->SendInput(B, 0, -2048) && ReceiveUntil(A, 75, [&](xr_span<const u8> Bytes) {
+			const auto Batch = Wire::CombatantSnapshotBatch::Decode(Bytes);
+			return Batch && Batch->GetHeader().Identity == First->Identity &&
+				Batch->GetHeader().RequiredEventWatermark == Spawn->StateEventSequence &&
+				std::ranges::any_of(Batch->GetRecords(), [&](const auto& Entry) {
+					const auto& State = Wire::GetPublicCombatantState(Entry);
+					return State.Body == Second->Body && State.AimPitch == -2048;
+				});
+		});
+	});
+	if (!Expect("A observes B's worker-applied input after B's reliable spawn", Observed))
+	{
+		return false;
+	}
+	std::printf("COOP-003 coordinator replication phase=verified first=%llu second=%llu capture=%u watermark=%u\n",
+		static_cast<unsigned long long>(First->Profile), static_cast<unsigned long long>(Second->Profile),
+		Second->Baseline->GetBoundary().CaptureTick, Spawn->StateEventSequence);
+	return true;
+}
+
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
+	explicit FixtureActors(bool Playable) noexcept : Playable(Playable) {}
+
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
 		const auto Snapshot = DecodeSurvivorSnapshot(Payload);
@@ -225,28 +463,75 @@ public:
 		return {};
 	}
 
+	std::optional<EntityRef> BodyFor(const WorkerCommand& Command) noexcept override
+	{
+		return Playable ? std::optional(EntityRef{static_cast<u16>(Command.Subject.Profile), 7, Command.Subject.Life}) : std::nullopt;
+	}
+
+	std::optional<u32> CompletedGameplayTick() const noexcept override { return Playable ? std::optional(Tick) : std::nullopt; }
+
+	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
+	{
+		const auto Index = Request.Address.Subject.Profile - 1;
+		if (Index >= RestoreCount)
+		{
+			return false;
+		}
+		auto& Lane = Inputs[Index];
+		switch (Request.Address.Operation)
+		{
+		case GameplayOperation::BindInput: return Lane.Bind(Request.Address.ConnectionEpoch);
+		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick);
+		case GameplayOperation::ReadActor:
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
+				.LastAppliedInput = Lane.LastApplied(), .Alive = true};
+			return true;
+		}
+		return false;
+	}
+
+	void Advance()
+	{
+		++Tick;
+		for (std::size_t Index = 0; Index < RestoreCount; ++Index)
+		{
+			if (const auto Command = Inputs[Index].Consume(Tick))
+			{
+				Positions[Index] += Command->Forward / 512.f;
+				Pitches[Index] = Command->Pitch * (3.14159265f / 32768.f);
+			}
+		}
+	}
+
 	std::size_t RestoreCount = 0;
 
 private:
+	bool Playable;
+	u32 Tick = 0;
 	xr_array<TransferSubject, 2> Survivors{};
+	xr_array<WorkerInputState, 2> Inputs;
+	xr_array<f32, 2> Positions{};
+	xr_array<f32, 2> Pitches{};
 };
 
-int CheckFixtureWorker(MapWorker Worker)
+int CheckFixtureWorker(MapWorker Worker, bool Playable = false)
 {
 	if (!CoopWorkerStdio::UseBinaryStreams())
 	{
 		return 1;
 	}
-	FixtureActors Actors;
+	FixtureActors Actors(Playable);
 	WorkerEndpoint Endpoint(Worker);
 	for (;;)
 	{
 		const auto Status = Endpoint.Poll(1, [](xr_span<u8> Bytes) {
 			const auto Count = std::fread(Bytes.data(), 1, Bytes.size(), stdin);
 			return PipeRead{Count ? PipeStatus::Data : (std::feof(stdin) ? PipeStatus::Closed : PipeStatus::Error), Count};
-		}, [](const Frame& Reply, xr_span<const u8>) {
-			return std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() && std::fflush(stdout) == 0;
+		}, [](const Frame& Reply, xr_span<const u8> Payload) {
+			return std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() &&
+				(Payload.empty() || std::fwrite(Payload.data(), 1, Payload.size(), stdout) == Payload.size()) && std::fflush(stdout) == 0;
 		}, Actors);
+		Actors.Advance();
 		if (Status == WorkerPoll::Failed)
 		{
 			return 1;
@@ -258,9 +543,17 @@ int CheckFixtureWorker(MapWorker Worker)
 	}
 }
 
-bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0)
+bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0, bool Playable = false)
 {
-	const char* Args[]{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime, Worker, SourceMap, TargetMap, nullptr};
+	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
+	if (Playable)
+	{
+		Args.insert(Args.end(), {"--map-version", "1.0", Worker, SourceMap, nullptr});
+	}
+	else
+	{
+		Args.insert(Args.end(), {Worker, SourceMap, TargetMap, nullptr});
+	}
 	const auto Release = [](SDL_Process* Process) {
 		int Exit = 0;
 		if (!SDL_WaitProcess(Process, false, &Exit))
@@ -270,7 +563,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		}
 		SDL_DestroyProcess(Process);
 	};
-	const std::unique_ptr<SDL_Process, decltype(Release)> Process(SDL_CreateProcess(Args, true), Release);
+	const std::unique_ptr<SDL_Process, decltype(Release)> Process(SDL_CreateProcess(Args.data(), true), Release);
 	if (!Process)
 	{
 		return false;
@@ -312,7 +605,13 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 			return false;
 		}
 		const auto WorkerCount = xr_string_view(Log).substr(End, LineEnd - End);
-		return (WorkerCount == " workers=2" || WorkerCount == " workers=2\r") &&
+		const auto Expected = Playable ? " workers=1" : " workers=2";
+		auto Count = WorkerCount;
+		if (Count.ends_with("\r"))
+		{
+			Count.remove_suffix(1);
+		}
+		return Count == Expected &&
 			std::from_chars(Log.data() + Number, Log.data() + End, Port).ec == std::errc{};
 	});
 	if (!Expect("the standalone coordinator publishes the bound UDP port", Port != 0))
@@ -329,7 +628,8 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
-	if (FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
+	if (Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout)
+		: FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
 	{
 		return false;
 	}
@@ -346,8 +646,14 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 }
 }
 
+namespace CoopMapReplicationTests { bool Run(); }
+
 int main(int Count, char** Args)
 {
+	if (Count == 2 && std::strcmp(Args[1], "--replication-state") == 0)
+	{
+		return CoopMapReplicationTests::Run() ? 0 : 1;
+	}
 	if (Count == 2 && std::strcmp(Args[1], "--silent-worker") == 0)
 	{
 		SDL_Delay(30000);
@@ -361,6 +667,10 @@ int main(int Count, char** Args)
 		}
 		const xr_string_view Map = Args[8];
 		const xr_string_view Index = Args[2];
+		if (Index == "0" && Map == "server(replication_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			return CheckFixtureWorker({0, 1}, true);
+		}
 		if ((Index == "0" && Map == "server(admission_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") ||
 			(Index == "1" && Map == "server(admission_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)"))
 		{
@@ -378,6 +688,14 @@ int main(int Count, char** Args)
 	if (Count == 6 && std::strcmp(Args[1], "--native") == 0)
 	{
 		return CheckExternal(Args[2], Args[3], Args[4], Args[5], "60000") ? 0 : 1;
+	}
+	if (Count == 5 && std::strcmp(Args[1], "--native-replication") == 0)
+	{
+		return CheckExternal(Args[2], Args[3], Args[4], nullptr, "120000", 90000, true) ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-replication") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "replication_source", nullptr, "8000", 4000, true) ? 0 : 1;
 	}
 	if (Count == 6 && std::strcmp(Args[1], "--native-admission") == 0)
 	{

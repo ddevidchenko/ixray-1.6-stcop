@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GnsCallbackPump.h"
+#include "SnapshotSendQueue.h"
 #include "ReliableSendQueue.h"
 #include "GnsRuntime.h"
 
@@ -26,12 +27,15 @@ public:
 	[[nodiscard]] bool Open(const SteamNetworkingIPAddr& Address) noexcept;
 	[[nodiscard]] bool Poll(LanEventConsumer Consume = nullptr, void* Context = nullptr) noexcept;
 	[[nodiscard]] ReliableSendAttempt Send(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
+	[[nodiscard]] SnapshotSendAttempt SendSnapshot(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
+	void Disconnect(TransportPeer Peer) noexcept;
 	void Close() noexcept;
 	[[nodiscard]] std::optional<SteamNetworkingIPAddr> Address() const noexcept;
 	[[nodiscard]] xr_span<const TransportPeer> Peers() const noexcept { return xr_span(Connected).first(Count); }
 
 private:
 	using Inbox = TransportInbox<CoordinatorLane, CoordinatorLaneGuard>;
+	[[nodiscard]] ISteamNetworkingSockets* PeerSocket(TransportPeer Peer) const noexcept;
 	void Apply(const TransportEvent& Event, LanEventConsumer Consume, void* Context) noexcept;
 
 	LanRuntime& Runtime;

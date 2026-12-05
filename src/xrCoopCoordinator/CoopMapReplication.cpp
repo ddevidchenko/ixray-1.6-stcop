@@ -1,0 +1,576 @@
+#include "CoopMapReplication.h"
+#include "BaselineSend.h"
+#include "CatchUpDespawn.h"
+#include "CatchUpEventQueue.h"
+#include "CombatantBarrier.h"
+#include "CommandReceiveWindow.h"
+#include "PeerJoin.h"
+#include "SerialSequence.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <numbers>
+
+namespace Multiplayer::Coop
+{
+namespace
+{
+constexpr u64 ReliableDeadlineMs = 8000;
+constexpr u64 SnapshotAgeMs = 150;
+constexpr std::size_t MembershipCapacity = 4 * Ipc::MaxWorkerSurvivors;
+constexpr std::size_t MembershipFrameSize = Wire::EnvelopeHeaderSize + 21 + Wire::HumanCombatantRecordSize;
+
+PeerJoin::Clock::time_point At(u64 Now) noexcept
+{
+	return PeerJoin::Clock::time_point(std::chrono::milliseconds(Now));
+}
+
+std::optional<Wire::HumanCombatantSnapshot> ToPublic(const Ipc::MapActorSample& Sample) noexcept
+{
+	const auto& [Actor, Pose] = Sample;
+	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
+	if (!Actor.Profile || Actor.Profile > std::numeric_limits<u32>::max() || !Actor.LeaseGeneration ||
+		!Actor.Body.IsAssigned() || !Finite(Pose.Yaw) || !Finite(Pose.Pitch) ||
+		!std::ranges::all_of(Pose.Position, Finite) || !std::ranges::all_of(Pose.Velocity, Finite))
+	{
+		return {};
+	}
+	constexpr f32 FullTurn = 2.f * std::numbers::pi_v<f32>;
+	constexpr f32 AngleUnits = 65536.f / FullTurn;
+	const auto Heading = static_cast<u16>(std::lround(std::fmod(Pose.Yaw, FullTurn) * AngleUnits));
+	const auto Pitch = static_cast<s16>(std::lround(std::clamp(Pose.Pitch, -.25f * FullTurn, .25f * FullTurn) * AngleUnits));
+	return Wire::HumanCombatantSnapshot{{{static_cast<u32>(Actor.Profile)}, Actor.Body, CoopSurvivorBodyProfile,
+		Pose.Position, Pose.Velocity, Heading, Heading, Pitch, Wire::SnapshotStance::Standing, 0, 0,
+		Wire::SnapshotWeaponAction::Idle, 0, 0}};
+}
+}
+
+bool MapReplicationSession::MapImage::Contains(const Ipc::MapActor& Actor) const noexcept
+{
+	const auto Active = xr_span(Actors).first(Count);
+	return std::ranges::find(Active, Actor) != Active.end();
+}
+
+struct MapReplicationSession::Peer
+{
+	Peer(TransportPeer Connection, const LanMapAssignment& Assignment, u64 Now) noexcept
+		: Connection(Connection), Identity(Assignment.Peer()), Subject(Assignment.Grant.Survivor),
+		  Lease(Assignment.Grant.Lease), Body(Assignment.Body), Join(Identity, At(Now)),
+		  Control(ControlSlots, ControlSlots.size() * Wire::MaxMessageSize, ReliableDeadlineMs),
+		  Snapshots(Identity, SnapshotAgeMs)
+	{
+	}
+
+	[[nodiscard]] Ipc::MapActor Actor() const noexcept { return {Subject.Profile, Lease.Generation, Body}; }
+
+	bool QueueAssignment(const LanMapAssignment& Assignment, u64 Now) noexcept
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = EncodeLanMapAssignment(Assignment, Bytes);
+		return Size && Control.Enqueue(xr_span(Bytes).first(*Size), Now) == ReliableEnqueueResult::Queued;
+	}
+
+	bool SelectBaseline(const MapImage& Image, u32 Id, u32 Watermark, u64 Now) noexcept
+	{
+		const BaselineBoundary Boundary{Id, Image.Tick, Watermark};
+		const auto Manifest = EncodeCombatantBaseline(Boundary, Image.Roster(), BaselineBytes);
+		if (!Manifest || !Join.SelectBaseline(Identity, Boundary, At(Now)))
+		{
+			return false;
+		}
+		Baseline.emplace(Identity, *Manifest, xr_span(BaselineBytes).first(Manifest->ByteCount), Now + ReliableDeadlineMs);
+		Events.emplace(Identity, Boundary, EventLengths, EventBytes);
+		BaselineId = Id;
+		return true;
+	}
+
+	void Membership(const Wire::HumanCombatantSnapshot& Snapshot, u32 Tick, u64 Event, bool Spawn) noexcept
+	{
+		if (!Events || Closing)
+		{
+			return;
+		}
+		xr_array<u8, MembershipFrameSize> Bytes;
+		const u32 Sequence = static_cast<u32>(Event);
+		const auto Size = Spawn
+			? EncodeCatchUpSpawn({Identity, 0, BaselineId, Sequence, Event, Tick, Snapshot}, Bytes).value_or(0)
+			: Wire::EncodeCatchUpDespawn({Identity, 0, BaselineId, Sequence, Event, Tick,
+				Snapshot.State.Participant, Snapshot.State.Body}, Bytes).value_or(0);
+		if (!Size || !Events->Append({Identity, BaselineId, Sequence, xr_span(Bytes).first(Size)}))
+		{
+			Closing = true;
+		}
+	}
+
+	void Receive(xr_span<const u8> Packet, u64 Now) noexcept
+	{
+		const auto Envelope = Wire::DecodeEnvelope(Packet);
+		if (!Envelope || Closing)
+		{
+			return;
+		}
+		switch (Envelope->Header.Type)
+		{
+		case Wire::MessageType::ClientMapLoaded:
+			if (const auto Loaded = Wire::DecodeClientMapLoaded(Packet))
+			{
+				(void)Join.ConfirmLoaded(Loaded->Identity, At(Now));
+			}
+			break;
+		case Wire::MessageType::ReadyAcknowledgement:
+			if (const auto Ready = Wire::DecodeReadyAcknowledgement(Packet); Ready && BarrierSent &&
+				Join.AcknowledgeBarrier(Ready->Identity, Ready->Barrier, At(Now)))
+			{
+				BindDeadline = Now + ReliableDeadlineMs;
+			}
+			break;
+		case Wire::MessageType::PlayerInput:
+			ReceiveInput(Packet);
+			break;
+		default:
+			break;
+		}
+	}
+
+	void ReceiveInput(xr_span<const u8> Packet) noexcept
+	{
+		if (!InputWindow)
+		{
+			return;
+		}
+		const auto Input = Wire::PlayerInput::Decode(Packet);
+		if (!Input || Input->GetHeader().Identity != Identity || Input->GetHeader().Body != Body)
+		{
+			return;
+		}
+		// Held input can skip missing serials. An unreliable burst must not strand the receive window.
+		const UserCommand* Latest = nullptr;
+		for (const auto& Command : Input->GetRecords().GetCommands())
+		{
+			if (IsSequenceCurrentOrNewer(Command.Sequence, NextCommand) &&
+				(!Latest || IsSequenceNewer(Command.Sequence, Latest->Sequence)))
+			{
+				Latest = &Command;
+			}
+		}
+		if (!Latest || !InputWindow->Advance(Latest->Sequence, 0))
+		{
+			return;
+		}
+		const auto Accepted = InputWindow->Accept(*Input);
+		if (Accepted && !Accepted->GetCommands().empty())
+		{
+			PendingInput = *Latest;
+			NextCommand = Latest->Sequence + 1u;
+			(void)InputWindow->Advance(NextCommand, 0);
+		}
+	}
+
+	bool SelectBarrier(const MapImage& Image, u32 Watermark, u64 Now) noexcept
+	{
+		const JoinBarrier Selected{BaselineId, BaselineId, Image.Tick, Watermark};
+		const auto Manifest = EncodeCombatantBaseline({BaselineId, Image.Tick, Watermark}, Image.Roster(), BarrierBytes);
+		if (!Manifest || !Join.DeclareBarrier(Identity, Selected, At(Now)))
+		{
+			return false;
+		}
+		Barrier = Selected;
+		BarrierManifest = *Manifest;
+		return true;
+	}
+
+	bool SubmitBarrier(IMapReplicationTransport& Network) noexcept
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		std::expected<std::size_t, Wire::BoundMessageError> Size;
+		if (!BarrierPart)
+		{
+			Size = Wire::EncodeServerJoinBarrier({Identity, NextSequence, *Barrier}, Bytes);
+		}
+		else
+		{
+			const auto Index = static_cast<u16>(BarrierPart - 1);
+			const std::size_t Offset = Index * Wire::MaxBaselineChunkBytes;
+			const std::size_t Count = std::min<std::size_t>(Wire::MaxBaselineChunkBytes, BarrierManifest.ByteCount - Offset);
+			Size = Wire::EncodeCombatantBarrierChunk({Identity, NextSequence, *Barrier, BarrierManifest.ByteCount,
+				BarrierManifest.RecordCount, Index, xr_span(BarrierBytes).subspan(Offset, Count)}, Bytes);
+		}
+		if (!Size)
+		{
+			return false;
+		}
+		const auto Sent = Network.SendReliable(Connection, xr_span(Bytes).first(*Size));
+		if (Sent == ReliableSendAttempt::Accepted)
+		{
+			++NextSequence;
+			++BarrierPart;
+			BarrierSent = BarrierPart > std::max<u16>(1, BarrierManifest.ChunkCount);
+		}
+		return Sent != ReliableSendAttempt::Failed;
+	}
+
+	bool SubmitEvents(IMapReplicationTransport& Network, u64 Now) noexcept
+	{
+		if (!EventWaitSince)
+		{
+			EventWaitSince = Now;
+		}
+		xr_array<u8, MembershipFrameSize> Bytes;
+		const auto Next = Events->Peek(Bytes);
+		if (!Next || Now - *EventWaitSince >= ReliableDeadlineMs)
+		{
+			return false;
+		}
+		const auto Frame = Wire::DecodeEnvelope(Next->Bytes);
+		if (!Frame)
+		{
+			return false;
+		}
+		auto Header = Frame->Header;
+		Header.MessageSequence = NextSequence;
+		const auto Size = Wire::EncodeEnvelope(Header, Frame->Payload, Bytes);
+		if (!Size)
+		{
+			return false;
+		}
+		const auto Sent = Network.SendReliable(Connection, xr_span(Bytes).first(*Size));
+		if (Sent == ReliableSendAttempt::Accepted)
+		{
+			++NextSequence;
+			EventWaitSince.reset();
+			return Events->CommitSend(*Next).has_value();
+		}
+		return Sent != ReliableSendAttempt::Failed;
+	}
+
+	bool SubmitReady(IMapReplicationTransport& Network) noexcept
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = EncodeCoopControlReady({Identity, NextSequence, *Barrier}, Bytes);
+		if (!Size)
+		{
+			return false;
+		}
+		const auto Sent = Network.SendReliable(Connection, xr_span(Bytes).first(*Size));
+		if (Sent == ReliableSendAttempt::Accepted)
+		{
+			++NextSequence;
+			InputWindow.emplace(Identity, Body, 0, 0);
+			BindDeadline.reset();
+		}
+		return Sent != ReliableSendAttempt::Failed;
+	}
+
+	bool SubmitSnapshots(IMapReplicationTransport& Network, const MapImage& Image, u32 Watermark, u64 Now) noexcept
+	{
+		if (IsSequenceNewer(Image.Tick, LastSnapshot.value_or(Barrier->SnapshotTick)))
+		{
+			const auto Count = Snapshots.Stage({Identity, NextSequence, Image.Tick, Image.Tick, Now, Watermark}, Image.Roster(), Now);
+			if (!Count)
+			{
+				return false;
+			}
+			NextSequence += static_cast<u32>(*Count);
+			LastSnapshot = Image.Tick;
+		}
+		return Snapshots.SubmitNext(Now, [&](xr_span<const u8> Bytes) noexcept {
+			return Network.SendSnapshot(Connection, Bytes);
+		}) != SnapshotSendResult::CloseRequired;
+	}
+
+	bool Pump(IMapReplicationTransport& Network, const MapImage* Image, u64 Now) noexcept
+	{
+		if (Closing || Join.Expire(At(Now)) || Join.GetState() == PeerJoinState::Closing || (BindDeadline && Now >= *BindDeadline))
+		{
+			return false;
+		}
+		const auto Send = [&](xr_span<const u8> Bytes) noexcept { return Network.SendReliable(Connection, Bytes); };
+		const auto Submitted = Control.SubmitNext(Now, Send);
+		if (Submitted != ReliableSendResult::Empty)
+		{
+			return Submitted != ReliableSendResult::CloseRequired;
+		}
+		if (!Baseline || !Image)
+		{
+			return true;
+		}
+		if (!Baseline->IsComplete())
+		{
+			const auto Status = Baseline->SubmitNext(Control, NextSequence, Now, Send);
+			return Status == BaselineSendResult::Submitted || Status == BaselineSendResult::Deferred;
+		}
+		if (Barrier && !BarrierSent)
+		{
+			return SubmitBarrier(Network);
+		}
+		if (BarrierSent && Join.GetState() == PeerJoinState::Synchronizing)
+		{
+			return true; // Keep events newer than the barrier behind its acknowledgement.
+		}
+		if (WorkerBound && !InputWindow)
+		{
+			return SubmitReady(Network);
+		}
+		if (Events->GetSubmittedWatermark() != Events->GetObservedWatermark())
+		{
+			return SubmitEvents(Network, Now);
+		}
+		if (!Barrier)
+		{
+			return SelectBarrier(*Image, Events->GetSubmittedWatermark(), Now) && SubmitBarrier(Network);
+		}
+		return !InputWindow || SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
+	}
+
+	TransportPeer Connection;
+	JoinIdentity Identity;
+	TransferSubject Subject;
+	MapLease Lease;
+	EntityRef Body;
+	PeerJoin Join;
+	xr_array<ReliableSendQueue::Slot, 4> ControlSlots;
+	ReliableSendQueue Control;
+	xr_array<u8, MaxCombatantBaselineBytes> BaselineBytes;
+	xr_array<u8, MaxCombatantBaselineBytes> BarrierBytes;
+	xr_array<u16, MembershipCapacity> EventLengths;
+	xr_array<u8, MembershipCapacity * MembershipFrameSize> EventBytes;
+	std::optional<BaselineSend> Baseline;
+	std::optional<CatchUpEventQueue> Events;
+	std::optional<u64> EventWaitSince;
+	std::optional<JoinBarrier> Barrier;
+	Wire::BaselineManifest BarrierManifest{};
+	u16 BarrierPart = 0;
+	bool BarrierSent = false;
+	std::optional<u64> BindDeadline;
+	std::optional<Ipc::GameplayAddress> Binding;
+	bool WorkerBound = false;
+	bool Closing = false;
+	std::optional<CommandReceiveWindow> InputWindow;
+	std::optional<UserCommand> PendingInput;
+	SnapshotSendQueue Snapshots;
+	std::optional<u32> LastSnapshot;
+	u32 BaselineId = 0;
+	u32 NextSequence = 1;
+	u32 NextCommand = 0;
+};
+
+MapReplicationSession::MapReplicationSession(WorldIdentity World, MapWorker Worker, xr_string_view Map, xr_string_view Version) noexcept
+	: World(World), Worker(Worker), Map(Map), Version(Version)
+{
+}
+
+MapReplicationSession::~MapReplicationSession() = default;
+
+MapReplicationSession::Peer* MapReplicationSession::Find(TransportPeer Connection) noexcept
+{
+	const auto Slot = std::ranges::find_if(Peers, [&](const auto& Entry) { return Entry && Entry->Connection == Connection; });
+	return Slot == Peers.end() ? nullptr : Slot->get();
+}
+
+bool MapReplicationSession::Admit(TransportPeer Connection, const LanGrant& Grant, EntityRef Body, u64 Now) noexcept
+{
+	if (!Connection.Handle || Connection.Generation != Grant.ConnectionEpoch || Grant.Survivor.World != World ||
+		Grant.Lease.Worker != Worker || Grant.Survivor.Profile > std::numeric_limits<u32>::max() || !Body.IsAssigned() || Body.LifeId != Grant.Survivor.Life)
+	{
+		return false;
+	}
+	const LanMapAssignment Assignment{Grant, Body, Map, Version};
+	if (auto* Entry = Find(Connection))
+	{
+		if (Entry->Subject != Grant.Survivor || Entry->Lease != Grant.Lease || Entry->Body != Body || Entry->Closing)
+		{
+			return false;
+		}
+		return Entry->QueueAssignment(Assignment, Now);
+	}
+	if (std::ranges::any_of(Peers, [&](const auto& Entry) {
+		return Entry && (Entry->Subject == Grant.Survivor || Entry->Body == Body);
+	}))
+	{
+		return false;
+	}
+	const auto Slot = std::ranges::find_if(Peers, [](const auto& Entry) { return !Entry; });
+	if (Slot == Peers.end())
+	{
+		return false;
+	}
+	try
+	{
+		auto Entry = std::make_unique<Peer>(Connection, Assignment, Now);
+		if (!Entry->QueueAssignment(Assignment, Now))
+		{
+			return false;
+		}
+		*Slot = std::move(Entry);
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+void MapReplicationSession::Disconnect(TransportPeer Connection) noexcept
+{
+	for (auto& Entry : Peers)
+	{
+		if (Entry && Entry->Connection == Connection)
+		{
+			Entry.reset();
+			return;
+		}
+	}
+}
+
+void MapReplicationSession::Receive(TransportPeer Connection, xr_span<const u8> Packet, u64 Now) noexcept
+{
+	if (auto* Entry = Find(Connection))
+	{
+		Entry->Receive(Packet, Now);
+	}
+}
+
+void MapReplicationSession::PublishMembership(const Wire::HumanCombatantSnapshot& Snapshot, u32 Tick, bool Spawn) noexcept
+{
+	++EventId;
+	for (const auto& Entry : Peers)
+	{
+		if (Entry)
+		{
+			Entry->Membership(Snapshot, Tick, EventId, Spawn);
+		}
+	}
+}
+
+bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now) noexcept
+{
+	if (Reply.Key.World != World || Reply.Key.Worker != Worker || !Reply.Capture ||
+		Reply.Capture->Count > Ipc::MaxWorkerSurvivors || (Image && !IsSequenceNewer(Reply.Capture->Tick, Image->Tick)))
+	{
+		return false;
+	}
+	const auto& Capture = *Reply.Capture;
+	MapImage Next{Capture.Tick, Capture.Count};
+	for (std::size_t Index = 0; Index < Capture.Count; ++Index)
+	{
+		const auto& Sample = Capture.Roster[Index];
+		const auto Record = ToPublic(Sample);
+		const bool ConflictingLease = Image && std::ranges::any_of(xr_span(Image->Actors).first(Image->Count),
+			[&](const Ipc::MapActor& Previous) { return Previous.Body == Sample.Actor.Body && Previous != Sample.Actor; });
+		if (!Record || Sample.State.Tick != Next.Tick || ConflictingLease ||
+			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster().first(Index)))
+		{
+			return false;
+		}
+		Next.Actors[Index] = Sample.Actor;
+		Next.Records[Index] = *Record;
+	}
+	for (const auto& Entry : Peers)
+	{
+		if (Entry && !Next.Contains(Entry->Actor()))
+		{
+			Entry->Closing = true;
+		}
+	}
+	// Retire old references before adding replacements that may reuse object numbers.
+	if (Image)
+	{
+		for (std::size_t Index = 0; Index < Image->Count; ++Index)
+		{
+			if (!Next.Contains(Image->Actors[Index]))
+			{
+				PublishMembership(std::get<Wire::HumanCombatantSnapshot>(Image->Records[Index]), Next.Tick, false);
+			}
+		}
+	}
+	for (std::size_t Index = 0; Index < Next.Count; ++Index)
+	{
+		if (!Image || !Image->Contains(Next.Actors[Index]))
+		{
+			PublishMembership(std::get<Wire::HumanCombatantSnapshot>(Next.Records[Index]), Next.Tick, true);
+		}
+	}
+	Image = std::move(Next);
+	for (const auto& Entry : Peers)
+	{
+		if (Entry && !Entry->Closing && !Entry->Baseline && Entry->Join.GetState() == PeerJoinState::Synchronizing)
+		{
+			if (++LastBaseline == 0)
+			{
+				++LastBaseline;
+			}
+			Entry->Closing = !Entry->SelectBaseline(*Image, LastBaseline, static_cast<u32>(EventId), Now);
+		}
+	}
+	return true;
+}
+
+void MapReplicationSession::Pump(IMapReplicationTransport& Network, u64 Now) noexcept
+{
+	for (auto& Entry : Peers)
+	{
+		if (Entry && !Entry->Pump(Network, Image ? &*Image : nullptr, Now))
+		{
+			const auto Connection = Entry->Connection;
+			Entry.reset();
+			Network.ClosePeer(Connection);
+		}
+	}
+}
+
+bool MapReplicationSession::HasPeers() const noexcept
+{
+	return std::ranges::any_of(Peers, [](const auto& Entry) { return Entry && !Entry->Closing; });
+}
+
+std::optional<Ipc::GameplayRequest> MapReplicationSession::BeginInputBind(u32 RequestId) noexcept
+{
+	if (!RequestId)
+	{
+		return {};
+	}
+	for (const auto& Entry : Peers)
+	{
+		if (Entry && !Entry->Closing && Entry->BindDeadline && !Entry->Binding && !Entry->WorkerBound)
+		{
+			Entry->Binding = Ipc::GameplayAddress{Entry->Subject, Entry->Lease, Entry->Body, Entry->Identity.ConnectionEpoch,
+				RequestId, Ipc::GameplayOperation::BindInput};
+			return Ipc::GameplayRequest{*Entry->Binding};
+		}
+	}
+	return {};
+}
+
+void MapReplicationSession::CompleteInputBind(const Ipc::GameplayReply& Reply) noexcept
+{
+	for (const auto& Entry : Peers)
+	{
+		if (Entry && Entry->Binding == Reply.Address)
+		{
+			Entry->Binding.reset();
+			Entry->WorkerBound = Reply.Accepted;
+			Entry->Closing |= !Reply.Accepted;
+			return;
+		}
+	}
+}
+
+std::size_t MapReplicationSession::TakeInputs(xr_span<Ipc::MapGameplayInput> Output) noexcept
+{
+	std::size_t Count = 0;
+	for (const auto& Entry : Peers)
+	{
+		if (Count == Output.size())
+		{
+			break;
+		}
+		if (Entry && !Entry->Closing && Entry->PendingInput)
+		{
+			Output[Count++] = {Entry->Actor(), Entry->Identity.ConnectionEpoch, *Entry->PendingInput};
+			Entry->PendingInput.reset();
+		}
+	}
+	return Count;
+}
+}

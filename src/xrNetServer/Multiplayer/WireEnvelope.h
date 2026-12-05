@@ -28,6 +28,8 @@ enum class MessageType : u8
 	CombatantBarrierChunk = 0x0c,
 	PlayerInput = 0x0d,
 	CoopAdmissionGrant = 0x0e,
+	CoopMapAssignment = 0x0f,
+	CoopControlReady = 0x10,
 };
 
 enum class EnvelopeError

@@ -205,15 +205,16 @@ function Get-CoopListenerEvidence {
         return $Evidence
     }
 
-    $Ready = [regex]::Matches($Log, '(?m)^COOP-003 coordinator phase=ready port=([1-9]\d{0,4}) workers=2\r?$')
+    $ExpectedWorkers = $Maps.Count
+    $Ready = [regex]::Matches($Log, "(?m)^COOP-003 coordinator phase=ready port=([1-9]\d{0,4}) workers=$ExpectedWorkers\r?$")
     $Peers = [regex]::Matches($Log, '(?m)^COOP-003 coordinator GNS peers connected=2\r?$')
     $Stopped = [regex]::Matches($Log, '(?m)^COOP-003 coordinator phase=stopped\r?$')
     $Workers = [regex]::Matches($WorkerLog, '(?m)^COOP-003 map worker ready: map=([a-z0-9_-]+) clients=0\r?$')
-    if ($Ready.Count -ne 1 -or $Peers.Count -ne 1 -or $Stopped.Count -ne 1 -or $Workers.Count -ne 2 -or
+    if ($Ready.Count -ne 1 -or $Peers.Count -ne 1 -or $Stopped.Count -ne 1 -or $Workers.Count -ne $ExpectedWorkers -or
         $WorkerLog -cmatch '\[SteamNetServer\] created on port|\[SteamNetClient\] Connecting to server at' -or
         $Ready[0].Index -ge $Peers[0].Index -or $Peers[0].Index -ge $Stopped[0].Index -or
         [int] $Ready[0].Groups[1].Value -gt 65535) {
-        $Evidence.error = 'Expected one listener, two connected test peers, two private workers and an orderly shutdown.'
+        $Evidence.error = 'Expected one listener, two connected test peers, the expected private workers and an orderly shutdown.'
         return $Evidence
     }
 
@@ -255,10 +256,35 @@ function Get-CoopAdmissionEvidence {
     return $Evidence
 }
 
+function Get-CoopReplicationEvidence {
+    param([string] $Log, [string] $WorkerLog, [string] $Map)
+    $Evidence = Get-CoopListenerEvidence $Log $WorkerLog @($Map)
+    if ($Evidence.status -cne 'ready') { return $Evidence }
+    $Proof = [regex]::Matches($Log, '(?m)^COOP-003 coordinator replication phase=verified first=([1-9]\d*) second=([1-9]\d*) capture=([1-9]\d*) watermark=([1-9]\d*)\r?$')
+    $Restores = [regex]::Matches($WorkerLog, '(?m)^COOP-003 worker survivor restored:')
+    $Actors = [regex]::Matches($WorkerLog, '(?m)^COOP-003 worker survivor restored: map=0 profile=([1-9]\d*) life=1 lease=1 body=(\d+) clients=0\r?$')
+    if ($Proof.Count -ne 1 -or $Restores.Count -ne 2 -or $Actors.Count -ne 2 -or
+        $Proof[0].Index -le $Log.IndexOf('COOP-003 coordinator GNS peers connected=2') -or
+        $Proof[0].Index -ge $Log.IndexOf('COOP-003 coordinator phase=stopped') -or
+        $Proof[0].Groups[1].Value -ceq $Proof[0].Groups[2].Value -or
+        $Actors[0].Groups[1].Value -cne $Proof[0].Groups[1].Value -or
+        $Actors[1].Groups[1].Value -cne $Proof[0].Groups[2].Value -or
+        $Actors[0].Groups[2].Value -ceq $Actors[1].Groups[2].Value) {
+        $Evidence.status = 'failed'
+        $Evidence.error = 'Expected two distinct worker-owned bodies, a late baseline and live replication proof.'
+        return $Evidence
+    }
+    $Evidence.actors = @($Actors | ForEach-Object { @{ profile = $_.Groups[1].Value; body = $_.Groups[2].Value } })
+    $Evidence.captureTick = [uint32] $Proof[0].Groups[3].Value
+    $Evidence.spawnWatermark = [uint32] $Proof[0].Groups[4].Value
+    return $Evidence
+}
+
 function Invoke-CoopNativeListenerProbe {
-    param([string] $Probe, [string] $Coordinator, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout, [switch] $Admission)
-    $Check = if ($Admission) { 'admission' } else { 'listener' }
-    $Mode = if ($Admission) { '--native-admission' } else { '--native' }
+    param([string] $Probe, [string] $Coordinator, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout, [switch] $Admission, [switch] $Replication)
+    $Check = if ($Replication) { 'replication' } elseif ($Admission) { 'admission' } else { 'listener' }
+    $Mode = if ($Replication) { '--native-replication' } elseif ($Admission) { '--native-admission' } else { '--native' }
+    if ($Replication) { $Maps = @($Maps[0]) }
     $Report.nativeTwoMap.stage = "native coordinator $Check"
     $ProcessError = $null
     try { $null = Invoke-CheckpointStep "coop-$Check" $Probe (@($Mode, $Coordinator, $Engine) + $Maps) $Runtime $Timeout }
@@ -268,7 +294,9 @@ function Invoke-CoopNativeListenerProbe {
     $Log = if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
     $WorkerLog = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-coordinator-*' |
         ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
-    $Evidence = if ($Admission) { Get-CoopAdmissionEvidence $Log $WorkerLog $Maps } else { Get-CoopListenerEvidence $Log $WorkerLog $Maps }
+    $Evidence = if ($Replication) { Get-CoopReplicationEvidence $Log $WorkerLog $Maps[0] }
+        elseif ($Admission) { Get-CoopAdmissionEvidence $Log $WorkerLog $Maps }
+        else { Get-CoopListenerEvidence $Log $WorkerLog $Maps }
     $Report.nativeTwoMap.evidence = $Evidence
     if ($ProcessError) { $Evidence.processError = $ProcessError }
     if ($ProcessError -or $Evidence.status -cne 'ready') { throw "Native coordinator $Check validation failed. See nativeTwoMap.evidence and the worker logs." }

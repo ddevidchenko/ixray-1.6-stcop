@@ -112,13 +112,15 @@ static bool CheckHeaderRejection()
 	}
 	for (u16 Tag = 0; Tag <= 0xff; ++Tag)
 	{
-		if (Tag >= static_cast<u8>(MessageType::ClientHello) && Tag <= static_cast<u8>(MessageType::CoopAdmissionGrant))
-		{
-			continue;
-		}
 		auto Bytes = std::to_array(GoldenWelcome);
 		Bytes[6] = static_cast<u8>(Tag);
-		if (!ExpectError("unassigned message type", DecodeEnvelope(Bytes), EnvelopeError::UnknownMessageType))
+		const auto Frame = DecodeEnvelope(Bytes);
+		if (Tag >= static_cast<u8>(MessageType::ClientHello) && Tag <= static_cast<u8>(MessageType::CoopControlReady))
+		{
+			Passed &= Expect("assigned message type", Frame && static_cast<u8>(Frame->Header.Type) == Tag);
+			continue;
+		}
+		if (!ExpectError("unassigned message type", Frame, EnvelopeError::UnknownMessageType))
 		{
 			Passed = false;
 			break;

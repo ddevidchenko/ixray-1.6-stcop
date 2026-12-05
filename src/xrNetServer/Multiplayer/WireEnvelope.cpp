@@ -40,6 +40,8 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CombatantBarrierChunk:
 	case MessageType::PlayerInput:
 	case MessageType::CoopAdmissionGrant:
+	case MessageType::CoopMapAssignment:
+	case MessageType::CoopControlReady:
 		return true;
 	}
 	return false;

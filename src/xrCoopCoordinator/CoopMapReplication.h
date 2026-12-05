@@ -1,0 +1,66 @@
+#pragma once
+
+#include "CoopMapMessages.h"
+#include "CoopWorkerMapGameplay.h"
+#include "ReliableSendQueue.h"
+#include "SnapshotSendQueue.h"
+
+#include <memory>
+
+namespace Multiplayer::Coop
+{
+class IMapReplicationTransport
+{
+public:
+	virtual ~IMapReplicationTransport() = default;
+	virtual ReliableSendAttempt SendReliable(TransportPeer, xr_span<const u8>) noexcept = 0;
+	virtual SnapshotSendAttempt SendSnapshot(TransportPeer, xr_span<const u8>) noexcept = 0;
+	virtual void ClosePeer(TransportPeer) noexcept = 0;
+};
+
+// One serialized host lane owns map publication, peer joins and input routing.
+class MapReplicationSession
+{
+public:
+	// The coordinator's map name and version outlive the session.
+	MapReplicationSession(WorldIdentity World, MapWorker Worker, xr_string_view Map, xr_string_view Version) noexcept;
+	~MapReplicationSession();
+	MapReplicationSession(const MapReplicationSession&) = delete;
+	MapReplicationSession& operator=(const MapReplicationSession&) = delete;
+
+	[[nodiscard]] bool Admit(TransportPeer Peer, const LanGrant&, EntityRef Body, u64 Now) noexcept;
+	void Disconnect(TransportPeer Peer) noexcept;
+	void Receive(TransportPeer Peer, xr_span<const u8> Packet, u64 Now) noexcept;
+	[[nodiscard]] bool Publish(const Ipc::MapGameplayReply&, u64 Now) noexcept;
+	void Pump(IMapReplicationTransport&, u64 Now) noexcept;
+
+	[[nodiscard]] bool HasPeers() const noexcept;
+	[[nodiscard]] std::optional<Ipc::GameplayRequest> BeginInputBind(u32 RequestId) noexcept;
+	void CompleteInputBind(const Ipc::GameplayReply&) noexcept;
+	[[nodiscard]] std::size_t TakeInputs(xr_span<Ipc::MapGameplayInput>) noexcept;
+
+private:
+	struct MapImage
+	{
+		u32 Tick;
+		u8 Count;
+		xr_array<Ipc::MapActor, Ipc::MaxWorkerSurvivors> Actors{};
+		xr_array<Wire::CombatantSnapshot, Ipc::MaxWorkerSurvivors> Records{};
+
+		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(Count); }
+		[[nodiscard]] bool Contains(const Ipc::MapActor&) const noexcept;
+	};
+	struct Peer;
+	[[nodiscard]] Peer* Find(TransportPeer) noexcept;
+	void PublishMembership(const Wire::HumanCombatantSnapshot&, u32 Tick, bool Spawn) noexcept;
+
+	WorldIdentity World;
+	MapWorker Worker;
+	xr_string_view Map;
+	xr_string_view Version;
+	xr_array<std::unique_ptr<Peer>, MaxLanSurvivors> Peers;
+	std::optional<MapImage> Image;
+	u64 EventId = 0;
+	u32 LastBaseline = 0;
+};
+}

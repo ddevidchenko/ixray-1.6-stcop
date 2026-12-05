@@ -1,5 +1,6 @@
 #include "CoopLanListener.h"
 #include "CoopLanAdmission.h"
+#include "CoopMapReplication.h"
 #include "CoopNativeWorkerLaunch.h"
 #include "CoopWorkerProcess.h"
 #include "LoopbackListener.h"
@@ -31,6 +32,7 @@ struct Options
 	SteamNetworkingIPAddr Address{};
 	u32 RunTimeMs = 0;
 	const char* Engine = nullptr;
+	xr_string_view MapVersion;
 	std::vector<std::string> Maps;
 };
 
@@ -68,6 +70,15 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		}
 		Index += 2;
 	}
+	if (Index < Count && xr_string_view(Args[Index]) == "--map-version")
+	{
+		if (Index + 3 >= Count || !IsPlayableMapVersion(Args[Index + 1]))
+		{
+			return {};
+		}
+		Settings.MapVersion = Args[Index + 1];
+		Index += 2;
+	}
 	Settings.Engine = Args[Index++];
 	for (; Index < Count; ++Index)
 	{
@@ -79,10 +90,14 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		}
 		Settings.Maps.emplace_back(Map);
 	}
+	if (!Settings.MapVersion.empty() && Settings.Maps.size() != 1)
+	{
+		return {};
+	}
 	return Settings;
 }
 
-class Coordinator
+class Coordinator : private IMapReplicationTransport
 {
 public:
 	int Run(const Options& Settings)
@@ -96,8 +111,12 @@ public:
 		auto Snapshot = EncodeSurvivorSnapshot({});
 		if (Snapshot && StartWorkers(Settings))
 		{
-			const WorldIdentity World{std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
+			World = {std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
 			Admissions.emplace(World, Workers.front()->Identity(), std::move(*Snapshot));
+			if (!Settings.MapVersion.empty())
+			{
+				Replication.emplace(World, Workers.front()->Identity(), Settings.Maps.front(), Settings.MapVersion);
+			}
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
@@ -154,12 +173,41 @@ private:
 		auto& Host = *static_cast<Coordinator*>(Context);
 		if (Event.Kind == TransportEventKind::Disconnected)
 		{
+			if (Host.Replication)
+			{
+				Host.Replication->Disconnect(Event.Peer);
+			}
 			Host.Admissions->Disconnect(Event.Peer);
+			return;
 		}
-		else if (Event.Kind == TransportEventKind::Packet)
+		if (Event.Kind != TransportEventKind::Packet)
 		{
-			Host.Reply(Host.Admissions->Receive(Event.Peer, Event.GetPayload()));
+			return;
 		}
+		const auto Packet = Event.GetPayload();
+		const auto Envelope = Wire::DecodeEnvelope(Packet);
+		if (Host.Replication && Envelope && Envelope->Header.Type != Wire::MessageType::ClientHello)
+		{
+			Host.Replication->Receive(Event.Peer, Packet, SDL_GetTicks());
+			return;
+		}
+		Host.Reply(Host.Admissions->Receive(Event.Peer, Packet));
+	}
+
+	ReliableSendAttempt SendReliable(TransportPeer Peer, xr_span<const u8> Packet) noexcept override
+	{
+		return Listener.Send(Peer, Packet);
+	}
+
+	SnapshotSendAttempt SendSnapshot(TransportPeer Peer, xr_span<const u8> Packet) noexcept override
+	{
+		return Listener.SendSnapshot(Peer, Packet);
+	}
+
+	void ClosePeer(TransportPeer Peer) noexcept override
+	{
+		Admissions->Disconnect(Peer);
+		Listener.Disconnect(Peer);
 	}
 
 	void Reply(const std::optional<LanReply>& Response) noexcept
@@ -172,6 +220,16 @@ private:
 		std::size_t Length = 0;
 		if (const auto* Grant = std::get_if<LanGrant>(&Response->Message))
 		{
+			if (Replication)
+			{
+				const auto Body = Admissions->BodyFor(Response->Peer);
+				if (!Body || !Replication->Admit(Response->Peer, *Grant, *Body, SDL_GetTicks()))
+				{
+					Replication->Disconnect(Response->Peer);
+					ClosePeer(Response->Peer);
+				}
+				return;
+			}
 			Length = EncodeLanGrant(*Grant, Bytes).value_or(0);
 		}
 		else
@@ -210,6 +268,64 @@ private:
 		return !Command || Worker.BeginExchange(*Command, ActivationTimeoutMs, Admissions->ActivationSnapshot());
 	}
 
+	bool PumpWorker(WorkerProcess& Worker, u64 Now)
+	{
+		if (Sampling)
+		{
+			const auto Progress = Worker.PollMapGameplay();
+			if (Progress.Status == WorkerExchangeStatus::Pending)
+			{
+				return true;
+			}
+			Sampling = false;
+			if (!Progress.Result || !Replication->Publish(*Progress.Result, Now))
+			{
+				return false;
+			}
+			NextCapture = Now + 16;
+		}
+		if (Binding)
+		{
+			const auto Progress = Worker.PollGameplay();
+			if (Progress.Status == WorkerExchangeStatus::Pending)
+			{
+				return true;
+			}
+			Binding = false;
+			if (!Progress.Result)
+			{
+				return false;
+			}
+			Replication->CompleteInputBind(*Progress.Result);
+		}
+		if (!PumpAdmissions(Worker))
+		{
+			return false;
+		}
+		if (!Replication || Admissions->AwaitingWorker())
+		{
+			return true;
+		}
+		constexpr u32 GameplayTimeoutMs = 5000;
+		const u32 Request = LastRequest == u32(-1) ? 1u : LastRequest + 1u;
+		if (const auto Bind = Replication->BeginInputBind(Request))
+		{
+			LastRequest = Request;
+			Binding = Worker.BeginGameplay(*Bind, GameplayTimeoutMs);
+			return Binding;
+		}
+		if (Now >= NextCapture && Replication->HasPeers())
+		{
+			xr_array<MapGameplayInput, MaxWorkerSurvivors> Inputs;
+			const auto Count = Replication->TakeInputs(Inputs);
+			LastRequest = Request;
+			Sampling = Worker.BeginMapGameplay({World, Worker.Identity(), Request},
+				xr_span(Inputs).first(Count), GameplayTimeoutMs);
+			return Sampling;
+		}
+		return true;
+	}
+
 	int Pump(u32 RunTimeMs)
 	{
 		const auto Started = SDL_GetTicks();
@@ -228,9 +344,14 @@ private:
 					return 1;
 				}
 			}
-			if (!PumpAdmissions(*Workers.front()))
+			const auto Now = SDL_GetTicks();
+			if (Replication)
 			{
-				std::puts("COOP-003 coordinator phase=activation-failed");
+				Replication->Pump(*this, Now);
+			}
+			if (!PumpWorker(*Workers.front(), Now))
+			{
+				std::puts("COOP-003 coordinator phase=worker-exchange-failed");
 				return 1;
 			}
 			SDL_Delay(1);
@@ -242,6 +363,12 @@ private:
 	LanRuntime Runtime;
 	LanListener Listener{Runtime};
 	std::optional<LanAdmissions> Admissions;
+	std::optional<MapReplicationSession> Replication;
+	WorldIdentity World;
+	u64 NextCapture = 0;
+	u32 LastRequest = 0;
+	bool Sampling = false;
+	bool Binding = false;
 };
 }
 
@@ -250,7 +377,7 @@ int main(int Count, char** Args)
 	const auto Settings = ParseOptions(Count, Args);
 	if (!Settings)
 	{
-		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] <xrServerCLI> <map> [map...]\n", stderr);
+		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] <xrServerCLI> <map> [map...]\n", stderr);
 		return 1;
 	}
 	if (!SDL_Init(0))

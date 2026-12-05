@@ -1,5 +1,6 @@
 add_library(CoopCoordinatorRuntime STATIC
     CoopLanListener.cpp CoopLanListener.h
+    CoopMapReplication.cpp CoopMapReplication.h
     ../xrNetServer/Multiplayer/CoopWorkerProcess.cpp
     ../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
 )

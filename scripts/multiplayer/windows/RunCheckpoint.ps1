@@ -29,6 +29,7 @@ param(
     [switch] $NativeRestart,
     [switch] $NativeListener,
     [switch] $NativeAdmission,
+    [switch] $NativeReplication,
     [string] $WorkspaceRoot
 )
 
@@ -47,9 +48,10 @@ if (($NativeMaps.Count -and !$NativeTwoMap) -or ($NativeTwoMap -and (!$GameDataR
 }
 if ($NativeSnapshots -and !$NativeTwoMap) { throw '-NativeSnapshots requires the native two-map checkpoint.' }
 if ($NativeRestart -and (!$NativeTwoMap -or $NativeSnapshots)) { throw '-NativeRestart requires the native two-map checkpoint on its own.' }
-$CoordinatorProbe = $NativeListener -or $NativeAdmission
-if ($CoordinatorProbe -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or ($NativeListener -and $NativeAdmission))) {
-    throw 'Select either -NativeListener or -NativeAdmission with the native two-map checkpoint.'
+$CoordinatorCases = @(@($NativeListener, $NativeAdmission, $NativeReplication) | Where-Object { $_ })
+$CoordinatorProbe = $CoordinatorCases.Count -gt 0
+if ($CoordinatorProbe -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or $CoordinatorCases.Count -ne 1)) {
+    throw 'Select one of -NativeListener, -NativeAdmission or -NativeReplication with the native two-map checkpoint.'
 }
 if ($NativeGameplay -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or $CoordinatorProbe)) {
     throw '-NativeGameplay requires the native two-map checkpoint on its own.'
@@ -298,7 +300,7 @@ try {
         if ($CoordinatorProbe) {
             $Bin = Split-Path -Parent $Engine
             $Report.status = Invoke-CoopNativeListenerProbe (Join-Path $Bin 'TestCoopCoordinator.exe') (Join-Path $Bin 'CoopCoordinator.exe') `
-                $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds -Admission:$NativeAdmission
+                $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds -Admission:$NativeAdmission -Replication:$NativeReplication
         }
         else {
             $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config

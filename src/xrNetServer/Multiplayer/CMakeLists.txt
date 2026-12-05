@@ -14,6 +14,7 @@ add_library(xrNetServerMultiplayer OBJECT
     CombatantIdentity.h
     CoopMapTransfer.cpp CoopMapTransfer.h
     CoopTransferJournal.cpp CoopTransferJournal.h
+    Platform/CoopTransferJournalFile.cpp Platform/CoopTransferJournalFile.h
     CoopWorkerIpc.cpp CoopWorkerIpc.h CoopWorkerEndpoint.h
     PlayerInput.cpp PlayerInput.h
     CommandReceiveWindow.cpp CommandReceiveWindow.h

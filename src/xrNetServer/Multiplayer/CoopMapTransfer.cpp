@@ -110,14 +110,36 @@ MapTransfer::MapTransfer(TransferSubject Subject, MapLease InitialLease, u64 Ini
 {
 }
 
-MapTransfer::MapTransfer(const TransferRecovery& Saved) noexcept
-	: MapTransfer(Saved.Subject, Saved.Owner, Saved.Snapshot)
+bool TransferRecovery::IsValid() const noexcept
 {
-	State = TransferPhase::Invalid;
+	return Subject.IsBound() && Owner.Worker.Incarnation && Owner.Generation &&
+		LastGeneration >= Owner.Generation && Snapshot && (Transfer || !Arrival);
 }
 
-std::optional<TransferRecovery> MapTransfer::RecoveryState() const noexcept { return {}; }
-std::optional<TransferRecovery> MapTransfer::FenceRecovery(const WorkerReply&) const noexcept { return {}; }
+MapTransfer::MapTransfer(const TransferRecovery& Saved) noexcept
+	: Subject(Saved.Subject), Owner(Saved.Owner), Snapshot(Saved.Snapshot), LastGeneration(Saved.LastGeneration),
+	LastTransfer(Saved.Transfer), Arrival(Saved.Arrival),
+	State(Saved.IsValid() ? TransferPhase::WaitingForWorker : TransferPhase::Invalid)
+{
+}
+
+std::optional<TransferRecovery> MapTransfer::RecoveryState() const noexcept
+{
+	if (State == TransferPhase::Invalid || State == TransferPhase::RecoveryRequired)
+	{
+		return {};
+	}
+	return TransferRecovery{Subject, LastTransfer, Owner, LastGeneration, Arrival, Snapshot};
+}
+
+std::optional<TransferRecovery> MapTransfer::FenceRecovery(const WorkerReply& Reply) const noexcept
+{
+	if (State != TransferPhase::Fencing || NextCommand() != Reply.Command || !Reply.Accepted || !Reply.FrozenSnapshot)
+	{
+		return {};
+	}
+	return TransferRecovery{Subject, LastTransfer, Owner, LastGeneration, 0, Reply.FrozenSnapshot};
+}
 
 std::optional<WorkerCommand> MapTransfer::NextCommand() const noexcept
 {
@@ -149,19 +171,15 @@ bool MapTransfer::Begin(u64 Transfer, MapWorker DestinationWorker, u32 ArrivalPo
 
 bool MapTransfer::AcceptReply(const WorkerReply& Reply) noexcept
 {
-	const auto Command = NextCommand();
-	if (!Command || *Command != Reply.Command)
-	{
-		return false;
-	}
 	if (State == TransferPhase::Fencing)
 	{
-		if (!Reply.Accepted || !Reply.FrozenSnapshot)
+		const auto Frozen = FenceRecovery(Reply);
+		if (!Frozen)
 		{
 			return false;
 		}
-		Snapshot = Reply.FrozenSnapshot;
-		Arrival = 0; // The frozen checkpoint is already located on the committed source map.
+		Snapshot = Frozen->Snapshot;
+		Arrival = Frozen->Arrival;
 		if (Candidate)
 		{
 			State = TransferPhase::AwaitingCommit;
@@ -172,7 +190,7 @@ bool MapTransfer::AcceptReply(const WorkerReply& Reply) noexcept
 		}
 		return true;
 	}
-	if (Reply.FrozenSnapshot)
+	if (NextCommand() != Reply.Command || Reply.FrozenSnapshot)
 	{
 		return false;
 	}
@@ -204,10 +222,17 @@ bool MapTransfer::Commit(StoreCommit Write, void* Context) noexcept
 		return false;
 	}
 	const TransferCommit Record{Subject, LastTransfer, Owner, Candidate->Lease, Candidate->Arrival, Snapshot};
-	if (!Write(Context, Record))
+	switch (Write(Context, Record))
 	{
+	case TransferWriteResult::Unchanged:
 		ResumeSource();
 		return false;
+	case TransferWriteResult::Indeterminate:
+		Candidate.reset();
+		State = TransferPhase::RecoveryRequired;
+		return false;
+	case TransferWriteResult::Stored:
+		break;
 	}
 	Owner = Record.Destination;
 	Arrival = Record.Arrival;
@@ -218,7 +243,7 @@ bool MapTransfer::Commit(StoreCommit Write, void* Context) noexcept
 
 bool MapTransfer::WorkerStopped(MapWorker Stopped) noexcept
 {
-	if (State == TransferPhase::Invalid || State == TransferPhase::WaitingForWorker)
+	if (State == TransferPhase::Invalid || State == TransferPhase::WaitingForWorker || State == TransferPhase::RecoveryRequired)
 	{
 		return false;
 	}

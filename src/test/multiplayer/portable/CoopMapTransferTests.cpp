@@ -37,7 +37,7 @@ struct Journal
 	u32 Writes = 0;
 	bool Writable = true;
 
-	static bool Write(void* State, const TransferCommit& Commit) noexcept
+	static TransferWriteResult Write(void* State, const TransferCommit& Commit) noexcept
 	{
 		auto& Self = *static_cast<Journal*>(State);
 		++Self.Writes;
@@ -45,7 +45,7 @@ struct Journal
 		{
 			Self.Last = Commit;
 		}
-		return Self.Writable;
+		return Self.Writable ? TransferWriteResult::Stored : TransferWriteResult::Unchanged;
 	}
 };
 
@@ -313,6 +313,43 @@ bool CheckDestinationLossBeforeCommit()
 		!Run.Host.Commit(Journal::Write, &Store) && Store.Writes == 0 && Run.Send(WorkerOperation::Activate, Run.Source));
 }
 
+bool CheckIndeterminateCommit()
+{
+	Session Run;
+	if (!Run.Fence())
+	{
+		return false;
+	}
+	const auto Indeterminate = [](void*, const TransferCommit&) noexcept { return TransferWriteResult::Indeterminate; };
+	return Expect("an indeterminate durable write can only recover from disk",
+		!Run.Host.Commit(Indeterminate, nullptr) && Run.Host.Phase() == TransferPhase::RecoveryRequired &&
+		!Run.Host.RecoveryState() && !Run.Host.NextCommand() && !Run.Host.WorkerStopped(Cordon) &&
+		!Run.Host.RestoreOn({Cordon.Map, Cordon.Incarnation + 1}) &&
+		!Run.Host.CanPublish(Survivor, InitialLease));
+}
+
+bool CheckFenceCheckpoint()
+{
+	Session Run;
+	if (!Run.Prepare())
+	{
+		return false;
+	}
+	const auto Command = Run.Host.NextCommand();
+	const auto Applied = Command ? Run.Source.Apply(*Command, RetainedSnapshot) : std::nullopt;
+	if (!Applied)
+	{
+		return false;
+	}
+	auto Unmatched = Applied->Reply;
+	++Unmatched.Command.Subject.Life;
+	const TransferRecovery Expected{Survivor, Crossing, InitialLease, InitialLease.Generation + 1, 0, RetainedSnapshot};
+	return Expect("only the outstanding fence stages a recoverable source record before ownership changes",
+		!Run.Host.FenceRecovery(Unmatched) && Run.Host.FenceRecovery(Applied->Reply) == Expected &&
+		Run.Host.NextCommand() == Command && Run.Host.AcceptReply(Applied->Reply) &&
+		Run.Host.RecoveryState() == Expected);
+}
+
 bool CheckAfterCommit()
 {
 	for (const bool GrantDelivered : {false, true})
@@ -429,6 +466,8 @@ bool RunTransfer()
 	Passed &= CheckRecoverSource();
 	Passed &= CheckAbortAfterFenceRequested();
 	Passed &= CheckDestinationLossBeforeCommit();
+	Passed &= CheckIndeterminateCommit();
+	Passed &= CheckFenceCheckpoint();
 	Passed &= CheckAfterCommit();
 	Passed &= CheckOtherSurvivorAndReturn();
 	Passed &= CheckInvalidAndExhaustedGenerations();

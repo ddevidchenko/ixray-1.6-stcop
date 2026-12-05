@@ -287,10 +287,10 @@ struct Journal
 {
 	std::optional<TransferCommit> Last;
 
-	static bool Store(void* Context, const TransferCommit& Value) noexcept
+	static TransferWriteResult Store(void* Context, const TransferCommit& Value) noexcept
 	{
 		static_cast<Journal*>(Context)->Last = Value;
-		return true;
+		return TransferWriteResult::Stored;
 	}
 };
 
@@ -299,12 +299,12 @@ struct DiskCommit
 	const fs::path& File;
 	xr_span<const u8> Payload;
 
-	static bool Store(void* Context, const TransferCommit& Value) noexcept
+	static TransferWriteResult Store(void* Context, const TransferCommit& Value) noexcept
 	{
 		const auto& Disk = *static_cast<const DiskCommit*>(Context);
 		const TransferRecovery Recovery{Value.Subject, Value.Transfer, Value.Destination,
 			Value.Destination.Generation, Value.Arrival, Value.Snapshot};
-		return WriteTransferJournal(Disk.File, Recovery, Value, Disk.Payload) == TransferWriteResult::Stored;
+		return WriteTransferJournal(Disk.File, Recovery, Value, Disk.Payload);
 	}
 };
 
@@ -418,6 +418,9 @@ public:
 		auto Source = Start({0, 1}, Stage);
 		auto Target = Start({1, 1}, Stage);
 		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
+		const auto Initial = Moving.RecoveryState();
+		Require(Initial && WriteTransferJournal(File, *Initial, {}, Retained[0].Payload) == TransferWriteResult::Stored,
+			"the initial survivor checkpoint must reach disk before activation");
 		(void)Send(Moving, Source, WorkerOperation::Activate);
 		PrepareAndFence(Moving, Source, Target, 1, &File);
 		if (AfterCommit)
@@ -672,6 +675,7 @@ int main(int Count, char** Args)
 		const bool Snapshots = JournalMode || Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
 		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
 			"usage: CoopWorkerProbe --native or --native-snapshots <server> <source-map> <target-map>; "
+			"--native-journal <write|recover> <journal-dir> <server> <source-map> <target-map>; "
 			"--maps <source-dir> <arrival> <target-dir> <arrival>");
 		Require(SDL_Init(0), "unable to initialize the process runtime");
 		const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;

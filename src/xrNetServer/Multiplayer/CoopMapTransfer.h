@@ -106,6 +106,7 @@ struct TransferRecovery
 	u64 LastGeneration = 0;
 	u32 Arrival = 0;
 	u64 Snapshot = 0;
+	[[nodiscard]] bool IsValid() const noexcept;
 	bool operator==(const TransferRecovery&) const = default;
 };
 
@@ -119,16 +120,17 @@ enum class TransferPhase
 	Fencing,
 	AwaitingCommit,
 	Activating,
-	WaitingForWorker
+	WaitingForWorker,
+	RecoveryRequired
 };
 
 // One record per survivor life on the serialized coordinator lane.
 class MapTransfer
 {
 public:
-	// Complete the atomic write before returning. False means it did not commit.
-	// The writer must not call back into the coordinator.
-	using StoreCommit = bool (*)(void*, const TransferCommit&) noexcept;
+	// Report Stored only after the commit is durable. An indeterminate write
+	// requires reloading the journal before either side can activate.
+	using StoreCommit = TransferWriteResult (*)(void*, const TransferCommit&) noexcept;
 
 	MapTransfer(TransferSubject Subject, MapLease InitialLease, u64 InitialSnapshot) noexcept;
 	explicit MapTransfer(const TransferRecovery& Saved) noexcept;

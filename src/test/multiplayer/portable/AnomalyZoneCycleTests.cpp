@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <initializer_list>
 #include <limits>
+#include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -379,6 +381,128 @@ bool CheckExposure()
 	Passed &= Expect("a zero interval takes no pulses", Unpaced.Take(Contact + 1000, 0) == 0);
 	return Passed;
 }
+
+// Owner of a map worker zone: enters each request while the advance is running.
+struct ImmediateOwner
+{
+	AnomalyZoneCycle Cycle;
+	std::vector<AnomalyZoneAdvance> Steps;
+	std::vector<State> Requests;
+	CueTally Cues;
+	std::optional<State> Override;
+
+	explicit ImmediateOwner(const AnomalyZoneTiming& Value) : Cycle(Value) {}
+
+	void Advance(u32 Elapsed, bool Active)
+	{
+		Steps.clear();
+		Cycle.AdvanceThrough(Elapsed, Active, [&](const AnomalyZoneAdvance& Step) {
+			Steps.push_back(Step);
+			Cues.Add(Step);
+		}, [&](State Requested) {
+			Requests.push_back(Requested);
+			Cycle.Enter(Override.value_or(Requested));
+		});
+	}
+};
+
+bool CheckDeferredOwner()
+{
+	AnomalyZoneCycle Cycle(Timing());
+	Cycle.Enter(State::Awaking);
+	std::vector<State> Requests;
+	int Handled = 0;
+	const auto Run = [&](u32 Elapsed) {
+		Cycle.AdvanceThrough(Elapsed, true, [&](const AnomalyZoneAdvance&) { ++Handled; }, [&](State Requested) { Requests.push_back(Requested); });
+	};
+	Run(150);
+	bool Passed = Expect("a deferred owner handles one step per advance", Handled == 1 && Cycle.State() == State::Awaking);
+	Passed &= Expect("a deferred owner is asked once", Requests == std::vector{State::Blowout});
+	Run(20);
+	Passed &= Expect("a deferred request is not repeated", Requests.size() == 1 && Handled == 2);
+	Cycle.Enter(State::Blowout);
+	Passed &= Expect("the deferred entry keeps the time past the request", Cycle.StateTime() == 70);
+	return Passed;
+}
+
+bool CheckImmediateCarry()
+{
+	ImmediateOwner Owner(Timing());
+	Owner.Cycle.Enter(State::Awaking);
+	Owner.Advance(120, true);
+	bool Passed = Expect("an immediate owner handles each state the advance covers",
+		Owner.Steps.size() == 2 && Owner.Steps[0].State == State::Awaking && Owner.Steps[0].Window.Ends &&
+		Owner.Steps[1].State == State::Blowout && Owner.Steps[1].Window.Crosses(0) && Owner.Steps[1].Window.Crosses(19) &&
+		!Owner.Steps[1].Window.Crosses(20));
+	Passed &= Expect("the carried time stays in the entered state", Owner.Cycle.State() == State::Blowout && Owner.Cycle.StateTime() == 20);
+	Passed &= Expect("a cue at the start of the entered state fires on the same advance", Owner.Cues.Particles == 1);
+	return Passed;
+}
+
+bool CheckImmediatePartitions()
+{
+	const auto Run = [](u32 Step) {
+		ImmediateOwner Owner(Timing());
+		Owner.Cycle.Enter(State::Blowout);
+		for (u32 Time = 0; Time < 4000; Time += Step)
+		{
+			Owner.Advance(Step, true);
+		}
+		return std::tuple{Owner.Cues, Owner.Cycle.State(), Owner.Cycle.StateTime()};
+	};
+	const auto Ticks = Run(20);
+	bool Passed = Expect("ticks reach the expected cycle", std::get<0>(Ticks).Explosion == 3 && std::get<1>(Ticks) == State::Accumulate &&
+		std::get<2>(Ticks) == 0);
+	Passed &= Expect("immediate entries do not depend on how time is split", Run(80) == Ticks && Run(500) == Ticks);
+
+	Authority Deferred(Timing());
+	Deferred.Cycle.Enter(State::Blowout);
+	for (u32 Time = 0; Time < 4000; Time += 20)
+	{
+		Deferred.Advance(20, true);
+	}
+	Passed &= Expect("immediate and deferred owners cross the same cues", Deferred.Cues == std::get<0>(Ticks));
+	return Passed;
+}
+
+bool CheckImmediateZeroDurations()
+{
+	AnomalyZoneTiming Instant;
+	ImmediateOwner Owner(Instant);
+	Owner.Cycle.Enter(State::Blowout);
+	Owner.Advance(20, true);
+	bool Passed = Expect("a zero-length cycle is bounded per advance",
+		Owner.Requests.size() == AnomalyZoneCycle::MaxEntriesPerAdvance && Owner.Steps.size() == AnomalyZoneCycle::MaxEntriesPerAdvance);
+	Owner.Requests.clear();
+	Owner.Advance(20, true);
+	Passed &= Expect("a bounded cycle continues on the next advance", Owner.Requests.size() == AnomalyZoneCycle::MaxEntriesPerAdvance);
+	Owner.Advance(20, false);
+	Passed &= Expect("an inactive zone settles in idle", Owner.Cycle.State() == State::Idle);
+	return Passed;
+}
+
+bool CheckImmediateBlowoutOnce()
+{
+	ImmediateOwner Owner(Timing(true));
+	Owner.Cycle.Enter(State::Blowout);
+	Owner.Advance(BlowoutTime + 20, true);
+	return Expect("a single-blowout zone is disabled on the advance that ends its blowout",
+		Owner.Requests == std::vector{State::Accumulate, State::Disabled} && Owner.Cycle.State() == State::Disabled &&
+		Owner.Cues.Explosion == 1);
+}
+
+bool CheckImmediateForcedEntry()
+{
+	ImmediateOwner Owner(Timing());
+	Owner.Override = State::Disabled;
+	Owner.Cycle.Enter(State::Awaking);
+	Owner.Advance(150, true);
+	bool Passed = Expect("an entry other than the request continues in that state without carry",
+		Owner.Cycle.State() == State::Disabled && Owner.Cycle.StateTime() == 0 && Owner.Steps.size() == 2 &&
+		Owner.Steps[1].State == State::Disabled && !Owner.Steps[1].Request);
+	Passed &= Expect("the forced entry clears the request", Owner.Cycle.RequestScheduled(true) == State::Idle);
+	return Passed;
+}
 } // namespace
 
 int main()
@@ -396,5 +520,11 @@ int main()
 	Passed &= CheckClock();
 	Passed &= CheckRepeatedReadings();
 	Passed &= CheckExposure();
+	Passed &= CheckDeferredOwner();
+	Passed &= CheckImmediateCarry();
+	Passed &= CheckImmediatePartitions();
+	Passed &= CheckImmediateZeroDurations();
+	Passed &= CheckImmediateBlowoutOnce();
+	Passed &= CheckImmediateForcedEntry();
 	return Passed ? 0 : 1;
 }

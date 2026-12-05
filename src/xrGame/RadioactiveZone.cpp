@@ -111,6 +111,16 @@ void CRadioactiveZone::UpdateWorkload					(u32	dt)
 				float dist			= info.object->Position().distance_to(pos);
 				float power			= Power(dist,nearest_shape_radius(&info))*dt/1000;
 
+				// A map worker owns the dose: queue it with the tick's combat instead of applying it locally.
+				if (IsWorkerZone())
+				{
+					if (power >= EPS)
+					{
+						CreateHit(info.object->ID(), ID(), zero_vel, power, BI_NONE, zero_vel, 0.0f, m_eHitTypeBlowout);
+					}
+					continue;
+				}
+
 				SHit				HS;
 				HS.GenHeader		(GE_HIT, info.object->ID());
 				HS.whoID			= ID();

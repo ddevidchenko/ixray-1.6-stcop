@@ -52,7 +52,7 @@ public:
 	virtual		void	load							(IReader &input_packet);
 	
 	virtual		void	UpdateCL						();
-	// Elapsed time comes from the zone clock; see AdvanceZone.
+	// Elapsed time comes from the zone clock; see AdvanceZone and AdvanceWorkerTick.
 	virtual		void	UpdateWorkload					(u32 dt);
 	virtual		float	shedule_Scale					() override;
 	virtual		void	shedule_Update					(u32 dt);
@@ -149,10 +149,17 @@ protected:
 
 	// Simulation time: Device time on ordinary levels, the simulation tick on map workers.
 	[[nodiscard]] u64	ZoneTime					() const;
-	// Advances the zone once per new instant of zone time.
+	// Advances the zone once per new instant of zone time. Map worker zones advance in AdvanceWorkerTick.
 				void		AdvanceZone					();
+	[[nodiscard]] bool	IsWorkerZone				() const;
+	// Contact bookkeeping and awaking over dt of zone time.
+				void		UpdateContacts				(u32 dt);
+	// Authored on/off window and lifetime.
+				void		UpdateSchedule				();
 
+	// Requests a state. A map worker enters it at once; other servers broadcast GE_ZONE_STATE_CHANGE.
 	virtual		void		SwitchZoneState				(EZoneState new_state);
+				void		SendZoneState				(EZoneState new_state);
 	virtual		void		OnStateSwitch				(EZoneState new_state);
 	virtual		void		CheckForAwaking				();
 				void		Wake						();
@@ -172,6 +179,8 @@ public:
 				void		ZoneEnable					();	
 				void		ZoneDisable					();
 	EZoneState				ZoneState					() const {return static_cast<EZoneState>(Cycle.State());}
+	// Advances one map worker tick: contacts at the solved positions, the cycle, then the schedule.
+				void		AdvanceWorkerTick			();
 protected:
 
 

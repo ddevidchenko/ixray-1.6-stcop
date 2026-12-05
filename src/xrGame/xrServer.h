@@ -127,6 +127,9 @@ private:
 	xr_vector<Multiplayer::WorkerCombatant> WorkerFlights;
 	[[nodiscard]] std::optional<WorkerLoadedProjectile> FindWorkerLoadedProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	void ResolveWorkerProjectiles();
+	// Advances anomaly zones one tick in ID order, after poses are solved and before combat is applied.
+	void AdvanceWorkerZones();
+	xr_vector<Multiplayer::WorkerCombatant> WorkerZones;
 	[[nodiscard]] bool QueueWorkerEmissionImpact();
 	std::optional<Multiplayer::WorkerCombatant> WorkerCombatantAt(u16 Id, u64 Watermark);
 	void ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);

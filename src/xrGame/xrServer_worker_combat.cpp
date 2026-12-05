@@ -4,6 +4,7 @@
 #include "Entity.h"
 #include "entity_alive.h"
 #include "Actor.h"
+#include "AnomalyZone.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "Multiplayer/WorkerEmissionImpact.h"
@@ -204,5 +205,37 @@ void xrServer::FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::Wo
 	Creature->on_death(KillerRecord);
 	Creature->set_killer_id(KillerRecord ? KillerRecord->ID : u16(-1));
 	Body->FinalizeWorkerDeath(Killer);
+}
+
+void xrServer::AdvanceWorkerZones()
+{
+	auto& Objects = Level().Objects;
+	WorkerZones.clear();
+	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+	{
+		auto* Zone = smart_cast<CAnomalyZone*>(Objects.o_get_by_iterator(Index));
+		if (Zone && !Zone->getDestroy())
+		{
+			if (const auto Life = WorkerCombatantAt(Zone->ID(), u64(-1)))
+			{
+				WorkerZones.push_back(*Life);
+			}
+		}
+	}
+
+	// A zone can destroy or disable objects, so each one is found again by its registered life.
+	std::ranges::sort(WorkerZones, {}, &Multiplayer::WorkerCombatant::Id);
+	for (const auto& Life : WorkerZones)
+	{
+		if (WorkerCombatantAt(Life.Id, u64(-1)) != Life)
+		{
+			continue;
+		}
+		auto* Object = Objects.net_Find(Life.Id);
+		if (auto* Zone = Object && !Object->getDestroy() ? smart_cast<CAnomalyZone*>(Object) : nullptr)
+		{
+			Zone->AdvanceWorkerTick();
+		}
+	}
 }
 

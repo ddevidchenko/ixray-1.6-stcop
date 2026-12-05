@@ -541,39 +541,62 @@ u64 CAnomalyZone::ZoneTime() const
 	return Level().WorkerPerceptionClock().Now().Time;
 }
 
+bool CAnomalyZone::IsWorkerZone() const
+{
+	return Level().IsStandaloneMapWorker();
+}
+
 void CAnomalyZone::AdvanceZone()
 {
+	if (IsWorkerZone())
+	{
+		return;
+	}
 	if (const auto Elapsed = Clock.Advance(ZoneTime()))
 	{
 		UpdateWorkload(*Elapsed);
 	}
 }
 
+void CAnomalyZone::AdvanceWorkerTick()
+{
+	const auto Elapsed = Clock.Advance(ZoneTime());
+	if (!Elapsed)
+	{
+		return;
+	}
+	UpdateContacts(*Elapsed);
+	UpdateWorkload(*Elapsed);
+	UpdateSchedule();
+}
+
 void CAnomalyZone::UpdateWorkload	(u32 dt)
 {
-	const AnomalyZoneAdvance Step = Cycle.Advance(dt, m_zone_flags.test(eZoneIsActive));
+	const bool Active = m_zone_flags.test(eZoneIsActive);
+	if (IsEnabled())
+	{
+		UpdateIdleLight		();
+		Cycle.AdvanceThrough(dt, Active, [this](const AnomalyZoneAdvance& Step) {
+			if (Step.State == AnomalyZoneState::Idle)
+			{
+				IdleState();
+			}
+			else if (Step.State == AnomalyZoneState::Blowout)
+			{
+				BlowoutState(Step.Window);
+			}
+		}, [this](AnomalyZoneState Requested) { SwitchZoneState(static_cast<EZoneState>(Requested)); });
+	}
+	else
+	{
+		(void)Cycle.Advance(dt, Active);
+	}
 
 	if (!IsEnabled())		{
 		if (m_actor_effector)
 			m_actor_effector->Stop();
 		return;
 	};
-
-	UpdateIdleLight			();
-
-	if (Step.State == AnomalyZoneState::Idle)
-	{
-		IdleState();
-	}
-	else if (Step.State == AnomalyZoneState::Blowout)
-	{
-		BlowoutState(Step.Window);
-	}
-
-	if (Step.Request)
-	{
-		SwitchZoneState(static_cast<EZoneState>(*Step.Request));
-	}
 
 	if (Level().CurrentEntity()) 
 	{
@@ -876,10 +899,32 @@ EAuraPostEffectType CAnomalyZone::GetAuraPostEffectType()
 void CAnomalyZone::shedule_Update(u32 dt)
 {
 	PROF_EVENT("CAnomalyZone::shedule_Update");
-	m_zone_flags.set(eZoneIsActive, false);
-
 	UpdateComponents(false);
 
+	if (IsWorkerZone())
+	{
+		if (IsEnabled())
+		{
+			inherited::shedule_Update(dt);
+		}
+		return;
+	}
+
+	UpdateContacts(dt);
+	if (IsEnabled())
+	{
+		inherited::shedule_Update(dt);
+		if (!m_zone_flags.test(eFastMode))
+		{
+			AdvanceZone();
+		}
+	}
+	UpdateSchedule();
+}
+
+void CAnomalyZone::UpdateContacts(u32 dt)
+{
+	m_zone_flags.set(eZoneIsActive, false);
 	if (IsEnabled())
 	{
 		const Fsphere& s = CFORM()->getSphere();
@@ -931,16 +976,11 @@ void CAnomalyZone::shedule_Update(u32 dt)
 		{
 			CheckForAwaking();
 		}
+	}
+}
 
-		inherited::shedule_Update(dt);
-
-		if (!m_zone_flags.test(eFastMode))
-		{
-			AdvanceZone();
-		}
-
-	};
-
+void CAnomalyZone::UpdateSchedule()
+{
 	UpdateOnOffState();
 
 	if( !IsGameTypeSingle() && Local() )
@@ -1647,12 +1687,23 @@ void CAnomalyZone::SwitchZoneState(EZoneState new_state)
 {
 	if (OnServer())
 	{
-		// !!! Just single entry for given state !!!
-		NET_Packet		P;
-		u_EventGen		(P,GE_ZONE_STATE_CHANGE,ID());
-		P.w_u8			(u8(new_state));
-		u_EventSend		(P);
-	};
+		SendZoneState(new_state);
+	}
+}
+
+void CAnomalyZone::SendZoneState(EZoneState new_state)
+{
+	if (IsWorkerZone())
+	{
+		OnStateSwitch(new_state);
+		return;
+	}
+
+	// !!! Just single entry for given state !!!
+	NET_Packet		P;
+	u_EventGen		(P,GE_ZONE_STATE_CHANGE,ID());
+	P.w_u8			(u8(new_state));
+	u_EventSend		(P);
 }
 
 bool CAnomalyZone::Enable()
@@ -1867,26 +1918,18 @@ void CAnomalyZone::UpdateOnOffState()
 
 void CAnomalyZone::GoDisabledState()
 {
-	//switch to disable	
-	NET_Packet P;
-	u_EventGen		(P,GE_ZONE_STATE_CHANGE,ID());
-	P.w_u8			(u8(eZoneStateDisabled));
-	u_EventSend		(P);
-
 	for (SZoneObjectInfo& info : m_ObjectInfoMap)
 		exit_Zone(info);
 	
 	m_ObjectInfoMap.clear		();
 	feel_touch.clear			();
+
+	SendZoneState				(eZoneStateDisabled);
 }
 
 void CAnomalyZone::GoEnabledState()
 {
-		//switch to idle	
-		NET_Packet P;
-		u_EventGen		(P,GE_ZONE_STATE_CHANGE,ID());
-		P.w_u8			(u8(eZoneStateIdle));
-		u_EventSend		(P);
+	SendZoneState				(eZoneStateIdle);
 }
 
 bool CAnomalyZone::feel_touch_on_contact	(CObject *O)

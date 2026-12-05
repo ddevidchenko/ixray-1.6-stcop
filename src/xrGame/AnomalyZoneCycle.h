@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <utility>
 
 // Values match CAnomalyZone::EZoneState and the GE_ZONE_STATE_CHANGE payload.
 enum class AnomalyZoneState : u8
@@ -128,6 +129,9 @@ private:
 class AnomalyZoneCycle
 {
 public:
+	// Bounds the entries of zero-length states on one advance.
+	static constexpr u32 MaxEntriesPerAdvance = 4;
+
 	explicit AnomalyZoneCycle(const AnomalyZoneTiming& Value) noexcept : Timing(Value) {}
 
 	[[nodiscard]] AnomalyZoneState State() const noexcept { return Current; }
@@ -156,6 +160,28 @@ public:
 			Result.Request = Request(Successor(Active), *Duration);
 		}
 		return Result;
+	}
+
+	// Advances and hands each step to HandleStep. An owner that enters a request from Request continues in
+	// the entered state on the same advance, at most MaxEntriesPerAdvance times; a deferred owner gets one step.
+	template <class HandleStep, class RequestState>
+	void AdvanceThrough(u32 Elapsed, bool Active, HandleStep&& Handle, RequestState&& Request)
+	{
+		AnomalyZoneAdvance Step = Advance(Elapsed, Active);
+		for (u32 Entries = 0;;)
+		{
+			Handle(std::as_const(Step));
+			if (!Step.Request)
+			{
+				return;
+			}
+			Request(*Step.Request);
+			if (Pending || ++Entries == MaxEntriesPerAdvance)
+			{
+				return;
+			}
+			Step = Advance(0, Active);
+		}
 	}
 
 	// Starts awaking an idle zone.

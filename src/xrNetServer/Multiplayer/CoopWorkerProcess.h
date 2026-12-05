@@ -24,6 +24,9 @@ public:
 	WorkerProcess(const WorkerProcess&) = delete;
 	WorkerProcess& operator=(const WorkerProcess&) = delete;
 
+	void RequestStop() noexcept;
+	[[nodiscard]] std::optional<int> Stop() noexcept;
+	[[nodiscard]] bool IsOpen() const noexcept { return !Failed; }
 	[[nodiscard]] u64 Pid() const noexcept;
 	[[nodiscard]] MapWorker Identity() const noexcept { return Worker; }
 	[[nodiscard]] std::optional<WorkerExchange> Exchange(const WorkerCommand& Command, u32 TimeoutMs,
@@ -34,6 +37,18 @@ public:
 	[[nodiscard]] std::optional<int> ForceStop(u32 TimeoutMs) noexcept;
 
 private:
+	struct PendingExchange
+	{
+		WorkerCommand Command;
+		u64 Deadline;
+		SnapshotPayload Outbound;
+		std::size_t Sent = 0;
+		Frame ReplyHeader{};
+		std::size_t Received = 0;
+		std::optional<WorkerExchange> Reply{};
+	};
+
+	[[nodiscard]] WorkerExchangeProgress FailExchange() noexcept;
 	[[nodiscard]] std::optional<int> WaitForExit(u32 TimeoutMs) noexcept;
 
 	MapWorker Worker;
@@ -42,6 +57,7 @@ private:
 	SDL_IOStream* Input = nullptr;
 	SDL_IOStream* Output = nullptr;
 	bool Failed = false;
+	std::optional<PendingExchange> Pending;
 };
 }
 

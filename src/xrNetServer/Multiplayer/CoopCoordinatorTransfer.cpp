@@ -15,7 +15,63 @@ CoordinatorTransfer::CoordinatorTransfer(TransferJournalRecord Saved, std::files
 {
 }
 
-bool CoordinatorTransfer::SaveLease() const noexcept { return false; }
-bool CoordinatorTransfer::Accept(MapWorker, const Ipc::WorkerExchange&) { return false; }
-bool CoordinatorTransfer::Commit() noexcept { return false; }
+bool CoordinatorTransfer::SaveLease() const noexcept
+{
+	const auto Recovery = Transfer.RecoveryState();
+	return Recovery && (Journal.empty() ||
+		WriteTransferJournal(Journal, *Recovery, Committed, Retained) == TransferWriteResult::Stored);
+}
+
+bool CoordinatorTransfer::Accept(MapWorker Worker, const Ipc::WorkerExchange& Exchange)
+{
+	const auto& Reply = Exchange.Reply;
+	if (Reply.Command.Lease.Worker != Worker || Transfer.NextCommand() != Reply.Command)
+	{
+		return false;
+	}
+	if (Reply.Command.Operation != WorkerOperation::Fence)
+	{
+		return Exchange.Payload.empty() && Transfer.AcceptReply(Reply);
+	}
+
+	const auto Previous = Transfer.RecoveryState();
+	const auto Frozen = Transfer.FenceRecovery(Reply);
+	if (!Previous || !Frozen || Retained.empty() != Exchange.Payload.empty() ||
+		(!Retained.empty() && Frozen->Snapshot <= Previous->Snapshot) || Exchange.Payload.size() > Ipc::MaxSnapshotPayload)
+	{
+		return false;
+	}
+
+	auto Captured = Exchange.Payload;
+	if (!Journal.empty() && WriteTransferJournal(Journal, *Frozen, {}, Captured) != TransferWriteResult::Stored)
+	{
+		return false;
+	}
+	if (!Transfer.AcceptReply(Reply))
+	{
+		return false;
+	}
+	Retained = std::move(Captured);
+	Committed.reset();
+	return true;
+}
+
+bool CoordinatorTransfer::Commit() noexcept
+{
+	return Transfer.Commit(StoreCommit, this);
+}
+
+TransferWriteResult CoordinatorTransfer::StoreCommit(void* Context, const TransferCommit& Value) noexcept
+{
+	auto& Self = *static_cast<CoordinatorTransfer*>(Context);
+	const TransferRecovery Recovery{Value.Subject, Value.Transfer, Value.Destination, Value.Destination.Generation,
+		Value.Arrival, Value.Snapshot};
+	const auto Result = Self.Journal.empty() ? TransferWriteResult::Stored :
+		WriteTransferJournal(Self.Journal, Recovery, Value, Self.Retained);
+	if (Result == TransferWriteResult::Stored)
+	{
+		Self.Committed = Value;
+	}
+	return Result;
+}
 }

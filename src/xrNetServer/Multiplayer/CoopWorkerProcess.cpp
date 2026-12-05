@@ -27,15 +27,29 @@ WorkerProcess::~WorkerProcess()
 	{
 		return;
 	}
+	(void)Stop();
+	SDL_DestroyProcess(Child);
+}
+
+void WorkerProcess::RequestStop() noexcept
+{
+	Pending.reset();
+	Failed = true;
 	if (Input)
 	{
 		SDL_CloseIO(Input); // EOF requests a normal shutdown of the worker.
+		Input = nullptr;
 	}
-	if (!WaitForExit(GracefulStopMs))
+}
+
+std::optional<int> WorkerProcess::Stop() noexcept
+{
+	RequestStop();
+	if (const auto Exit = WaitForExit(GracefulStopMs))
 	{
-		(void)ForceStop(5000);
+		return Exit;
 	}
-	SDL_DestroyProcess(Child);
+	return ForceStop(5000);
 }
 
 u64 WorkerProcess::Pid() const noexcept
@@ -51,74 +65,141 @@ u64 WorkerProcess::Pid() const noexcept
 std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Command, u32 TimeoutMs,
 	xr_span<const u8> Payload) noexcept
 {
-	if (Failed || Command.Lease.Worker != Worker || TimeoutMs == 0 || Payload.size() > MaxSnapshotPayload)
+	if (!BeginExchange(Command, TimeoutMs, Payload))
 	{
 		return {};
 	}
-	const auto Packet = EncodeCommand(Command, static_cast<u16>(Payload.size()));
-	if (!DecodeCommand(Packet))
+	for (;;)
 	{
-		return {};
-	}
-	const u64 Deadline = SDL_GetTicks() + TimeoutMs;
-	const auto Send = [&](xr_span<const u8> Remaining) {
-		while (!Remaining.empty())
+		auto Result = PollExchange();
+		if (Result.Status != WorkerExchangeStatus::Pending)
 		{
-			const auto Count = SDL_WriteIO(Input, Remaining.data(), Remaining.size());
-			Remaining = Remaining.subspan(Count);
-			if (Remaining.empty())
-			{
-				break;
-			}
-			if (SDL_GetIOStatus(Input) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() >= Deadline)
-			{
-				return false;
-			}
-			SDL_Delay(1);
+			return std::move(Result.Result);
 		}
-		return true;
-	};
-	const auto Read = [&](xr_span<u8> Buffer) -> std::size_t {
-		while (SDL_GetTicks() < Deadline)
-		{
-			const auto Count = SDL_ReadIO(Output, Buffer.data(), Buffer.size());
-			if (Count || SDL_GetIOStatus(Output) != SDL_IO_STATUS_NOT_READY)
-			{
-				return Count;
-			}
-			SDL_Delay(1);
-		}
-		return 0;
-	};
-	const auto Header = Send(Packet) && Send(Payload) ? ReadFrame(Read) : std::nullopt;
-	const auto Reply = Header ? DecodeReply(*Header) : std::nullopt;
-	if (!Reply || Reply->Command != Command)
-	{
-		Failed = true;
-		return {};
+		SDL_Delay(1);
 	}
-	WorkerExchange Result{*Reply, SnapshotPayload(SnapshotSize(*Header))};
-	if (!ReadExact(Result.Payload, Read))
-	{
-		Failed = true;
-		return {};
-	}
-	return Result;
 }
 
-bool WorkerProcess::BeginExchange(const WorkerCommand&, u32, xr_span<const u8>) noexcept
+bool WorkerProcess::BeginExchange(const WorkerCommand& Command, u32 TimeoutMs, xr_span<const u8> Payload) noexcept
 {
-	return false;
+	if (Failed || Pending || Command.Lease.Worker != Worker || !TimeoutMs || Payload.size() > MaxSnapshotPayload)
+	{
+		return false;
+	}
+	const auto Header = EncodeCommand(Command, static_cast<u16>(Payload.size()));
+	if (!DecodeCommand(Header))
+	{
+		return false;
+	}
+	try
+	{
+		SnapshotPayload Packet;
+		Packet.reserve(FrameSize + Payload.size());
+		Packet.insert(Packet.end(), Header.begin(), Header.end());
+		Packet.insert(Packet.end(), Payload.begin(), Payload.end());
+		Pending.emplace(PendingExchange{.Command = Command, .Deadline = SDL_GetTicks() + TimeoutMs, .Outbound = std::move(Packet)});
+		return true;
+	}
+	catch (...)
+	{
+		return false;
+	}
+}
+
+WorkerExchangeProgress WorkerProcess::FailExchange() noexcept
+{
+	Failed = true;
+	Pending.reset();
+	return {WorkerExchangeStatus::Failed, {}};
 }
 
 WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 {
-	return {WorkerExchangeStatus::Failed, {}};
+	if (Failed || !Pending)
+	{
+		return {WorkerExchangeStatus::Failed, {}};
+	}
+	auto& Work = *Pending;
+	if (SDL_GetTicks() >= Work.Deadline)
+	{
+		return FailExchange();
+	}
+
+	// SDL exposes the coordinator ends of the child pipes in nonblocking mode.
+	if (Work.Sent < Work.Outbound.size())
+	{
+		const auto Remaining = xr_span(Work.Outbound).subspan(Work.Sent);
+		const auto Sent = SDL_WriteIO(Input, Remaining.data(), Remaining.size());
+		if (Sent > Remaining.size() || (!Sent && SDL_GetIOStatus(Input) != SDL_IO_STATUS_NOT_READY))
+		{
+			return FailExchange();
+		}
+		Work.Sent += Sent;
+		if (Work.Sent < Work.Outbound.size())
+		{
+			return {WorkerExchangeStatus::Pending, {}};
+		}
+	}
+
+	const auto Read = [&](xr_span<u8> Bytes) -> std::optional<bool> {
+		const auto Remaining = Bytes.subspan(Work.Received);
+		if (Remaining.empty())
+		{
+			return true;
+		}
+		const auto Received = SDL_ReadIO(Output, Remaining.data(), Remaining.size());
+		if (Received > Remaining.size() || (!Received && SDL_GetIOStatus(Output) != SDL_IO_STATUS_NOT_READY))
+		{
+			return {};
+		}
+		Work.Received += Received;
+		return Work.Received == Bytes.size();
+	};
+	if (!Work.Reply)
+	{
+		const auto Header = Read(Work.ReplyHeader);
+		if (!Header)
+		{
+			return FailExchange();
+		}
+		if (!*Header)
+		{
+			return {WorkerExchangeStatus::Pending, {}};
+		}
+		const auto Reply = DecodeReply(Work.ReplyHeader);
+		if (!Reply || Reply->Command != Work.Command)
+		{
+			return FailExchange();
+		}
+		try
+		{
+			Work.Reply.emplace(WorkerExchange{*Reply, SnapshotPayload(SnapshotSize(Work.ReplyHeader))});
+		}
+		catch (...)
+		{
+			return FailExchange();
+		}
+		Work.Received = 0;
+	}
+
+	const auto Body = Read(Work.Reply->Payload);
+	if (!Body)
+	{
+		return FailExchange();
+	}
+	if (!*Body)
+	{
+		return {WorkerExchangeStatus::Pending, {}};
+	}
+	auto Result = std::move(Work.Reply);
+	Pending.reset();
+	return {WorkerExchangeStatus::Completed, std::move(Result)};
 }
 
 std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept
 {
 	Failed = true;
+	Pending.reset();
 	if (!Child)
 	{
 		return {};
@@ -136,6 +217,10 @@ std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept
 
 std::optional<int> WorkerProcess::WaitForExit(u32 TimeoutMs) noexcept
 {
+	if (!Child)
+	{
+		return {};
+	}
 	const u64 Deadline = SDL_GetTicks() + TimeoutMs;
 	for (;;)
 	{

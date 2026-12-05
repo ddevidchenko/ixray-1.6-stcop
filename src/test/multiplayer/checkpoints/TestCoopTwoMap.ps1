@@ -169,6 +169,19 @@ try {
     $Result = Invoke-CoopNativeTwoMapProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Snapshots
     Assert-Result ($Result -ceq 'coop_two_map_native_snapshots_passed' -and $Report.nativeTwoMap.evidence.snapshotOutcome -ceq 'ready') 'The wrapper reports native snapshot evidence separately.'
 
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-listener' -and $Program -ceq 'TestCoopCoordinator.exe' -and $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            ($Steps -join '|') -ceq '--native|isolated binary/CoopCoordinator.exe|isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'The listener checkpoint runs the standalone coordinator and stages both maps in the same working directory.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-listener.stdout.log') -Value $ListenerLog
+        foreach ($Map in $NativeMaps) {
+            $WorkerLogs = Join-Path $Bundle "coop-native-coordinator-$Map/logs"
+            $null = [IO.Directory]::CreateDirectory($WorkerLogs)
+            Set-Content -LiteralPath (Join-Path $WorkerLogs 'worker.log') -Value "COOP-003 map worker ready: map=$Map clients=0"
+        }
+    }
+    $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
+    Assert-Result ($Result -ceq 'coop_coordinator_listener_passed' -and $Report.nativeTwoMap.evidence.port -eq 32123) 'The runner collects separate worker logs and verifies the single coordinator port.'
+
     $Stages = [Collections.Generic.List[string]]::new()
     function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
         $Stages.Add($Steps[1])

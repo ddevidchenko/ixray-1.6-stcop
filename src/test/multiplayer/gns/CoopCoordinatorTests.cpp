@@ -78,8 +78,9 @@ bool CheckListener(const char* Executable)
 	constexpr WorkerCommand Activation{{{51, 1}, 19, 1}, 0, WorkerOperation::Activate, {Identity, 1}, 0, 6};
 	const char* Args[]{Executable, "--silent-worker", nullptr};
 	WorkerProcess Worker(Identity, Args, 100);
-	if (!Expect("beginning a worker exchange returns without waiting for its reply",
-		Worker.Pid() && Worker.BeginExchange(Activation, 15000) && !Worker.BeginExchange(Activation, 15000) &&
+	const SnapshotPayload Payload(MaxSnapshotPayload, 0x5a);
+	if (!Expect("beginning a worker exchange returns without waiting for the worker to read its payload",
+		Worker.Pid() && Worker.BeginExchange(Activation, 15000, Payload) && !Worker.BeginExchange(Activation, 15000) &&
 		Worker.PollExchange().Status == WorkerExchangeStatus::Pending))
 	{
 		return false;
@@ -102,15 +103,20 @@ bool CheckListener(const char* Executable)
 		Until(2000, [&] { return Listener.Poll() && Listener.Peers().size() == 1 && Connected(B); }));
 	Listener.Close();
 	Listener.Close();
-	Passed &= Expect("shutdown clears peers and releases the exact bind without waiting for the worker deadline",
-		Listener.Peers().empty() && !Listener.Address() && Contender.Open(Address) &&
-		Worker.ForceStop(2000).has_value() && Worker.PollExchange().Status == WorkerExchangeStatus::Failed);
+	Passed &= Expect("shutdown immediately clears the listener and its peers",
+		Listener.Peers().empty() && !Listener.Address());
+	Passed &= Expect("the closed listener releases the exact bind while the worker is still pending",
+		Until(2000, [&] { return Contender.Open(Address); }) &&
+		Worker.PollExchange().Status == WorkerExchangeStatus::Pending);
+	Worker.RequestStop();
+	Passed &= Expect("worker shutdown cancels the outstanding exchange without waiting for its deadline",
+		Worker.PollExchange().Status == WorkerExchangeStatus::Failed && Worker.ForceStop(2000).has_value());
 	return Passed;
 }
 
-bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap)
+bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime)
 {
-	const char* Args[]{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", "60000", Worker, SourceMap, TargetMap, nullptr};
+	const char* Args[]{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime, Worker, SourceMap, TargetMap, nullptr};
 	const auto Release = [](SDL_Process* Process) {
 		int Exit = 0;
 		if (!SDL_WaitProcess(Process, false, &Exit))
@@ -156,10 +162,16 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		}
 		const auto Number = Start + Ready.size();
 		const auto End = Log.find_first_not_of("0123456789", Number);
-		return End != std::string::npos &&
+		const auto LineEnd = Log.find('\n', Number);
+		if (End == std::string::npos || LineEnd == std::string::npos)
+		{
+			return false;
+		}
+		const auto WorkerCount = xr_string_view(Log).substr(End, LineEnd - End);
+		return (WorkerCount == " workers=2" || WorkerCount == " workers=2\r") &&
 			std::from_chars(Log.data() + Number, Log.data() + End, Port).ec == std::errc{};
 	});
-	if (!Expect("the native coordinator publishes the bound UDP port", Port != 0))
+	if (!Expect("the standalone coordinator publishes the bound UDP port", Port != 0))
 	{
 		return false;
 	}
@@ -176,12 +188,12 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 	A.Close();
 	B.Close();
 	int Exit = 0;
-	const bool Stopped = Until(65000, [&] {
+	const bool Stopped = Until(80000, [&] {
 		Read();
 		return SDL_WaitProcess(Process.get(), false, &Exit);
 	});
 	Read();
-	return Expect("the native coordinator stops its workers and listener",
+	return Expect("the standalone coordinator stops its workers and listener",
 		Stopped && Exit == 0 && Log.find("COOP-003 coordinator phase=stopped") != std::string::npos);
 }
 }
@@ -193,6 +205,16 @@ int main(int Count, char** Args)
 		SDL_Delay(30000);
 		return 0;
 	}
+	if (Count > 1 && std::strcmp(Args[1], "-coop_worker_ipc") == 0)
+	{
+		if (Count != 9 || std::strcmp(Args[3], "1") != 0 || std::strcmp(Args[5], "-overlaypath") != 0 ||
+			(std::strcmp(Args[8], "server(fixture_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") != 0 &&
+			std::strcmp(Args[8], "server(fixture_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") != 0))
+		{
+			return 1;
+		}
+		return std::getchar() == EOF ? 0 : 1;
+	}
 	if (!SDL_Init(0))
 	{
 		return 1;
@@ -200,7 +222,11 @@ int main(int Count, char** Args)
 	const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;
 	if (Count == 6 && std::strcmp(Args[1], "--native") == 0)
 	{
-		return CheckExternal(Args[2], Args[3], Args[4], Args[5]) ? 0 : 1;
+		return CheckExternal(Args[2], Args[3], Args[4], Args[5], "60000") ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-coordinator") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "fixture_source", "fixture_target", "5000") ? 0 : 1;
 	}
 	if (Count != 1 || !CheckListener(Args[0]))
 	{

@@ -1,5 +1,6 @@
 #include "CoopWorkerProcess.h"
-#include "CoopTransferJournal.h"
+#include "CoopCoordinatorTransfer.h"
+#include "CoopNativeWorkerLaunch.h"
 #include "CoopWorkerEndpoint.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
@@ -283,31 +284,6 @@ bool NativeCombatObserved(const fs::path& Overlay, xr_string_view Map)
 	return false;
 }
 
-struct Journal
-{
-	std::optional<TransferCommit> Last;
-
-	static TransferWriteResult Store(void* Context, const TransferCommit& Value) noexcept
-	{
-		static_cast<Journal*>(Context)->Last = Value;
-		return TransferWriteResult::Stored;
-	}
-};
-
-struct DiskCommit
-{
-	const fs::path& File;
-	xr_span<const u8> Payload;
-
-	static TransferWriteResult Store(void* Context, const TransferCommit& Value) noexcept
-	{
-		const auto& Disk = *static_cast<const DiskCommit*>(Context);
-		const TransferRecovery Recovery{Value.Subject, Value.Transfer, Value.Destination,
-			Value.Destination.Generation, Value.Arrival, Value.Snapshot};
-		return WriteTransferJournal(Disk.File, Recovery, Value, Disk.Payload);
-	}
-};
-
 class Scenario
 {
 public:
@@ -318,77 +294,73 @@ public:
 
 	void RunSplit()
 	{
-		SeedSnapshots();
 		auto Source = Start({0, 1}, "split");
 		auto Target = Start({1, 1}, "split");
-		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
-		MapTransfer Staying(Companion, {Source.Identity(), 1}, InitialSnapshot);
-		const auto StayGrant = Staying.NextCommand();
+		CoordinatorTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot, InitialPayload());
+		CoordinatorTransfer Staying(Companion, {Source.Identity(), 1}, InitialSnapshot, InitialPayload());
+		const auto StayGrant = Staying.State().NextCommand();
 		Require(StayGrant && Send(Staying, Source, WorkerOperation::Activate).Accepted, "could not place companion on source");
 		(void)Send(Moving, Source, WorkerOperation::Activate);
-		Require(Moving.Begin(1, Target.Identity(), std::numeric_limits<u32>::max()), "could not request invalid arrival fixture");
-		Require(!Send(Moving, Target, WorkerOperation::Prepare).Accepted && Moving.CanPublish(Traveller, {Source.Identity(), 1}),
+		Require(Moving.State().Begin(1, Target.Identity(), std::numeric_limits<u32>::max()), "could not request invalid arrival fixture");
+		Require(!Send(Moving, Target, WorkerOperation::Prepare).Accepted && Moving.State().CanPublish(Traveller, {Source.Identity(), 1}),
 			"invalid arrival affected the source worker");
-		Journal Store;
-		Cross(Moving, Source, Target, Store, 2);
-		const auto StillThere = Exchange(Source, *StayGrant).Reply;
-		Require(StillThere.Accepted && StillThere.Command == *StayGrant && Staying.CanPublish(Companion, StayGrant->Lease) &&
-			Store.Last && Moving.CanPublish(Traveller, Store.Last->Destination), "split workers did not retain both leases");
+		Cross(Moving, Source, Target, 2);
+		const auto StillThere = Exchange(Staying, Source, *StayGrant).Reply;
+		Require(StillThere.Accepted && StillThere.Command == *StayGrant && Staying.State().CanPublish(Companion, StayGrant->Lease) &&
+			Moving.LastCommit() && Moving.State().CanPublish(Traveller, Moving.LastCommit()->Destination), "split workers did not retain both leases");
 		std::printf("COOP-003 split source_pid=%llu target_pid=%llu\n", Pid(Source), Pid(Target));
 		if (Native && !Snapshots)
 		{
-			const auto TravellerGrant = WorkerCommand{Traveller, Store.Last->Transfer, WorkerOperation::Activate,
-				Store.Last->Destination, Store.Last->Arrival, Store.Last->Snapshot};
+			const auto TravellerGrant = WorkerCommand{Traveller, Moving.LastCommit()->Transfer, WorkerOperation::Activate,
+				Moving.LastCommit()->Destination, Moving.LastCommit()->Arrival, Moving.LastCommit()->Snapshot};
 			WaitForCombat(Source, Target);
-			Require(Exchange(Source, *StayGrant).Reply.Accepted && Exchange(Target, TravellerGrant).Reply.Accepted,
+			Require(Exchange(Staying, Source, *StayGrant).Reply.Accepted && Exchange(Moving, Target, TravellerGrant).Reply.Accepted,
 				"both split leases must stay active through autonomous combat");
 			for (const auto* Worker : {&Source, &Target})
 			{
 				std::printf("COOP-003 native combat map=%s pid=%llu\n", Maps[Worker->Identity().Map].Directory.c_str(), Pid(*Worker));
 			}
 		}
-		Cross(Moving, Target, Source, Store, 3);
+		Cross(Moving, Target, Source, 3);
 		if (Snapshots)
 		{
 			TraceSnapshot("round-trip", Source, Target);
 		}
-		Require(Moving.CommittedMap() == Source.Identity().Map && Exchange(Source, *StayGrant).Reply.Accepted, "survivors did not reunite");
+		Require(Moving.State().CommittedMap() == Source.Identity().Map && Exchange(Staying, Source, *StayGrant).Reply.Accepted, "survivors did not reunite");
 		std::puts("COOP-003 reunion passed");
 	}
 
 	void RunFailure(bool AfterCommit)
 	{
-		SeedSnapshots();
 		const char* Stage = AfterCommit ? "after" : "before";
 		auto Source = Start({0, 1}, Stage);
 		auto Target = Start({1, 1}, Stage);
-		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
-		Journal Store;
+		CoordinatorTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot, InitialPayload());
 		(void)Send(Moving, Source, WorkerOperation::Activate);
-		PrepareAndFence(Moving, Source, Target, 1);
+		const auto Frozen = PrepareAndFence(Moving, Source, Target, 1);
 		std::optional<WorkerReply> OldReply;
 		if (AfterCommit)
 		{
-			Require(Moving.Commit(Journal::Store, &Store), "could not commit transfer before fault injection");
-			const auto Grant = Moving.NextCommand();
+			Require(Moving.Commit(), "could not commit transfer before fault injection");
+			const auto Grant = Moving.State().NextCommand();
 			Require(Grant && Grant->Operation == WorkerOperation::Activate, "committed transfer did not issue destination grant");
-			OldReply = Exchange(Target, *Grant).Reply;
+			OldReply = Exchange(Moving, Target, *Grant).Reply;
 			Require(OldReply->Accepted, "destination did not activate before acknowledgement loss");
 		}
 		const auto ExitCode = Target.ForceStop(StopDeadlineMs);
-		Require(ExitCode && *ExitCode != 0 && Moving.WorkerStopped(Target.Identity()), "could not confirm the stopped destination process");
+		Require(ExitCode && *ExitCode != 0 && Moving.State().WorkerStopped(Target.Identity()), "could not confirm the stopped destination process");
 		if (AfterCommit)
 		{
 			auto Replacement = Start({1, 2}, Stage);
-			Require(Store.Last && Moving.RestoreOn(Replacement.Identity()) && !ReceiveReply(Moving, Target.Identity(), EncodeReply(*OldReply)),
+			Require(Moving.LastCommit() && Moving.State().RestoreOn(Replacement.Identity()) && !ReceiveReply(Moving.State(), Target.Identity(), EncodeReply(*OldReply)),
 				"delayed activation reply changed the replacement lease");
 			const auto Restored = Send(Moving, Replacement, WorkerOperation::Activate);
-			Require(Moving.CommittedMap() == 1 && Restored.Command.Snapshot == Store.Last->Snapshot &&
-				Restored.Command.Arrival == Maps[1].Arrival && Moving.CanPublish(Traveller, Restored.Command.Lease),
+			Require(Moving.State().CommittedMap() == 1 && Restored.Command.Snapshot == Moving.LastCommit()->Snapshot &&
+				Restored.Command.Arrival == Maps[1].Arrival && Moving.State().CanPublish(Traveller, Restored.Command.Lease),
 				"committed destination was not recovered");
 			if (Snapshots)
 			{
-				CheckRecovered(Replacement, Restored.Command);
+				CheckRecovered(Moving, Replacement, Restored.Command);
 				TraceSnapshot("after-commit", Target, Replacement);
 			}
 			std::printf("COOP-003 fault after-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=1\n",
@@ -397,12 +369,12 @@ public:
 		else
 		{
 			const auto Restored = Send(Moving, Source, WorkerOperation::Activate);
-			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == (Snapshots ? Retained[0].Reference : InitialSnapshot) &&
-				Restored.Command.Arrival == 0 && Restored.Command.Lease.Generation > 1 && Moving.CanPublish(Traveller, Restored.Command.Lease),
+			Require(!Moving.LastCommit() && Moving.State().CommittedMap() == 0 && Restored.Command.Snapshot == Frozen.FrozenSnapshot &&
+				Restored.Command.Arrival == 0 && Restored.Command.Lease.Generation > 1 && Moving.State().CanPublish(Traveller, Restored.Command.Lease),
 				"uncommitted source was not recovered");
 			if (Snapshots)
 			{
-				CheckRecovered(Source, Restored.Command);
+				CheckRecovered(Moving, Source, Restored.Command);
 				TraceSnapshot("before-commit", Target, Source);
 			}
 			std::printf("COOP-003 fault before-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=0\n",
@@ -413,27 +385,23 @@ public:
 	void WriteRestartJournal(const fs::path& File, bool AfterCommit)
 	{
 		Require(!fs::exists(File), "the restart fixture needs a new journal file");
-		SeedSnapshots();
 		const char* Stage = AfterCommit ? "restart-write-after" : "restart-write-before";
 		auto Source = Start({0, 1}, Stage);
 		auto Target = Start({1, 1}, Stage);
-		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
-		const auto Initial = Moving.RecoveryState();
-		Require(Initial && WriteTransferJournal(File, *Initial, {}, Retained[0].Payload) == TransferWriteResult::Stored,
-			"the initial survivor checkpoint must reach disk before activation");
+		CoordinatorTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot, InitialPayload(), File);
+		Require(Moving.SaveLease(), "the initial survivor checkpoint must reach disk before activation");
 		(void)Send(Moving, Source, WorkerOperation::Activate);
-		PrepareAndFence(Moving, Source, Target, 1, &File);
+		(void)PrepareAndFence(Moving, Source, Target, 1);
 		if (AfterCommit)
 		{
-			DiskCommit Disk{File, Retained[0].Payload};
-			Require(Moving.Commit(DiskCommit::Store, &Disk), "the destination commit did not reach disk");
+			Require(Moving.Commit(), "the destination commit did not reach disk");
 		}
 
 		// Stop both owned workers before exiting this coordinator at the cut point.
 		Require(Source.ForceStop(StopDeadlineMs).has_value() && Target.ForceStop(StopDeadlineMs).has_value(),
 			"the old workers must stop before another coordinator takes ownership");
 		std::printf("COOP-003 restart phase=saved cut=%s map=%u coordinator=%llu source=%llu target=%llu\n",
-			AfterCommit ? "after" : "before", Moving.CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Source), Pid(Target));
+			AfterCommit ? "after" : "before", Moving.State().CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Source), Pid(Target));
 	}
 
 	void RecoverRestartJournal(const fs::path& File, bool AfterCommit)
@@ -443,21 +411,18 @@ public:
 		Require(Saved && Saved->Commit.has_value() == AfterCommit && Saved->Recovery.Owner.Worker.Map == ExpectedMap &&
 			Saved->Recovery.Transfer == 1 && Saved->Recovery.Snapshot > InitialSnapshot,
 			"the new coordinator did not load the last owner and fenced snapshot from disk");
-		MapTransfer Moving(Saved->Recovery);
 		const auto Previous = Saved->Recovery.Owner.Worker;
 		Require(Previous.Incarnation < std::numeric_limits<u64>::max(), "saved worker incarnation is exhausted");
 		const MapWorker ReplacementIdentity{Previous.Map, Previous.Incarnation + 1};
-		Require(Moving.RestoreOn(ReplacementIdentity), "reloading the journal could not grant a replacement lease");
-		const auto Recovery = Moving.RecoveryState();
-		Require(Recovery && WriteTransferJournal(File, *Recovery, Saved->Commit, Saved->Payload) == TransferWriteResult::Stored,
-			"the replacement grant must reach disk before activation");
-		Retained[0] = {Saved->Recovery.Snapshot, std::move(Saved->Payload)};
+		CoordinatorTransfer Moving(std::move(*Saved), File);
+		Require(Moving.State().RestoreOn(ReplacementIdentity), "reloading the journal could not grant a replacement lease");
+		Require(Moving.SaveLease(), "the replacement grant must reach disk before activation");
 		auto Replacement = Start(ReplacementIdentity, AfterCommit ? "restart-read-after" : "restart-read-before");
 		const auto Restored = Send(Moving, Replacement, WorkerOperation::Activate);
-		Require(Moving.CanPublish(Traveller, Restored.Command.Lease), "the recovered worker did not acquire the new lease");
-		CheckRecovered(Replacement, Restored.Command);
+		Require(Moving.State().CanPublish(Traveller, Restored.Command.Lease), "the recovered worker did not acquire the new lease");
+		CheckRecovered(Moving, Replacement, Restored.Command);
 		std::printf("COOP-003 restart phase=recovered cut=%s map=%u coordinator=%llu worker=%llu incarnation=%llu\n",
-			AfterCommit ? "after" : "before", Moving.CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Replacement),
+			AfterCommit ? "after" : "before", Moving.State().CommittedMap(), CoopWorkerStdio::ProcessId(), Pid(Replacement),
 			static_cast<unsigned long long>(Replacement.Identity().Incarnation));
 	}
 
@@ -466,23 +431,20 @@ private:
 
 	WorkerProcess Start(MapWorker Identity, const char* Stage) const
 	{
-		const auto Index = std::to_string(Identity.Map);
-		const auto Incarnation = std::to_string(Identity.Incarnation);
 		const auto& Input = Maps[Identity.Map];
 		if (Native)
 		{
 			const auto Overlay = NativeOverlay(Stage, Identity);
 			Require(fs::create_directory(Overlay), "could not create isolated native worker overlay");
-			const auto Server = "server(" + Input.Directory + "/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)";
-			std::vector<const char*> Args{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
-				"-overlaypath", Overlay.c_str(), Snapshots ? "-coop_map_worker_transfer_probe" : "-coop_map_worker_stalker_probe"};
-			if (Snapshots && Identity.Map == 0 && xr_string_view(Stage) != "split")
-			{
-				Args.push_back("-coop_map_worker_pose_probe");
-			}
-			Args.insert(Args.end(), {"-start", Server.c_str(), nullptr});
-			return WorkerProcess(Identity, Args.data(), 5000);
+			const char* ProbeOptions[]{Snapshots ? "-coop_map_worker_transfer_probe" : "-coop_map_worker_stalker_probe",
+				"-coop_map_worker_pose_probe"};
+			const bool CheckPose = Snapshots && Identity.Map == 0 && xr_string_view(Stage) != "split";
+			const NativeWorkerLaunch Launch(Executable.c_str(), Identity, Input.Directory, Overlay.c_str(),
+				xr_span(ProbeOptions).first(CheckPose ? 2 : 1));
+			return WorkerProcess(Identity, Launch.Get(), 5000);
 		}
+		const auto Index = std::to_string(Identity.Map);
+		const auto Incarnation = std::to_string(Identity.Incarnation);
 		const char* Args[]{Executable.c_str(), Snapshots ? "--snapshot-worker" : "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
 		return WorkerProcess(Identity, Args);
 	}
@@ -502,17 +464,15 @@ private:
 		Require(false, "expected autonomous firearm damage and a scored death on each native map worker");
 	}
 
-	void SeedSnapshots()
+	SnapshotPayload InitialPayload() const
 	{
-		if (Snapshots)
+		if (!Snapshots)
 		{
-			const auto Bytes = EncodeSurvivorSnapshot(ProbeSnapshot(Native, false));
-			Require(Bytes.has_value(), "could not encode fixture survivor");
-			for (auto& Snapshot : Retained)
-			{
-				Snapshot = {InitialSnapshot, *Bytes};
-			}
+			return {};
 		}
+		auto Bytes = EncodeSurvivorSnapshot(ProbeSnapshot(Native, false));
+		Require(Bytes.has_value(), "could not encode fixture survivor");
+		return std::move(*Bytes);
 	}
 
 	std::optional<SurvivorPose> VerifyCapture(const WorkerExchange& Result) const
@@ -532,11 +492,11 @@ private:
 		return Pose;
 	}
 
-	void CheckRecovered(WorkerProcess& Process, const WorkerCommand& Grant) const
+	void CheckRecovered(const CoordinatorTransfer& Transfer, WorkerProcess& Process, const WorkerCommand& Grant) const
 	{
 		const WorkerCommand Fence{Grant.Subject, Grant.Transfer + 1, WorkerOperation::Fence, Grant.Lease, 0, 0};
-		const auto Restored = VerifyCapture(Exchange(Process, Fence));
-		const auto Source = DecodeSurvivorSnapshot(Retained[0].Payload);
+		const auto Restored = VerifyCapture(Exchange(Transfer, Process, Fence));
+		const auto Source = DecodeSurvivorSnapshot(Transfer.Snapshot());
 		if (Native && (!Source || !Source->Pose || !Restored))
 		{
 			std::puts("COOP-003 native pose phase=missing");
@@ -578,67 +538,64 @@ private:
 			Native ? "native" : "fixture", Phase, Pid(Source), Pid(Target), Native ? 3u : 300u);
 	}
 
-	WorkerExchange Exchange(WorkerProcess& Process, const WorkerCommand& Command) const
+	WorkerExchange Exchange(const CoordinatorTransfer& Transfer, WorkerProcess& Process, const WorkerCommand& Command) const
 	{
 		Require(Process.Pid() != 0, "could not start owned map worker");
 		xr_span<const u8> Payload;
 		if (Snapshots && Command.Operation == WorkerOperation::Activate)
 		{
-			const auto& Snapshot = Retained[Command.Subject == Traveller ? 0 : 1];
-			Require(Snapshot.Reference == Command.Snapshot, "no retained bytes for the requested survivor snapshot");
-			Payload = Snapshot.Payload;
+			const auto Recovery = Transfer.State().RecoveryState();
+			Require(Recovery && Recovery->Subject == Command.Subject && Recovery->Snapshot == Command.Snapshot,
+				"no retained bytes for the requested survivor snapshot");
+			Payload = Transfer.Snapshot();
 		}
 		const auto Result = Process.Exchange(Command, ExchangeDeadlineMs, Payload);
 		Require(Result && Result->Reply.Command == Command, "worker reply was missing or did not match its command");
 		return *Result;
 	}
 
-	WorkerReply Send(MapTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation, const fs::path* Disk = nullptr)
+	WorkerReply Send(CoordinatorTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation)
 	{
-		const auto Command = Transfer.NextCommand();
+		const auto Command = Transfer.State().NextCommand();
 		Require(Command && Command->Operation == Operation, "unexpected coordinator phase");
 		const auto Before = SDL_GetTicks();
-		auto Result = Exchange(Process, *Command);
+		const auto Result = Exchange(Transfer, Process, *Command);
 		if (Snapshots && Operation == WorkerOperation::Fence)
 		{
 			VerifyCapture(Result);
-			auto& Slot = Retained[Command->Subject == Traveller ? 0 : 1];
-			Require(Result.Reply.FrozenSnapshot > Slot.Reference, "a live capture must have a new snapshot reference");
-			const auto Replay = Exchange(Process, *Command);
+			const auto Replay = Exchange(Transfer, Process, *Command);
 			Require(Replay.Reply.FrozenSnapshot == Result.Reply.FrozenSnapshot && Replay.Payload == Result.Payload,
 				"repeated fence changed the captured snapshot");
-			if (Disk)
-			{
-				const auto SourceCheckpoint = Transfer.FenceRecovery(Result.Reply);
-				if (!SourceCheckpoint || WriteTransferJournal(*Disk, *SourceCheckpoint, {}, Result.Payload) != TransferWriteResult::Stored)
-				{
-					std::puts("COOP-003 restart phase=missing");
-					Require(false, "the fenced survivor and source ownership did not reach disk");
-				}
-			}
-			Slot = {Result.Reply.FrozenSnapshot, std::move(Result.Payload)};
 		}
-		Require(Transfer.AcceptReply(Result.Reply), "coordinator rejected the bound worker reply");
+		if (!Transfer.Accept(Process.Identity(), Result))
+		{
+			if (Operation == WorkerOperation::Fence)
+			{
+				std::puts("COOP-003 restart phase=missing");
+			}
+			Require(false, "coordinator rejected the bound worker reply or could not save the frozen source");
+		}
 		std::printf("COOP-003 exchange pid=%llu map=%u incarnation=%llu operation=%u elapsed_ms=%llu\n", Pid(Process),
 			Process.Identity().Map, static_cast<unsigned long long>(Process.Identity().Incarnation), static_cast<unsigned>(Operation),
 			static_cast<unsigned long long>(SDL_GetTicks() - Before));
 		return Result.Reply;
 	}
 
-	void PrepareAndFence(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id, const fs::path* Disk = nullptr)
+	WorkerReply PrepareAndFence(CoordinatorTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id)
 	{
 		Require(Source.Pid() && Target.Pid() && Source.Pid() != Target.Pid(), "maps must run in two distinct worker processes");
-		Require(Transfer.Begin(Id, Target.Identity(), Maps[Target.Identity().Map].Arrival) &&
+		Require(Transfer.State().Begin(Id, Target.Identity(), Maps[Target.Identity().Map].Arrival) &&
 			Send(Transfer, Target, WorkerOperation::Prepare).Accepted, "target arrival could not be prepared");
-		(void)Send(Transfer, Source, WorkerOperation::Fence, Disk);
-		Require(Transfer.Phase() == TransferPhase::AwaitingCommit && Transfer.CommittedMap() == Source.Identity().Map,
+		const auto Frozen = Send(Transfer, Source, WorkerOperation::Fence);
+		Require(Transfer.State().Phase() == TransferPhase::AwaitingCommit && Transfer.State().CommittedMap() == Source.Identity().Map,
 			"source did not fence before ownership commit");
+		return Frozen;
 	}
 
-	void Cross(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, Journal& Store, u64 Id)
+	void Cross(CoordinatorTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id)
 	{
 		PrepareAndFence(Transfer, Source, Target, Id);
-		Require(Transfer.Commit(Journal::Store, &Store), "could not commit transfer");
+		Require(Transfer.Commit(), "could not commit transfer");
 		(void)Send(Transfer, Target, WorkerOperation::Activate);
 	}
 
@@ -646,12 +603,6 @@ private:
 	xr_array<MapInput, 2> Maps;
 	bool Native;
 	bool Snapshots;
-	struct RetainedSnapshot
-	{
-		u64 Reference = 0;
-		SnapshotPayload Payload;
-	};
-	xr_array<RetainedSnapshot, 2> Retained;
 };
 }
 

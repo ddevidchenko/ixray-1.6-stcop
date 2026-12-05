@@ -327,6 +327,10 @@ function WeatherManager:advance_weather_minute()
 	end
 end
 
+function get_worker_emission_shelter_config()
+	return [[misc\surge_manager.ltx]]
+end
+
 function get_worker_emission_policy()
 	local map = level.name()
 	if map ~= "zaton" and map ~= "jupiter" and map ~= "pripyat" then

@@ -252,6 +252,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker emissions publish warning, impact and recovery phases.** The worker enters warning when its weather effect is accepted and advances through all three phases on unscaled simulation ticks. The phase is available to same-tick decisions and Lua. The next game-time countdown begins after recovery and the emission’s own playback have ended. Portable tests cover exact deadlines, pauses, catch-up, clock changes and playback replacement. Native verification remains pending at W3. [Emission phases](../../src/xrGame/Multiplayer/WorkerEmissionScheduler.h) [Lua phase read](../../src/xrGame/level_script.cpp)
 
+**COOP-004 workers can query emission shelter at a world position.** Call of Pripyat and Call of Chernobyl declare an authored shelter list. The worker admits unconditional entries and checks the live restrictor shapes on its own map. Overlapping shelters qualify if any eligible shape contains the point. Story-dependent entries need a worker-safe policy before they can qualify. Portable tests cover independent queries, overlap, map unload and ID reuse. Native shape verification remains pending at W3. [Worker query](../../src/xrGame/Level_worker_shelters.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerEmissionShelterTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

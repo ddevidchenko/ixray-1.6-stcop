@@ -335,6 +335,8 @@ protected:
 		shared_str NightEffect;
 	};
 	std::optional<WorkerEmission> Emission;
+	xr_hash_set<shared_str> WorkerEmissionShelterNames;
+	bool LoadWorkerEmissionShelters();
 	bool PrepareWorkerEmission();
 	void AdvanceWorkerEmission(u64 Tick);
 	[[nodiscard]] bool AdvanceWorkerFrame();
@@ -481,6 +483,7 @@ public:
 	game_GameState* SimulationGame() const;
 	bool IsStandaloneMapWorker() const { return MapWorkerStartup; }
 	[[nodiscard]] Multiplayer::WorkerEmissionPhase GetWorkerEmissionPhase() const noexcept;
+	[[nodiscard]] bool IsInWorkerEmissionShelter(const Fvector& Position);
 	[[nodiscard]] Multiplayer::PerceptionClock WorkerPerceptionClock() const noexcept;
 	bool UsesFixedTickSoundDispatch() const noexcept override { return IsStandaloneMapWorker(); }
 	ALife::_TIME_ID GetStartGameTime();

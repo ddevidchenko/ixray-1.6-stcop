@@ -118,6 +118,10 @@ bool CLevel::PrepareMapWorkerLevel()
 		Msg("! Invalid worker emission policy");
 		return false;
 	}
+	if (!LoadWorkerEmissionShelters())
+	{
+		Msg("! Could not load the worker emission shelter catalog for map %s", map_data.m_name.c_str());
+	}
 	Objects.Load();
 	return true;
 }

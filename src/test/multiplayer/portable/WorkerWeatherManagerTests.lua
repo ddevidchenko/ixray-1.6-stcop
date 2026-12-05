@@ -155,6 +155,13 @@ if cs or soc then
 end
 
 if cop or coc then
+	env.db = setmetatable({}, {__index = forbidden, __newindex = forbidden})
+	env.has_alife_info = forbidden
+	local shelter_config = assert(env.get_worker_emission_shelter_config, "missing worker shelter catalog policy")
+	expect(shelter_config(), [[misc\surge_manager.ltx]], "the worker uses the authored shelter catalog")
+	clock.emissions_disabled = true
+	expect(shelter_config(), [[misc\surge_manager.ltx]], "geometry stays available when automatic emissions are disabled")
+	clock.emissions_disabled = false
 	clock.map = "zaton"
 	local policy = assert(env.get_worker_emission_policy(), "outdoor map should supply an emission policy")
 	expect(policy.initial_min, (coc and 24 or 2) * 3600, "initial game-time delay")
@@ -182,4 +189,5 @@ if cop or coc then
 	expect(env.get_worker_emission_policy(), nil, "excluded maps have no recurring emissions")
 else
 	expect(env.get_worker_emission_policy, nil, "story-driven packs have no default worker schedule")
+	expect(env.get_worker_emission_shelter_config, nil, "story-driven packs do not declare a worker shelter catalog")
 end

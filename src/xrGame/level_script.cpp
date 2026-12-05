@@ -283,6 +283,11 @@ const char* GetWorkerEmissionPhaseName()
 	return Multiplayer::WorkerEmissionPhaseName(Phase);
 }
 
+bool IsInWorkerEmissionShelter(const Fvector& Position)
+{
+	return g_pGameLevel && Level().IsInWorkerEmissionShelter(Position);
+}
+
 float get_weather_game_time()
 {
 	if (g_pGameLevel && Level().IsStandaloneMapWorker() && Level().SimulationGame())
@@ -1982,6 +1987,7 @@ void CLevel::script_register(lua_State *L)
 		def("get_weather_game_time", get_weather_game_time),
 		def("get_worker_simulation_time", GetWorkerSimulationTime),
 		def("get_worker_emission_phase", GetWorkerEmissionPhaseName),
+		def("is_in_worker_emission_shelter", IsInWorkerEmissionShelter),
 		def("get_past_wdesc_execution_time", get_past_wdesc_execution_time),
 		def("get_next_wdesc_execution_time", get_next_wdesc_execution_time),
 		def("get_past_weather", get_past_wdesc),

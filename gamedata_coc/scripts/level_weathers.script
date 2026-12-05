@@ -620,6 +620,10 @@ function WeatherManager:save(F)
 	set_save_marker(F, "save", true, "WeatherManager")
 end
 
+function get_worker_emission_shelter_config()
+	return [[misc\surge_manager.ltx]]
+end
+
 function get_worker_emission_policy()
 	local map = level.name()
 	if map == "l11_hospital" or map == "l13_generators" or

@@ -55,6 +55,7 @@ public:
 
 	xr_string(const char* Str);
 	xr_string(const char* Str, u32 Size);
+	explicit xr_string(xr_string_view View) : Super(View) {}
 	xr_string(Super&& other);
 
 	xr_string& operator=(const char* Str);

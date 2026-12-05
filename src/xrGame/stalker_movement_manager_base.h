@@ -111,6 +111,7 @@ private:
 protected:
 	void OnArenaStanceChanged() override;
 	float ArenaCrouchSpeed() const override;
+	void FaceArenaClimbHead(float Yaw) override;
 			void	update							(stalker_movement_params& movement_params);
 
 private:

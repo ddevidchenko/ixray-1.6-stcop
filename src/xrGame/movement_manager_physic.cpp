@@ -8,6 +8,7 @@
 
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "movement_manager_space.h"
 #include "Multiplayer/WorkerFixedTickDriver.h"
 #include "Multiplayer/WorkerStalkerSteering.h"
 #include "ai_space.h"
@@ -108,7 +109,7 @@ bool CMovementManager::move_along_path		() const
 //	if (path_completed())
 //		return			(true);
 
-	if (UsesArenaMovement() && m_path_type == ePathTypeLevelPath && !detail().actual())
+	if (UsesArenaMovement() && m_path_type == MovementManager::ePathTypeLevelPath && !detail().actual())
 	{
 		return false;
 	}
@@ -250,7 +251,7 @@ void CMovementManager::TraceArenaWalk(bool DirectPlacement)
 
 bool CMovementManager::WorkerRouteReady() const
 {
-	return m_path_type != ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
+	return m_path_type != MovementManager::ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
 }
 
 bool CMovementManager::StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority)

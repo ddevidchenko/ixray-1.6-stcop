@@ -1326,6 +1326,8 @@ void CAI_Stalker::FinishWorkerStalkerTurn(u32 Elapsed)
 void CAI_Stalker::FinishScheduledUpdate(u32 DT, bool HasAuthority)
 {
 	const float dt = static_cast<float>(DT) / 1000.f;
+	// The network update records the position the stalker had before this update moved it.
+	const Fvector StartPosition = Position();
 	inherited::inherited::shedule_Update(DT);
 
 	if (HasAuthority)
@@ -1376,7 +1378,7 @@ void CAI_Stalker::FinishScheduledUpdate(u32 DT, bool HasAuthority)
 			uNext.dwTimeStamp = Level().timeServer();
 			uNext.o_model = movement().m_body.current.yaw;
 			uNext.o_torso = movement().m_head.current;
-			uNext.p_pos = vNewPosition;
+			uNext.p_pos = StartPosition;
 			uNext.fHealth = GetfHealth();
 			NET.push_back(uNext);
 		}
@@ -1385,7 +1387,7 @@ void CAI_Stalker::FinishScheduledUpdate(u32 DT, bool HasAuthority)
 			uNext.dwTimeStamp = Level().timeServer();
 			uNext.o_model = movement().m_body.current.yaw;
 			uNext.o_torso = movement().m_head.current;
-			uNext.p_pos = vNewPosition;
+			uNext.p_pos = StartPosition;
 			uNext.fHealth = GetfHealth();
 			NET.push_back(uNext);
 		}

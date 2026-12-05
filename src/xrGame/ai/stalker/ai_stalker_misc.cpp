@@ -102,7 +102,7 @@ ALife::ERelationType CAI_Stalker::tfGetRelationType	(const CEntityAlive *tpEntit
 		return ALife::eRelationTypeDummy;
 	}
 	CEntityAlive* EAO = const_cast<CEntityAlive*>(tpEntityAlive);
-	if (EAO->cast_actor() && Level().GameID() == eGameIDDeathmatch && Multiplayer::LocalBotMatch::IsReusableStalker(*cNameSect()))
+	if (EAO->cast_actor() && GameID() == eGameIDDeathmatch && Multiplayer::LocalBotMatch::IsReusableStalker(*cNameSect()))
 	{
 		return ALife::eRelationTypeEnemy;
 	}

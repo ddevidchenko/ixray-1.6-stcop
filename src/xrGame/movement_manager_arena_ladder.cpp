@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "movement_manager_space.h"
 #include "Multiplayer/ArenaLadderNavigation.h"
 #include "CharacterPhysicsSupport.h"
 #include "ClimableObject.h"
@@ -163,7 +164,7 @@ void CMovementManager::InvalidateArenaRoute()
 	level_path().make_inactual();
 	detail().make_inactual();
 	clear_path();
-	if (m_path_type == ePathTypeLevelPath)
+	if (m_path_type == MovementManager::ePathTypeLevelPath)
 	{
 		m_path_state = ePathStateBuildLevelPath;
 	}
@@ -200,7 +201,7 @@ bool CMovementManager::MoveArenaLadder(CPHMovementControl& Physics, Fvector& Pos
 {
 	const bool Traversing = IsTraversing(ArenaLadder.Motor.State());
 	if (!Traversing && !ArenaLadder.Recovering &&
-		(ArenaLadder.NextLink == NoLink || !ArenaWalkFinished || m_path_type != ePathTypeLevelPath ||
+		(ArenaLadder.NextLink == NoLink || !ArenaWalkFinished || m_path_type != MovementManager::ePathTypeLevelPath ||
 		m_path_state != ePathStatePathVerification || !level_path().actual() || !enabled()))
 	{
 		return false;
@@ -364,8 +365,9 @@ bool CMovementManager::MoveArenaLadder(CPHMovementControl& Physics, Fvector& Pos
 		Fvector().sub(Position, ArenaLadder.PhaseStart).dotproduct(PhaseDisplacement) / Length : 0.f;
 	ArenaLadder.Presentation = Multiplayer::ArenaStalkerPose::Measure(Current, Edge.Travel, Travel, Length);
 	const float Facing = -ArenaLadder.Facing.getH();
-	m_body.current.yaw = m_body.target.yaw = m_head.current.yaw = m_head.target.yaw = Facing;
-	m_body.current.pitch = m_body.target.pitch = m_head.current.pitch = m_head.target.pitch = 0.f;
+	m_body.current.yaw = m_body.target.yaw = Facing;
+	m_body.current.pitch = m_body.target.pitch = 0.f;
+	FaceArenaClimbHead(Facing);
 	if (Current == Phase::Settle)
 	{
 		Drive(Stop);

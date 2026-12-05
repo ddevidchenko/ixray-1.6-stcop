@@ -260,6 +260,10 @@ if (NOT IXRAY_UNITYBUILD AND WIN32)
 
 	file(GLOB_RECURSE GAME_SOURCE_ALL_C_FILES "*.c" "../xrGameSpy/gamespy/md5c.c")
 	set_source_files_properties(${GAME_SOURCE_ALL_C_FILES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
+	# Portable sources shared with xrNetServer and the portable tests do not include the xrGame header.
+	set_source_files_properties(../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES}
+		Multiplayer/CoopActorControls.cpp Multiplayer/ArenaNavigationPackage.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 file(GLOB_RECURSE GAME_SOURCE_PCH_FILES "stdafx.*")

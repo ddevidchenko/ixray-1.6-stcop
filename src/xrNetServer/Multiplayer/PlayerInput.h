@@ -75,7 +75,20 @@ struct InputAction
 	InputActionKind Kind;
 	u8 Parameter;
 
-	[[nodiscard]] bool IsValid() const noexcept;
+	[[nodiscard]] bool IsValid() const noexcept
+	{
+		switch (Kind)
+		{
+			case InputActionKind::FirePress:
+			case InputActionKind::Reload:
+			case InputActionKind::Interact:
+			case InputActionKind::Jump:
+				return Parameter == 0;
+			case InputActionKind::Equip:
+				return Parameter < 32;
+		}
+		return false;
+	}
 	bool operator==(const InputAction&) const = default;
 };
 

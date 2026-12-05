@@ -1,8 +1,10 @@
 #include "StdAfx.h"
 #include "Actor.h"
+#include "ActorEffector.h"
 #include "Level.h"
 #include "../xrEngine/CameraBase.h"
 #include "../xrEngine/CameraManager.h"
+#include "../xrPhysics/phvalide.h"
 #include "../xrNetServer/Multiplayer/CombatantSnapshot.h"
 
 #include <cmath>

@@ -207,10 +207,11 @@ public:
 	virtual	const MonsterSpace::SBoneRotation &head_orientation	() const;
 	
 protected:
-	[[nodiscard]] bool UsesWorkerStalkerSteering();
 	void UpdateMovementAnimation();
 
 public:
+	// True when the map worker owns this stalker's steering and route preparation.
+	[[nodiscard]] bool UsesWorkerStalkerSteering();
 	virtual void				UpdatePositionAnimation	();
 	virtual void				set_ready_to_save		();
 	virtual CPhysicsShellHolder*cast_physics_shell_holder	()	{return this;}

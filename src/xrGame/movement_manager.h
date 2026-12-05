@@ -229,6 +229,8 @@ protected:
 	bool WorkerRouteSpeculative = false;
 	virtual void OnArenaStanceChanged() {}
 	virtual float ArenaCrouchSpeed() const { return 0.f; }
+	// Turns the head with the body while a ladder phase holds the facing.
+	virtual void FaceArenaClimbHead(float) {}
 	virtual bool RouteDoorReady(float) { return true; }
 	virtual bool CanFollowRoute(CPHMovementControl&, u32, const obstacles_query* = nullptr) { return true; }
 	[[nodiscard]] bool WorkerDoorOpenedForRoute() const { return WorkerRouteDoorReady; }

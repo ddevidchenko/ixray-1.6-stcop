@@ -296,6 +296,8 @@ protected:
 	bool OpenServerAdmission();
 	bool FinishMapWorkerStartup();
 	bool PrepareMapWorkerLevel();
+	// Loads the map's uncompressed level.game patrols into the AI space before the worker starts.
+	static void LoadWorkerPatrolPaths(const char* Map);
 	struct ClientMapOptions
 	{
 		bool ReusePreparedPhysics = false;

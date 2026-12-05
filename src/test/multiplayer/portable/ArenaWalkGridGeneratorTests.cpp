@@ -302,9 +302,9 @@ bool CheckStepClearance()
 	auto Corridor = Settings;
 	Corridor.Arena.Maximum.Z = 1;
 	Corridor.Steps = {.25f, .25f};
-	constexpr Point Lower[]{{1, 0, 0}};
-	constexpr Point Upper[]{{2, .25f, 0}};
-	constexpr Point Both[]{Lower[0], Upper[0]};
+	static constexpr Point Lower[]{{1, 0, 0}};
+	static constexpr Point Upper[]{{2, .25f, 0}};
+	static constexpr Point Both[]{Lower[0], Upper[0]};
 	const auto DeniesCrossing = [&](xr_span<const Triangle> Scene, xr_span<const WorldBox> Excluded = {})
 	{
 		const auto Isolated = Generate(Scene, Materials, Corridor, Both, {}, Excluded);
@@ -434,9 +434,9 @@ bool CheckRampTransitions()
 bool CheckRampSweep()
 {
 	auto Corridor = RampCorridor();
-	constexpr Point Flat[]{{1, 0, 0}};
-	constexpr Point Slope[]{{2, .25f, 0}};
-	constexpr Point Both[]{Flat[0], Slope[0]};
+	static constexpr Point Flat[]{{1, 0, 0}};
+	static constexpr Point Slope[]{{2, .25f, 0}};
+	static constexpr Point Both[]{Flat[0], Slope[0]};
 	const auto DeniesCrossing = [&](xr_span<const Triangle> Scene, xr_span<const WorldBox> Excluded = {})
 	{
 		const auto Isolated = Generate(Scene, Materials, Corridor, Both, {}, Excluded);
@@ -560,8 +560,8 @@ bool CheckRampBends()
 bool CheckRampBendClearance()
 {
 	const auto Corridor = RampCorridor();
-	constexpr Point Before[]{{1, -.125f, 0}}, After[]{{2, .25f, 0}};
-	constexpr Point Both[]{Before[0], After[0]};
+	static constexpr Point Before[]{{1, -.125f, 0}}, After[]{{2, .25f, 0}};
+	static constexpr Point Both[]{Before[0], After[0]};
 	const auto DeniesCrossing = [&](xr_span<const Triangle> Scene, xr_span<const WorldBox> Excluded = {})
 	{
 		const auto Resting = Generate(Scene, Materials, Corridor, Both, {}, Excluded);

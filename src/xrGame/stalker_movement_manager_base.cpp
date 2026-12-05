@@ -587,6 +587,12 @@ float stalker_movement_manager_base::ArenaCrouchSpeed() const
 	return std::abs(m_velocities->velocity(eMentalStateDanger, eBodyStateCrouch, eMovementTypeWalk, eMovementDirectionForward));
 }
 
+void stalker_movement_manager_base::FaceArenaClimbHead(float Yaw)
+{
+	m_head.current.yaw = m_head.target.yaw = Yaw;
+	m_head.current.pitch = m_head.target.pitch = 0.f;
+}
+
 void stalker_movement_manager_base::update	(u32 time_delta)
 {
 	VERIFY						((m_target.m_mental_state != eMentalStateFree) || (m_target.m_body_state != eBodyStateCrouch));

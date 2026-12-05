@@ -1,9 +1,11 @@
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "movement_manager_space.h"
 #include "Multiplayer/ArenaLadderNavigation.h"
 #include "Creature.h"
 #include "PHMovementControl.h"
 #include "ai_space.h"
+#include "ai_object_location.h"
 #include "detail_path_manager.h"
 #include "level_path_manager.h"
 #include "restricted_object.h"
@@ -26,7 +28,7 @@ bool CMovementManager::MoveArenaStance(CPHMovementControl& Physics, Fvector& Pos
 	}
 	const auto* Links = ai().ArenaLadderLinks();
 	if (!Links || Links->Generation() != ArenaLadder.MapGeneration || !enabled() || !actual() ||
-		m_path_type != ePathTypeLevelPath || m_path_state != ePathStatePathVerification ||
+		m_path_type != MovementManager::ePathTypeLevelPath || m_path_state != ePathStatePathVerification ||
 		!level_path().actual() || !detail().actual() || !Physics.CanDriveArenaCharacter() ||
 		Physics.PhysicsOnlyMode() || object().animation_movement_controlled())
 	{
@@ -107,7 +109,7 @@ void CMovementManager::MoveArenaWalk(CPHMovementControl& Physics, Fvector& Posit
 
 	const auto& Path = detail().path();
 	Fvector Velocity = Fvector().set(0.f, 0.f, 0.f);
-	if (enabled() && actual() && m_path_type == ePathTypeLevelPath && m_path_state == ePathStatePathVerification &&
+	if (enabled() && actual() && m_path_type == MovementManager::ePathTypeLevelPath && m_path_state == ePathStatePathVerification &&
 		level_path().actual() && detail().actual() && !ArenaWalkFinished && ArenaNextWaypoint < Path.size())
 	{
 		float Speed = std::abs(old_desirable_speed());

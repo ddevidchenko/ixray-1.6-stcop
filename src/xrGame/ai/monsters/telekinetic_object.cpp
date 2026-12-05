@@ -804,7 +804,7 @@ void STelekineticWeaponObject::try_shoot()
 		{
 			if (weapon->IsGrenadeMode())
 			{
-				weapon->cast_weapon_magazined_w_grenade()->state_Fire(Device.fTimeDelta);
+				weapon->cast_weapon_magazined_w_grenade()->state_Fire(Device.fTimeDelta, nullptr);
 				weapon_end_shooting();
 				return;
 			}

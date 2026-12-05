@@ -87,9 +87,7 @@ bool CLevel::PrepareDedicatedArena(const GameDescriptionData& Description)
 	return true;
 }
 
-namespace
-{
-void LoadWorkerPatrolPaths(const char* Map)
+void CLevel::LoadWorkerPatrolPaths(const char* Map)
 {
 	using namespace Multiplayer::WorkerPatrolFile;
 	static_assert(RegistryChunk == (WAY_PATROLPATH_CHUNK) && Version == WAYOBJECT_VERSION &&
@@ -116,7 +114,6 @@ void LoadWorkerPatrolPaths(const char* Map)
 	{
 		Msg("! Map worker patrols: map=%s level.game has %s patrol data", Map, Result == Status::Compressed ? "compressed" : "invalid");
 	}
-}
 }
 
 bool CLevel::PrepareMapWorkerLevel()

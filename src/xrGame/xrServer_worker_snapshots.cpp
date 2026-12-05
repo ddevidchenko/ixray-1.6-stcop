@@ -2,6 +2,7 @@
 #include "xrServer.h"
 #include "Level.h"
 #include "Actor.h"
+#include "ActorCondition.h"
 #include "Inventory.h"
 #include "WeaponMagazined.h"
 #include "WeaponAmmo.h"
@@ -384,7 +385,7 @@ bool xrServer::RestoreWorkerSurvivor(Multiplayer::WorkerCombatant Actor, xr_span
 		}
 	}
 
-	if (Snapshot->Health > Body->m_entity_condition->GetMaxHealth())
+	if (Snapshot->Health > Body->conditions().GetMaxHealth())
 	{
 		return false;
 	}

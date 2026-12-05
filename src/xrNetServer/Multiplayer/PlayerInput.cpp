@@ -3,21 +3,6 @@
 
 namespace Multiplayer
 {
-bool InputAction::IsValid() const noexcept
-{
-	switch (Kind)
-	{
-		case InputActionKind::FirePress:
-		case InputActionKind::Reload:
-		case InputActionKind::Interact:
-		case InputActionKind::Jump:
-			return Parameter == 0;
-		case InputActionKind::Equip:
-			return Parameter < 32;
-	}
-	return false;
-}
-
 namespace Wire
 {
 constexpr std::size_t InputHeaderSize = sizeof(u16) + 2 * sizeof(u32) + 2 * sizeof(u8);

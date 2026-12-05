@@ -1,4 +1,4 @@
-#include "../StdAfx.h"
+#include "StdAfx.h"
 #include "CoopActorInput.h"
 #include "../../xrEngine/xr_level_controller.h"
 

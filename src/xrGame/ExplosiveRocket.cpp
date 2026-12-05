@@ -115,7 +115,7 @@ void CExplosiveRocket::SetWorkerLaunchParams(const Fmatrix& Pose, const Fvector&
 Multiplayer::Coop::WorkerProjectileImpact CExplosiveRocket::SampleWorkerFuse()
 {
 	Fmatrix Solved = XFORM();
-	if (const auto* Shell = PPhysicsShell())
+	if (auto* Shell = PPhysicsShell())
 	{
 		Shell->GetGlobalTransformDynamic(&Solved);
 	}

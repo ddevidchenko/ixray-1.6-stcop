@@ -3,6 +3,7 @@
 #include "Actor.h"
 #include "Inventory.h"
 #include "Level.h"
+#include "RocketLauncher.h"
 #include "ai/stalker/ai_stalker.h"
 #include "xrServer.h"
 
@@ -37,18 +38,23 @@ bool CWeaponMagazined::SupportsWorkerCartridge() noexcept
 	return SupportsPrimaryWorkerCartridge() && !(cast_weapon_bm16() && GetQueueSize() == 2);
 }
 
-bool CWeaponMagazined::UsesWorkerStalkerCartridges() noexcept
+bool CWeaponMagazined::IsWorkerLauncherMode() noexcept
+{
+	return IsGrenadeMode() || cast_weapon_rg6() || cast_weapon_rpg7();
+}
+
+bool CWeaponMagazined::UsesWorkerStalkerFirearm() noexcept
 {
 	auto* Parent = H_Parent();
 	const auto* Stalker = Parent ? Parent->cast_stalker() : nullptr;
-	return Stalker && Multiplayer::Coop::UsesWorkerStalkerCartridges(Level().IsStandaloneMapWorker(),
+	return Stalker && Multiplayer::Coop::UsesWorkerStalkerFirearm(Level().IsStandaloneMapWorker(),
 		Multiplayer::ResolveStalkerRole(OnServer(), Stalker->Local()), OnServer() && Local(),
-		SupportsPrimaryWorkerCartridge());
+		SupportsPrimaryWorkerCartridge() || IsWorkerLauncherMode());
 }
 
 bool CWeaponMagazined::ReadyAfterRecharge() noexcept
 {
-	if (!UsesWorkerStalkerCartridges())
+	if (!UsesWorkerStalkerFirearm())
 	{
 		return Device.GetTimeDeltaSafe(m_iLastShotTime) >= std::floor(m_fLastRechargeTime * 1000.0f);
 	}
@@ -99,7 +105,9 @@ void CWeaponMagazined::ReleaseWorkerFirearm(const WorkerFirearmBinding& Binding)
 
 void CWeaponMagazined::ReleaseWorkerFirearm() noexcept
 {
-	WorkerStalkerCartridges.Reset();
+	WorkerStalkerFirearm.Reset();
+	WorkerProjectileSample.reset();
+	WorkerSampledLauncher = false;
 	PreviousWorkerBulletTick.reset();
 	if (WorkerFirearm)
 	{
@@ -117,7 +125,7 @@ void CWeaponMagazined::OnH_B_Independent(bool JustBeforeDestroy)
 void CWeaponMagazined::CaptureWorkerStalkerMuzzle(const Multiplayer::AuthoritativeMap& Authority,
 	const WorkerFirearmBinding& Binding, u64 Tick, const Fmatrix& SolvedOwnerPose, CAI_Stalker& Shooter) noexcept
 {
-	if (!UsesWorkerStalkerCartridges() || &Shooter != H_Parent() || !IsWorkerFirearmCurrent(Binding) ||
+	if (!UsesWorkerStalkerFirearm() || &Shooter != H_Parent() || !IsWorkerFirearmCurrent(Binding) ||
 		!UpdateWeaponAttachment(&SolvedOwnerPose))
 	{
 		return;
@@ -125,23 +133,120 @@ void CWeaponMagazined::CaptureWorkerStalkerMuzzle(const Multiplayer::Authoritati
 
 	// Scripted aim and shot effects can query the native fire dependencies.
 	UpdateWorldFireDependencies(XFORM());
-	const Fvector Origin = get_LastFP();
+	const bool Launcher = IsWorkerLauncherMode();
+	const Fvector Origin = IsGrenadeMode() ? get_LastFP2() : get_LastFP();
 	Fvector LegacyOrigin = Origin;
 	Fvector Direction = XFORM().k;
 	Shooter.g_fireParams(this, LegacyOrigin, Direction);
-	(void)WorkerStalkerCartridges.CapturePose(Authority,
-		{Tick, Binding, {Origin.x, Origin.y, Origin.z}, {Direction.x, Direction.y, Direction.z}}, *this);
+	if (WorkerStalkerFirearm.CapturePose(Authority,
+		{Tick, Binding, {Origin.x, Origin.y, Origin.z}, {Direction.x, Direction.y, Direction.z}}, *this))
+	{
+		WorkerSampledLauncher = Launcher;
+		WorkerProjectileSample = Launcher ? Level().Server->SampleWorkerProjectile(*this, Tick) : std::nullopt;
+	}
 }
 
-void CWeaponMagazined::RunWorkerStalkerCartridges(const Multiplayer::AuthoritativeMap& Authority,
+void CWeaponMagazined::RunWorkerStalkerFirearm(const Multiplayer::AuthoritativeMap& Authority,
 	const WorkerFirearmBinding& Binding) noexcept
 {
-	(void)WorkerStalkerCartridges.RunWeapons(Authority, Binding, IsWorking());
+	(void)WorkerStalkerFirearm.RunWeapons(Authority, Binding, IsWorking());
 }
 
-ActionDecision CWeaponMagazined::AdvanceWorkerStalkerCartridges(const WorkerFirearmStep& Step) noexcept
+bool CWeaponMagazined::CanSpendWorkerProjectile() const noexcept
+{
+	return !IsMisfire() && AmmoElapsed.MagazineElapsed > 0 &&
+		m_magazine.size() == static_cast<std::size_t>(AmmoElapsed.MagazineElapsed) &&
+		(IsGrenadeMode() || m_magazine.back().bullet_material_idx != u16(-1));
+}
+
+void CWeaponMagazined::SpendWorkerProjectile(const Fvector& Origin, const Fvector& Direction)
+{
+	if (m_iShotNum < std::numeric_limits<int>::max())
+	{
+		++m_iShotNum;
+	}
+	if (IsGrenadeMode())
+	{
+		m_magazine.pop_back();
+		--AmmoElapsed.MagazineElapsed;
+	}
+	else
+	{
+		inherited::FireTrace(Origin, Direction);
+	}
+}
+
+void CWeaponMagazined::OnWorkerProjectileLaunched()
+{
+	OnShot();
+}
+
+ActionDecision CWeaponMagazined::AdvanceWorkerLauncher(const WorkerFirearmStep& Step)
+{
+	const float Delta = std::chrono::duration<f32>(Step.TickDuration).count();
+	fShotTimeCounter = std::max(-Delta, fShotTimeCounter - Delta);
+	if (fShotTimeCounter > 0.f)
+	{
+		return {true};
+	}
+	if (!AmmoElapsed.MagazineElapsed || (!IsWorking() && !m_bFireSingleShot) ||
+		m_bNeedPumpState || (m_iQueueSize > 0 && m_iShotNum >= m_iQueueSize))
+	{
+		if (!AmmoElapsed.MagazineElapsed && !IsGrenadeMode())
+		{
+			OnMagazineEmpty();
+		}
+		StopShooting();
+		return {true};
+	}
+
+	const auto& Pose = Step.Pose;
+	const auto Origin = Fvector().set(Pose.Origin[0], Pose.Origin[1], Pose.Origin[2]);
+	const auto Direction = Fvector().set(Pose.Direction[0], Pose.Direction[1], Pose.Direction[2]);
+	if (H_Parent()->cast_stalker()->WouldHitFriendly(Origin, Direction, CWeapon::GetFireDispersion(true, true)))
+	{
+		m_bFireSingleShot = false;
+		StopShooting();
+		return RejectMagazineFire(WorkerMagazineFireError::Blocked);
+	}
+
+	const int PreviousRounds = m_iShotNum;
+	if (!WorkerProjectileSample || !Level().Server->CommitWorkerProjectile(*this, *WorkerProjectileSample, Origin, Direction))
+	{
+		fShotTimeCounter = 0.f;
+		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);
+	}
+
+	PreviousWorkerBulletTick = Pose.Tick;
+	m_bFireSingleShot = false;
+	ApplyCartridgeInterval(PreviousRounds);
+	m_bStopedAfterQueueFired = m_iQueueSize > 0 && m_iShotNum >= m_iQueueSize;
+	OnWorkerProjectileLaunched();
+
+	if (cast_weapon_rg6() && infinite_fire() && AmmoType.MagazineType < m_ammoTypes.size())
+	{
+		const shared_str Section = READ_IF_EXISTS(pSettings, r_string, m_ammoTypes[AmmoType.MagazineType].c_str(),
+			"fake_grenade_name", nullptr);
+		if (Section.size())
+		{
+			cast_rocket_launcher()->SpawnRocket(Section, this);
+		}
+	}
+	if (IsGrenadeMode() || cast_weapon_rpg7())
+	{
+		StopShooting();
+	}
+	return {true};
+}
+
+ActionDecision CWeaponMagazined::AdvanceWorkerStalkerFirearm(const WorkerFirearmStep& Step) noexcept
 {
 	if (WorkerBulletTick || !IsWorkerFirearmCurrent(Step.Intent.Binding))
+	{
+		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);
+	}
+
+	if (WorkerSampledLauncher != IsWorkerLauncherMode())
 	{
 		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);
 	}
@@ -154,20 +259,25 @@ ActionDecision CWeaponMagazined::AdvanceWorkerStalkerCartridges(const WorkerFire
 	}
 
 	const auto& Pose = Step.Pose;
+	WorkerBulletTick = Pose.Tick;
+	const xr_scope_exit FinishPass([&] { WorkerBulletTick.reset(); });
+	if (WorkerSampledLauncher && GetState() == eFire && GetNextState() == eFire)
+	{
+		return AdvanceWorkerLauncher(Step);
+	}
+
 	const CartridgeAim Aim{
 		Fvector().set(Pose.Origin[0], Pose.Origin[1], Pose.Origin[2]),
 		Fvector().set(Pose.Direction[0], Pose.Direction[1], Pose.Direction[2])};
-	WorkerBulletTick = Pose.Tick;
-	const xr_scope_exit FinishPass([&] { WorkerBulletTick.reset(); });
 	AdvanceCartridgeState(std::chrono::duration<f32>(Step.TickDuration).count(), &Aim);
 	return {true};
 }
 
 ActionDecision CWeaponMagazined::Advance(const WorkerFirearmStep& Step) noexcept
 {
-	if (UsesWorkerStalkerCartridges())
+	if (UsesWorkerStalkerFirearm())
 	{
-		return AdvanceWorkerStalkerCartridges(Step);
+		return AdvanceWorkerStalkerFirearm(Step);
 	}
 	if (!WorkerFirearm || WorkerBulletTick || !IsWorkerFirearmCurrent(WorkerFirearm->GetBinding()))
 	{

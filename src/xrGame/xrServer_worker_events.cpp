@@ -78,6 +78,7 @@ bool xrServer::ApplyWorkerBoundary()
 
 bool xrServer::ResolveWorkerCombat()
 {
+	ResolveWorkerProjectiles();
 	return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::Combat);
 }
 

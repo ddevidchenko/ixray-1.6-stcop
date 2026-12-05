@@ -17,6 +17,10 @@ public:
 	void SpawnRocket(const shared_str& rocket_section, CGameObject* parent_rocket_launcher);
 	void LaunchRocket(const Fmatrix& xform, const Fvector& vel, const Fvector& angular_vel);
 
+	[[nodiscard]] CCustomRocket* LoadedWorkerProjectile(const CGameObject& Launcher) noexcept;
+	[[nodiscard]] float WorkerLaunchSpeed() const noexcept { return m_fLaunchSpeed; }
+	void ReleaseWorkerProjectile(CCustomRocket& Projectile);
+
 	virtual CRocketLauncher* cast_rocket_launcher() { return this; }
 
 protected:

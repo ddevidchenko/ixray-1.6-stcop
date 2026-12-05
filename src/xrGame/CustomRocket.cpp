@@ -72,6 +72,11 @@ void CCustomRocket::net_Destroy()
 	StopEngine();
 }
 
+float CCustomRocket::FuseSeconds() const
+{
+	return pSettings->r_float(cNameSect(), "force_explode_time") / 1000.0f;
+}
+
 void CCustomRocket::SetLaunchParams(const Fmatrix& xform, const Fvector& vel, const Fvector& angular_vel)
 {
 	VERIFY2(_valid(xform), "SetLaunchParams. Invalid xform argument!");
@@ -79,7 +84,7 @@ void CCustomRocket::SetLaunchParams(const Fmatrix& xform, const Fvector& vel, co
 	m_vLaunchVelocity = vel;
 
 	m_vLaunchAngularVelocity = angular_vel;
-	m_time_to_explode = Device.fTimeGlobal + pSettings->r_float(cNameSect(), "force_explode_time") / 1000.0f;
+	m_time_to_explode = Device.fTimeGlobal + FuseSeconds();
 #ifdef DEBUG
 	gbg_rocket_speed1 = 0.0f;
 	gbg_rocket_speed2 = 0.0f;
@@ -199,73 +204,75 @@ void CCustomRocket::ObjectContactCallback(bool& do_colide, bool bo1, dContact& c
 		l_pOwner = l_pUD2 ? smart_cast<CGameObject*>(l_pUD2->ph_ref_object) : nullptr;
 	}
 
-	if (!l_pOwner || l_pOwner != l_this->m_pOwner)
+	if (!l_this->CanContact(l_pOwner))
 	{
-		if (l_this->m_pOwner)
+		return;
+	}
+	Fvector l_pos; l_pos.set(l_this->Position());
+	dxGeomUserData* l_pMYU = bo1 ? l_pUD1 : l_pUD2;
+	VERIFY(l_pMYU);
+	if (l_pMYU->last_pos[0] != -dInfinity)
+	{
+		l_pos = cast_fv(l_pMYU->last_pos);
+	}
+#ifdef DEBUG
+	bool corrected_pos = false;
+#endif
+	if (!l_pUD1 || !l_pUD2)
+	{
+		dGeomID g = nullptr;
+		dxGeomUserData*& l_pUD = l_pUD1 ? l_pUD1 : l_pUD2;
+		if (l_pUD1)
 		{
-			Fvector l_pos; l_pos.set(l_this->Position());
-			dxGeomUserData* l_pMYU = bo1 ? l_pUD1 : l_pUD2;
-			VERIFY(l_pMYU);
-			if (l_pMYU->last_pos[0] != -dInfinity)
-			{
-				l_pos = cast_fv(l_pMYU->last_pos);
-			}
-#ifdef DEBUG
-			bool corrected_pos = false;
-#endif
-			if (!l_pUD1 || !l_pUD2)
-			{
-				dGeomID g = nullptr;
-				dxGeomUserData*& l_pUD = l_pUD1 ? l_pUD1 : l_pUD2;
-				if (l_pUD1)
-				{
-					g = c.geom.g1;
-				}
-				else
-				{
-					g = c.geom.g2;
-				}
-
-				if (l_pUD->pushing_neg)
-				{
-					Fvector velocity;
-					l_this->PHGetLinearVell(velocity);
-					if (velocity.square_magnitude() > EPS)
-					{	//. desync?
-						velocity.normalize();
-						Triangle neg_tri;
-						CalculateTriangle(l_pUD->neg_tri, g, neg_tri, Level().ObjectSpace.GetStaticVerts().data());
-						float cosinus = velocity.dotproduct(*((Fvector*)neg_tri.norm));
-						VERIFY(_valid(neg_tri.dist));
-						float dist = neg_tri.dist / cosinus;
-						velocity.mul(dist * 1.1f);
-						l_pos.sub(velocity);
-#ifdef DEBUG
-						corrected_pos = true;
-#endif
-					}
-				}
-			}
-#ifdef DEBUG
-			if (ph_dbg_draw_mask.test(phDbgDrawExplosionPos))
-			{
-				DBG_DrawPoint(l_pos, 0.05f, color_xrgb(255, 255, (!corrected_pos) * 255));
+			g = c.geom.g1;
 		}
+		else
+		{
+			g = c.geom.g2;
+		}
+
+		if (l_pUD->pushing_neg)
+		{
+			Fvector velocity;
+			l_this->PHGetLinearVell(velocity);
+			if (velocity.square_magnitude() > EPS)
+			{	//. desync?
+				velocity.normalize();
+				Triangle neg_tri;
+				CalculateTriangle(l_pUD->neg_tri, g, neg_tri, Level().ObjectSpace.GetStaticVerts().data());
+				float cosinus = velocity.dotproduct(*((Fvector*)neg_tri.norm));
+				VERIFY(_valid(neg_tri.dist));
+				float dist = neg_tri.dist / cosinus;
+				velocity.mul(dist * 1.1f);
+				l_pos.sub(velocity);
+#ifdef DEBUG
+				corrected_pos = true;
 #endif
-
-			l_this->Contact(l_pos, vUp);
-
-			R_ASSERT(l_this->m_pPhysicsShell);
-			l_this->m_pPhysicsShell->DisableCollision();
-			l_this->m_pPhysicsShell->set_LinearVel(zero_vel);
-			l_this->m_pPhysicsShell->set_AngularVel(zero_vel);
-			l_this->m_pPhysicsShell->setForce(zero_vel);
-			l_this->m_pPhysicsShell->setTorque(zero_vel);
-			l_this->m_pPhysicsShell->set_ApplyByGravity(false);
-			l_this->setEnabled(false);
-
+			}
 		}
 	}
+#ifdef DEBUG
+	if (ph_dbg_draw_mask.test(phDbgDrawExplosionPos))
+	{
+		DBG_DrawPoint(l_pos, 0.05f, color_xrgb(255, 255, (!corrected_pos) * 255));
+	}
+#endif
+
+	l_this->Contact(l_pos, vUp);
+
+	R_ASSERT(l_this->m_pPhysicsShell);
+	l_this->m_pPhysicsShell->DisableCollision();
+	l_this->m_pPhysicsShell->set_LinearVel(zero_vel);
+	l_this->m_pPhysicsShell->set_AngularVel(zero_vel);
+	l_this->m_pPhysicsShell->setForce(zero_vel);
+	l_this->m_pPhysicsShell->setTorque(zero_vel);
+	l_this->m_pPhysicsShell->set_ApplyByGravity(false);
+	l_this->setEnabled(false);
+}
+
+bool CCustomRocket::CanContact(const CGameObject* Other) const
+{
+	return m_pOwner && Other != m_pOwner;
 }
 
 void CCustomRocket::Load(const char* section)

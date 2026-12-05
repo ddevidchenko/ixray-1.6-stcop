@@ -82,6 +82,8 @@ private:
 
 protected:
 	virtual void ForceUpdateHUD() override;
+	void OnWorkerProjectileLaunched() override;
+	void PlayGrenadeLaunchEffects();
 
 public:
 	//дополнительные параметры патронов 

@@ -8,6 +8,7 @@
 #include "CustomRocket.h"
 #include "Explosive.h"
 #include "inventory_item.h"
+#include "Multiplayer/WorkerProjectileLifecycle.h"
 
 class CExplosiveRocket final :
 	public CCustomRocket,
@@ -17,6 +18,13 @@ class CExplosiveRocket final :
 private:
 	using inherited = CCustomRocket;
 	friend CRocketLauncher;
+	friend class xrServer;
+
+	Multiplayer::Coop::WorkerProjectileLifecycle WorkerFlight;
+	void ResolveWorkerFlight(const Multiplayer::AuthoritativeMap&, Multiplayer::WorkerCombatant Life, u16 Initiator);
+	void SetWorkerLaunchParams(const Fmatrix& Pose, const Fvector& Velocity);
+	[[nodiscard]] bool CanContact(const CGameObject* Other) const override;
+	[[nodiscard]] Multiplayer::Coop::WorkerProjectileImpact SampleWorkerFuse();
 public:
 	CExplosiveRocket() = default;
 	virtual ~CExplosiveRocket() = default;

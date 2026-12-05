@@ -37,6 +37,9 @@ public:
 	virtual void				net_Relcase		(CObject* O);
 	virtual void 				UpdateCL();
 
+protected:
+	void AdvanceExplosion(float Delta);
+
 private:
 	virtual void 				Explode();
 public:

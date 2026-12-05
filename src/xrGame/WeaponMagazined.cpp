@@ -1251,7 +1251,7 @@ void CWeaponMagazined::UpdateCL			()
 {
 	PROF_EVENT("CWeaponMagazined::UpdateCL")
 	inherited::UpdateCL	();
-	if (!HasWorkerFirearm() && !UsesWorkerStalkerCartridges())
+	if (!HasWorkerFirearm() && !UsesWorkerStalkerFirearm())
 	{
 		AdvanceCartridgeState(Device.fTimeDelta, nullptr);
 	}
@@ -1297,6 +1297,29 @@ void CWeaponMagazined::AdvanceCartridgeState(float Delta, const CartridgeAim* Ai
 		break;
 	case eHidden:
 		break;
+	}
+}
+
+void CWeaponMagazined::ApplyCartridgeInterval(int PreviousRounds)
+{
+	float Interval = fOneShotTime;
+	if (m_iQueueSize == 1 && m_fSingleShootsTimeDelta > 0.0f)
+	{
+		Interval = m_fSingleShootsTimeDelta;
+	}
+	else if (m_fBaseDispersionedBulletsTimeDelta > 0.0f && PreviousRounds < m_iBaseDispersionedBulletsCount)
+	{
+		Interval = m_fBaseDispersionedBulletsTimeDelta;
+	}
+
+	static const bool EnableAlternateRPM = EngineExternal()[EEngineExternalGame::EnableWeaponAlternateRPMSystem];
+	if (EnableAlternateRPM)
+	{
+		fShotTimeCounter = Interval;
+	}
+	else
+	{
+		fShotTimeCounter += Interval;
 	}
 }
 
@@ -1405,38 +1428,7 @@ void CWeaponMagazined::state_Fire(float dt, const CartridgeAim* Aim)
 
 			m_bFireSingleShot		= false;
 
-			static const bool EnableAlternateRPM = EngineExternal()[EEngineExternalGame::EnableWeaponAlternateRPMSystem];
-
-			if (EnableAlternateRPM)
-			{
-				if (m_iQueueSize == 1 && m_fSingleShootsTimeDelta > 0.0f)
-				{
-					fShotTimeCounter = m_fSingleShootsTimeDelta;
-				}
-				else if (m_fBaseDispersionedBulletsTimeDelta > 0.0f && m_iShotNum < m_iBaseDispersionedBulletsCount)
-				{
-					fShotTimeCounter = m_fBaseDispersionedBulletsTimeDelta;
-				}
-				else
-				{
-					fShotTimeCounter = fOneShotTime;
-				}
-			}
-			else
-			{
-				if (m_iQueueSize == 1 && m_fSingleShootsTimeDelta > 0.0f)
-				{
-					fShotTimeCounter += m_fSingleShootsTimeDelta;
-				}
-				else if (m_fBaseDispersionedBulletsTimeDelta > 0.0f && m_iShotNum < m_iBaseDispersionedBulletsCount)
-				{
-					fShotTimeCounter += m_fBaseDispersionedBulletsTimeDelta;
-				}
-				else
-				{
-					fShotTimeCounter += fOneShotTime;
-				}
-			}
+			ApplyCartridgeInterval(m_iShotNum);
 			
 			if (m_bUseLastAmmoType)
 			{
@@ -1595,38 +1587,7 @@ void CWeaponMagazined::state_FireChamber(float dt, const CartridgeAim* Aim)
 
 			m_bFireSingleShot = false;
 
-			static const bool EnableAlternateRPM = EngineExternal()[EEngineExternalGame::EnableWeaponAlternateRPMSystem];
-
-			if (EnableAlternateRPM)
-			{
-				if (m_iQueueSize == 1 && m_fSingleShootsTimeDelta > 0.0f)
-				{
-					fShotTimeCounter = m_fSingleShootsTimeDelta;
-				}
-				else if (m_fBaseDispersionedBulletsTimeDelta > 0.0f && m_iShotNum < m_iBaseDispersionedBulletsCount)
-				{
-					fShotTimeCounter = m_fBaseDispersionedBulletsTimeDelta;
-				}
-				else
-				{
-					fShotTimeCounter = fOneShotTime;
-				}
-			}
-			else
-			{
-				if (m_iQueueSize == 1 && m_fSingleShootsTimeDelta > 0.0f)
-				{
-					fShotTimeCounter += m_fSingleShootsTimeDelta;
-				}
-				else if (m_fBaseDispersionedBulletsTimeDelta > 0.0f && m_iShotNum < m_iBaseDispersionedBulletsCount)
-				{
-					fShotTimeCounter += m_fBaseDispersionedBulletsTimeDelta;
-				}
-				else
-				{
-					fShotTimeCounter += fOneShotTime;
-				}
-			}
+			ApplyCartridgeInterval(m_iShotNum);
 
 			if (!infinite_fire() || m_bIAmWeaponRPG7)
 				++m_iShotNum;

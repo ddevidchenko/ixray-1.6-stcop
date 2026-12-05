@@ -11,6 +11,21 @@
 #include "ai_object_location.h"
 #include "../xrEngine/IGame_Persistent.h"
 
+#include <algorithm>
+
+namespace
+{
+bool UsesWorkerProjectileOwnership()
+{
+	return g_pGameLevel && Level().IsStandaloneMapWorker();
+}
+
+bool IsLoadedWorkerRocket(const CCustomRocket* Rocket)
+{
+	return Rocket && !Rocket->m_bLaunched && !Rocket->getDestroy() && !Rocket->object_removed();
+}
+}
+
 void CRocketLauncher::Load(const char* section)
 {
 	m_fLaunchSpeed = pSettings->r_float(section, "launch_speed");
@@ -67,12 +82,12 @@ void CRocketLauncher::DetachRocket(u16 rocket_id, bool bLaunch)
 	CObject* finded_object = Level().Objects.net_Find(rocket_id);
 	CCustomRocket* pRocket = finded_object != nullptr ? finded_object->cast_custom_rocket() : nullptr;
 
-	if (pRocket == nullptr && OnClient())
+	if (!pRocket)
 	{
+		VERIFY(OnClient());
 		return;
 	}
 
-	VERIFY(pRocket);
 	ROCKETIT It = std::find(m_rockets.begin(), m_rockets.end(), pRocket);
 	ROCKETIT It_l = std::find(m_launched_rockets.begin(), m_launched_rockets.end(), pRocket);
 
@@ -81,17 +96,18 @@ void CRocketLauncher::DetachRocket(u16 rocket_id, bool bLaunch)
 		VERIFY((It != m_rockets.end()) || (It_l != m_launched_rockets.end()));
 	};
 
+	const bool Removing = UsesWorkerProjectileOwnership() && !bLaunch && pRocket->object_removed();
 	if (It != m_rockets.end())
 	{
 		(*It)->m_bLaunched = bLaunch;
-		(*It)->H_SetParent(nullptr);
+		(*It)->H_SetParent(nullptr, Removing);
 		m_rockets.erase(It);
 	};
 
 	if (It_l != m_launched_rockets.end())
 	{
 		(*It_l)->m_bLaunched = bLaunch;
-		(*It_l)->H_SetParent(nullptr);
+		(*It_l)->H_SetParent(nullptr, Removing);
 		m_launched_rockets.erase(It_l);
 	}
 }
@@ -107,8 +123,28 @@ void CRocketLauncher::LaunchRocket(const Fmatrix& xform, const Fvector& vel, con
 	}
 }
 
+CCustomRocket* CRocketLauncher::LoadedWorkerProjectile(const CGameObject& Launcher) noexcept
+{
+	auto* Rocket = getCurrentRocket();
+	return IsLoadedWorkerRocket(Rocket) && Rocket->H_Parent() == &Launcher && std::ranges::find(m_launched_rockets, Rocket) == m_launched_rockets.end()
+		? Rocket : nullptr;
+}
+
+void CRocketLauncher::ReleaseWorkerProjectile(CCustomRocket& Projectile)
+{
+	VERIFY(getCurrentRocket() == &Projectile);
+	std::erase(m_rockets, &Projectile);
+	Projectile.m_bLaunched = true;
+	Projectile.H_SetParent(nullptr);
+}
+
 CCustomRocket* CRocketLauncher::getCurrentRocket()
 {
+	if (UsesWorkerProjectileOwnership())
+	{
+		const auto Loaded = std::find_if(m_rockets.rbegin(), m_rockets.rend(), IsLoadedWorkerRocket);
+		return Loaded == m_rockets.rend() ? nullptr : *Loaded;
+	}
 	if (!m_rockets.empty())
 	{
 		return m_rockets.back();
@@ -119,10 +155,23 @@ CCustomRocket* CRocketLauncher::getCurrentRocket()
 
 void CRocketLauncher::dropCurrentRocket()
 {
+	if (UsesWorkerProjectileOwnership())
+	{
+		if (auto* Rocket = getCurrentRocket())
+		{
+			// Keep the native link until the queued ownership removal.
+			Rocket->DestroyObject();
+		}
+		return;
+	}
 	m_rockets.pop_back();
 }
 
 u32 CRocketLauncher::getRocketCount()
 {
+	if (UsesWorkerProjectileOwnership())
+	{
+		return static_cast<u32>(std::ranges::count_if(m_rockets, IsLoadedWorkerRocket));
+	}
 	return (u32)m_rockets.size();
 }

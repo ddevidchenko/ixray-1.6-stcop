@@ -160,6 +160,13 @@ void CWeaponRPG7::OnStateSwitch(u8 S)
 void CWeaponRPG7::UnloadMagazine(bool spawn_ammo)
 {
 	inherited::UnloadMagazine	(spawn_ammo);
+	if (Level().IsStandaloneMapWorker())
+	{
+		while (getRocketCount())
+		{
+			dropCurrentRocket();
+		}
+	}
 	UpdateMissileVisibility		();
 }
 

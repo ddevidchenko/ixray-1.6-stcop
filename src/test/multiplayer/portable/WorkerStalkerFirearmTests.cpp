@@ -40,13 +40,13 @@ bool Expect(const char* Detail, bool Passed)
 
 bool CheckCartridgeOwnership()
 {
-	return Expect("the fixed tick owns only standalone local stalker primary cartridges",
-		UsesWorkerStalkerCartridges(true, StalkerRole::Authority, true, true) &&
-		!UsesWorkerStalkerCartridges(false, StalkerRole::Authority, true, true) &&
-		!UsesWorkerStalkerCartridges(true, StalkerRole::Replica, true, true) &&
-		!UsesWorkerStalkerCartridges(true, StalkerRole::Inactive, true, true) &&
-		!UsesWorkerStalkerCartridges(true, StalkerRole::Authority, false, true) &&
-		!UsesWorkerStalkerCartridges(true, StalkerRole::Authority, true, false));
+	return Expect("the fixed tick owns supported standalone local stalker firearms",
+		UsesWorkerStalkerFirearm(true, StalkerRole::Authority, true, true) &&
+		!UsesWorkerStalkerFirearm(false, StalkerRole::Authority, true, true) &&
+		!UsesWorkerStalkerFirearm(true, StalkerRole::Replica, true, true) &&
+		!UsesWorkerStalkerFirearm(true, StalkerRole::Inactive, true, true) &&
+		!UsesWorkerStalkerFirearm(true, StalkerRole::Authority, false, true) &&
+		!UsesWorkerStalkerFirearm(true, StalkerRole::Authority, true, false));
 }
 
 bool CheckPhaseOrdering()

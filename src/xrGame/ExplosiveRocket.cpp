@@ -7,6 +7,8 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "ExplosiveRocket.h"
 #include "PhysicsShellHolder.h"
+#include "Level.h"
+#include "xrServer.h"
 #include "../xrPhysics/PhysicsShell.h"
 
 DLL_Pure* CExplosiveRocket::_construct()
@@ -25,6 +27,7 @@ void CExplosiveRocket::Load(const char* section)
 
 bool CExplosiveRocket::net_Spawn(CSE_Abstract* DC)
 {
+	WorkerFlight = {};
 	bool result = inherited::net_Spawn(DC);
 	result = result && CInventoryItem::net_Spawn(DC);
 	Fvector box; BoundingBox().getsize(box);
@@ -36,8 +39,40 @@ bool CExplosiveRocket::net_Spawn(CSE_Abstract* DC)
 	return result;
 }
 
+bool CExplosiveRocket::CanContact(const CGameObject* Other) const
+{
+	const auto& Launch = WorkerFlight.GetLaunch();
+	if (!Launch)
+	{
+		return inherited::CanContact(Other);
+	}
+	auto* Server = Level().Server;
+	const auto* Authority = Server ? Server->WorkerTickAuthority() : nullptr;
+	if (!Authority || !WorkerFlight.CanRecordImpact(*Authority, Launch->Projectile))
+	{
+		return false;
+	}
+	if (!Other || Other->ID() != Launch->Shooter.Id)
+	{
+		return true;
+	}
+	const auto Life = Server->WorkerCombatantAt(Other->ID(), u64(-1));
+	return !Life || !WorkerFlight.IgnoresContactWith(*Life);
+}
+
 void CExplosiveRocket::Contact(const Fvector& pos, const Fvector& normal)
 {
+	if (const auto& Launch = WorkerFlight.GetLaunch())
+	{
+		auto* Server = Level().Server;
+		const auto* Authority = Server ? Server->WorkerTickAuthority() : nullptr;
+		if (Authority)
+		{
+			(void)WorkerFlight.RecordImpact(*Authority, Launch->Projectile,
+				{{pos.x, pos.y, pos.z}, {normal.x, normal.y, normal.z}});
+		}
+		return;
+	}
 	if (eCollide == m_eState)
 	{
 		return;
@@ -70,9 +105,52 @@ void CExplosiveRocket::OnH_B_Independent(bool just_before_destroy)
 	inherited::OnH_B_Independent(just_before_destroy);
 }
 
+void CExplosiveRocket::SetWorkerLaunchParams(const Fmatrix& Pose, const Fvector& Velocity)
+{
+	SetLaunchParams(Pose, Velocity, Fvector().set(0.f, 0.f, 0.f));
+	// Managed projectile deadlines are measured in simulation ticks.
+	m_time_to_explode = std::numeric_limits<float>::max();
+}
+
+Multiplayer::Coop::WorkerProjectileImpact CExplosiveRocket::SampleWorkerFuse()
+{
+	Fmatrix Solved = XFORM();
+	if (const auto* Shell = PPhysicsShell())
+	{
+		Shell->GetGlobalTransformDynamic(&Solved);
+	}
+	return {{Solved.c.x, Solved.c.y, Solved.c.z}, {Solved.k.x, Solved.k.y, Solved.k.z}};
+}
+
+void CExplosiveRocket::ResolveWorkerFlight(const Multiplayer::AuthoritativeMap& Authority,
+	Multiplayer::WorkerCombatant Life, u16 Initiator)
+{
+	SetInitiator(Initiator);
+	const auto Impact = WorkerFlight.Resolve(Authority, Life, [this] { return SampleWorkerFuse(); });
+	if (Impact)
+	{
+		const auto Position = Fvector().set(Impact->Position[0], Impact->Position[1], Impact->Position[2]);
+		const auto Normal = Fvector().set(Impact->Normal[0], Impact->Normal[1], Impact->Normal[2]);
+		CCustomRocket::Contact(Position, Normal);
+		PlayContact();
+
+		NET_Packet Packet;
+		Packet.write_start();
+		Packet.w_u16(Initiator);
+		Packet.w_vec3(Position);
+		Packet.w_vec3(Normal);
+		Packet.read_start();
+		CExplosive::OnEvent(Packet, GE_GRENADE_EXPLODE);
+	}
+	if (WorkerFlight.HasResolved())
+	{
+		AdvanceExplosion(std::chrono::duration<f32>(Multiplayer::FixedStepClock::Period).count());
+	}
+}
+
 void CExplosiveRocket::UpdateCL()
 {
-	if (eCollide == m_eState)
+	if (eCollide == m_eState && !WorkerFlight.GetLaunch())
 	{
 		CExplosive::UpdateCL();
 		inherited::UpdateCL();

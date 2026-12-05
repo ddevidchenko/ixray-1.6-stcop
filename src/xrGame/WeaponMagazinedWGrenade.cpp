@@ -727,35 +727,7 @@ void CWeaponMagazinedWGrenade::OnEvent(NET_Packet& P, u16 type)
 		CRocketLauncher::DetachRocket(id, bLaunch);
 		if (bLaunch)
 		{
-			PlayAnimShoot();
-
-			if ((ParentIsActor() && m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade_actor) || m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade)) && Sound->object_in_audiozone(get_LastFP2()))
-			{
-				if (ParentIsActor() && m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade_actor))
-				{
-					m_layered_sounds.PlaySound("sndShotGActorIndoor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
-				}
-				else
-				{
-					m_layered_sounds.PlaySound("sndShotGIndoor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
-				}
-			}
-			else
-			{
-				if (m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_grenade_actor))
-				{
-					m_layered_sounds.PlaySound("sndShotGActor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
-				}
-				else
-				{
-					m_layered_sounds.PlaySound("sndShotG", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
-				}
-			}
-
-			if (H_Parent())
-				AddShotEffector();
-			
-			StartFlameParticle();
+			PlayGrenadeLaunchEffects();
 		}
 		break;
 	}
@@ -763,6 +735,45 @@ void CWeaponMagazinedWGrenade::OnEvent(NET_Packet& P, u16 type)
 	inherited::OnEvent(P, type);
 	break;
 	}
+}
+
+void CWeaponMagazinedWGrenade::OnWorkerProjectileLaunched()
+{
+	UpdateGrenadeVisibility(!!AmmoElapsed.MagazineElapsed);
+	PlayGrenadeLaunchEffects();
+}
+
+void CWeaponMagazinedWGrenade::PlayGrenadeLaunchEffects()
+{
+	PlayAnimShoot();
+
+	if ((ParentIsActor() && m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade_actor) || m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade)) && Sound->object_in_audiozone(get_LastFP2()))
+	{
+		if (ParentIsActor() && m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_indoor_grenade_actor))
+		{
+			m_layered_sounds.PlaySound("sndShotGActorIndoor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
+		}
+		else
+		{
+			m_layered_sounds.PlaySound("sndShotGIndoor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
+		}
+	}
+	else
+	{
+		if (m_eSoundsShotFlags.test(ESoundsShotFlags::ssf_shoot_grenade_actor))
+		{
+			m_layered_sounds.PlaySound("sndShotGActor", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
+		}
+		else
+		{
+			m_layered_sounds.PlaySound("sndShotG", get_LastFP2(), H_Root(), GetHUDmode(), false, true);
+		}
+	}
+
+	if (H_Parent())
+		AddShotEffector();
+
+	StartFlameParticle();
 }
 
 void CWeaponMagazinedWGrenade::ReloadMagazine()

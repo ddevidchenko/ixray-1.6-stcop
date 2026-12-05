@@ -3,6 +3,7 @@
 #include "Weapon.h"
 #include "Multiplayer/WorkerMagazineFirearm.h"
 #include "Multiplayer/WorkerStalkerFirearm.h"
+#include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "../xrSound/ai_sounds.h"
 
 class ENGINE_API CMotionDef;
@@ -21,8 +22,15 @@ class CWeaponRG6;
 class CWeaponMagazined : public CWeapon, public Multiplayer::Coop::IWorkerFirearmExecutor
 {
 	using inherited = CWeapon;
+	friend class xrServer;
 	std::optional<Multiplayer::Coop::WorkerMagazineFirearm> WorkerFirearm;
-	Multiplayer::Coop::WorkerStalkerFirearm WorkerStalkerCartridges;
+	Multiplayer::Coop::WorkerStalkerFirearm WorkerStalkerFirearm;
+	std::optional<Multiplayer::Coop::WorkerProjectileLaunch> WorkerProjectileSample;
+	bool WorkerSampledLauncher = false;
+	[[nodiscard]] bool IsWorkerLauncherMode() noexcept;
+	[[nodiscard]] bool CanSpendWorkerProjectile() const noexcept;
+	void SpendWorkerProjectile(const Fvector& Origin, const Fvector& Direction);
+	[[nodiscard]] Multiplayer::Coop::ActionDecision AdvanceWorkerLauncher(const Multiplayer::Coop::WorkerFirearmStep&);
 	std::optional<u64> WorkerBulletTick;
 	std::optional<u64> PreviousWorkerBulletTick;
 
@@ -31,7 +39,7 @@ class CWeaponMagazined : public CWeapon, public Multiplayer::Coop::IWorkerFirear
 	[[nodiscard]] bool SupportsPrimaryWorkerCartridge() noexcept;
 	[[nodiscard]] bool SupportsWorkerCartridge() noexcept;
 	[[nodiscard]] bool ReadyAfterRecharge() noexcept;
-	[[nodiscard]] Multiplayer::Coop::ActionDecision AdvanceWorkerStalkerCartridges(
+	[[nodiscard]] Multiplayer::Coop::ActionDecision AdvanceWorkerStalkerFirearm(
 		const Multiplayer::Coop::WorkerFirearmStep&) noexcept;
 	[[nodiscard]] Multiplayer::Coop::ActionDecision EmitWorkerCartridge(const Multiplayer::Coop::WorkerFirearmPose&,
 		Multiplayer::Coop::WorkerCartridgeSource, u32 Round) noexcept;
@@ -99,6 +107,7 @@ protected:
 	void			switch2_Safemode();
 	
 	virtual void	OnShot			();
+	virtual void OnWorkerProjectileLaunched();
 			void	OnShotJammed	();
 			void	SelectShotSound ();
 	
@@ -126,6 +135,7 @@ protected:
 		Fvector Direction;
 	};
 	void AdvanceCartridgeState(float Delta, const CartridgeAim* Aim);
+	void ApplyCartridgeInterval(int PreviousRounds);
 	virtual void	state_Fire		(float dt, const CartridgeAim* Aim);
 	virtual void	state_FireChamber(float dt, const CartridgeAim* Aim);
 public:
@@ -135,10 +145,10 @@ public:
 	// Acquire at a worker boundary and execute through WorkerFirearmExecution.
 	[[nodiscard]] bool BindWorkerFirearm(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	void ReleaseWorkerFirearm(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
-	[[nodiscard]] bool UsesWorkerStalkerCartridges() noexcept;
+	[[nodiscard]] bool UsesWorkerStalkerFirearm() noexcept;
 	void CaptureWorkerStalkerMuzzle(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&,
 		u64 Tick, const Fmatrix& SolvedOwnerPose, CAI_Stalker& Shooter) noexcept;
-	void RunWorkerStalkerCartridges(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	void RunWorkerStalkerFirearm(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] bool SampleWorkerMuzzle(const Fmatrix& SolvedOwnerPose, Fvector& Origin) noexcept;
 	[[nodiscard]] Multiplayer::Coop::ActionDecision Advance(const Multiplayer::Coop::WorkerFirearmStep&) noexcept override;
 

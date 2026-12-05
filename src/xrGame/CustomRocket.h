@@ -77,6 +77,7 @@ public:
 	virtual	void UpdateEngine();
 	virtual	void UpdateEnginePh();
 
+	[[nodiscard]] float FuseSeconds() const;
 	virtual	void SetLaunchParams(const Fmatrix& xform, const Fvector& vel, const Fvector& angular_vel);
 
 	virtual void OnEvent(NET_Packet& P, u16 type) override;
@@ -115,6 +116,7 @@ protected:
 	int m_dwEngineTime = 0;
 
 	//обработка столкновения
+	[[nodiscard]] virtual bool CanContact(const CGameObject* Other) const;
 	void PlayContact();
 	static void	ObjectContactCallback(bool& do_colide, bool bo1, dContact& c, SGameMtl* /*material_1*/, SGameMtl* /*material_2*/);
 

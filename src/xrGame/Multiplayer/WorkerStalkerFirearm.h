@@ -5,10 +5,10 @@
 
 namespace Multiplayer::Coop
 {
-[[nodiscard]] constexpr bool UsesWorkerStalkerCartridges(bool Standalone, StalkerRole ShooterRole,
-	bool LocalServerWeapon, bool PrimaryCartridge) noexcept
+[[nodiscard]] constexpr bool UsesWorkerStalkerFirearm(bool Standalone, StalkerRole ShooterRole,
+	bool LocalServerWeapon, bool SupportedFirearm) noexcept
 {
-	return Standalone && ShooterRole == StalkerRole::Authority && LocalServerWeapon && PrimaryCartridge;
+	return Standalone && ShooterRole == StalkerRole::Authority && LocalServerWeapon && SupportedFirearm;
 }
 
 [[nodiscard]] inline bool WorkerStalkerRechargeReady(const AuthoritativeMap& Authority, std::optional<u64> LastShot,

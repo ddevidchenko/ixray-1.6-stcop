@@ -129,7 +129,7 @@ std::optional<xrServer::WorkerStalkerEquipment> xrServer::FindWorkerStalkerEquip
 	auto* Stalker = FindWorkerStalker(Life);
 	auto* Item = Stalker && Stalker->CanRunWorkerWeapons() ? Stalker->inventory().ActiveItem() : nullptr;
 	auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
-	if (!Weapon || Weapon->object_removed() || !Weapon->UsesWorkerStalkerCartridges() || Life.Birth > std::numeric_limits<u32>::max())
+	if (!Weapon || Weapon->object_removed() || !Weapon->UsesWorkerStalkerFirearm() || Life.Birth > std::numeric_limits<u32>::max())
 	{
 		return {};
 	}
@@ -180,7 +180,7 @@ void xrServer::RunWorkerStalkerWeapons() noexcept
 	{
 		if (const auto Equipped = FindWorkerStalkerEquipment(Life))
 		{
-			Equipped->Weapon.RunWorkerStalkerCartridges(*Authority, Equipped->Binding);
+			Equipped->Weapon.RunWorkerStalkerFirearm(*Authority, Equipped->Binding);
 		}
 	}
 }

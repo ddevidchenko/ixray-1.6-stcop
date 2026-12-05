@@ -472,7 +472,12 @@ void CExplosive::GetExplVelocity(Fvector &v)
 	cast_game_object()->cast_physics_shell_holder()->PHGetLinearVell(v);
 }
 
-void CExplosive::UpdateCL() 
+void CExplosive::UpdateCL()
+{
+	AdvanceExplosion(Device.fTimeDelta);
+}
+
+void CExplosive::AdvanceExplosion(float Delta)
 {
 	//VERIFY(!this->getDestroy());
 	VERIFY(!physics_world()->Processing());
@@ -499,7 +504,7 @@ void CExplosive::UpdateCL()
 	} 
 	else
 	{		
-		m_fExplodeDuration -= Device.fTimeDelta;
+		m_fExplodeDuration -= Delta;
 		if (!m_bHideInExplosion && !m_bAlreadyHidden)
 		{
 			if (m_fExplodeHideDurationMax <= (m_fExplodeDurationMax - m_fExplodeDuration))

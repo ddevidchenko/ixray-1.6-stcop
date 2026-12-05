@@ -9,6 +9,7 @@
 #include "Multiplayer/AuthoritativeMap.h"
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
+#include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerObjectRole.h"
 #include "Multiplayer/FixedTickPlayerInput.h"
 #include "Multiplayer/WorkerPlayerFirearm.h"
@@ -22,6 +23,8 @@ class CSE_ALifeCreatureActor;
 class CActor;
 class CAI_Stalker;
 class CWeaponMagazined;
+class CExplosiveRocket;
+class CRocketLauncher;
 const u32 NET_Latency = 50; // time in (ms)
 
 // t-defs
@@ -91,6 +94,7 @@ class xrServer :
 	public IPureServer  
 {
 private:
+	friend class CExplosiveRocket;
 	Multiplayer::AuthoritativeMap MapLifecycle;
 	GameDescriptionData PreparedMapDescription{};
 	bool InitializeMapState(shared_str& Options);
@@ -103,6 +107,17 @@ private:
 	xrCriticalSection WorkerEventLock;
 	Multiplayer::WorkerLocalEvents WorkerEvents;
 	Multiplayer::WorkerCombatScores WorkerCombat;
+	struct WorkerLoadedProjectile
+	{
+		Multiplayer::Coop::WorkerProjectileLaunch Launch;
+		CSE_Abstract& LauncherRecord;
+		CSE_Abstract& ProjectileRecord;
+		CRocketLauncher& Launcher;
+		CExplosiveRocket& Rocket;
+	};
+	xr_vector<Multiplayer::WorkerCombatant> WorkerFlights;
+	[[nodiscard]] std::optional<WorkerLoadedProjectile> FindWorkerLoadedProjectile(CWeaponMagazined& Weapon, u64 Tick);
+	void ResolveWorkerProjectiles();
 	std::optional<Multiplayer::WorkerCombatant> WorkerCombatantAt(u16 Id, u64 Watermark);
 	void ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
 	void ApplyWorkerDeath(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
@@ -459,6 +474,9 @@ public:
 	void CaptureWorkerPoses(u64 Tick) noexcept;
 	void RunWorkerWeapons() noexcept;
 	[[nodiscard]] bool ResolveWorkerCombat();
+	[[nodiscard]] std::optional<Multiplayer::Coop::WorkerProjectileLaunch> SampleWorkerProjectile(CWeaponMagazined& Weapon, u64 Tick);
+	[[nodiscard]] bool CommitWorkerProjectile(CWeaponMagazined& Weapon, const Multiplayer::Coop::WorkerProjectileLaunch& Sample,
+		const Fvector& Origin, const Fvector& Direction);
 	void PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;

@@ -192,11 +192,14 @@ list(FILTER XGM_SRC_FILES EXCLUDE REGEX "ai/monsters/rats/ai_rat_fsm.*")
 list(FILTER XGM_SRC_FILES EXCLUDE REGEX "ui/UIRankFraction.*")
 
 # xrGame project
-set(CLIENT_CATCHUP_SOURCES
-	../xrNetServer/Multiplayer/ClientCatchUp.cpp
-	../xrNetServer/Multiplayer/JoinTypes.cpp
-	../xrNetServer/Multiplayer/SerialSequence.cpp
-)
+if (NOT IXRAY_MP)
+	list(FILTER XGM_SRC_FILES EXCLUDE REGEX "CoopRenderedSession.cpp$")
+	set(CLIENT_CATCHUP_SOURCES
+		../xrNetServer/Multiplayer/ClientCatchUp.cpp
+		../xrNetServer/Multiplayer/JoinTypes.cpp
+		../xrNetServer/Multiplayer/SerialSequence.cpp
+	)
+endif()
 add_library(xrGame SHARED ${XGM_SRC_FILES} ../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES})
 
 if (IXRAY_UNITYBUILD)
@@ -204,7 +207,8 @@ if (IXRAY_UNITYBUILD)
 	if(MSVC)
     	target_compile_options(xrGame PRIVATE /bigobj)
 	endif()
-	set_source_files_properties(../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+	set_source_files_properties(../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES}
+		Multiplayer/CoopRenderedSession.cpp Level_coop_session.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 	set_source_files_properties(../xrServerEntities/script_engine_export.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 	set_source_files_properties(CActorAuraPostEffectsBalancer.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 endif()
@@ -237,7 +241,7 @@ target_link_libraries(xrGame PUBLIC luabind)
 target_link_libraries(xrGame PUBLIC IKAN)
 
 if (IXRAY_MP)
-	target_link_libraries(xrGame PUBLIC crypto)
+	target_link_libraries(xrGame PUBLIC crypto PRIVATE xrNetServerMultiplayer)
 
 	if (WIN32)
 		target_link_libraries(xrGame PRIVATE "shlwapi.lib")

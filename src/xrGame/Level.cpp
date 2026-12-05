@@ -6,6 +6,9 @@
 #include "../xrEngine/IGame_Persistent.h"
 #include "ParticlesObject.h"
 #include "Level.h"
+#ifdef XR_MP_BUILD
+#include "LevelCoopSession.h"
+#endif
 #include "HUDManager.h"
 #include "xrServer.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
@@ -248,6 +251,9 @@ void CLevel::StopMapPhysics()
 CLevel::~CLevel()
 {
 	PROF_EVENT("CLevel::~CLevel");
+#ifdef XR_MP_BUILD
+	StopCoopLanClient();
+#endif
 
 	StopLegacyClientProcessing();
 	ClearCoopActorControl();
@@ -612,6 +618,13 @@ void CLevel::MakeReconnect()
 
 void CLevel::OnFrame()
 {
+#ifdef XR_MP_BUILD
+	if (CoopLanStartup)
+	{
+		FrameCoopLanClient();
+		return;
+	}
+#endif
 	psDeviceFlags.set(rsDisableObjectsAsCrows, GameID() != eGameIDSingle);
 
 	if (MapWorkerStartup)
@@ -837,6 +850,12 @@ extern UI_API void draw_wnds_rects();
 void CLevel::OnRender()
 {
 	inherited::OnRender();
+#ifdef XR_MP_BUILD
+	if (CoopClient)
+	{
+		CoopClient->NoteRendered();
+	}
+#endif
 
 	if (!game)
 		return;

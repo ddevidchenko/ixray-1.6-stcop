@@ -29,6 +29,8 @@ add_executable(TestMultiplayerUnit
     LegacyStartupTests.cpp
     ClientMapLifecycleTests.cpp
     CoopActorControlsTests.cpp
+    CoopRenderedSessionTests.cpp
+    ../../../xrGame/Multiplayer/CoopRenderedSession.cpp
     ../../../xrGame/Multiplayer/CoopActorControls.cpp
     LegacyMultipacketTests.cpp
     WeaponSpreadTests.cpp
@@ -106,6 +108,7 @@ add_test(NAME Multiplayer.WorkerSurvivorSnapshot COMMAND TestMultiplayerUnit --w
 set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat Multiplayer.WorkerSurvivorSnapshot PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.CoopActorControls COMMAND TestMultiplayerUnit --coop-actor-controls)
+add_test(NAME Multiplayer.CoopRenderedSession COMMAND TestMultiplayerUnit --coop-rendered-session)
 set_tests_properties(Multiplayer.CoopActorControls PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.ClientMapLifecycle COMMAND TestMultiplayerUnit --client-map-lifecycle)
 set_tests_properties(Multiplayer.ClientMapLifecycle PROPERTIES LABELS multiplayer)

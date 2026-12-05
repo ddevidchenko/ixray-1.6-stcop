@@ -131,6 +131,13 @@ extern CUISequencer * g_tutorial2;
 
 void CLevel::net_Stop()
 {
+#ifdef XR_MP_BUILD
+	if (CoopLanStartup)
+	{
+		StopCoopLanClient();
+		return;
+	}
+#endif
 	if (RenderedMapProbe)
 	{
 		(void)CloseClientMap();

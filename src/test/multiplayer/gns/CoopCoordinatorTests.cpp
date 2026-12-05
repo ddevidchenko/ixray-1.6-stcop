@@ -1,4 +1,5 @@
 #include "CoopLanListener.h"
+#include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "CoopLanAdmission.h"
 #include "CoopMapMessages.h"
 #include "CoopWorkerInputState.h"
@@ -441,6 +442,158 @@ bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map,
 	return true;
 }
 
+class RenderedPeer final : private ICoopRenderedWorld, private ICoopClientPackets
+{
+public:
+	explicit RenderedPeer(const Client& Peer) noexcept : Peer(Peer), Session(*this) {}
+
+	bool Start(const LanJoinKey& Key) noexcept { return Session.Start(Key, SDL_GetTicks()); }
+
+	bool Pump()
+	{
+		if (!Session.PumpOutput(*this, SDL_GetTicks()))
+		{
+			return false;
+		}
+		bool Valid = true;
+		(void)ReceiveUntil(Peer, 0, [&](xr_span<const u8> Packet) {
+			Valid = Session.Receive(Packet, SDL_GetTicks());
+			return !Valid;
+		});
+		return Valid;
+	}
+
+	bool Move(s8 Forward)
+	{
+		return Session.SendInput(*this, {Target, {NextInput++, 0, Forward, 0, 0, 0, 0}});
+	}
+
+	bool Ready() const noexcept { return Session.State() == RenderedCoopState::Active; }
+	u32 Opens = 0;
+	u32 Baselines = 0;
+	u32 Binds = 0;
+	u32 Spawns = 0;
+	ActorAssignment Target{};
+	xr_array<Wire::PublicCombatantState, 2> Actors{};
+
+private:
+	bool OpenMap(const LanMapAssignment& Assignment) noexcept override
+	{
+		++Opens;
+		return Assignment.MapName == "replication_source" && Assignment.MapVersion == "1.0";
+	}
+
+	void CloseMap() noexcept override { Actors = {}; }
+
+	bool ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept override
+	{
+		if (Initial)
+		{
+			++Baselines;
+		}
+		Actors = {};
+		for (const auto& Record : Records)
+		{
+			const auto& Actor = Wire::GetPublicCombatantState(Record);
+			if (!WritePose(Actor))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	{
+		++Spawns;
+		return WritePose(Snapshot.State);
+	}
+
+	bool Retire(EntityRef Body) noexcept override
+	{
+		const auto Actor = std::ranges::find(Actors, Body, &Wire::PublicCombatantState::Body);
+		if (Actor == Actors.end())
+		{
+			return false;
+		}
+		*Actor = {};
+		return true;
+	}
+
+	bool ApplyPose(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	{
+		return WritePose(Snapshot.State);
+	}
+
+	bool EnableControls(ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept override
+	{
+		++Binds;
+		Target = Assignment;
+		return CatchUp.GetAppliedBarrier() == Barrier;
+	}
+
+	bool WritePose(const Wire::PublicCombatantState& State) noexcept
+	{
+		if (!State.Participant.Value || State.Participant.Value > Actors.size())
+		{
+			return false;
+		}
+		Actors[State.Participant.Value - 1] = State;
+		return true;
+	}
+
+	ReliableSendAttempt SendControl(xr_span<const u8> Packet) noexcept override
+	{
+		const auto View = Peer.Get();
+		return SubmitGnsReliableFrame(*View.Sockets, View.Connection, Packet);
+	}
+
+	ReliableSendAttempt SendCommand(xr_span<const u8> Packet) noexcept override
+	{
+		return SendFrame(Peer, Packet, false) ? ReliableSendAttempt::Accepted : ReliableSendAttempt::Failed;
+	}
+
+	const Client& Peer;
+	RenderedCoopSession Session;
+	u32 NextInput = 0;
+};
+
+bool CheckRenderedSessions(Client& A, Client& B)
+{
+	RenderedPeer First(A), Second(B);
+	if (!Expect("the rendered client protocol opens the assigned map and binds after the actual coordinator confirms",
+		First.Start({1}) && Until(3000, [&] { return First.Pump() && First.Ready(); }) &&
+		First.Opens == 1 && First.Baselines == 1 && First.Binds == 1))
+	{
+		return false;
+	}
+	if (!Expect("client input changes the first worker pose before the second client loads",
+		Until(2000, [&] { return First.Move(127) && First.Pump() && First.Actors[0].Position[2] > .4f; }) &&
+		First.Move(0) && Second.Start({2})))
+	{
+		return false;
+	}
+	if (!Expect("two rendered sessions share a worker without reloading the first map",
+		Until(3000, [&] { return First.Pump() && Second.Pump() && Second.Ready() && First.Spawns == 1; }) &&
+		First.Opens == 1 && First.Baselines == 1 && First.Binds == 1 && Second.Opens == 1 &&
+		Second.Actors[0].Body == First.Target.Body && Second.Actors[0].Position[2] > .25f))
+	{
+		return false;
+	}
+	const auto OriginalA = Second.Actors[0].Position[2];
+	const auto OriginalB = First.Actors[1].Position[2];
+	if (!Expect("both client sessions apply live snapshots for their own actor and the other survivor",
+		Until(2600, [&] { return First.Move(127) && Second.Move(127) && First.Pump() && Second.Pump() &&
+			Second.Actors[0].Position[2] > OriginalA + .25f && First.Actors[1].Position[2] > OriginalB + .25f; })))
+	{
+		return false;
+	}
+	B.Close();
+	const auto Before = First.Actors[0].Position[2];
+	return Expect("the remaining rendered session can submit input and receive poses after its peer disconnects",
+		Until(1800, [&] { return First.Move(127) && First.Pump() && First.Actors[0].Position[2] > Before + .25f; }));
+}
+
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
@@ -543,7 +696,7 @@ int CheckFixtureWorker(MapWorker Worker, bool Playable = false)
 	}
 }
 
-bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0, bool Playable = false)
+bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false)
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
@@ -628,8 +781,9 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
-	if (Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout)
-		: FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
+	if (RenderedProtocol ? !CheckRenderedSessions(A, B) :
+		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout) :
+		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
 	{
 		return false;
 	}
@@ -692,6 +846,10 @@ int main(int Count, char** Args)
 	if (Count == 5 && std::strcmp(Args[1], "--native-replication") == 0)
 	{
 		return CheckExternal(Args[2], Args[3], Args[4], nullptr, "120000", 90000, true) ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-rendered-session") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "replication_source", nullptr, "8000", 4000, true, true) ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-replication") == 0)
 	{

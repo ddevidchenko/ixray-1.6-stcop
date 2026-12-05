@@ -87,6 +87,10 @@ namespace file_transfer
 	class client_site;
 };
 
+#ifdef XR_MP_BUILD
+class CoopLevelSession;
+#endif
+
 class CLevel: 
 	public IGame_Level, 
 	public IPureClient
@@ -311,6 +315,17 @@ protected:
 	void DetachCoopActorInput();
 	[[nodiscard]] CActor* FindCoopReplica(Multiplayer::EntityRef Body);
 	bool RenderedMapProbe = false;
+#ifdef XR_MP_BUILD
+	friend class CoopLevelSession;
+	xr_unique_ptr<CoopLevelSession> CoopClient;
+	bool CoopLanStartup = false;
+	bool CoopLoading = false;
+	bool StartCoopLanClient(const char* Options);
+	bool PollCoopLanLoading();
+	void FinishCoopLanLoading();
+	void FrameCoopLanClient();
+	void StopCoopLanClient();
+#endif
 	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();

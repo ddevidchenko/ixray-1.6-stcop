@@ -135,12 +135,12 @@ function Get-W0EngineLog {
 }
 
 function Start-W0Process {
-    param([string] $Name, [string] $Program, [string[]] $Arguments, [string] $Runtime, [string[]] $UserSettings)
+    param([string] $Name, [string] $Program, [string[]] $Arguments, [string] $Runtime, [string[]] $UserSettings, [switch] $Standalone)
 
     $Root = "w0-$Name"
     $Stdout = "logs/$Name.stdout.log"
     $Stderr = "logs/$Name.stderr.log"
-    $Command = @('-overlaypath', $Root, '-nosound') + $Arguments
+    $Command = if ($Standalone) { $Arguments } else { @('-overlaypath', $Root, '-nosound') + $Arguments }
     $null = New-Item -ItemType Directory -Path (Join-Path $Runtime $Root)
     if ($UserSettings) {
         Set-Content -LiteralPath (Join-Path $Runtime "$Root/user.ltx") -Value $UserSettings -Encoding ascii

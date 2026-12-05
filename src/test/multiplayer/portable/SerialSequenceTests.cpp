@@ -65,6 +65,8 @@ namespace LegacyMultipacketTests
 bool Run();
 }
 
+namespace CoopRenderedSessionTests { bool Run(); }
+
 namespace CoopActorControlsTests
 {
 bool Run();
@@ -400,6 +402,10 @@ int main(int ArgumentCount, char** Arguments)
 		}
 		std::puts("Legacy multipacket checks passed");
 		return EXIT_SUCCESS;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-rendered-session") == 0)
+	{
+		return CoopRenderedSessionTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-actor-controls") == 0)
 	{

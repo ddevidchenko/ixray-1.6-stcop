@@ -1,0 +1,338 @@
+#include "StdAfx.h"
+#include "Level.h"
+
+#ifdef XR_MP_BUILD
+#include "LevelCoopSession.h"
+#include "Actor.h"
+#include "ai_space.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "../xrEngine/x_ray.h"
+#include "../xrPhysics/phvalide.h"
+
+#include <SDL3/SDL_timer.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+using namespace Multiplayer;
+
+namespace
+{
+bool ValidCoopPose(const Wire::PublicCombatantState& State) noexcept
+{
+	Fvector Position;
+	Position.set(State.Position[0], State.Position[1], State.Position[2]);
+	return State.Body.IsAssigned() && State.BodyProfileId == Coop::CoopSurvivorBodyProfile &&
+		_valid(Position) && valid_pos(Position) &&
+		std::ranges::all_of(State.Velocity, [](f32 Value) { return std::isfinite(Value); }) &&
+		State.AimPitch >= -16384 && State.AimPitch <= 16384 &&
+		(State.Stance == Wire::SnapshotStance::Standing || State.Stance == Wire::SnapshotStance::Crouched);
+}
+}
+
+CoopLevelSession::CoopLevelSession(CLevel& Level) noexcept : Level(Level), Session(*this)
+{
+}
+
+CoopLevelSession::~CoopLevelSession()
+{
+	Close();
+}
+
+bool CoopLevelSession::Start(const Coop::RenderedCoopJoin& Join) noexcept
+{
+	Probe = std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
+	return Transport.Open(Join.IPv4, Join.Port) && Session.Start(Join.Key, SDL_GetTicks());
+}
+
+bool CoopLevelSession::Tick() noexcept
+{
+	const auto Now = SDL_GetTicks();
+	if (!Session.PumpOutput(*this, Now) ||
+		!Transport.Poll([](void* Context, xr_span<const u8> Packet) noexcept {
+			auto& Client = *static_cast<CoopLevelSession*>(Context);
+			return Client.Session.Receive(Packet, SDL_GetTicks());
+		}, this))
+	{
+		return false;
+	}
+	constexpr u64 InputIntervalMs = 25;
+	if (Session.State() == Coop::RenderedCoopState::Active && !Device.Paused() && Now - LastInputAt >= InputIntervalMs)
+	{
+		LastInputAt = Now;
+		if (const auto Input = Level.CaptureCoopActorInput(*Session.CatchUpState(), Device.dwFrame))
+		{
+			return Session.SendInput(*this, *Input);
+		}
+	}
+	return true;
+}
+
+bool CoopLevelSession::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
+{
+	const xr_string Name(Assignment.MapName.data(), static_cast<u32>(Assignment.MapName.size()));
+	const xr_string Version(Assignment.MapVersion.data(), static_cast<u32>(Assignment.MapVersion.size()));
+	if (!pSettings->line_exist("mp_actor", "class") ||
+		Level.OpenClientMap({Name.c_str(), Version.c_str()}, {}) != ClientMapOpenResult::Opened)
+	{
+		ai().StopArenaNavigation();
+		return false;
+	}
+	if (!Level.PrepareClientMapRendering() || !Level.AttachClientMapPresentation(false))
+	{
+		CloseMap();
+		return false;
+	}
+	OwnBody = Assignment.Body;
+	Identity = Assignment.Peer();
+	Lease = Assignment.Grant.Lease;
+	Profile = Assignment.Grant.Survivor.Profile;
+	Msg("COOP-003 rendered LAN phase=loaded map=%s version=%s profile=%llu epoch=%u body=%u generation=%u lease=%llu world=%llu world_epoch=%u worker=%u incarnation=%llu",
+		Name.c_str(), Version.c_str(), static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch,
+		static_cast<unsigned>(OwnBody.ObjectId), OwnBody.Generation, static_cast<unsigned long long>(Lease.Generation),
+		static_cast<unsigned long long>(Identity.ServerSession), Identity.WorldEpoch, Lease.Worker.Map,
+		static_cast<unsigned long long>(Lease.Worker.Incarnation));
+	return true;
+}
+
+void CoopLevelSession::CloseMap() noexcept
+{
+	(void)Level.CloseClientMap();
+	ai().StopArenaNavigation();
+	Presented.fill({});
+}
+
+bool CoopLevelSession::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+{
+	const auto& State = Snapshot.State;
+	const auto Slot = std::ranges::find(Presented, EntityRef{}, &PresentedBody::Ref);
+	if (Slot == Presented.end() || !ValidCoopPose(State))
+	{
+		return false;
+	}
+	auto* Record = F_entity_Create("mp_actor");
+	if (!Record)
+	{
+		return false;
+	}
+	const xr_scope_exit ReleaseRecord([&] { F_entity_Destroy(Record); });
+	auto* Actor = smart_cast<CSE_ALifeCreatureActor*>(Record);
+	if (!Actor)
+	{
+		return false;
+	}
+	Actor->ID = State.Body.ObjectId;
+	Actor->ID_Parent = u16(-1);
+	Actor->s_RP = 0xfe; // The worker supplies the authoritative position.
+	Actor->o_Position.set(State.Position[0], State.Position[1], State.Position[2]);
+	Actor->o_Angle.set(0.f, 0.f, 0.f);
+	Actor->o_torso = SRotation{};
+	Actor->set_health(1.f);
+	if (!Level.SpawnCoopActorReplica(*Actor, State.Body))
+	{
+		return false;
+	}
+	if (!Level.ApplyCoopActorPose(State))
+	{
+		(void)Level.RemoveCoopActorReplica(State.Body);
+		Level.Objects.FlushDestroyedObjects();
+		return false;
+	}
+	*Slot = {State.Body, State.Position};
+	return true;
+}
+
+bool CoopLevelSession::Retire(EntityRef Body) noexcept
+{
+	const auto Slot = std::ranges::find(Presented, Body, &PresentedBody::Ref);
+	if (Slot == Presented.end() || !Level.RemoveCoopActorReplica(Body))
+	{
+		return false;
+	}
+	*Slot = {};
+	Level.Objects.FlushDestroyedObjects();
+	return true;
+}
+
+bool CoopLevelSession::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept
+{
+	const auto Valid = [&](const Wire::CombatantSnapshot& Record) {
+		const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Record);
+		return Survivor && ValidCoopPose(Survivor->State) &&
+			(Initial || Level.FindCoopReplica(Survivor->State.Body));
+	};
+	if (!std::ranges::all_of(Records, Valid))
+	{
+		return false;
+	}
+
+	if (Initial)
+	{
+		auto Applied = Records.begin();
+		for (; Applied != Records.end(); ++Applied)
+		{
+			if (!Spawn(std::get<Wire::HumanCombatantSnapshot>(*Applied)))
+			{
+				for (auto Previous = Records.begin(); Previous != Applied; ++Previous)
+				{
+					(void)Retire(Wire::GetPublicCombatantState(*Previous).Body);
+				}
+				return false;
+			}
+		}
+		for (const auto& Record : Records)
+		{
+			const auto& State = Wire::GetPublicCombatantState(Record);
+			Msg("COOP-003 rendered LAN phase=baseline-body owner=%llu body=%u generation=%u x=%.3f z=%.3f",
+				static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId),
+				State.Body.Generation, State.Position[0], State.Position[2]);
+		}
+		return true;
+	}
+
+	const auto Count = std::ranges::count_if(Presented, [](const PresentedBody& Body) { return Body.Ref.IsAssigned(); });
+	if (static_cast<std::size_t>(Count) != Records.size())
+	{
+		return false;
+	}
+	for (const auto& Record : Records)
+	{
+		if (!Level.ApplyCoopActorPose(Wire::GetPublicCombatantState(Record)))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool CoopLevelSession::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+{
+	const auto& State = Snapshot.State;
+	const auto Slot = std::ranges::find(Presented, State.Body, &PresentedBody::Ref);
+	if (Slot == Presented.end() || !Level.ApplyCoopActorPose(State))
+	{
+		return false;
+	}
+	if (Probe && std::hypot(State.Position[0] - Slot->TracePosition[0], State.Position[2] - Slot->TracePosition[2]) > .25f)
+	{
+		Slot->TracePosition = State.Position;
+		Msg("COOP-003 rendered LAN phase=motion owner=%llu body=%u generation=%u tick=%u",
+			static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId), State.Body.Generation, Header.ServerTick);
+		xrLogger::FlushLog();
+	}
+	return true;
+}
+
+bool CoopLevelSession::EnableControls(Coop::ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept
+{
+	if (!Level.SelectCoopActor(Assignment, Barrier.BaselineId) || !Level.BindCoopActor(Assignment, Barrier, CatchUp))
+	{
+		return false;
+	}
+	Msg("COOP-003 rendered LAN phase=ready profile=%llu epoch=%u body=%u generation=%u baseline=%u barrier=%u tick=%u",
+		static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(OwnBody.ObjectId),
+		OwnBody.Generation, Barrier.BaselineId, Barrier.BarrierId, Barrier.SnapshotTick);
+	xrLogger::FlushLog();
+	return true;
+}
+
+ReliableSendAttempt CoopLevelSession::SendControl(xr_span<const u8> Packet) noexcept
+{
+	return Transport.Send(Packet, true);
+}
+
+ReliableSendAttempt CoopLevelSession::SendCommand(xr_span<const u8> Packet) noexcept
+{
+	return Transport.Send(Packet, false);
+}
+
+void CoopLevelSession::NoteRendered() noexcept
+{
+	if (!Rendered && Session.State() == Coop::RenderedCoopState::Active)
+	{
+		Rendered = true;
+		Msg("COOP-003 rendered LAN phase=presenting profile=%llu", static_cast<unsigned long long>(Profile));
+		xrLogger::FlushLog();
+	}
+}
+
+void CoopLevelSession::Close() noexcept
+{
+	Transport.Close();
+	Session.Close();
+}
+
+bool CLevel::StartCoopLanClient(const char* Options)
+{
+	CoopLanStartup = true;
+	CoopLoading = true;
+	const auto Join = Coop::ParseRenderedCoopJoin(Options);
+	if (Join)
+	{
+		CoopClient = xr_make_unique<CoopLevelSession>(*this);
+		if (CoopClient->Start(*Join))
+		{
+			g_loading_events.emplace_back(this, &CLevel::PollCoopLanLoading);
+			return true;
+		}
+	}
+	Msg("! COOP-003 rendered LAN phase=connect-failed");
+	StopCoopLanClient();
+	g_pEventManager->Event.Defer("KERNEL:disconnect");
+	return false;
+}
+
+bool CLevel::PollCoopLanLoading()
+{
+	if (CoopClient->Tick())
+	{
+		if (!CoopClient->HasMap())
+		{
+			return false;
+		}
+		FinishCoopLanLoading();
+		return true;
+	}
+	Msg("! COOP-003 rendered LAN phase=load-failed");
+	// The loading loop retires this callback after it returns.
+	FinishCoopLanLoading();
+	StopCoopLanClient();
+	g_pEventManager->Event.Defer("KERNEL:disconnect");
+	return true;
+}
+
+void CLevel::FinishCoopLanLoading()
+{
+	CoopLoading = false;
+	pApp->LoadEnd();
+	pApp->DestroyLoadingScreen();
+}
+
+void CLevel::FrameCoopLanClient()
+{
+	if (!CoopClient)
+	{
+		return;
+	}
+	if (!CoopClient->Tick())
+	{
+		Msg("COOP-003 rendered LAN phase=disconnected");
+		StopCoopLanClient();
+		g_pEventManager->Event.Defer("KERNEL:disconnect");
+		return;
+	}
+	psDeviceFlags.set(rsDisableObjectsAsCrows, true);
+	UpdateLiveObjects();
+}
+
+void CLevel::StopCoopLanClient()
+{
+	if (CoopLoading)
+	{
+		g_loading_events.remove(LOADING_EVENT(this, &CLevel::PollCoopLanLoading));
+		FinishCoopLanLoading();
+	}
+	CoopClient.reset();
+}
+#endif

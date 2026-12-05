@@ -169,7 +169,7 @@ void SteamNetServer::ProcessConnection(HSteamNetConnection Connection)
 	using Multiplayer::LegacyAdmissionDecision;
 
 	SteamNetConnectionInfo_t Info{};
-	if (!View.Sockets || !View.Sockets->GetConnectionInfo(Connection, &Info) || Info.View.Listeneret != View.Listener)
+	if (!View.Sockets || !View.Sockets->GetConnectionInfo(Connection, &Info) || Info.m_hListenSocket != View.Listener)
 	{
 		return;
 	}
@@ -241,7 +241,7 @@ void SteamNetServer::RejectPendingConnection(HSteamNetConnection Connection)
 {
 	const auto View = Endpoint.Get();
 	SteamNetConnectionInfo_t Info{};
-	if (View.Sockets && View.Sockets->GetConnectionInfo(Connection, &Info) && Info.View.Listeneret == View.Listener &&
+	if (View.Sockets && View.Sockets->GetConnectionInfo(Connection, &Info) && Info.m_hListenSocket == View.Listener &&
 		(Info.m_eState == k_ESteamNetworkingConnectionState_Connecting || Multiplayer::IsGnsPeerClosed(Info.m_eState)))
 	{
 		View.Sockets->CloseConnection(Connection, ESessionFull, nullptr, false);

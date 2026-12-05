@@ -106,6 +106,16 @@ std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Comma
 	return Result;
 }
 
+bool WorkerProcess::BeginExchange(const WorkerCommand&, u32, xr_span<const u8>) noexcept
+{
+	return false;
+}
+
+WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
+{
+	return {WorkerExchangeStatus::Failed, {}};
+}
+
 std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept
 {
 	Failed = true;

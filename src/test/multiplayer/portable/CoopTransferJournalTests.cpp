@@ -1,5 +1,7 @@
 #include "CoopTransferJournal.h"
+#include "CoopCoordinatorTransfer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -127,6 +129,40 @@ bool CheckRecovery()
 }
 }
 
+bool CheckCoordinator(const fs::path& Directory)
+{
+	const auto File = Directory / "coordinator.ctj";
+	CoordinatorTransfer Active(Survivor, Source, 70, Payload, File);
+	auto& Transfer = Active.State();
+	const auto Activate = Transfer.NextCommand();
+	if (!Expect("coordinator stores its initial lease and accepts a bound activation", Activate && Active.SaveLease() &&
+		Active.Accept(Source.Worker, {{*Activate, true, 0}, {}}) &&
+		Transfer.Begin(Fenced.Transfer, Destination.Worker, Arriving.Arrival)))
+	{
+		return false;
+	}
+	const auto Prepare = Transfer.NextCommand();
+	if (!Prepare || !Active.Accept(Destination.Worker, {{*Prepare, true, 0}, {}}))
+	{
+		return false;
+	}
+	const auto Fence = Transfer.NextCommand();
+	if (!Fence)
+	{
+		return false;
+	}
+	const Ipc::WorkerExchange Frozen{{*Fence, true, Fenced.Snapshot}, {9, 0, 7}};
+	bool Passed = Expect("a fence needs bytes from the bound worker before it can change retained state",
+		!Active.Accept(Destination.Worker, Frozen) && !Active.Accept(Source.Worker, {Frozen.Reply, {}}) &&
+		std::ranges::equal(Active.Snapshot(), Payload) && Transfer.NextCommand() == Fence);
+	Passed &= Expect("the coordinator persists the source before committing the destination",
+		Active.Accept(Source.Worker, Frozen) &&
+		ReadTransferJournal(File, Survivor) == TransferJournalRecord{Fenced, {}, Frozen.Payload} &&
+		Active.Commit() && Active.LastCommit() == Committed &&
+		ReadTransferJournal(File, Survivor) == TransferJournalRecord{Arriving, Committed, Frozen.Payload});
+	return Passed;
+}
+
 bool Run()
 {
 	const auto Stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -136,9 +172,10 @@ bool Run()
 		return false;
 	}
 	const bool Files = CheckFiles(Directory);
+	const bool Coordinator = CheckCoordinator(Directory);
 	std::error_code CleanupError;
 	fs::remove_all(Directory, CleanupError);
-	if (!CheckRecovery() || !Files)
+	if (!CheckRecovery() || !Files || !Coordinator)
 	{
 		return false;
 	}

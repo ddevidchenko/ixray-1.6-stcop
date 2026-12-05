@@ -196,6 +196,57 @@ function Copy-CoopNativeWorkerLogs {
     }
 }
 
+function Get-CoopListenerEvidence {
+    param([string] $Log, [string] $WorkerLog, [string[]] $Maps)
+    $Evidence = [ordered] @{ status = 'failed'; error = $null; port = $null; maps = @() }
+    if ($Log -cmatch '(?m)^COOP-003 coordinator phase=listener-missing\r?$') {
+        $Evidence.status = 'missing'
+        $Evidence.error = 'The coordinator did not open a LAN listener.'
+        return $Evidence
+    }
+
+    $Ready = [regex]::Matches($Log, '(?m)^COOP-003 coordinator phase=ready port=([1-9]\d{0,4}) workers=2\r?$')
+    $Peers = [regex]::Matches($Log, '(?m)^COOP-003 coordinator GNS peers connected=2\r?$')
+    $Stopped = [regex]::Matches($Log, '(?m)^COOP-003 coordinator phase=stopped\r?$')
+    $Workers = [regex]::Matches($WorkerLog, '(?m)^COOP-003 map worker ready: map=([a-z0-9_-]+) clients=0\r?$')
+    if ($Ready.Count -ne 1 -or $Peers.Count -ne 1 -or $Stopped.Count -ne 1 -or $Workers.Count -ne 2 -or
+        $WorkerLog -cmatch '\[SteamNetServer\] created on port|\[SteamNetClient\] Connecting to server at' -or
+        $Ready[0].Index -ge $Peers[0].Index -or $Peers[0].Index -ge $Stopped[0].Index -or
+        [int] $Ready[0].Groups[1].Value -gt 65535) {
+        $Evidence.error = 'Expected one listener, two connected test peers, two private workers and an orderly shutdown.'
+        return $Evidence
+    }
+
+    $WorkerMaps = @($Workers | ForEach-Object { $_.Groups[1].Value })
+    if (Compare-Object @($Maps | Sort-Object) @($WorkerMaps | Sort-Object) -CaseSensitive) {
+        $Evidence.error = 'The private worker maps did not match the checkpoint.'
+        return $Evidence
+    }
+    $Evidence.port = [int] $Ready[0].Groups[1].Value
+    $Evidence.maps = $WorkerMaps
+    $Evidence.status = 'ready'
+    return $Evidence
+}
+
+function Invoke-CoopNativeListenerProbe {
+    param([string] $Probe, [string] $Coordinator, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout)
+    $Report.nativeTwoMap.stage = 'native coordinator listener'
+    $ProcessError = $null
+    try { $null = Invoke-CheckpointStep 'coop-listener' $Probe (@('--native', $Coordinator, $Engine) + $Maps) $Runtime $Timeout }
+    catch { $ProcessError = $_.Exception.Message }
+    Copy-CoopNativeWorkerLogs $Runtime
+    $Path = Join-Path $Bundle 'logs/coop-listener.stdout.log'
+    $Log = if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
+    $WorkerLog = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-coordinator-*' |
+        ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    $Evidence = Get-CoopListenerEvidence $Log $WorkerLog $Maps
+    $Report.nativeTwoMap.evidence = $Evidence
+    if ($ProcessError) { $Evidence.processError = $ProcessError }
+    if ($ProcessError -or $Evidence.status -cne 'ready') { throw 'Native coordinator listener validation failed. See nativeTwoMap.evidence and the worker logs.' }
+    $Report.nativeTwoMap.stage = 'native coordinator listener complete'
+    return 'coop_coordinator_listener_passed'
+}
+
 function Get-CoopRestartEvidence {
     param([string] $Written, [string] $Recovered)
     $Evidence = [ordered] @{ status = 'failed'; error = $null; recoveries = @() }

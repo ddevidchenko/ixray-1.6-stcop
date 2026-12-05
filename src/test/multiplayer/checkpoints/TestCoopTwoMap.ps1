@@ -117,6 +117,21 @@ foreach ($Invalid in @(
     Assert-Result ((Get-CoopRestartEvidence $Written $Invalid).status -ceq 'failed') 'Recovery must bind the durable choice to a new coordinator and worker.'
 }
 
+$ListenerLog = @'
+COOP-003 coordinator phase=ready port=32123 workers=2
+COOP-003 coordinator GNS peers connected=2
+COOP-003 coordinator phase=stopped
+'@
+$ListenerWorkers = @'
+COOP-003 map worker ready: map=mp_coop_source clients=0
+COOP-003 map worker ready: map=mp_coop_target clients=0
+'@
+Assert-Result ((Get-CoopListenerEvidence $ListenerLog $ListenerWorkers $NativeMaps).status -ceq 'ready') 'One coordinator listener serves both peer connections while the two native workers run.'
+Assert-Result ((Get-CoopListenerEvidence 'COOP-003 coordinator phase=listener-missing' '' $NativeMaps).status -ceq 'missing') 'The test-only build reports the absent listener.'
+Assert-Result ((Get-CoopListenerEvidence ($ListenerLog + "`nCOOP-003 coordinator phase=ready port=12345 workers=2") $ListenerWorkers $NativeMaps).status -ceq 'failed') 'A second public listener cannot pass.'
+Assert-Result ((Get-CoopListenerEvidence $ListenerLog ($ListenerWorkers.Replace('clients=0', 'clients=1')) $NativeMaps).status -ceq 'failed') 'Native workers must stay private.'
+Assert-Result ((Get-CoopListenerEvidence $ListenerLog ($ListenerWorkers + "`n- [SteamNetServer] created on port 31234") $NativeMaps).status -ceq 'failed') 'Opening a worker listener is a regression.'
+
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))

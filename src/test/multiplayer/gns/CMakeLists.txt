@@ -12,6 +12,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(ENABLE_ICE OFF)
     set(BUILD_STATIC_LIB OFF)
     include("../../../../cmake/modules/GameNetworkingSockets.cmake")
+    option(IXRAY_COOP_COORDINATOR_TESTS "Build the standalone co-op coordinator and its process test" OFF)
+    if(IXRAY_COOP_COORDINATOR_TESTS)
+        find_package(SDL3 3.2 CONFIG REQUIRED)
+        add_subdirectory("../../../xrCoopCoordinator" xrCoopCoordinator)
+    endif()
 endif()
 
 add_executable(TestMultiplayerGns GnsTransportTests.cpp GnsCallbackPumpTests.cpp)
@@ -29,3 +34,11 @@ set_tests_properties(Multiplayer.GnsSnapshotSendPressure PROPERTIES LABELS multi
 
 add_test(NAME Multiplayer.GnsOutgoingTrafficPressure COMMAND TestMultiplayerGns --outgoing-traffic-pressure)
 set_tests_properties(Multiplayer.GnsOutgoingTrafficPressure PROPERTIES LABELS multiplayer TIMEOUT 12)
+
+if(TARGET CoopCoordinatorRuntime)
+    add_executable(TestCoopCoordinator CoopCoordinatorTests.cpp)
+    target_link_libraries(TestCoopCoordinator PRIVATE CoopCoordinatorRuntime)
+    set_target_properties(TestCoopCoordinator PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    add_test(NAME Multiplayer.CoopCoordinatorListener COMMAND TestCoopCoordinator)
+    set_tests_properties(Multiplayer.CoopCoordinatorListener PROPERTIES LABELS multiplayer TIMEOUT 20)
+endif()

@@ -231,6 +231,8 @@ bool CLevel::FinishMapWorkerStartup()
 	BulletManager().Load();
 	bReady = true;
 	Device.seqFrame.Add(this);
+	Msg("COOP-003 map worker ready: map=%s clients=%u", map_data.m_name.c_str(), Server->GetClientsCount());
+	xrLogger::FlushLog();
 	return true;
 }
 

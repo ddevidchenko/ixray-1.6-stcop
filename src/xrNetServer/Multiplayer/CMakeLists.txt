@@ -13,6 +13,7 @@ add_library(xrNetServerMultiplayer OBJECT
     JoinTypes.cpp JoinTypes.h
     CombatantIdentity.h
     CoopMapTransfer.cpp CoopMapTransfer.h
+    CoopCoordinatorTransfer.cpp CoopCoordinatorTransfer.h
     CoopTransferJournal.cpp CoopTransferJournal.h
     Platform/CoopTransferJournalFile.cpp Platform/CoopTransferJournalFile.h
     CoopWorkerIpc.cpp CoopWorkerIpc.h CoopWorkerEndpoint.h

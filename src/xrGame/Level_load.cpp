@@ -13,6 +13,7 @@
 #include "level_sounds.h"
 #include "GamePersistent.h"
 #include "../xrEngine/Rain.h"
+#include "../xrEngine/Environment.h"
 
 #include "inventory_upgrade_manager.h"
 #include "ElectronicsProblemsManager.h"
@@ -92,6 +93,11 @@ bool CLevel::PrepareMapWorkerLevel()
 	CReaderGuarded Stream(OpenCompiledMap(u32(LevelId)));
 	if (!Stream || !Load_GameSpecific_Before())
 	{
+		return false;
+	}
+	if (!g_pGamePersistent->Environment().BeginWorkerWeather(GetEnvironmentGameTime(), GetEnvironmentTimeFactor()))
+	{
+		Msg("! Failed to initialize map worker weather");
 		return false;
 	}
 	Objects.Load();

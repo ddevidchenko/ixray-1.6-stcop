@@ -251,6 +251,10 @@ bool CLevel::StartMapPhysics()
 
 void CLevel::StopMapPhysics()
 {
+	if (MapWorkerStartup)
+	{
+		g_pGamePersistent->Environment().EndWorkerWeather();
+	}
 	if (WorkerTicks)
 	{
 		BulletManager().EndWorkerSimulation();
@@ -658,6 +662,7 @@ bool CLevel::AdvanceWorkerFrame()
 				return false;
 			}
 			Server->game->AdvanceWorkerGameClock(Tick);
+			g_pGamePersistent->Environment().AdvanceWorkerWeather(GetEnvironmentGameTime(), GetEnvironmentTimeFactor());
 			return true;
 		},
 		[this](u64 Tick) {

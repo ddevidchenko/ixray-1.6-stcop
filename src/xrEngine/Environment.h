@@ -22,6 +22,14 @@ class CLensFlareDescriptor;
 
 #include "../Include/xrRender/FactoryPtr.h"
 #include "../Include/xrRender/EnvironmentRender.h"
+#include <memory>
+#include <optional>
+
+namespace WorkerWeather
+{
+template <class Key, class TrackId>
+class Timeline;
+}
 
 // t-defs
 class ENGINE_API	CEnvModifier
@@ -123,6 +131,7 @@ class ENGINE_API	CEnvDescriptor
 {
 public:
 	bool				old_style;
+	bool WeatherEffectPlaceholder = false;
 
 	float				exec_time;
 	float				exec_time_loaded;
@@ -192,9 +201,11 @@ public:
 	{
 		float tm0		= exec_time;
 		float tm1		= exec_time_loaded; 
+		const bool Placeholder = WeatherEffectPlaceholder;
 		*this			= src;
 		exec_time		= tm0;
 		exec_time_loaded= tm1;
+		WeatherEffectPlaceholder = Placeholder;
 	}
 
 	void				on_device_create	();
@@ -240,6 +251,11 @@ public:
 	using EnvsMapIt = EnvsMap::iterator;
 
 private:
+	std::unique_ptr<WorkerWeather::Timeline<CEnvDescriptor*, shared_str>> WorkerWeatherTimeline;
+
+	bool StartWorkerWeatherEffect(shared_str Name, std::optional<u64> Remaining);
+	void PublishWorkerWeather();
+
 	// clouds
 	FvectorVec				CloudsVerts;
 	U16Vec					CloudsIndices;
@@ -320,6 +336,11 @@ public:
 
 	CEnvModifier*			new_modifier		();
 	void					remove_modifier		(CEnvModifier *ptr);
+
+	bool BeginWorkerWeather(u64 EnvironmentTime, f32 TimeFactor);
+	void AdvanceWorkerWeather(u64 EnvironmentTime, f32 TimeFactor);
+	void EndWorkerWeather();
+	f32 WeatherKeyframeTime(u32 Index) const;
 
 	void					OnFrame				();
 	void					lerp				(float& current_weight);

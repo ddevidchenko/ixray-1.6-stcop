@@ -1,5 +1,6 @@
 #include "../../../xrEngine/SchedulerUpdateClock.h"
 #include "../../../xrEngine/SoundEventDispatch.h"
+#include "../../../xrEngine/WorkerWeatherTimeline.h"
 #include "../../../xrGame/ActionDeadline.h"
 #include "../../../xrGame/Multiplayer/DangerLocationTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerCombatTiming.h"
@@ -36,6 +37,217 @@ bool Expect(const char* Detail, bool Passed)
 		std::fprintf(stderr, "%s\n", Detail);
 	}
 	return Passed;
+}
+
+using WeatherTrack = WorkerWeather::Track<int, int>;
+using WeatherTimeline = WorkerWeather::Timeline<int, int>;
+constexpr u64 WeatherDay = WorkerWeather::DayMilliseconds;
+
+bool CheckWeatherCycleChanges()
+{
+	const WeatherTrack Clear{1, {{100, 10}, {WeatherDay - 100, 20}}};
+	const WeatherTrack Cloudy{2, {{0, 30}, {200, 40}}};
+	auto Weather = WeatherTimeline::Start(WeatherDay, Clear).value();
+	auto State = Weather.Read();
+	bool Passed = Expect("the weather cycle interpolates across midnight", State.Name == 1 && State.Cycle.Previous.Value == 20 && State.Cycle.Next.Value == 10 && State.Cycle.Weight == .5f);
+	Passed &= Expect("a deferred weather request is accepted", Weather.SetCycle(Cloudy, false));
+	Weather.Advance(WeatherDay + 99);
+	Passed &= Expect("the active cycle stays in charge until its next keyframe", Weather.Read().Name == 1);
+	Weather.Advance(WeatherDay + 100);
+	State = Weather.Read();
+	Passed &= Expect("the new cycle is sampled at the exact handoff time", State.Name == 2 && State.Cycle.Previous.Value == 30 && State.Cycle.Next.Value == 40 && State.Cycle.Weight == .5f);
+	Passed &= Expect("an empty request leaves the active cycle intact", !Weather.SetCycle({}, true) && Weather.Read().Name == 2);
+	Passed &= Expect("a forced cycle takes effect immediately", Weather.SetCycle(Clear, true));
+	State = Weather.Read();
+	Passed &= Expect("an exact keyframe anchors the next interval", State.Name == 1 && State.Cycle.Previous.Value == 10 && State.Cycle.Next.Value == 20 && State.Cycle.Weight == 0.f);
+	return Passed;
+}
+
+bool CheckWeatherEffectDeadlines()
+{
+	const WeatherTrack Clear{1, {{0, 10}}};
+	const WeatherTrack Cloudy{2, {{0, 20}}};
+	const WeatherTrack Storm{3, {{0, 30}, {80, 40}}};
+	auto Weather = WeatherTimeline::Start(WeatherDay - 20, Clear).value();
+	bool Passed = Expect("a weather effect starts with the entire duration", Weather.StartEffect(Storm, 40));
+	auto State = Weather.Read();
+	Passed &= Expect("entry starts from the cycle and reports the projected first keyframe across midnight", State.Name == 3 && State.Effect && State.EffectWeight == 0.f && State.Remaining == 160 && State.Effect->Previous.Time == 20 && State.Cycle.Previous.Value == 10);
+	Weather.Advance(WeatherDay);
+	State = Weather.Read();
+	Passed &= Expect("entry consumes elapsed time across midnight", State.Effect && State.EffectWeight == .5f && State.Remaining == 140);
+	Passed &= Expect("a second start leaves the current effect and its deadline intact", !Weather.StartEffect(Storm, 20) && Weather.Read().Remaining == 140);
+	Passed &= Expect("a deferred cycle change becomes the effect's return cycle", Weather.SetCycle(Cloudy, false) && Weather.CycleName() == 2 && Weather.Read().Name == 3);
+	Weather.Advance(WeatherDay + 60);
+	State = Weather.Read();
+	Passed &= Expect("the authored effect keyframes interpolate in offset order", State.Effect && State.EffectWeight == 1.f && State.Effect->Weight == .5f && State.Effect->Previous.Value == 30 && State.Effect->Next.Value == 40 && State.Remaining == 80);
+	Weather.Advance(500);
+	State = Weather.Read();
+	Passed &= Expect("rewinding time retains effect progress and resamples the day", State.Effect && State.Effect->Previous.Time == 460 && State.Effect->Weight == .5f && State.Remaining == 80);
+	Weather.Advance(560);
+	State = Weather.Read();
+	Passed &= Expect("the effect fades back into the requested cycle", State.Effect && State.EffectWeight == .5f && State.Cycle.Previous.Value == 20 && State.Remaining == 20);
+	Weather.Advance(580);
+	Passed &= Expect("the last millisecond expires the effect on that tick", !Weather.Read().Effect && Weather.Read().Name == 2 && Weather.Read().Remaining == 0);
+
+	Passed &= Expect("resuming an effect samples its remaining time immediately", Weather.StartEffect(Storm, 40, 80) && Weather.Read().Effect && Weather.Read().Effect->Weight == .5f && Weather.Read().Remaining == 80);
+	Weather.Advance(WeatherDay + 580);
+	Passed &= Expect("a whole environment day jump expires an active effect", !Weather.Read().Effect && Weather.Read().Name == 2);
+	Passed &= Expect("another effect can be cancelled by forcing a cycle", Weather.StartEffect(Storm, 40) && Weather.SetCycle(Clear, true) && !Weather.Read().Effect && Weather.Read().Name == 1);
+	Passed &= Weather.StartEffect(Storm, 40);
+	Weather.StopEffect();
+	Weather.StopEffect();
+	Passed &= Expect("stopping an effect is safe to repeat and restores the cycle", !Weather.Read().Effect && Weather.Read().Name == 1);
+	return Passed;
+}
+
+bool CheckWeatherTrackEdges()
+{
+	const WeatherTrack Clear{1, {{WeatherDay, 99}, {200, 30}, {0, 10}}};
+	const WeatherTrack Cloudy{2, {{0, 20}}};
+	const WeatherTrack Overcast{3, {{0, 40}}};
+	auto Weather = WeatherTimeline::Start(100, Clear).value();
+	auto State = Weather.Read();
+	bool Passed = Expect("an empty initial cycle cannot start a timeline", !WeatherTimeline::Start(100, {}));
+	Passed &= Expect("the authored midnight keyframe takes precedence over a 24:00 alias", State.Cycle.Previous.Value == 10 && State.Cycle.Previous.Time == 0 && State.Cycle.Next.Time == 200 && State.Cycle.Weight == .5f);
+
+	Passed &= Weather.SetCycle(Cloudy, false);
+	Passed &= Weather.SetCycle(Overcast, false);
+	Weather.Advance(10);
+	Weather.Advance(110);
+	Passed &= Expect("a rewind rebases a pending cycle to the next active keyframe", Weather.Read().Name == 1);
+	Weather.Advance(200);
+	Passed &= Expect("the most recent deferred request wins", Weather.Read().Name == 3);
+	Passed &= Expect("a cycle offset beyond the end of day is rejected", !Weather.SetCycle(WeatherTrack{4, {{WeatherDay + 1, 50}}}, true) && Weather.Read().Name == 3);
+
+	const WeatherTrack Storm{4, {{80, 60}, {0, 50}}};
+	Passed &= Expect("zero remaining time leaves the cycle active", !Weather.StartEffect(Storm, 40, 0) && !Weather.Read().Effect);
+	Passed &= Expect("a restore past the total duration starts at the beginning", Weather.StartEffect(Storm, 0, 200) && Weather.Read().Remaining == 80 && Weather.Read().EffectWeight == 1.f);
+	Weather.Advance(200);
+	Passed &= Expect("a stopped environment clock holds effect progress", Weather.Read().Remaining == 80);
+	Weather.Advance(279);
+	Passed &= Expect("an effect with no exit fade lasts until its final keyframe deadline", Weather.Read().Effect && Weather.Read().Remaining == 1 && Weather.Read().EffectWeight == 1.f);
+	Weather.Advance(280);
+	Passed &= Expect("a zero fade effect returns to the cycle on the exact deadline", !Weather.Read().Effect);
+	Passed &= Weather.StartEffect(WeatherTrack{5, {{40, 90}}}, 40);
+	Weather.Advance(320);
+	State = Weather.Read();
+	Passed &= Expect("leading authored offsets extend the entry to the first effect keyframe", State.Effect && State.Effect->Previous.Time == 360 && State.EffectWeight == .5f && State.Remaining == 80);
+	return Passed;
+}
+
+bool CheckWeatherAtmosphere()
+{
+	const WeatherTrack Clear{1, {{0, 0}}};
+	const WeatherTrack Storm{2, {{0, 1}, {100, 1}}};
+	const std::array<WorkerWeather::Atmosphere, 2> Descriptors{{{.2f, 100.f, 200.f, 0.f}, {.8f, 20.f, 60.f, .75f}}};
+	auto Weather = WeatherTimeline::Start(0, Clear).value();
+	const auto Read = [&]
+	{
+		return WorkerWeather::SampleAtmosphere(Weather.Read(), [&](int Key)
+											   { return Descriptors[Key]; });
+	};
+	bool Passed = Weather.StartEffect(Storm, 40);
+	Weather.Advance(10);
+	Passed &= Expect("fog moves toward the effect while rain waits for the dry weather transition", Read().FogDistance == 80.f && Read().RainDensity == 0.f);
+	Weather.Advance(20);
+	const auto Mixed = Read();
+	Passed &= Expect("the gameplay atmosphere blends the cycle and effect before a decision", Mixed.FogDensity == .5f && Mixed.FogDistance == 60.f && Mixed.FarPlane == 130.f);
+	Weather.Advance(40);
+	Passed &= Expect("the active effect publishes its authored atmosphere", Read().FogDensity == .8f && Read().RainDensity == .75f);
+	Weather.Advance(180);
+	Passed &= Expect("expiry restores the cycle atmosphere in the same sample", Read().FogDistance == 100.f && Read().RainDensity == 0.f);
+	return Passed;
+}
+
+bool CheckWeatherFixedTickCadence()
+{
+	bool Passed = true;
+	const auto Run = [&](bool CatchUp, bool Pause)
+	{
+		WorkerFixedTickDriver Driver(Start);
+		WorkerMapClocks Clocks(0, 100.f, WeatherDay - 30, 2.f);
+		auto Weather = WeatherTimeline::Start(Clocks.Environment().Time(), WeatherTrack{1, {{0, 10}}}).value();
+		Passed &= Weather.StartEffect(WeatherTrack{2, {{80, 20}}}, 40);
+		std::vector<std::pair<int, u64>> Decisions;
+		auto Wall = 0ms;
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused)
+		{
+			Wall += Delta;
+			Passed &= Driver.Advance(Start + Wall, Paused, [&](u64 Tick)
+									 {
+				Clocks.Advance(Tick);
+				Weather.Advance(Clocks.Environment().Time());
+				return true; },
+									 [&](u64)
+									 {
+				const auto State = Weather.Read();
+				Decisions.emplace_back(State.Name, State.Remaining);
+				return true; },
+									 NoOpPhase,
+									 [](u64, u32)
+									 { return true; },
+									 NoOpPhase,
+									 NoOpPhase,
+									 NoOpPhase,
+									 [](u64) {})
+						  .has_value();
+		};
+		Advance(10ms, false);
+		Passed &= Decisions.empty() && Weather.Read().Remaining == 160;
+		if (CatchUp)
+		{
+			Advance(30ms, false);
+		}
+		else
+		{
+			Advance(10ms, false);
+			Advance(20ms, false);
+		}
+		if (Pause)
+		{
+			Advance(500ms, true);
+			Advance(200ms, false);
+			Passed &= Decisions.size() == 2 && Weather.Read().Remaining == 80;
+		}
+		Advance(20ms, false);
+		Advance(20ms, false);
+		return Decisions;
+	};
+	const std::vector<std::pair<int, u64>> Expected{{2, 120}, {2, 80}, {2, 40}, {1, 0}};
+	const auto Regular = Run(false, false);
+	const auto CatchUp = Run(true, false);
+	const auto Paused = Run(true, true);
+	return Expect("decisions see the same weather on regular, catch-up and paused ticks using the environment rate", Passed && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
+bool CheckWeatherRejectedBoundary()
+{
+	WorkerFixedTickDriver Driver(Start);
+	WorkerMapClocks Clocks(0, 1.f, 0, 2.f);
+	auto Weather = WeatherTimeline::Start(0, WeatherTrack{1, {{0, 10}}}).value();
+	const bool Started = Weather.StartEffect(WeatherTrack{2, {{100, 20}}}, 0);
+	std::vector<u64> Decisions;
+	const auto Result = Driver.Advance(Start + 40ms, false, [&](u64 Tick)
+									   {
+		if (Tick == 2)
+		{
+			return false;
+		}
+		Clocks.Advance(Tick);
+		Weather.Advance(Clocks.Environment().Time());
+		return true; },
+									   [&](u64 Tick)
+									   {
+		Decisions.push_back(Tick);
+		return true; },
+									   NoOpPhase,
+									   [](u64, u32)
+									   { return true; },
+									   NoOpPhase,
+									   NoOpPhase,
+									   NoOpPhase,
+									   [](u64) {});
+	return Expect("a rejected boundary retains the last accepted weather sample and cannot feed decisions", Started && !Result && Decisions == std::vector<u64>{1} && Clocks.Environment().Time() == 40 && Weather.Read().Remaining == 60);
 }
 
 bool CheckWorkerClockCadence()
@@ -1374,6 +1586,12 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 
 bool Run()
 {
+	const bool WeatherCycle = CheckWeatherCycleChanges();
+	const bool WeatherEffects = CheckWeatherEffectDeadlines();
+	const bool WeatherTrackEdges = CheckWeatherTrackEdges();
+	const bool WeatherAtmosphere = CheckWeatherAtmosphere();
+	const bool WeatherBoundary = CheckWeatherRejectedBoundary();
+	const bool WeatherCadence = CheckWeatherFixedTickCadence();
 	const bool ClockCadence = CheckWorkerClockCadence();
 	const bool GameClockChanges = CheckWorkerGameClockFactorChanges();
 	const bool EnvironmentClockChanges = CheckWorkerEnvironmentClockChanges();
@@ -1407,7 +1625,8 @@ bool Run()
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && ClockCadence && GameClockChanges && GameClockBoundary && GameClockLimits &&
-		EnvironmentClockChanges &&
+		EnvironmentClockChanges && WeatherCycle && WeatherEffects && WeatherTrackEdges && WeatherAtmosphere &&
+		WeatherBoundary && WeatherCadence &&
 		Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&

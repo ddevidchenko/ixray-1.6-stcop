@@ -889,6 +889,7 @@ void    CEnvironment::load_level_specific_ambients ()
 CEnvDescriptor* CEnvironment::create_descriptor	(shared_str const& identifier, CInifile* config, const char* section)
 {
 	CEnvDescriptor*	result = new CEnvDescriptor(identifier);
+	result->WeatherEffectPlaceholder = config == nullptr;
 	if (config)
 		result->load(*this, *config, section);
 	return			result;
@@ -1073,6 +1074,7 @@ void CEnvironment::load		()
 
 void CEnvironment::unload	()
 {
+	EndWorkerWeather();
 	EnvsMapIt _I,_E;
 	// clear weathers
 	_I		= WeatherCycles.begin();

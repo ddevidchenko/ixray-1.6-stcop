@@ -263,12 +263,12 @@ const char* get_next_wdesc()
 
 float get_past_wdesc_execution_time()
 {
-	return			(g_pGamePersistent->Environment().Current[0] ? g_pGamePersistent->Environment().Current[0]->exec_time : -1.f);
+	return			g_pGamePersistent->Environment().WeatherKeyframeTime(0);
 }
 
 float get_next_wdesc_execution_time()
 {
-	return			(g_pGamePersistent->Environment().Current[1] ? g_pGamePersistent->Environment().Current[1]->exec_time : -1.f);
+	return			g_pGamePersistent->Environment().WeatherKeyframeTime(1);
 }
 
 float get_weather_game_time()

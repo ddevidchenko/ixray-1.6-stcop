@@ -242,6 +242,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker environment time advances on fixed ticks.** The worker advances the environment clock alongside the game clock after each accepted boundary. Environment time uses its own factor and fractional milliseconds, with the existing `estime` and `etimef` setup. A weather-time script read returns the worker environment time of day. Portable tests cover midnight rollover, pause and catch-up, and separate rate changes and time jumps. Native verification remains pending at W3. [Worker clocks](../../src/xrGame/Multiplayer/WorkerGameClock.h) [Environment clock integration](../../src/xrGame/game_base.cpp)
 
+**COOP-004 worker weather transitions use the fixed-tick environment clock.** The worker timeline selects cycle keyframes, manages pending cycle changes and expires weather effects after accepted boundaries. Stalker decisions see the resulting fog sample in the same tick. Portable tests cover boundaries, pauses, catch-up, clock jumps and effect resume. Native verification remains pending at W3. [Worker weather timeline](../../src/xrEngine/WorkerWeatherTimeline.h) [Native environment adapter](../../src/xrEngine/Environment.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

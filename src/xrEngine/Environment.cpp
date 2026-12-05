@@ -4,6 +4,7 @@
 #include "Render.h"
 
 #include "Environment.h"
+#include "WorkerWeatherTimeline.h"
 #include "xr_efflensflare.h"
 #include "Rain.h"
 #include "thunderbolt.h"
@@ -237,9 +238,11 @@ CEnvironment::~CEnvironment	()
 
 void CEnvironment::Invalidate()
 {
-	bWFX					= false;
-	Current[0]				= 0;
-	Current[1]				= 0;
+	if (!WorkerWeatherTimeline)
+	{
+		bWFX = false;
+		Current[0] = Current[1] = nullptr;
+	}
 	if (eff_LensFlare)		
 		eff_LensFlare->Invalidate();
 	if (eff_Rain)
@@ -269,11 +272,21 @@ float CEnvironment::TimeWeight(float val, float min_t, float max_t)
 
 void CEnvironment::ChangeGameTime(float game_time) 
 {
+	if (WorkerWeatherTimeline)
+	{
+		return;
+	}
+
 	fGameTime = NormalizeTime(fGameTime + game_time);
 }
 
 void CEnvironment::SetGameTime(float game_time, float time_factor)
 {
+	if (WorkerWeatherTimeline)
+	{
+		return;
+	}
+
     if (m_paused && g_pGameLevel != nullptr)
     {
         g_pGameLevel->SetEnvironmentGameTimeFactor(iFloor(fGameTime * 1000.f), fTimeFactor);
@@ -306,6 +319,129 @@ float CEnvironment::NormalizeTime(float tm)
 	else					return tm;
 }
 
+namespace
+{
+using NativeWeatherTimeline = WorkerWeather::Timeline<CEnvDescriptor*, shared_str>;
+using NativeWeatherTrack = WorkerWeather::Track<CEnvDescriptor*, shared_str>;
+
+u64 WorkerWeatherMilliseconds(f64 Seconds)
+{
+	const f64 Milliseconds = std::round(Seconds * 1000.0);
+	constexpr u64 Maximum = (std::numeric_limits<u64>::max)();
+	return Milliseconds >= static_cast<f64>(Maximum) ? Maximum : static_cast<u64>(Milliseconds);
+}
+
+NativeWeatherTrack MakeWorkerWeatherTrack(shared_str Name, const CEnvironment::EnvVec& Descriptors)
+{
+	NativeWeatherTrack Track{std::move(Name), {}};
+	Track.Frames.reserve(Descriptors.size());
+	for (auto* Descriptor : Descriptors)
+	{
+		const float Time = Descriptor->exec_time_loaded;
+		if (!Descriptor->WeatherEffectPlaceholder && Time >= 0.f && Time <= DAY_LENGTH)
+		{
+			Track.Frames.push_back({WorkerWeatherMilliseconds(Time), Descriptor});
+		}
+	}
+	return Track;
+}
+} // namespace
+
+bool CEnvironment::BeginWorkerWeather(u64 EnvironmentTime, f32 TimeFactor)
+{
+	if (!CurrentEnv || !CurrentCycleName.size())
+	{
+		return false;
+	}
+	const auto Cycle = WeatherCycles.find(CurrentCycleName);
+	if (Cycle == WeatherCycles.end())
+	{
+		return false;
+	}
+	auto Timeline = NativeWeatherTimeline::Start(EnvironmentTime, MakeWorkerWeatherTrack(Cycle->first, Cycle->second));
+	if (!Timeline)
+	{
+		return false;
+	}
+	WorkerWeatherTimeline = std::make_unique<NativeWeatherTimeline>(std::move(*Timeline));
+	AdvanceWorkerWeather(EnvironmentTime, TimeFactor);
+	return true;
+}
+
+void CEnvironment::AdvanceWorkerWeather(u64 EnvironmentTime, f32 TimeFactor)
+{
+	WorkerWeatherTimeline->Advance(EnvironmentTime);
+	fGameTime = static_cast<f32>(EnvironmentTime % WorkerWeather::DayMilliseconds) / 1000.f;
+	fTimeFactor = TimeFactor;
+	PublishWorkerWeather();
+}
+
+void CEnvironment::EndWorkerWeather()
+{
+	if (!WorkerWeatherTimeline)
+	{
+		return;
+	}
+	const auto Cycle = WeatherCycles.find(WorkerWeatherTimeline->CycleName());
+	WorkerWeatherTimeline.reset();
+	CurrentWeather = Cycle != WeatherCycles.end() ? &Cycle->second : nullptr;
+	CurrentWeatherName = CurrentCycleName;
+	Current[0] = Current[1] = nullptr;
+	bWFX = false;
+	wfx_time = 0.f;
+}
+
+bool CEnvironment::StartWorkerWeatherEffect(shared_str Name, std::optional<u64> Remaining)
+{
+	if (bWFX || !Name.size())
+	{
+		return false;
+	}
+	const auto Effect = WeatherFXs.find(Name);
+	if (Effect == WeatherFXs.end() ||
+		!WorkerWeatherTimeline->StartEffect(MakeWorkerWeatherTrack(Effect->first, Effect->second), WorkerWeatherMilliseconds(static_cast<f64>(WFX_TRANS_TIME) * fTimeFactor), Remaining))
+	{
+		return false;
+	}
+	PublishWorkerWeather();
+	return true;
+}
+
+void CEnvironment::PublishWorkerWeather()
+{
+	const auto State = WorkerWeatherTimeline->Read();
+	bWFX = State.Effect.has_value();
+	wfx_time = static_cast<f32>(State.Remaining) / 1000.f;
+	CurrentCycleName = WorkerWeatherTimeline->CycleName();
+	CurrentWeatherName = State.Name;
+	auto& Tracks = bWFX ? WeatherFXs : WeatherCycles;
+	CurrentWeather = &Tracks.find(State.Name)->second;
+	const auto& Keys = State.Effect ? *State.Effect : State.Cycle;
+	Current[0] = Keys.Previous.Value;
+	Current[1] = Keys.Next.Value;
+	CurrentEnv->weight = Keys.Weight;
+
+	const auto Atmosphere = WorkerWeather::SampleAtmosphere(State, [](const CEnvDescriptor* Descriptor)
+															{ return WorkerWeather::Atmosphere{Descriptor->fog_density, Descriptor->fog_distance, Descriptor->far_plane, Descriptor->rain_density}; });
+	CurrentEnv->fog_density = Atmosphere.FogDensity;
+	CurrentEnv->fog_distance = Atmosphere.FogDistance;
+	CurrentEnv->fog_near = (1.f - Atmosphere.FogDensity) * .85f * Atmosphere.FogDistance;
+	CurrentEnv->fog_far = .99f * Atmosphere.FogDistance;
+	CurrentEnv->far_plane = Atmosphere.FarPlane;
+	CurrentEnv->rain_density = Atmosphere.RainDensity;
+}
+
+f32 CEnvironment::WeatherKeyframeTime(u32 Index) const
+{
+	if (WorkerWeatherTimeline)
+	{
+		const auto State = WorkerWeatherTimeline->Read();
+		const auto& Keys = State.Effect ? *State.Effect : State.Cycle;
+		return static_cast<f32>(Index == 0 ? Keys.Previous.Time : Keys.Next.Time) / 1000.f;
+	}
+	return Current[Index] ? Current[Index]->exec_time : -1.f;
+}
+
 void CEnvironment::SetWeather(shared_str name, bool forced)
 {
 	if (name.size())	
@@ -317,6 +453,14 @@ void CEnvironment::SetWeather(shared_str name, bool forced)
 			return;
 		}
         R_ASSERT3			(it!=WeatherCycles.end(),"Invalid weather name.",*name);
+		if (WorkerWeatherTimeline)
+		{
+			if (WorkerWeatherTimeline->SetCycle(MakeWorkerWeatherTrack(it->first, it->second), forced))
+			{
+				PublishWorkerWeather();
+			}
+			return;
+		}
 		CurrentCycleName	= it->first;
 		if (forced)			
 		{
@@ -340,6 +484,10 @@ void CEnvironment::SetWeather(shared_str name, bool forced)
 
 bool CEnvironment::SetWeatherFX(shared_str name)
 {
+	if (WorkerWeatherTimeline)
+	{
+		return StartWorkerWeatherEffect(name, std::nullopt);
+	}
 	if (bWFX)				return false;
 	if (name.size()){
 		EnvsMapIt it		= WeatherFXs.find(name);
@@ -391,6 +539,10 @@ bool CEnvironment::SetWeatherFX(shared_str name)
 }
 
 bool CEnvironment::StartWeatherFXFromTime(shared_str name, float time) {
+	if (WorkerWeatherTimeline)
+	{
+		return std::isfinite(time) && time > 0.f && StartWorkerWeatherEffect(name, WorkerWeatherMilliseconds(time));
+	}
 	if (!SetWeatherFX(name)) {
 		return false;
 	}
@@ -405,6 +557,12 @@ bool CEnvironment::StartWeatherFXFromTime(shared_str name, float time) {
 
 void CEnvironment::StopWFX	()
 {
+	if (WorkerWeatherTimeline)
+	{
+		WorkerWeatherTimeline->StopEffect();
+		PublishWorkerWeather();
+		return;
+	}
 	VERIFY					(CurrentCycleName.size());
 	bWFX					= false;
 	SetWeather				(CurrentCycleName,false);
@@ -421,6 +579,11 @@ void CEnvironment::StopWFX	()
 
 void CEnvironment::SetEnvDesc(const char* weather_section, CEnvDescriptor*& e)
 {
+	if (WorkerWeatherTimeline)
+	{
+		Msg("! Manual weather keyframe selection is unavailable on map workers");
+		return;
+	}
 	for (const auto& [key, descriptors] : WeatherCycles) {
 		for (CEnvDescriptor* descriptor : descriptors) {
 			if (descriptor->m_identifier == weather_section) {
@@ -492,6 +655,12 @@ void CEnvironment::SelectEnvs(float gt)
 
 void CEnvironment::lerp		(float& current_weight)
 {
+	if (WorkerWeatherTimeline)
+	{
+		current_weight = CurrentEnv->weight;
+		return;
+	}
+
 	if (bWFX&&(wfx_time<=0.f)) StopWFX();
 
 	SelectEnvs				(fGameTime);
@@ -525,6 +694,10 @@ void CEnvironment::lerp		(float& current_weight)
 void CEnvironment::OnFrame()
 {
 	PROF_EVENT("CEnvironment::OnFrame");
+	if (WorkerWeatherTimeline)
+	{
+		return;
+	}
 	if (g_pGameLevel == nullptr && Device.IsEditorMode())
 	{
 		SetGameTime(fGameTime + Device.fTimeDelta * fTimeFactor, fTimeFactor);

@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+namespace FixedTickPlayerInputTests { bool Run(); }
+
 namespace AuthoritativeMapTests
 {
 namespace
@@ -456,6 +458,7 @@ bool Run()
 	Passed &= CheckFixedTickPhaseInterruptions({TickPhase::ResolveAndCommit, 2}, 18);
 	Passed &= CheckFixedTickPhaseOwnership();
 	Passed &= CheckFixedTickStopsInPublish();
+	Passed &= FixedTickPlayerInputTests::Run();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

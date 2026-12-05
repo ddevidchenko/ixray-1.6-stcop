@@ -77,22 +77,36 @@ public:
 		FixedStepClock::Duration Elapsed, Execute ExecutePhase, Publish PublishTick) noexcept
 	{
 		const auto ExecuteTick = [&](u64 Tick) {
-			return Detail::RunAuthoritativeTickPhases(Tick, [&](TickPhaseContext Context) {
+			const bool Advanced = Detail::RunAuthoritativeTickPhases(Tick, [&](TickPhaseContext Context) {
 				const bool Completed = ExecutePhase(Context);
 				if (!Completed && Context.Phase != TickPhase::Boundary)
 				{
 					Stop();
 				}
-				return Completed && Map == MapState::Ready;
+				const bool Continue = Completed && Map == MapState::Ready;
+				if (Continue && Context.Phase == TickPhase::Boundary)
+				{
+					PhasedTick = Tick;
+				}
+				return Continue;
 			});
+			PhasedTick.reset();
+			return Advanced;
 		};
 		return AdvanceFixed(Elapsed, ExecuteTick, PublishTick);
+	}
+
+	[[nodiscard]] bool IsFixedStepReady() const noexcept { return Mode == TickMode::FixedStep && Map == MapState::Ready; }
+	[[nodiscard]] u64 CompletedFixedTick() const noexcept { return Clock.CompletedTick; }
+	[[nodiscard]] std::optional<u64> ActivePhasedTick() const noexcept
+	{
+		return IsFixedStepReady() ? PhasedTick : std::nullopt;
 	}
 
 	// Reset between updates, retaining the completed tick as the map's time anchor.
 	[[nodiscard]] bool ResetFixedStepClock() noexcept
 	{
-		if (Mode != TickMode::FixedStep || Map != MapState::Ready || Ticking)
+		if (!IsFixedStepReady() || Ticking)
 		{
 			return false;
 		}
@@ -162,6 +176,7 @@ private:
 	}
 
 	FixedStepClock Clock;
+	std::optional<u64> PhasedTick;
 	TickMode Mode = TickMode::Manual;
 	MapState Map = MapState::Empty;
 	AdmissionState Admission = AdmissionState::Closed;

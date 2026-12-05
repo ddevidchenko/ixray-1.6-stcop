@@ -18,6 +18,7 @@ add_executable(TestMultiplayerUnit
     CoopTransferJournalTests.cpp
     CoopLanAdmissionTests.cpp
     AuthoritativeMapTests.cpp
+    FixedTickPlayerInputTests.cpp
     LiveObjectLifecycleTests.cpp
     WorkerObjectPlanTests.cpp
     WorkerLocalEventTests.cpp

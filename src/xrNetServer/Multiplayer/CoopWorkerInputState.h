@@ -5,6 +5,29 @@
 
 namespace Multiplayer::Coop::Ipc
 {
+// A bounded mailbox for the latest held input. Expiry preserves the serial floor.
+class HeldWorkerCommand
+{
+public:
+	[[nodiscard]] bool Stage(const UserCommand& Input) noexcept
+	{
+		if (!Input.IsValid() || (Newest && !IsSequenceNewer(Input.Sequence, *Newest)))
+		{
+			return false;
+		}
+		Held = Input;
+		Newest = Input.Sequence;
+		return true;
+	}
+
+	[[nodiscard]] const std::optional<UserCommand>& Current() const noexcept { return Held; }
+	void Expire() noexcept { Held.reset(); }
+
+private:
+	std::optional<UserCommand> Held;
+	std::optional<u32> Newest;
+};
+
 // One held command per body. The command expires in simulation time and is
 // replaced only by a newer serial from the currently bound connection.
 class WorkerInputState
@@ -20,43 +43,39 @@ public:
 		if (Epoch != ConnectionEpoch)
 		{
 			ConnectionEpoch = Epoch;
-			Held.reset();
-			Newest.reset();
+			Held = {};
 			Applied.reset();
 		}
 		return true;
 	}
 	bool Stage(u32 Epoch, const UserCommand& Input, u32 Now) noexcept
 	{
-		if (!ConnectionEpoch || Epoch != ConnectionEpoch || !Input.IsValid() ||
-			(Newest && !IsSequenceNewer(Input.Sequence, *Newest)))
+		if (!ConnectionEpoch || Epoch != ConnectionEpoch || !Held.Stage(Input))
 		{
 			return false;
 		}
-		Held = Input;
-		Newest = Input.Sequence;
 		StagedAt = Now;
 		return true;
 	}
 	[[nodiscard]] std::optional<UserCommand> Consume(u32 Now) noexcept
 	{
-		if (Held && Now - StagedAt > HoldMs)
+		if (Now - StagedAt > HoldMs)
 		{
-			Held.reset();
+			Held.Expire();
 		}
-		if (Held)
+		const auto& Current = Held.Current();
+		if (Current)
 		{
-			Applied = Held->Sequence;
+			Applied = Current->Sequence;
 		}
-		return Held;
+		return Current;
 	}
 	[[nodiscard]] std::optional<u32> LastApplied() const noexcept { return Applied; }
 
 private:
 	u32 ConnectionEpoch = 0;
 	u32 StagedAt = 0;
-	std::optional<UserCommand> Held;
-	std::optional<u32> Newest;
+	HeldWorkerCommand Held;
 	std::optional<u32> Applied;
 };
 }

@@ -220,7 +220,9 @@ public:
 	bool				TryPosition				(Fvector& pos);
 	bool				IsCharacterEnabled		();
 	void				DisableCharacter		();
-	void				Calculate				(Fvector& vAccel,const Fvector& camDir, float ang_speed, float jump, float dt, bool bLight);
+	enum class PositionSource { Interpolated, Solved };
+	void				Calculate				(Fvector& vAccel, const Fvector& camDir, float ang_speed, float jump, float dt, bool bLight,
+		PositionSource Source = PositionSource::Interpolated);
 	void				Calculate				(const xr_vector<DetailPathManager::STravelPathPoint>& path, //in path
 												float speed,						 //in speed
 												u32& travel_point,					 //in- travel start, out - current trev point

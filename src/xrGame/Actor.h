@@ -23,7 +23,9 @@
 #include "HudAnimatorManager.h"
 #include "nvg.h"
 #include "CameraFocus.h"
-#include "../xrNetServer/Multiplayer/CoopWorkerInputState.h"
+#include "../xrNetServer/Multiplayer/PlayerInput.h"
+
+#include <optional>
 
 using namespace ACTOR_DEFS;
 
@@ -99,12 +101,10 @@ private:
 	enum class RuntimeRole { Legacy, WorkerAuthority, CoopReplica };
 	RuntimeRole Role = RuntimeRole::Legacy;
 	Multiplayer::EntityRef ReplicaBody;
-	Multiplayer::Coop::Ipc::WorkerInputState WorkerInput;
 	float EquipmentEffectTime = 0.f;
 	void BindLegacyActorView(CSE_ALifeCreatureActor& Record);
 	void UpdateActorEquipmentProtection();
 	void UpdateWorkerActorFrame();
-	void UpdateWorkerMovement();
 	void UpdateCoopReplicaFrame();
 	void UpdateActorPhysicsAndEquipment(u32 Delta);
 	void ApplyMultiplayerHit(SHit& Hit);
@@ -160,9 +160,9 @@ public:
 	void draw_electrical_fur();
 			void						UpdateLensFOV		(CWeapon* wpn, float value);
 	void CheckFlyhack();
-	[[nodiscard]] bool BindWorkerInput(u32 Epoch) noexcept;
-	[[nodiscard]] bool StageWorkerInput(u32 Epoch, const Multiplayer::UserCommand& Input) noexcept;
-	[[nodiscard]] Multiplayer::Coop::Ipc::ActorSnapshot SampleWorkerActor(u32 Tick) noexcept;
+	[[nodiscard]] bool PrepareWorkerMovement(const std::optional<Multiplayer::UserCommand>& Input, f32 TickSeconds) noexcept;
+	void SyncWorkerPhysicsPose() noexcept;
+	[[nodiscard]] Multiplayer::Coop::Ipc::ActorSnapshot SampleWorkerActor(u32 Tick, std::optional<u32> LastAppliedInput) noexcept;
 	[[nodiscard]] bool SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept;
 	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }
 	[[nodiscard]] bool IsWorkerOwned() const { return Role == RuntimeRole::WorkerAuthority; }

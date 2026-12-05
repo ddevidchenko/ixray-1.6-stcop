@@ -32,40 +32,44 @@ void CActor::UpdateActorPhysicsAndEquipment(u32 Delta)
 	m_pPhysics_support->in_shedule_Update(Delta);
 }
 
-bool CActor::BindWorkerInput(u32 Epoch) noexcept
-{
-	return IsWorkerOwned() && g_Alive() && WorkerInput.Bind(Epoch);
-}
-
-bool CActor::StageWorkerInput(u32 Epoch, const Multiplayer::UserCommand& Input) noexcept
-{
-	return IsWorkerOwned() && g_Alive() && WorkerInput.Stage(Epoch, Input, Device.dwTimeGlobal);
-}
-
-Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick) noexcept
+void CActor::SyncWorkerPhysicsPose() noexcept
 {
 	auto* Movement = character_physics_support()->movement();
-	const Fvector Velocity = Movement->CharacterExist() ? Movement->GetVelocity() : Fvector{};
+	if (Movement->CharacterExist())
+	{
+		Movement->GetCharacterPosition(Position());
+		spatial_move();
+	}
+}
+
+Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick, std::optional<u32> LastAppliedInput) noexcept
+{
+	auto* Movement = character_physics_support()->movement();
+	Fvector Velocity{};
+	if (Movement->CharacterExist())
+	{
+		Movement->GetCharacterVelocity(Velocity);
+	}
 	return {Tick, {Position().x, Position().y, Position().z}, {Velocity.x, Velocity.y, Velocity.z},
-		r_torso.yaw, r_torso.pitch, WorkerInput.LastApplied(), g_Alive()};
+		r_torso.yaw, r_torso.pitch, LastAppliedInput, g_Alive()};
 }
 
 bool CActor::SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept
 {
-	auto* Movement = character_physics_support()->movement();
-	if (!Movement->CharacterExist())
+	if (!character_physics_support()->movement()->CharacterExist())
 	{
 		return false;
 	}
-	Fmatrix SolvedPose = XFORM();
-	Movement->GetCharacterPosition(SolvedPose.c);
 	Direction.setHP(r_torso.yaw, r_torso.pitch);
-	return Weapon.SampleWorkerMuzzle(SolvedPose, Origin);
+	return Weapon.SampleWorkerMuzzle(XFORM(), Origin);
 }
 
-void CActor::UpdateWorkerMovement()
+bool CActor::PrepareWorkerMovement(const std::optional<Multiplayer::UserCommand>& Input, f32 TickSeconds) noexcept
 {
-	const auto Input = WorkerInput.Consume(Device.dwTimeGlobal);
+	if (!Ready() || m_holder || !character_physics_support()->movement()->CharacterExist())
+	{
+		return false;
+	}
 	Fvector Acceleration{};
 	mstate_old = mstate_real;
 	mstate_real &= ~mcAnyMove;
@@ -97,7 +101,9 @@ void CActor::UpdateWorkerMovement()
 			Acceleration.mul(m_fWalkAccel);
 		}
 	}
-	g_Physics(Acceleration, 0.f, Device.fTimeDelta);
+	g_Physics(Acceleration, 0.f, TickSeconds);
+	g_SetAnimation(mstate_real);
+	return true;
 }
 
 void CActor::UpdateWorkerActorFrame()
@@ -106,9 +112,6 @@ void CActor::UpdateWorkerActorFrame()
 	UpdateInventoryOwner(Device.dwTimeDelta);
 	if (g_Alive() && character_physics_support()->movement()->CharacterExist())
 	{
-		UpdateWorkerMovement();
-		g_SetAnimation(mstate_real);
-
 		Fvector CenterPosition;
 		Center(CenterPosition);
 		feel_touch_update(CenterPosition, Radius());

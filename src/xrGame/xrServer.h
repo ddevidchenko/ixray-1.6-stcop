@@ -10,6 +10,7 @@
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerObjectRole.h"
+#include "Multiplayer/FixedTickPlayerInput.h"
 #include "Multiplayer/WorkerPlayerFirearm.h"
 #include "../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.h"
 #include "../xrNetServer/Multiplayer/CoopWorkerEndpoint.h"
@@ -148,19 +149,31 @@ private:
 			const Multiplayer::Coop::Ipc::MapActor&, u32 Epoch) noexcept override;
 		void ConfirmActionResult(const Multiplayer::Coop::Ipc::MapActor&,
 			const Multiplayer::Coop::ActionResultSubmission&) noexcept override;
-		void CaptureFirearmPoses(u64 Tick) noexcept;
+		void PrepareMovement() noexcept;
+		void CapturePoses(u64 Tick) noexcept;
 		void RunWeapons() noexcept;
 		void PublishTick(u64 Completed) noexcept;
 		[[nodiscard]] bool HasBody(Multiplayer::EntityRef Body) const noexcept;
 
 	private:
+		struct ResidentControls
+		{
+			ResidentControls(const Multiplayer::AuthoritativeMap& Authority,
+				Multiplayer::Coop::Ipc::MapActor Actor, u32 Epoch) noexcept
+				: Movement(Authority, Actor, Epoch), Firearm(Authority, Actor, Epoch, ActionLifetimeTicks) {}
+
+			static constexpr u32 ActionLifetimeTicks =
+				static_cast<u32>(std::chrono::seconds{1} / Multiplayer::FixedStepClock::Period);
+			Multiplayer::Coop::FixedTickPlayerInput Movement;
+			Multiplayer::Coop::WorkerPlayerFirearm Firearm;
+		};
 		struct Resident
 		{
 			Multiplayer::Coop::TransferSubject Subject;
 			Multiplayer::Coop::MapLease Lease;
 			Multiplayer::WorkerCombatant Body;
 			Multiplayer::Coop::PortalEntryTracker PortalEntry;
-			xr_unique_ptr<Multiplayer::Coop::WorkerPlayerFirearm> Firearm;
+			xr_unique_ptr<ResidentControls> Controls;
 
 			[[nodiscard]] Multiplayer::Coop::Ipc::MapActor Address() const noexcept
 			{
@@ -176,6 +189,7 @@ private:
 		[[nodiscard]] Multiplayer::Coop::WorkerPlayerFirearm* FirearmFor(const Multiplayer::Coop::Ipc::MapActor&) noexcept;
 		[[nodiscard]] std::optional<EquippedFirearm> FindEquippedFirearm(const Resident&) noexcept;
 		void ReleaseFirearm(Resident&) noexcept;
+		template <class Visit> void ForEachLiveActor(Visit VisitActor) noexcept;
 		xrServer& Server;
 		xr_vector<Resident> Residents;
 		u32 Tick = 0;
@@ -426,7 +440,8 @@ public:
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
 	[[nodiscard]] bool PrepareWorkerFrame();
-	void CaptureWorkerFirearmPoses(u64 Tick) noexcept;
+	void PrepareWorkerMovement() noexcept;
+	void CaptureWorkerPoses(u64 Tick) noexcept;
 	void RunWorkerWeapons() noexcept;
 	void PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;

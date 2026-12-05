@@ -22,6 +22,8 @@ public:
 	FixedTickPlayerInput(const AuthoritativeMap& Authority, Ipc::MapActor Actor, u32 ConnectionEpoch) noexcept
 		: Authority(Authority), Actor(Actor), ConnectionEpoch(ConnectionEpoch) {}
 
+	[[nodiscard]] u32 Epoch() const noexcept { return ConnectionEpoch; }
+
 	[[nodiscard]] bool Stage(const Ipc::MapGameplayInput& Input) noexcept
 	{
 		if (!Authority.IsFixedStepReady() || !Actor.Profile || !Actor.LeaseGeneration || !Actor.Body.IsAssigned() ||
@@ -75,6 +77,33 @@ public:
 			return Selection->Input.Command.Sequence;
 		}
 		return Applied;
+	}
+
+	// Prepare a body once per tick, including neutral controls when the hold expires.
+	template <class Apply>
+	void PrepareMovement(Apply ApplySelected) noexcept
+	{
+		const auto Phase = Authority.ActiveTickPhase();
+		if (!Phase || Phase->Phase != TickPhase::Prepare || Phase->Tick == SelectedAt)
+		{
+			return;
+		}
+		const auto Command = Select();
+		const bool AppliedToBody = ApplySelected(Command ? std::optional{Command->Input.Command} : std::nullopt);
+		if (Command && AppliedToBody)
+		{
+			(void)RecordExecution(*Command);
+		}
+	}
+
+	// Other phases may use the controls applied this tick before the acknowledgement is public.
+	[[nodiscard]] std::optional<UserCommand> AppliedThisTick() const noexcept
+	{
+		if (Executed && Selection && Authority.ActivePhasedTick() == Selection->Tick)
+		{
+			return Selection->Input.Command;
+		}
+		return {};
 	}
 
 private:

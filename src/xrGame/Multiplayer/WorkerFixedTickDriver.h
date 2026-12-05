@@ -11,6 +11,7 @@ public:
 	using Clock = std::chrono::steady_clock;
 	using TimePoint = Clock::time_point;
 	static constexpr u32 TickMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(FixedStepClock::Period).count();
+	static constexpr f32 TickSeconds = std::chrono::duration<f32>(FixedStepClock::Period).count();
 	static constexpr float PhysicsSubstepSeconds =
 		static_cast<float>(std::chrono::duration<double>(FixedStepClock::Period).count() / PhysicsSubsteps);
 
@@ -27,9 +28,9 @@ public:
 	[[nodiscard]] u64 CompletedTick() const noexcept { return Map.CompletedFixedTick(); }
 	[[nodiscard]] const AuthoritativeMap& Authority() const noexcept { return Map; }
 
-	template <class Schedule, class Physics, class Capture, class Weapons, class Publish>
+	template <class Schedule, class Prepare, class Physics, class Capture, class Weapons, class Publish>
 	[[nodiscard]] std::optional<FixedStepClock::Update> Advance(TimePoint Now, bool Paused, Schedule ScheduleTick,
-		Physics PhysicsStep, Capture CapturePoses, Weapons RunWeapons, Publish PublishTick) noexcept
+		Prepare PrepareMovement, Physics PhysicsStep, Capture CapturePoses, Weapons RunWeapons, Publish PublishTick) noexcept
 	{
 		if (Now < LastUpdate || !IsReady())
 		{
@@ -51,6 +52,7 @@ public:
 			switch (Phase.Phase)
 			{
 			case TickPhase::Decisions: return ScheduleTick(Phase.Tick);
+			case TickPhase::Prepare: return PrepareMovement(Phase.Tick);
 			case TickPhase::Physics: return PhysicsStep(Phase.Tick, Phase.PhysicsSubstep);
 			case TickPhase::PoseHistory: return CapturePoses(Phase.Tick);
 			case TickPhase::Weapons: return RunWeapons(Phase.Tick);

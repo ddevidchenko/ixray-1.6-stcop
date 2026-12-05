@@ -19,6 +19,7 @@ add_executable(TestMultiplayerUnit
     CoopLanAdmissionTests.cpp
     AuthoritativeMapTests.cpp
     WorkerFixedTickDriverTests.cpp
+    WorkerMovementTests.cpp
     WorkerFirearmExecutionTests.cpp
     WorkerPlayerFirearmTests.cpp
     WorkerMagazineFirearmTests.cpp

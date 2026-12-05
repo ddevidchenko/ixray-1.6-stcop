@@ -1558,11 +1558,13 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 		character_physics_support()->movement()->GetPosition(Pos);
 
 		// Позиция после расчёта физики
-		const Fvector& Facing = IsWorkerOwned() ? XFORM().k : cameras[cam_active]->vDirection;
-		character_physics_support()->movement()->Calculate(accel, Facing, 0, jump, dt, false);
+		const bool WorkerOwned = IsWorkerOwned();
+		const Fvector& Facing = WorkerOwned ? XFORM().k : cameras[cam_active]->vDirection;
+		const auto Source = WorkerOwned ? CPHMovementControl::PositionSource::Solved : CPHMovementControl::PositionSource::Interpolated;
+		character_physics_support()->movement()->Calculate(accel, Facing, 0, jump, dt, false, Source);
 		character_physics_support()->movement()->GetPosition(PosTo);
 
-		if (!IsWorkerOwned() && !IsGameTypeSingle())
+		if (!WorkerOwned && !IsGameTypeSingle())
 		{
 			// Проверка на телепортацию актёра
 			if (IsFocused() && PosTo.distance_to_sqr(Pos) > 16.0f)
@@ -1577,7 +1579,7 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 			SwitchOutBorder(new_border_state);
 		}
 #ifndef MASTER_GOLD
-		if (!IsWorkerOwned() && psActorFlags.test(AF_NO_CLIP))
+		if (!WorkerOwned && psActorFlags.test(AF_NO_CLIP))
 		{
 			character_physics_support()->movement()->SetNonInteractive(true);
 			character_physics_support()->movement()->SetVelocity(Fvector().set(0.f,0.f,0.f));
@@ -1587,10 +1589,13 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 		else if(character_physics_support()->movement()->bNonInteractiveMode)
 				character_physics_support()->movement()->SetNonInteractive(false);
 		else
-			character_physics_support()->movement()->GetPosition		(Position());
-#else //DEBUG
-		character_physics_support()->movement()->GetPosition		(Position());
 #endif //DEBUG
+		{
+			if (!WorkerOwned)
+			{
+				character_physics_support()->movement()->GetPosition(Position());
+			}
+		}
 		character_physics_support()->movement()->bSleep				=false;
 	}
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "FixedTickPlayerActions.h"
-#include "FixedTickPlayerInput.h"
 #include "WorkerMagazineFirearm.h"
 
 namespace Multiplayer::Coop
@@ -11,11 +10,8 @@ class WorkerPlayerFirearm
 {
 public:
 	WorkerPlayerFirearm(const AuthoritativeMap& Authority, Ipc::MapActor Actor, u32 Epoch, u32 ActionLifetime) noexcept
-		: Authority(Authority), Shooter(Actor.Body), ConnectionEpoch(Epoch), Input(Authority, Actor, Epoch),
-		  Actions(Authority, Actor, Epoch, ActionLifetime) {}
+		: Authority(Authority), Shooter(Actor.Body), ConnectionEpoch(Epoch), Actions(Authority, Actor, Epoch, ActionLifetime) {}
 
-	[[nodiscard]] u32 Epoch() const noexcept { return ConnectionEpoch; }
-	[[nodiscard]] bool StageInput(const Ipc::MapGameplayInput& Command) noexcept { return Input.Stage(Command); }
 	[[nodiscard]] ActionReceipt StageAction(const PlayerActionInput& Action) noexcept { return Actions.Stage(Action); }
 
 	[[nodiscard]] std::optional<ActionResultSubmission> PeekSubmission(u32 Epoch) const noexcept
@@ -55,7 +51,7 @@ public:
 	}
 
 	// The native owner resolves the exact live weapon again before calling this phase.
-	void RunWeapons(std::optional<WorkerFirearmBinding> Current) noexcept
+	void RunWeapons(std::optional<WorkerFirearmBinding> Current, const std::optional<UserCommand>& Command) noexcept
 	{
 		const auto Phase = Authority.ActiveTickPhase();
 		if (!Phase || Phase->Phase != TickPhase::Weapons || Phase->Tick == LastWeaponsTick)
@@ -64,8 +60,7 @@ public:
 		}
 		LastWeaponsTick = Phase->Tick;
 
-		const auto Command = Input.Select();
-		const bool Held = Command && (Command->Input.Command.HeldButtons & static_cast<u16>(HeldButton::Fire));
+		const bool Held = Command && (Command->HeldButtons & static_cast<u16>(HeldButton::Fire));
 		const auto Advance = [&](std::optional<u32> Press) -> ActionDecision {
 			const auto Unavailable = RejectMagazineFire(WorkerMagazineFireError::Unavailable);
 			if (!Current || !Weapon || *Current != Weapon->GetBinding())
@@ -94,7 +89,6 @@ private:
 	const AuthoritativeMap& Authority;
 	EntityRef Shooter;
 	u32 ConnectionEpoch;
-	FixedTickPlayerInput Input;
 	FixedTickPlayerActions Actions;
 	std::optional<WorkerFirearmExecution> Weapon;
 	u64 LastWeaponsTick = 0;

@@ -140,10 +140,18 @@ void CPHMovementControl::in_shedule_Update(u32 DT)
 		phcapture_destroy(m_capture);
 }
 
-void CPHMovementControl::Calculate(Fvector& vAccel, const Fvector& camDir, float /**ang_speed/**/, float jump, float /**dt/**/, bool /**bLight/**/)
+void CPHMovementControl::Calculate(Fvector& vAccel, const Fvector& camDir, float /**ang_speed/**/, float jump, float /**dt/**/,
+	bool /**bLight/**/, PositionSource Source)
 {
 	Fvector previous_position; previous_position.set(vPosition);
-	m_character->IPosition(vPosition);
+	if (Source == PositionSource::Solved)
+	{
+		m_character->GetPosition(vPosition);
+	}
+	else
+	{
+		m_character->IPosition(vPosition);
+	}
 	if (bExernalImpulse)
 	{
 

@@ -1,3 +1,4 @@
+#include "../../../xrGame/Multiplayer/FixedTickPlayerInput.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerPlayerFirearm.h"
 #include "CoopWorkerEndpoint.h"
@@ -30,7 +31,7 @@ bool Expect(const char* Detail, bool Passed)
 	return Passed;
 }
 
-class WorkerActions final : public IWorkerSurvivors, private IWorkerFirearmExecutor
+class WorkerGameplay final : public IWorkerSurvivors, private IWorkerFirearmExecutor
 {
 public:
 	bool Restore(const WorkerCommand&, xr_span<const u8>) noexcept override { return true; }
@@ -41,16 +42,22 @@ public:
 	{
 		if (Request.Address.Operation == GameplayOperation::BindInput)
 		{
-			Firearm.emplace(Driver.Authority(), Actor, Request.Address.ConnectionEpoch, 8);
+			const auto ConnectionEpoch = Request.Address.ConnectionEpoch;
+			if (!Movement || Movement->Epoch() != ConnectionEpoch)
+			{
+				Movement.emplace(Driver.Authority(), Actor, ConnectionEpoch);
+				Firearm.emplace(Driver.Authority(), Actor, ConnectionEpoch, 8);
+			}
 			return true;
 		}
 		if (Request.Address.Operation == GameplayOperation::ReadActor)
 		{
-			Reply.Snapshot = ActorSnapshot{.Tick = *CompletedGameplayTick(), .Alive = true};
+			Reply.Snapshot = ActorSnapshot{.Tick = *CompletedGameplayTick(),
+				.LastAppliedInput = Movement ? Movement->LastApplied() : std::nullopt, .Alive = true};
 			return true;
 		}
 		++StagedMovement;
-		return Firearm->StageInput({Actor, Request.Address.ConnectionEpoch, Request.Input});
+		return Movement && Movement->Stage({Actor, Request.Address.ConnectionEpoch, Request.Input});
 	}
 	void StageAction(const MapActionInput& Input) noexcept override
 	{
@@ -68,16 +75,19 @@ public:
 	void Advance()
 	{
 		Now += 20ms;
-		(void)Driver.Advance(Now, false, [](u64) { return true; }, [](u64, u32) { return true; },
-			[&](u64 Tick) {
+		(void)Driver.Advance(Now, false, [](u64) { return true; }, [&](u64) {
+			Movement->PrepareMovement([&](const std::optional<UserCommand>&) { return CanApplyMovement; });
+			return true;
+		}, [](u64, u32) { return true; }, [&](u64 Tick) {
 				return Firearm->BindWeapon(Weapon, *this) &&
 					Firearm->CapturePose({Tick, Weapon, {1.f, 2.f, 3.f}, {0.f, 0.f, 1.f}});
 			}, [&](u64) {
-				Firearm->RunWeapons(Weapon);
+				Firearm->RunWeapons(Weapon, Movement->AppliedThisTick());
 				return true;
 			}, [](u64) {});
 	}
 
+	bool CanApplyMovement = true;
 	int StagedActions = 0;
 	int StagedMovement = 0;
 	int Confirmed = 0;
@@ -96,6 +106,7 @@ private:
 
 	WorkerFixedTickDriver::TimePoint Now{};
 	WorkerFixedTickDriver Driver{Now};
+	std::optional<FixedTickPlayerInput> Movement;
 	std::optional<WorkerPlayerFirearm> Firearm;
 };
 
@@ -159,7 +170,7 @@ public:
 		return DecodeMapGameplayReply(ReplyHeader, Request, ReplyBytes);
 	}
 
-	WorkerActions Backend;
+	WorkerGameplay Backend;
 	Frame ReplyHeader{};
 	SnapshotPayload ReplyBytes;
 
@@ -167,6 +178,51 @@ private:
 	WorkerEndpoint Endpoint{Worker};
 	std::size_t Offset = 0;
 };
+
+bool CheckMovementAcknowledgement()
+{
+	Fixture Host;
+	if (!Expect("bind a worker survivor before forwarding movement", Host.Bind()))
+	{
+		return false;
+	}
+	u32 RequestId = 2;
+	const auto Exchange = [&](xr_span<const MapGameplayInput> Inputs) -> std::optional<MapGameplayCapture> {
+		const MapGameplayKey Key{World, Worker, RequestId++};
+		const auto Packet = EncodeMapGameplayRequest(Key, Inputs);
+		if (!Packet || Host.Send(Packet->Header, Packet->Payload()) != WorkerPoll::Waiting)
+		{
+			return {};
+		}
+		const auto Reply = Host.Complete({Key, static_cast<u8>(Inputs.size())});
+		return Reply ? Reply->Capture : std::nullopt;
+	};
+
+	constexpr MapGameplayInput Command{Actor, Epoch, {0, 17, 127, 0, 0, 0, 0}};
+	Host.Backend.CanApplyMovement = false;
+	const auto Skipped = Exchange({&Command, 1});
+	bool Passed = Expect("IPC counts staged movement without acknowledging a command that the actor skipped",
+		Skipped && Skipped->StagedInputs == 1 && Skipped->Count == 1 && Skipped->Tick == 1 &&
+		!Skipped->Roster[0].State.LastAppliedInput);
+	Host.Backend.CanApplyMovement = true;
+	const auto Applied = Exchange({});
+	Passed &= Expect("the next committed capture acknowledges applied command zero",
+		Applied && Applied->Tick == 2 && Applied->StagedInputs == 0 && Applied->Roster[0].State.LastAppliedInput == 0);
+	Passed &= Expect("same-epoch binding is idempotent", Host.BindInput(Epoch));
+	const auto Repeated = Exchange({});
+	Passed &= Expect("an idempotent bind preserves the applied serial",
+		Repeated && Repeated->Roster[0].State.LastAppliedInput == 0);
+	Passed &= Expect("the worker binds a new epoch", Host.BindInput(Epoch + 1));
+	const auto OldEpoch = Exchange({&Command, 1});
+	Passed &= Expect("a new epoch clears the prior command and ack and refuses old packets",
+		OldEpoch && OldEpoch->StagedInputs == 0 && !OldEpoch->Roster[0].State.LastAppliedInput);
+	auto NewCommand = Command;
+	++NewCommand.ConnectionEpoch;
+	const auto NewEpoch = Exchange({&NewCommand, 1});
+	Passed &= Expect("the fresh epoch can apply and acknowledge its own command zero",
+		NewEpoch && NewEpoch->StagedInputs == 1 && NewEpoch->Roster[0].State.LastAppliedInput == 0);
+	return Passed;
+}
 
 bool CheckPayloadValidation()
 {
@@ -404,7 +460,8 @@ bool Run()
 	const bool Validated = CheckPayloadValidation();
 	const bool Rebound = CheckRebind();
 	const bool Retired = CheckRetirementAfterReceipt();
-	return CheckRoundTrip() && Validated && Rebound && Retired;
+	const bool Movement = CheckMovementAcknowledgement();
+	return CheckRoundTrip() && Validated && Rebound && Retired && Movement;
 }
 }
 

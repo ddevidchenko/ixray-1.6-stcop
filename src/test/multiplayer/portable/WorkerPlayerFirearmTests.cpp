@@ -1,3 +1,4 @@
+#include "../../../xrGame/Multiplayer/FixedTickPlayerInput.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerPlayerFirearm.h"
 
@@ -57,7 +58,10 @@ class Fixture
 public:
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused = false)
 	{
-		return Driver.Advance(Now, Paused, [](u64) { return true; }, [&](u64, u32) {
+		return Driver.Advance(Now, Paused, [](u64) { return true; }, [&](u64) {
+			Movement.PrepareMovement([&](const std::optional<UserCommand>&) { return CanApplyMovement; });
+			return true;
+		}, [&](u64, u32) {
 			++SolvedX;
 			return true;
 		}, [&](u64 Tick) {
@@ -70,20 +74,22 @@ public:
 			return true;
 		}, [&](u64) {
 			const auto Head = Player.PeekSubmission(Epoch);
-			Player.RunWeapons(Current);
-			Player.RunWeapons(Current);
+			Player.RunWeapons(Current, Movement.AppliedThisTick());
+			Player.RunWeapons(Current, Movement.AppliedThisTick());
 			HiddenUntilCommit &= Player.PeekSubmission(Epoch) == Head;
 			return true;
 		}, [&](u64) { Published = Player.PeekSubmission(Epoch); });
 	}
 
 	WorkerFixedTickDriver Driver{Start};
+	FixedTickPlayerInput Movement{Driver.Authority(), Actor, Epoch};
 	WorkerPlayerFirearm Player{Driver.Authority(), Actor, Epoch, Lifetime};
 	Magazine First{FirstWeapon, 1};
 	Magazine Second{Replacement, -1};
 	Magazine* Backend = &First;
 	WorkerFirearmBinding SampleBinding = FirstWeapon;
 	std::optional<WorkerFirearmBinding> Current = FirstWeapon;
+	bool CanApplyMovement = true;
 	f32 SolvedX = 0.f;
 	u32 Captures = 0;
 	bool Capture = true;
@@ -174,9 +180,9 @@ bool CheckHeldAndNonFireActions()
 	--Stale.ConnectionEpoch;
 	auto OtherLife = Held;
 	++OtherLife.Actor.Body.LifeId;
-	Host.Player.RunWeapons(Replacement);
+	Host.Player.RunWeapons(Replacement, Host.Movement.AppliedThisTick());
 	bool Passed = Expect("only the exact held input binding can arm the weapon",
-		!Host.Player.StageInput(Stale) && !Host.Player.StageInput(OtherLife) && Host.Player.StageInput(Held) &&
+		!Host.Movement.Stage(Stale) && !Host.Movement.Stage(OtherLife) && Host.Movement.Stage(Held) &&
 		Host.Player.StageAction(Reload).Status == ActionReceiptStatus::Queued &&
 		!Host.Player.BindWeapon(Replacement, Host.Second) && !Host.Player.WeaponBinding());
 	Passed &= Expect("old frame time cannot advance a paused weapon",
@@ -188,7 +194,7 @@ bool CheckHeldAndNonFireActions()
 		Host.Published && Host.Published->Result == FixedTickActionResult{0, 1, ActionOutcome::Rejected,
 			static_cast<u16>(WorkerMagazineFireError::Unsupported), {}});
 	Passed &= Expect("a duplicate command cannot renew the fixed-tick hold",
-		!Host.Player.StageInput(Held) && Host.Advance(Start + 2160ms).has_value() &&
+		!Host.Movement.Stage(Held) && Host.Advance(Start + 2160ms).has_value() &&
 		Host.Advance(Start + 2240ms).has_value() && Host.Advance(Start + 2260ms).has_value() &&
 		Host.Second.Shots.size() == 12 && Host.Second.Intents.size() == 13 && !Host.Second.Intents.back().TriggerHeld);
 
@@ -198,9 +204,19 @@ bool CheckHeldAndNonFireActions()
 	Release.Command.Sequence = 2;
 	Release.Command.HeldButtons = 0;
 	Passed &= Expect("new held input can resume firing and release stops it on the next tick",
-		Host.Player.StageInput(Resume) && Host.Advance(Start + 2280ms).has_value() &&
-		Host.Player.StageInput(Release) && Host.Advance(Start + 2300ms).has_value() &&
+		Host.Movement.Stage(Resume) && Host.Advance(Start + 2280ms).has_value() &&
+		Host.Movement.Stage(Release) && Host.Advance(Start + 2300ms).has_value() &&
 		Host.Second.Shots.size() == 13 && Host.Second.Intents.size() == 15 && !Host.Second.Intents.back().TriggerHeld);
+
+	Host.CanApplyMovement = false;
+	Resume.Command.Sequence = 3;
+	Passed &= Expect("a held command that movement skipped cannot fire the equipped weapon",
+		Host.Movement.Stage(Resume) && Host.Advance(Start + 2320ms).has_value() &&
+		Host.Second.Intents.size() == 16 && !Host.Second.Intents.back().TriggerHeld && Host.Second.Shots.size() == 13);
+	constexpr PlayerActionInput Press{Actor, Epoch, {1, 3, InputActionKind::FirePress, 0}};
+	Passed &= Expect("a discrete press still has its own execution path",
+		Host.Player.StageAction(Press).Status == ActionReceiptStatus::Queued && Host.Advance(Start + 2340ms).has_value() &&
+		Host.Second.Intents.back().PressId == 1 && Host.Second.Shots.size() == 14);
 	return Passed;
 }
 }

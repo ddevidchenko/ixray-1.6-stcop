@@ -42,6 +42,7 @@ end
 function WeatherManager:load(F)
 	self.update_level 		= F:r_stringZ();
 	self.update_time 		= F:r_u32();
+	self.worker_update_time = nil
 end
 
 function WeatherManager:save(F)
@@ -50,16 +51,28 @@ function WeatherManager:save(F)
 end
 
 function WeatherManager:update()
-	if self.update_time <= time_global() then
-		printf("weather_update day [%s]", level.get_time_days())
-		
-		if self.update_level ~= level.name() then
-			self:select_weather(true)			
+	local worker_time = level.get_worker_simulation_time()
+	if worker_time ~= 0 then
+		if self.worker_update_time and worker_time < self.worker_update_time then
+			return
 		end
-		
-		if self.weather_change_day ~= level.get_time_days() then
-			self:select_weather(false)
-		end
+	elseif self.update_time > time_global() then
+		return
+	end
+
+	printf("weather_update day [%s]", level.get_time_days())
+
+	if self.update_level ~= level.name() then
+		self:select_weather(true)
+	end
+
+	if self.weather_change_day ~= level.get_time_days() then
+		self:select_weather(false)
+	end
+
+	if worker_time ~= 0 then
+		self.worker_update_time = worker_time + 10000
+	else
 		self.update_time = self.update_time + 10000
 	end
 end

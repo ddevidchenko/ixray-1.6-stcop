@@ -9,6 +9,7 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "Level.h"
+#include "Multiplayer/PerceptionClock.h"
 #include "Actor.h"
 #include "script_game_object.h"
 #include "patrol_path_storage.h"
@@ -269,6 +270,11 @@ float get_past_wdesc_execution_time()
 float get_next_wdesc_execution_time()
 {
 	return			g_pGamePersistent->Environment().WeatherKeyframeTime(1);
+}
+
+f64 GetWorkerSimulationTime()
+{
+	return g_pGameLevel ? static_cast<f64>(Level().WorkerPerceptionClock().SimulationTime().value_or(0)) : 0.0;
 }
 
 float get_weather_game_time()
@@ -1959,6 +1965,7 @@ void CLevel::script_register(lua_State *L)
 		def("set_past_weather", set_past_wdesc),
 		def("set_next_weather", set_next_wdesc),
 		def("get_weather_game_time", get_weather_game_time),
+		def("get_worker_simulation_time", GetWorkerSimulationTime),
 		def("get_past_wdesc_execution_time", get_past_wdesc_execution_time),
 		def("get_next_wdesc_execution_time", get_next_wdesc_execution_time),
 		def("get_past_weather", get_past_wdesc),

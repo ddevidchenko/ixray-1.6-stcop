@@ -244,6 +244,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker weather transitions use the fixed-tick environment clock.** The worker timeline selects cycle keyframes, manages pending cycle changes and expires weather effects after accepted boundaries. Stalker decisions see the resulting fog sample in the same tick. Portable tests cover boundaries, pauses, catch-up, clock jumps and effect resume. Native verification remains pending at W3. [Worker weather timeline](../../src/xrEngine/WorkerWeatherTimeline.h) [Native environment adapter](../../src/xrEngine/Environment.cpp)
 
+**COOP-004 worker weather script polls use the shared simulation clock.** Call of Chernobyl uses it for the three-second update gate and AtmosFear storm timers. Shadow of Chernobyl uses it for the ten-second weather poll and arms a fresh poll on load. LuaJIT fixtures cover pauses, catch-up, calendar changes, storm deadlines and legacy saves. Native verification remains pending at W3. [Script clock binding](../../src/xrGame/level_script.cpp) [Weather script tests](../../src/test/multiplayer/portable/WorkerWeatherScriptTimingTests.lua)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

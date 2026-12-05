@@ -17,6 +17,15 @@ if(IXRAY_LUA_TEST_EXECUTABLE)
                 "${asset_variant}")
         set_tests_properties(Multiplayer.WorkerDoorScriptTiming.${asset_variant} PROPERTIES LABELS multiplayer)
     endforeach()
+    foreach(asset_variant IN ITEMS gamedata_coc gamedata_soc)
+        cmake_path(SET weather_script NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../${asset_variant}/scripts/level_weathers.script")
+        add_test(NAME Multiplayer.WorkerWeatherScriptTiming.${asset_variant}
+            COMMAND "${IXRAY_LUA_TEST_EXECUTABLE}" -joff
+                "${CMAKE_CURRENT_SOURCE_DIR}/WorkerWeatherScriptTimingTests.lua"
+                "${weather_script}"
+                "${asset_variant}")
+        set_tests_properties(Multiplayer.WorkerWeatherScriptTiming.${asset_variant} PROPERTIES LABELS multiplayer)
+    endforeach()
 endif()
 
 add_executable(TestCompiledMapProbeOptions CompiledMapProbeOptionsTests.cpp)

@@ -3,8 +3,8 @@
 --28.12.2013 - modified by Alundaio for all levels
 --8.02.2016  - modified by Alundaio to USE_MARSHAL
 local weather_manager = nil
-local prev_sec = 0
-local diff_sec = 0
+local previous_storm_time = 0
+local storm_time = 0
 valid_levels = {}
 bLevelUnderground = false
 function atmosfear_init()
@@ -185,6 +185,7 @@ function WeatherManager:reset()
 
 	self.next_period_change_hour=self:get_next_period_change_hour(self.period)
 	self.inited_time = game.get_game_time()
+	self.worker_update_time = nil
 	self.last_hour=level.get_time_hours()
 	self.next_hour=self.last_hour+1
 	if self.next_hour>23 then
@@ -280,10 +281,14 @@ end
 -- Обновляем погоду раз в час.
 function WeatherManager:update()
 	--alun_utils.debug_write("WeatherManager:update start")
-	if (self.___timer and time_global() < self.___timer) then 
-		return --alun_utils.debug_write("WeatherManager:update end 1")
+	local worker_time = level.get_worker_simulation_time()
+	local worker = worker_time ~= 0
+	local now = worker and worker_time or time_global()
+	local deadline_field = worker and "worker_update_time" or "___timer"
+	if self[deadline_field] and now < self[deadline_field] then
+		return
 	end
-	self.___timer = time_global() + 3000
+	self[deadline_field] = now + 3000
 	
 	if self.last_hour~=level.get_time_hours() then
 		self.last_hour=level.get_time_hours()
@@ -299,9 +304,13 @@ function WeatherManager:update()
 		self:select_weather(false)
 	end
 	
-	diff_sec = math.ceil(game.get_game_time():diffSec(self.inited_time)/level.get_time_factor())
-	if (prev_sec~=diff_sec) then
-		prev_sec = diff_sec
+	if worker then
+		storm_time = worker_time
+	else
+		storm_time = math.ceil(game.get_game_time():diffSec(self.inited_time)/level.get_time_factor()) * 1000
+	end
+	if (previous_storm_time~=storm_time) then
+		previous_storm_time = storm_time
 		if string.sub(self.levelWeather,1,9)=="atmosfear" then
 			self:meteorites()
 			self:distant_storm()
@@ -626,7 +635,7 @@ end
 --##################################################################################################
 
 function WeatherManager:distant_storm()
-	--atmosfear.debugMessages[1]:SetText("diff_sec ="..tostring(diff_sec))
+	--atmosfear.debugMessages[1]:SetText("storm_time ="..tostring(storm_time))
 
 	if self.distant_storm_on==nil and (self.next_weather=="cloudy"  and level.get_time_minutes()>=30) then
 		local rnd = (math.random(1,100)/100)
@@ -641,15 +650,15 @@ function WeatherManager:distant_storm()
 	end
 
 	for key,thunder in pairs(self.thunders) do
-		local life_time=diff_sec-thunder.start_time
-		if life_time>=30 then
+		local life_time=storm_time-thunder.start_time
+		if life_time >= 30000 then
 			if thunder.sound ~= nil and thunder.sound:playing() then
 				thunder.sound:stop()
 			end
 			--atmosfear.debugMessages[4]:SetText("removing "..tostring(key))
 			self.thunders[key]=nil
 		end
-		if life_time>=4 and life_time<30 and thunder.hit==false then
+		if life_time >= 4000 and life_time < 30000 and thunder.hit == false then
 			if thunder.sound ~= nil and thunder.sound:playing() then
 				thunder.sound:stop()
 			end
@@ -665,11 +674,11 @@ function WeatherManager:distant_storm()
 	if self.distant_storm_on==true and ((self.curr_weather=="cloudy" and level.get_time_minutes()<=30) or (self.next_weather=="cloudy"  and level.get_time_minutes()>=30)) and not level.is_wfx_playing() then
 		--atmosfear.debugMessages[2]:SetText("storm on")
 		if self.next_thunder_at == nil then
-			self.next_thunder_at = diff_sec + math.random(5, 10)
+			self.next_thunder_at = storm_time + math.random(5, 10) * 1000
 		end
-		if self.next_thunder_at <= diff_sec then
+		if self.next_thunder_at <= storm_time then
 			self:lightning()
-			self.next_thunder_at = diff_sec + math.random(5, 10)
+			self.next_thunder_at = storm_time + math.random(5, 10) * 1000
 		end
 		--atmosfear.debugMessages[5]:SetText("next thunder ("..tostring(self.thunder_index)..") at= "..tostring(self.next_thunder_at))
 	end
@@ -738,7 +747,7 @@ function WeatherManager:lightning()
 	if self:inside_boundaries(actor_pos.x+safe_pos_x, actor_pos.z+safe_pos_z) then
 		local particle_pos= vector():set(actor_pos.x+pos_x, actor_pos.y+10, actor_pos.z+pos_z)
 		local sound_pos= vector():set(actor_pos.x+sound_pos_x, actor_pos.y, actor_pos.z+sound_pos_z)
-		self.thunders[self.thunder_index]={effect=effect, particle_pos=particle_pos,sound=sound, sound_pos=sound_pos, start_time=diff_sec, hit=false}
+		self.thunders[self.thunder_index]={effect=effect, particle_pos=particle_pos,sound=sound, sound_pos=sound_pos, start_time=storm_time, hit=false}
 		--atmosfear.debugMessages[13]:SetText("("..tostring(self.thunder_index)..") launched")
 		--[[
 		atmosfear.debugMessages[11]:SetText("index="..tostring(self.thunder_index))

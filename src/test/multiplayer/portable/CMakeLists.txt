@@ -42,6 +42,11 @@ set_target_properties(TestCompiledMapProbeOptions PROPERTIES CXX_STANDARD 23 CXX
 add_test(NAME Multiplayer.CompiledMapProbeOptions COMMAND TestCompiledMapProbeOptions)
 set_tests_properties(Multiplayer.CompiledMapProbeOptions PROPERTIES LABELS "multiplayer")
 
+add_executable(TestAuthoredAnomalyDefinition AuthoredAnomalyDefinitionTests.cpp)
+set_target_properties(TestAuthoredAnomalyDefinition PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.AuthoredAnomalyDefinition COMMAND TestAuthoredAnomalyDefinition "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+set_tests_properties(Multiplayer.AuthoredAnomalyDefinition PROPERTIES LABELS multiplayer)
+
 add_executable(TestWorkerEmissionImpact WorkerEmissionImpactTests.cpp)
 set_target_properties(TestWorkerEmissionImpact PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 add_test(NAME Multiplayer.WorkerEmissionImpact COMMAND TestWorkerEmissionImpact)

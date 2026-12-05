@@ -1,7 +1,7 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
 #include "../../../xrGame/Multiplayer/WorkerDynamicObstacleDecisions.h"
-#include "../../../xrGame/Multiplayer/StaticObstacleRefresh.h"
+#include "../../../xrGame/Multiplayer/ObstacleRefresh.h"
 #include "../../../xrPhysics/PHCharacterAvoidanceTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
 #include "../../../xrGame/Multiplayer/ArenaMovement.h"
@@ -467,6 +467,109 @@ bool CheckWorkerDynamicConflictOrder()
 	return Passed && Update.has_value();
 }
 
+bool CheckWorkerDynamicObstacleRefresh()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	constexpr WorkerCombatant Priority{1, 1};
+	constexpr WorkerCombatant Delayed{2, 1};
+	constexpr WorkerCombatant Partner{3, 1};
+	constexpr WorkerCombatant Regular{4, 1};
+	constexpr WorkerCombatant RegularPartner{5, 1};
+	constexpr std::array Roster{Priority, Delayed, Partner, Regular, RegularPartner};
+	bool Valid = true;
+	bool OneWideScan = true;
+
+	const auto Simulate = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		Driver TickDriver(Start);
+		const auto& Authority = TickDriver.Authority();
+		WorkerDynamicObstacleDecisions Decisions;
+		WorkerObstacleRefresh DelayedRefresh;
+		WorkerObstacleRefresh RegularRefresh;
+		WorkerObstacleRefresh StaticRefresh;
+		std::vector<u64> DelayedWide;
+		std::vector<u64> RegularWide;
+		std::vector<u64> StaticWide;
+		std::chrono::milliseconds Wall{};
+
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(5000 + Wall.count());
+			return TickDriver.Advance(Start + Wall, Paused, NoOp, NoOp, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+				return Decisions.Run(Authority, Roster,
+					[&](WorkerCombatant Life) { return Life != Delayed || Tick != 53; },
+					[&](const auto& Report) {
+						(void)Report(Regular, RegularPartner);
+						if (Tick == 50 || Tick == 51)
+						{
+							(void)Report(Priority, Delayed);
+						}
+						else if (Tick < 50 || Tick > 53)
+						{
+							(void)Report(Delayed, Partner);
+						}
+					},
+					[&](WorkerCombatant Life) {
+						if (Life != Delayed && Life != Regular)
+						{
+							return;
+						}
+						const auto* Decision = Decisions.Find(Authority, Life);
+						const bool HasCandidates = Decision && !Decision->Wait && !Decision->Candidates.empty();
+						auto& Refresh = Life == Delayed ? DelayedRefresh : RegularRefresh;
+						const auto Radius = Refresh.TryCandidateRadius(Clock, HasCandidates);
+
+						if (Life == Delayed && Tick >= 50 && Tick <= 53)
+						{
+							Valid &= !Radius;
+						}
+						else
+						{
+							Valid &= Radius == 2.f || Radius == 100.f;
+						}
+						if (Radius == 100.f)
+						{
+							auto& WideScans = Life == Delayed ? DelayedWide : RegularWide;
+							WideScans.push_back(Tick);
+							OneWideScan &= Refresh.TryCandidateRadius(Clock, HasCandidates) == 2.f;
+						}
+						if (Life == Delayed && Decision && !Decision->Wait && StaticRefresh.Radius(Clock) == 100.f)
+						{
+							StaticWide.push_back(Tick);
+						}
+					});
+			}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+		};
+
+		constexpr auto Duration = 2160ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 800ms)
+			{
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(5000ms, false);
+				Valid &= TickDriver.CompletedTick() == 40;
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		bool Passed = Expect("the first scan after a wait, empty decision and absent route sets the next wide deadline",
+			DelayedWide == std::vector<u64>{54, 104});
+		Passed &= Expect("continuous dynamic candidates widen every simulation second",
+			RegularWide == std::vector<u64>{50, 100});
+		Passed &= Expect("static and dynamic queries for one stalker own independent deadlines",
+			StaticWide == std::vector<u64>{52, 102});
+		return Passed;
+	};
+
+	bool Passed = Simulate(20ms, false);
+	Passed &= Simulate(80ms, false);
+	Passed &= Simulate(80ms, true);
+	Passed &= Expect("a wide scan spends the interval once", OneWideScan);
+	return Passed && Valid;
+}
+
 bool CheckWorkerStaticObstacleRefresh()
 {
 	using Driver = WorkerFixedTickDriver;
@@ -476,7 +579,7 @@ bool CheckWorkerStaticObstacleRefresh()
 	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
 		Driver TickDriver(Start);
 		const auto& Authority = TickDriver.Authority();
-		WorkerStaticObstacleRefresh Refresh;
+		WorkerObstacleRefresh Refresh;
 		std::chrono::milliseconds Wall{};
 		std::vector<u64> WideScans;
 		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
@@ -520,8 +623,8 @@ bool CheckLateWorkerObstacleRefresh()
 	constexpr auto NoOp = [](u64) { return true; };
 	Driver TickDriver(Start);
 	const auto& Authority = TickDriver.Authority();
-	WorkerStaticObstacleRefresh Refresh;
-	WorkerStaticObstacleRefresh OtherStalker;
+	WorkerObstacleRefresh Refresh;
+	WorkerObstacleRefresh OtherStalker;
 	bool Valid = true;
 	bool OneWideScan = true;
 	bool FreshStalker = true;
@@ -722,6 +825,7 @@ bool Run()
 	bool Passed = CheckSolvedRoute();
 	Passed &= CheckWorkerDynamicObstacleDecisions();
 	Passed &= CheckWorkerDynamicConflictOrder();
+	Passed &= CheckWorkerDynamicObstacleRefresh();
 	Passed &= CheckWorkerStaticObstacleRefresh();
 	Passed &= CheckLateWorkerObstacleRefresh();
 	Passed &= CheckFrameObstacleRefreshRadius();

@@ -56,6 +56,7 @@ void stalker_movement_manager_obstacles::reinit()
 {
 	inherited::reinit();
 	m_static_obstacles.ResetWorkerRefresh();
+	m_dynamic_obstacles.ResetWorkerRefresh();
 }
 
 CRestrictedObject *stalker_movement_manager_obstacles::create_restricted_object	()
@@ -173,22 +174,15 @@ bool stalker_movement_manager_obstacles::CanFollowRoute(CPHMovementControl& Phys
 	const bool WorkerDynamic = Worker && dynamic_obstacles_avoider::WorkerEnabled();
 	if (Worker)
 	{
-		if (WorkerDynamic)
+		const auto Clock = Level().WorkerPerceptionClock();
+		m_dynamic_obstacles.UpdateWorker(WorkerDynamic ? DynamicCandidates : nullptr, Clock);
+		if (WorkerDynamic && !DynamicCandidates)
 		{
-			if (!DynamicCandidates)
-			{
-				m_dynamic_obstacles.UpdateWorker(obstacles_query{});
-				ProgressCheckTime = 0;
-				return false;
-			}
-			m_dynamic_obstacles.UpdateWorker(*DynamicCandidates);
-			DynamicRebuild = m_dynamic_obstacles.need_path_to_rebuild();
+			ProgressCheckTime = 0;
+			return false;
 		}
-		else
-		{
-			m_dynamic_obstacles.UpdateWorker(obstacles_query{});
-		}
-		m_static_obstacles.UpdateWorkerStatic(Level().WorkerPerceptionClock());
+		DynamicRebuild = m_dynamic_obstacles.need_path_to_rebuild();
+		m_static_obstacles.UpdateWorkerStatic(Clock);
 	}
 	else
 	{

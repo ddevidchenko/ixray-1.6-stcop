@@ -2,6 +2,8 @@
 
 #include "PerceptionClock.h"
 
+#include <optional>
+
 namespace Multiplayer
 {
 inline constexpr float NearObstacleRefreshRadius = 2.f;
@@ -15,7 +17,7 @@ inline constexpr u32 WideObstacleRefreshInterval = 1000;
 	return FrameTime < FrameWideRefreshThreshold ? NearObstacleRefreshRadius : WideObstacleRefreshRadius;
 }
 
-class WorkerStaticObstacleRefresh
+class WorkerObstacleRefresh
 {
 public:
 	[[nodiscard]] float Radius(const PerceptionClock& Clock) noexcept
@@ -27,6 +29,15 @@ public:
 
 		LastWideScan = Clock.Now().Time;
 		return WideObstacleRefreshRadius;
+	}
+
+	[[nodiscard]] std::optional<float> TryCandidateRadius(const PerceptionClock& Clock, bool HasCandidates) noexcept
+	{
+		if (!HasCandidates)
+		{
+			return std::nullopt;
+		}
+		return Radius(Clock);
 	}
 
 private:

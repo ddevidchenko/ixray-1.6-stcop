@@ -9,7 +9,7 @@
 #pragma once
 
 #include "obstacles_query.h"
-#include "Multiplayer/StaticObstacleRefresh.h"
+#include "Multiplayer/ObstacleRefresh.h"
 
 class CAI_Stalker;
 class stalker_movement_manager_obstacles;
@@ -22,20 +22,19 @@ private:
 
 protected:
 	obstacles_query							m_current_iteration;
+	obstacles_query							m_last_iteration;
 	obstacles_query							m_inactive_query;
 	obstacles_query							m_active_query;
+	Multiplayer::WorkerObstacleRefresh WorkerRefresh;
 
 private:
-	obstacles_query							m_last_iteration;
 	obstacles_query							m_temp_query;
-	Multiplayer::WorkerStaticObstacleRefresh WorkerRefresh;
 
-private:
 			bool							new_obstacles_found		() const;
 			bool							refresh_objects			(float Radius);
-	bool ProcessQuery(bool ChangePathState, float Radius);
 
 protected:
+	bool ProcessQuery(bool ChangePathState, float Radius);
 	virtual	void							query					();
 	IC		const stalker_movement_manager_obstacles	&movement_manager		() const;
 			const CAI_Stalker				&object					() const;

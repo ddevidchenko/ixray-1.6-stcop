@@ -20,6 +20,6 @@ protected:
 
 public:
 	[[nodiscard]] static bool WorkerEnabled();
-	void UpdateWorker(const obstacles_query& Candidates);
+	void UpdateWorker(const obstacles_query* Candidates, const Multiplayer::PerceptionClock& Clock);
 			bool		movement_enabled	() const;
 };

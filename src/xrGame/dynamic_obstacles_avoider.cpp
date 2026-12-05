@@ -29,20 +29,21 @@ bool dynamic_obstacles_avoider::WorkerEnabled()
 #endif
 }
 
-void dynamic_obstacles_avoider::UpdateWorker(const obstacles_query& Candidates)
+void dynamic_obstacles_avoider::UpdateWorker(const obstacles_query* Candidates, const Multiplayer::PerceptionClock& Clock)
 {
 	on_before_query();
-	if (Candidates.obstacles().empty())
+	const auto Radius = WorkerRefresh.TryCandidateRadius(Clock, Candidates && !Candidates->obstacles().empty());
+	if (!Radius)
 	{
 		m_inactive_query.clear();
 		m_active_query.clear();
 		return;
 	}
 
-	m_current_iteration.copy(Candidates);
+	m_current_iteration.copy(*Candidates);
 	// Native equality compares areas. A different NPC can occupy the same area.
 	const auto Key = &obstacles_query::OBSTACLES::value_type::first;
-	if (!std::ranges::equal(Candidates.obstacles(), m_last_iteration.obstacles(), {}, Key, Key))
+	if (!std::ranges::equal(m_current_iteration.obstacles(), m_last_iteration.obstacles(), {}, Key, Key))
 	{
 		m_last_iteration.clear();
 	}
@@ -50,7 +51,7 @@ void dynamic_obstacles_avoider::UpdateWorker(const obstacles_query& Candidates)
 	(void)m_current_iteration.area();
 	m_inactive_query.set_intersection(m_current_iteration);
 	m_active_query.set_intersection(m_current_iteration);
-	inherited::process_query(true);
+	ProcessQuery(true, *Radius);
 }
 
 void dynamic_obstacles_avoider::query			()

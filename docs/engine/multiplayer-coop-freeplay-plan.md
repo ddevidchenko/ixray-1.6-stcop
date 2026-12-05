@@ -258,6 +258,18 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
+#### Emission recovery prerequisite
+
+**COOP-004 emission recovery is blocked on worker-owned anomaly and artefact state.** Both anomaly binders change the selected layer in Lua. Their scheduled callbacks create artefacts through ALife and count them in Lua. The native co-op worker requires `bots=1`, which bypasses ALife startup. Its item spawn queue allocates an object ID later, during `Boundary`. The artefact binder needs its zone, path, start point and force when the live item spawns, and the legacy pickup callbacks maintain the zone count by object ID. Invoking legacy refresh at recovery end would update the selected layer before the queued field changes apply, while spawn accounting would still depend on ALife. [Worker startup](../../src/xrGame/xrServer.cpp#L2352) [ALife startup](../../src/xrGame/game_sv_mp.cpp#L539) [Anomaly binder](../../gamedata/scripts/bind_anomaly_zone.script#L195) [Artefact binder](../../gamedata/scripts/bind_artefact.script#L15) [Queued native spawn](../../src/xrGame/Level_network_spawn.cpp#L148)
+
+##### Proposed refactor
+
+1. Read authored anomaly definitions through an asset adapter. Validate layer membership, fields and mines, artefact weights and limits, and patrol paths. Give actor-dependent rules an explicit co-op fallback. Start with one authored two-layer zone from each emission-enabled pack.
+2. Give the worker one owner for active layers, pending spawn slots and live zone artefacts. Track exact registry births. Update occupancy through committed spawn, pickup and destruction so a failed spawn releases its slot and a reused ID cannot inherit another item’s zone or patrol state.
+3. Have the recovery-to-idle transition submit one refresh per emission on its fixed tick, independent of weather playback. Queue the final field states and artefact spawn requests on the world lane for the next accepted `Boundary`. Carry patrol data with each request and associate the result with the live item when reconciliation succeeds. Keep the existing single-player binder lifecycle.
+
+The first test slice should validate both authored definitions without an actor or ALife. The recovery tests should then cover one refresh per emission across pauses and catch-up, a field shared by successive layers, zone or item ID reuse, a full zone, and pickup, spawn failure and queue overflow. Verify that the next accepted boundary applies the queued changes once and that a rejected spawn leaves no occupied slot. W3 needs native evidence of field state, item creation at the intended patrol point, and correct counts after pickup.
+
 ### NPC and world synchronization
 
 Legacy multiplayer carries object spawns, updates and events. Deathmatch adds a specific stalker pose stream, and FreeMP hooks some NPC serialization separately. The shared typed baseline and catch-up components cover combatant examples. Co-op must wire them to live world objects and support late join throughout a persistent map. [Legacy receive path](../../src/xrGame/Level_network_messages.cpp), [DM stalker replica](../../src/xrGame/ai/stalker/ai_stalker_net.cpp), [FreeMP spawn serialization](../../src/xrGame/xrServer.cpp), [typed snapshot dispatch](../../src/xrGame/Multiplayer/ReplicaSnapshotDispatch.h)

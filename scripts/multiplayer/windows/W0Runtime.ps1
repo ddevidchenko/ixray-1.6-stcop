@@ -39,7 +39,7 @@ function Initialize-W0Runtime {
     }
     $Report.runtime = [ordered] @{ case = $RuntimeCase; map = $Map; inputFiles = @(); port = $null; processes = @(); readyPeers = @(); startupPassed = $false; stage = 'asset preflight'; timedOut = $false }
 
-    if ($RuntimeCase -in @('MapAuthority', 'MapObjects')) { $Report.workItems = $Config.mapAuthority.workItems }
+    if ($RuntimeCase -in @('MapAuthority', 'MapObjects', 'MapWorker')) { $Report.workItems = $Config.mapAuthority.workItems }
 
     if ($StalkerGameplay) {
         $Report.workItems = $Config.stalkerGameplay.workItems
@@ -288,7 +288,8 @@ function Invoke-W0Runtime {
     $Children = @()
     $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay')
     $TraceArguments = @(if ($Case -eq 'StalkerGameplay') { '-w1_stalker_trace' }
-        elseif ($Case -eq 'MapObjects') { '-coop_live_objects_probe' })
+        elseif ($Case -eq 'MapObjects') { '-coop_live_objects_probe' }
+        elseif ($Case -eq 'MapWorker') { '-coop_map_worker_probe' })
     $PreListenerCheck = $UsesStalkerNavigation -and $Config.stalkerNavigation.PSObject.Properties['preListener'] -and
         $Config.stalkerNavigation.preListener
     if ($NavigationFault -ne 'None') {
@@ -310,9 +311,21 @@ function Invoke-W0Runtime {
             $ServerOptions += '/' + $Config.stalkerNavigation.serverOption
         }
         if ($Case -in @('MapAuthority', 'MapObjects')) { $ServerOptions += '/' + $Config.mapAuthority.serverOption }
+        if ($Case -eq 'MapWorker') { $ServerOptions += '/coop_map_worker=1' }
         $Server = Start-W0Process 'server' $ServerExecutable ($TraceArguments + @('-start', "server($ServerOptions)", "client(localhost/port=$Port/name=W0Server)")) $Runtime
         $Children += $Server
         $ServerOutput = Join-Path $Bundle $Server.entry.stdout
+
+        if ($Case -eq 'MapWorker') {
+            Wait-W0Evidence 'unconnected native map worker ticks' $Config.serverTimeoutSeconds {
+                $Outcome = Get-W0NativeWorkerOutcome (Get-W0Log $ServerOutput) $Map
+                $Report.runtime.nativeWorker = $Outcome
+                if ($Outcome -cin @('network_started', 'invalid', 'failed')) { throw "Native map worker evidence was $Outcome." }
+                return $Outcome -ceq 'ready'
+            } $Children
+            $Report.runtime.startupPassed = $true
+            return 'coop_native_worker_passed'
+        }
 
         if ($Case -eq 'ListenerFailure') {
             Wait-W0Evidence 'propagated listener failure on redirected stdout' $Config.serverTimeoutSeconds {

@@ -326,6 +326,7 @@ protected:
 #endif
 	bool MapWorkerStartup = false;
 	std::optional<Multiplayer::WorkerFixedTickDriver> WorkerTicks;
+	luabind::functor<void> UpdateWorkerWeather;
 	[[nodiscard]] bool AdvanceWorkerFrame();
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();

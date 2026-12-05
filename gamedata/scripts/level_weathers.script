@@ -106,10 +106,12 @@ function get_weather_for_level()
 end
 
 class "WeatherManager"
-function WeatherManager:__init()
+function WeatherManager:__init(worker_seed)
 	
-	IXRLogUseFileLog(USE_FILE_LOG)
-	IXRLogUseConsoleLog(USE_CONSOLE_LOG)
+	if worker_seed == nil then
+		IXRLogUseFileLog(USE_FILE_LOG)
+		IXRLogUseConsoleLog(USE_CONSOLE_LOG)
+	end
 	
 	self.last_period_change_hour = level.get_time_hours()
 	self.weather_fx = nil
@@ -117,7 +119,10 @@ function WeatherManager:__init()
 	self.processing_allowed = true
 	self.force_switch_weather_once = false
 	
-	self:CheckAndSwitchToIndoor()
+	self:CheckAndSwitchToIndoor(worker_seed ~= nil)
+	if worker_seed ~= nil and not self.processing_allowed then
+		return
+	end
 	
 	local data = parse_weathers_graph()
 	self.weather_graph = data["weather_graph"]
@@ -134,7 +139,7 @@ function WeatherManager:__init()
 		self.norepeat_cycles_size = 1
 	end
 
-	self.ffx_rand = FFxRandom(time_global(), 0)
+	self.ffx_rand = FFxRandom(worker_seed or time_global(), 0)
 	
 	self.storage = {
 		w_section = nil,
@@ -155,11 +160,11 @@ function WeatherManager:__init()
 	}
 end
 
-function WeatherManager:CheckAndSwitchToIndoor()
+function WeatherManager:CheckAndSwitchToIndoor(worker)
 	local default_weather_for_current_level = get_weather_for_level()
 	if default_weather_for_current_level and string.find(default_weather_for_current_level, "indoor") then
 		self.processing_allowed = false
-		level.set_weather(default_weather_for_current_level, true)
+		level.set_weather(default_weather_for_current_level, not worker or not level.is_wfx_playing())
 		IXRLog("INDOOR Found in default weather for current level")
 	end
 end
@@ -309,10 +314,31 @@ function WeatherManager:update()
 			IXRLog("ON INIT LAST VFX")
 		end
 		
-		if self.storage.last_time ~= level.get_time_minutes() then
-			self.storage.last_time = level.get_time_minutes()
-			self.storage.time_minutes = self.storage.time_minutes + 1
-			self:tick()
+		self:advance_weather_minute()
+	end
+end
+
+function WeatherManager:advance_weather_minute()
+	local minute = level.get_time_minutes()
+	if self.storage.last_time ~= minute then
+		self.storage.last_time = minute
+		self.storage.time_minutes = self.storage.time_minutes + 1
+		self:tick()
+	end
+end
+
+function create_worker_update()
+	local manager
+	return function()
+		if not manager then
+			manager = WeatherManager(level.get_worker_simulation_time() % 4294967296)
+			if manager.processing_allowed then
+				manager.storage.last_time = level.get_time_minutes()
+				manager.force_switch_weather_once = not level.is_wfx_playing()
+				manager:advance_cycle()
+			end
+		elseif manager.processing_allowed then
+			manager:advance_weather_minute()
 		end
 	end
 end
@@ -361,7 +387,11 @@ function WeatherManager:tick()
 		self:on_wfx_update()
 		return
 	end
-	
+
+	self:advance_cycle()
+end
+
+function WeatherManager:advance_cycle()
 	local has_changed = false
 	if self.storage.time_minutes >= self.storage.next_cycle_timer then
 		self.storage.current_group = self:GetNextRandomWeatherGroup()

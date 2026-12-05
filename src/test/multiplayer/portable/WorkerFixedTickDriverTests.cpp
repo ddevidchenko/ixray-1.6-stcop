@@ -5,6 +5,7 @@
 #include "../../../xrGame/Multiplayer/DangerLocationTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerCombatTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
+#include "../../../xrGame/Multiplayer/WorkerBoundary.h"
 #include "../../../xrGame/Multiplayer/WorkerGameClock.h"
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
 #include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
@@ -169,22 +170,43 @@ bool CheckWeatherFixedTickCadence()
 		auto Weather = WeatherTimeline::Start(Clocks.Environment().Time(), WeatherTrack{1, {{0, 10}}}).value();
 		Passed &= Weather.StartEffect(WeatherTrack{2, {{80, 20}}}, 40);
 		std::vector<std::pair<int, u64>> Decisions;
+		std::vector<u64> ScriptTicks;
+		const auto Boundary = [&](u64 Tick)
+		{
+			const auto ApplyWorld = [&]
+			{
+				Passed &= ScriptTicks.size() == Tick - 1;
+				return true;
+			};
+			const auto UpdateWeather = [&]
+			{
+				Passed &= Clocks.Game().Time() == Tick * 2000 &&
+						  Clocks.Environment().Time() == WeatherDay - 30 + Tick * 40 &&
+						  Weather.Read().Remaining == 160 - Tick * 40;
+				if (Tick == 4)
+				{
+					Passed &= Weather.SetCycle(WeatherTrack{3, {{0, 30}}}, true);
+				}
+				ScriptTicks.push_back(Tick);
+			};
+			return RunWorkerBoundary(ApplyWorld, [&]
+									 { Clocks.Advance(Tick); },
+									 [&]
+									 { Weather.Advance(Clocks.Environment().Time()); },
+									 UpdateWeather);
+		};
+		const auto Plan = [&](u64)
+		{
+			Passed &= ScriptTicks.size() == Decisions.size() + 1;
+			const auto State = Weather.Read();
+			Decisions.emplace_back(State.Name, State.Remaining);
+			return true;
+		};
 		auto Wall = 0ms;
 		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused)
 		{
 			Wall += Delta;
-			Passed &= Driver.Advance(Start + Wall, Paused, [&](u64 Tick)
-									 {
-				Clocks.Advance(Tick);
-				Weather.Advance(Clocks.Environment().Time());
-				return true; },
-									 [&](u64)
-									 {
-				const auto State = Weather.Read();
-				Decisions.emplace_back(State.Name, State.Remaining);
-				return true; },
-									 NoOpPhase,
-									 [](u64, u32)
+			Passed &= Driver.Advance(Start + Wall, Paused, Boundary, Plan, NoOpPhase, [](u64, u32)
 									 { return true; },
 									 NoOpPhase,
 									 NoOpPhase,
@@ -193,7 +215,7 @@ bool CheckWeatherFixedTickCadence()
 						  .has_value();
 		};
 		Advance(10ms, false);
-		Passed &= Decisions.empty() && Weather.Read().Remaining == 160;
+		Passed &= Decisions.empty() && ScriptTicks.empty() && Weather.Read().Remaining == 160;
 		if (CatchUp)
 		{
 			Advance(30ms, false);
@@ -207,17 +229,18 @@ bool CheckWeatherFixedTickCadence()
 		{
 			Advance(500ms, true);
 			Advance(200ms, false);
-			Passed &= Decisions.size() == 2 && Weather.Read().Remaining == 80;
+			Passed &= Decisions.size() == 2 && ScriptTicks.size() == 2 && Weather.Read().Remaining == 80;
 		}
 		Advance(20ms, false);
 		Advance(20ms, false);
+		Passed &= ScriptTicks == std::vector<u64>{1, 2, 3, 4};
 		return Decisions;
 	};
-	const std::vector<std::pair<int, u64>> Expected{{2, 120}, {2, 80}, {2, 40}, {1, 0}};
+	const std::vector<std::pair<int, u64>> Expected{{2, 120}, {2, 80}, {2, 40}, {3, 0}};
 	const auto Regular = Run(false, false);
 	const auto CatchUp = Run(true, false);
 	const auto Paused = Run(true, true);
-	return Expect("decisions see the same weather on regular, catch-up and paused ticks using the environment rate", Passed && Regular == Expected && CatchUp == Expected && Paused == Expected);
+	return Expect("weather runs after clocks and before decisions on regular, catch-up and paused ticks", Passed && Regular == Expected && CatchUp == Expected && Paused == Expected);
 }
 
 bool CheckWeatherRejectedBoundary()
@@ -227,15 +250,16 @@ bool CheckWeatherRejectedBoundary()
 	auto Weather = WeatherTimeline::Start(0, WeatherTrack{1, {{0, 10}}}).value();
 	const bool Started = Weather.StartEffect(WeatherTrack{2, {{100, 20}}}, 0);
 	std::vector<u64> Decisions;
+	std::vector<u64> ScriptTicks;
 	const auto Result = Driver.Advance(Start + 40ms, false, [&](u64 Tick)
-									   {
-		if (Tick == 2)
-		{
-			return false;
-		}
-		Clocks.Advance(Tick);
-		Weather.Advance(Clocks.Environment().Time());
-		return true; },
+									   { return RunWorkerBoundary([&]
+																  { return Tick != 2; },
+																  [&]
+																  { Clocks.Advance(Tick); },
+																  [&]
+																  { Weather.Advance(Clocks.Environment().Time()); },
+																  [&]
+																  { ScriptTicks.push_back(Tick); }); },
 									   [&](u64 Tick)
 									   {
 		Decisions.push_back(Tick);
@@ -247,7 +271,7 @@ bool CheckWeatherRejectedBoundary()
 									   NoOpPhase,
 									   NoOpPhase,
 									   [](u64) {});
-	return Expect("a rejected boundary retains the last accepted weather sample and cannot feed decisions", Started && !Result && Decisions == std::vector<u64>{1} && Clocks.Environment().Time() == 40 && Weather.Read().Remaining == 60);
+	return Expect("a rejected boundary retains the last accepted weather sample and cannot feed decisions", Started && !Result && ScriptTicks == std::vector<u64>{1} && Decisions == ScriptTicks && Clocks.Environment().Time() == 40 && Weather.Read().Remaining == 60);
 }
 
 bool CheckWorkerClockCadence()

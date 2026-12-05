@@ -100,6 +100,17 @@ bool CLevel::PrepareMapWorkerLevel()
 		Msg("! Failed to initialize map worker weather");
 		return false;
 	}
+	luabind::functor<luabind::object> CreateWorkerWeather;
+	if (ai().script_engine().functor("level_weathers.create_worker_update", CreateWorkerWeather))
+	{
+		const luabind::object Update = CreateWorkerWeather();
+		if (Update.type() != LUA_TFUNCTION)
+		{
+			Msg("! level_weathers.create_worker_update must return a function");
+			return false;
+		}
+		UpdateWorkerWeather = luabind::object_cast<luabind::functor<void>>(Update);
+	}
 	Objects.Load();
 	return true;
 }

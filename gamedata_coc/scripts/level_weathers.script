@@ -56,7 +56,8 @@ function atmosfear_init()
 end 
 
 class "WeatherManager"
-function WeatherManager:__init()
+function WeatherManager:__init(worker)
+	self.worker = worker
 	self.wfx_time = 0
 	self.weather_fx = nil
 	self.weatherType = "[default]"
@@ -71,17 +72,22 @@ function WeatherManager:__init()
 	if not self.graphs_ini then
 		printf("error when open weather_dynamic_graphs.ltx")
 	end
-	self.dof_factor=1
 	self.period="good"
 	self.transition_period=false
 	self.pre_blowout_period=false
 	self.curr_weather=""
 	self.next_weather=""
+	self.last_period_change_hour = level.get_time_hours()
+	if worker then
+		self.worker_options = ini_file("atmosfear_default_settings.ltx")
+		return
+	end
+
+	self.dof_factor=1
 	self.far_distances={}
 	self.dof_kernels={}
 	self.fx_started=nil
 	self.fx_ended=nil
-	self.last_period_change_hour=level.get_time_hours()
 	--self.fallout=fallout_manager.get_fallout_manager()
 	--self.debugMessages[1]:SetText("Weather system initialized")
 	self.inited_time = 0
@@ -211,7 +217,22 @@ function WeatherManager:get_level_name()
 
 end
 
+function WeatherManager:atmosfear_option(name, fallback)
+	if self.worker then
+		local section = "atmosfear_default_parameters"
+		if self.worker_options:line_exist(section, name) then
+			return self.worker_options:r_string(section, name)
+		end
+		return fallback
+	end
+	return atmosfear_options.config:r_value("atmosfear_current_parameters", name, 0, fallback)
+end
+
 function WeatherManager:get_next_period_change_hour(period)
+	if self.worker then
+		local length = tonumber(self:atmosfear_option("opt_" .. level.name() .. "_period_" .. period .. "_length")) or 4
+		return (self.last_period_change_hour + math.random(math.ceil(length * 2 / 3), length) + 1) % 24
+	end
 	local hour=0
 	local level_name = level.name()
 	if not (level_weathers.valid_levels[level_name]) then
@@ -246,6 +267,10 @@ function WeatherManager:change_period()
 		end
 	end
 
+	self:advance_period(current_hour)
+end
+
+function WeatherManager:advance_period(current_hour)
 	if current_hour==self.next_period_change_hour then
 		if self.period == "good" then
 			self.period = "bad"
@@ -290,8 +315,9 @@ function WeatherManager:update()
 	end
 	self[deadline_field] = now + 3000
 	
-	if self.last_hour~=level.get_time_hours() then
-		self.last_hour=level.get_time_hours()
+	local hour = level.get_time_hours()
+	if self.last_hour ~= hour then
+		self.last_hour = hour
 		self.next_hour=self.last_hour+1
 		if self.next_hour>23 then
 			self.next_hour=self.next_hour-24
@@ -300,10 +326,20 @@ function WeatherManager:update()
 			st.current_state=st.next_state
 			st.next_state=get_next_state(st.graph,st.current_state)
 		end
-		self:change_period()
+		if self.worker then
+			if self.weatherType == "atmosfear" then
+				self:advance_period(self.last_hour)
+			end
+		else
+			self:change_period()
+		end
 		self:select_weather(false)
 	end
 	
+	if self.worker then
+		return
+	end
+
 	if worker then
 		storm_time = worker_time
 	else
@@ -332,12 +368,12 @@ function WeatherManager:get_moon_phase()
 	if h >=12 then
 		day = day+1
 	end
-	local moon = atmosfear_options.config:r_value("atmosfear_current_parameters","opt_moon_phase",0,"8days")
+	local moon = self:atmosfear_option("opt_moon_phase", "8days")
 	local phase
 	if moon=="28days" then
-		phase = math.floor(math.mod(day,28)/3.5)
+		phase = math.floor((self.worker and day % 28 or math.mod(day, 28)) / 3.5)
 	elseif moon == "8days" then
-		phase = math.mod(day,8)
+		phase = self.worker and day % 8 or math.mod(day, 8)
 	else
 		phase = string.sub(moon,5)
 	end
@@ -365,7 +401,7 @@ function WeatherManager:select_weather(now)
 			weather = weather.."_pre_blowout"
 			self.pre_blowout_period=false
 		else
-			local period = level_name and atmosfear_options.config:r_value("atmosfear_current_parameters","opt_"..level_name.."_period_"..self.period)
+			local period = level_name and self:atmosfear_option("opt_" .. level_name .. "_period_" .. self.period)
 			if not (period) then
 				printf("level_weathers: opt_%s_peroid_%s does not exist in atmosfear_current_parameters",level_name,self.period)
 				period = "clear"
@@ -388,7 +424,7 @@ function WeatherManager:select_weather(now)
 			--self.debugMessages[4]:SetText("self.state["..weather.."].current_state="..tostring(self.state[weather].current_state))
 		end
 		local st=self.state[weather]
-		weather_section_name="af3_"..atmosfear_options.config:r_value("atmosfear_current_parameters","opt_night_brightness").."_"..st.current_state
+		weather_section_name="af3_"..self:atmosfear_option("opt_night_brightness", "slight").."_"..st.current_state
 		if st.current_state=="clear" or st.current_state=="partly" then
 			weather_section_name = weather_section_name.."_"..self:get_moon_phase()
 		end
@@ -582,6 +618,22 @@ function WeatherManager:save(F)
 		F:w_float(level.get_wfx_time())
 	end
 	set_save_marker(F, "save", true, "WeatherManager")
+end
+
+function create_worker_update()
+	local manager
+	return function()
+		if not manager then
+			manager = WeatherManager(true)
+			local map = level.name()
+			local ini = ini_file("game.ltx")
+			manager.weatherType = ini:line_exist(map, "weathers") and ini:r_string(map, "weathers") or "[default]"
+			manager.last_hour = level.get_time_hours()
+			manager.next_period_change_hour = manager:get_next_period_change_hour(manager.period)
+			manager:select_weather(not level.is_wfx_playing())
+		end
+		manager:update()
+	end
 end
 
 function get_weather_manager ()

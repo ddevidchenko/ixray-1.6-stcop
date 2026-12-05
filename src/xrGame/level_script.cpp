@@ -365,24 +365,33 @@ ESingleGameDifficulty get_game_difficulty()
 	return g_SingleGameDifficulty;
 }
 
+static ALife::_TIME_ID ScriptCalendarTime()
+{
+	if (g_pGameLevel && Level().SimulationGame())
+	{
+		return Level().GetGameTime();
+	}
+	return ai().alife().time_manager().game_time();
+}
+
 u32 get_time_days()
 {
 	u32 year = 0, month = 0, day = 0, hours = 0, mins = 0, secs = 0, milisecs = 0;
-	split_time((g_pGameLevel && Level().game) ? Level().GetGameTime() : ai().alife().time_manager().game_time(), year, month, day, hours, mins, secs, milisecs);
+	split_time(ScriptCalendarTime(), year, month, day, hours, mins, secs, milisecs);
 	return			day;
 }
 
 u32 get_time_hours()
 {
 	u32 year = 0, month = 0, day = 0, hours = 0, mins = 0, secs = 0, milisecs = 0;
-	split_time((g_pGameLevel && Level().game) ? Level().GetGameTime() : ai().alife().time_manager().game_time(), year, month, day, hours, mins, secs, milisecs);
+	split_time(ScriptCalendarTime(), year, month, day, hours, mins, secs, milisecs);
 	return			hours;
 }
 
 u32 get_time_minutes()
 {
 	u32 year = 0, month = 0, day = 0, hours = 0, mins = 0, secs = 0, milisecs = 0;
-	split_time((g_pGameLevel && Level().game) ? Level().GetGameTime() : ai().alife().time_manager().game_time(), year, month, day, hours, mins, secs, milisecs);
+	split_time(ScriptCalendarTime(), year, month, day, hours, mins, secs, milisecs);
 	return			mins;
 }
 

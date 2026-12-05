@@ -3,6 +3,7 @@
 #include "FDemoRecord.h"
 #include "FDemoPlay.h"
 #include "../xrEngine/Environment.h"
+#include "Multiplayer/WorkerBoundary.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrEngine/Engine.h"
 #include "ParticlesObject.h"
@@ -253,6 +254,7 @@ void CLevel::StopMapPhysics()
 {
 	if (MapWorkerStartup)
 	{
+		UpdateWorkerWeather.reset();
 		g_pGamePersistent->Environment().EndWorkerWeather();
 	}
 	if (WorkerTicks)
@@ -657,13 +659,16 @@ bool CLevel::AdvanceWorkerFrame()
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
 		[this](u64 Tick) {
 			::Sound->SetWorkerSoundTime(Tick * WorkerFixedTickDriver::TickMilliseconds);
-			if (!Server->ApplyWorkerBoundary())
-			{
-				return false;
-			}
-			Server->game->AdvanceWorkerGameClock(Tick);
-			g_pGamePersistent->Environment().AdvanceWorkerWeather(GetEnvironmentGameTime(), GetEnvironmentTimeFactor());
-			return true;
+			return Multiplayer::RunWorkerBoundary(
+				[this] { return Server->ApplyWorkerBoundary(); },
+				[this, Tick] { Server->game->AdvanceWorkerGameClock(Tick); },
+				[this] { g_pGamePersistent->Environment().AdvanceWorkerWeather(GetEnvironmentGameTime(), GetEnvironmentTimeFactor()); },
+				[this] {
+					if (UpdateWorkerWeather.is_valid())
+					{
+						UpdateWorkerWeather();
+					}
+				});
 		},
 		[this](u64 Tick) {
 			return Multiplayer::RunWorkerStalkerDecisions(

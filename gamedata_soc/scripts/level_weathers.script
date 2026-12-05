@@ -34,7 +34,16 @@ end
 function WeatherManager:select_weather(now)
 	self.weather_change_day = level.get_time_days()
 	self.update_level = level.name()
-	local weather = xr_logic.pick_section_from_condlist(db.actor, db.actor, self.weather_list)
+	local weather
+	if self.worker then
+		weather = self.worker_weather
+		if not weather or weather == "never" then
+			return
+		end
+		now = now and not level.is_wfx_playing()
+	else
+		weather = xr_logic.pick_section_from_condlist(db.actor, db.actor, self.weather_list)
+	end
 	printf("WEATHER: '%s' now '%s'", weather, tostring(now))
 	level.set_weather(weather,now);
 end
@@ -82,4 +91,24 @@ function get_weather_manager ()
 		weather_manager = WeatherManager()
 	end
 	return weather_manager
+end
+
+function create_worker_update()
+	local manager
+	return function()
+		if not manager then
+			manager = WeatherManager()
+			manager.worker = true
+			local map = level.name()
+			local ini = ini_file("game.ltx")
+			local rules = ini:line_exist(map, "weathers") and ini:r_string(map, "weathers") or "default"
+			for _, rule in ipairs(xr_logic.parse_condlist(nil, map, "weathers", rules)) do
+				if next(rule.infop_check) == nil and next(rule.infop_set) == nil then
+					manager.worker_weather = rule.section
+					break
+				end
+			end
+		end
+		manager:update()
+	end
 end

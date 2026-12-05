@@ -1,5 +1,6 @@
 #include "CoopLanListener.h"
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
+#include "../../../xrGame/Multiplayer/FixedTickPlayerActions.h"
 #include "CoopLanAdmission.h"
 #include "CoopMapMessages.h"
 #include "CoopWorkerInputState.h"
@@ -366,7 +367,47 @@ bool OpenControls(PlayablePeer& Actor, const Client& Peer, u32 Timeout)
 	});
 }
 
-bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map, u32 Timeout)
+bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, const Client& Observer)
+{
+	const InputAction Action{0, 0, InputActionKind::FirePress, 0};
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Size = Wire::EncodePlayerInput({Player.Identity, Player.Sequence + 1, Player.Body}, {}, {&Action, 1}, Bytes);
+	if (!Size)
+	{
+		return false;
+	}
+
+	const auto AwaitResult = [&](std::optional<u32> After) {
+		std::optional<Wire::PlayerActionResult> Result;
+		(void)Until(1500, [&] {
+			return SendFrame(Sender, xr_span(Bytes).first(*Size), false) &&
+				ReceiveUntil(Sender, 100, [&](xr_span<const u8> Frame) {
+					const auto Candidate = Wire::DecodeActionResult(Frame);
+					if (Candidate && Candidate->Identity == Player.Identity && Candidate->Body == Player.Body &&
+						Candidate->Result.Id == Action.Id && (!After || Candidate->MessageSequence > *After))
+					{
+						Result = *Candidate;
+					}
+					return Result.has_value();
+				});
+		});
+		return Result;
+	};
+
+	const auto First = AwaitResult(std::nullopt);
+	if (!Expect("the coordinator forwards the fixture's committed action result to its owning peer",
+		First && First->Result.Outcome == ActionOutcome::Accepted && First->Result.ShotId == 7))
+	{
+		return false;
+	}
+	const auto Replay = AwaitResult(First->MessageSequence);
+	return Expect("a peer retry returns the cached outcome through the coordinator and subprocess",
+		Replay && Replay->Result == First->Result) &&
+		Expect("the other peer receives no action result",
+			!ReceiveUntil(Observer, 125, [](xr_span<const u8> Frame) { return Wire::DecodeActionResult(Frame).has_value(); }));
+}
+
+bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map, u32 Timeout, bool VerifyActions)
 {
 	constexpr LanJoinKey KeyA{12, 4}, KeyB{78, 3};
 	auto First = OpenMap(A, KeyA, Map, Timeout, true);
@@ -434,6 +475,10 @@ bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map,
 		});
 	});
 	if (!Expect("A observes B's worker-applied input after B's reliable spawn", Observed))
+	{
+		return false;
+	}
+	if (VerifyActions && !CheckProcessedAction(*First, A, B))
 	{
 		return false;
 	}
@@ -706,7 +751,10 @@ bool CheckRenderedReplacementGns()
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
-	explicit FixtureActors(bool Playable) noexcept : Playable(Playable) {}
+	explicit FixtureActors(bool Playable) noexcept : Playable(Playable)
+	{
+		(void)Map.Initialize([] { return true; });
+	}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
@@ -730,7 +778,7 @@ public:
 		return Playable ? std::optional(EntityRef{static_cast<u16>(Command.Subject.Profile), 7, Command.Subject.Life}) : std::nullopt;
 	}
 
-	std::optional<u32> CompletedGameplayTick() const noexcept override { return Playable ? std::optional(Tick) : std::nullopt; }
+	std::optional<u32> CompletedGameplayTick() const noexcept override { return Playable ? std::optional(Tick()) : std::nullopt; }
 
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
@@ -742,36 +790,84 @@ public:
 		auto& Lane = Inputs[Index];
 		switch (Request.Address.Operation)
 		{
-		case GameplayOperation::BindInput: return Lane.Bind(Request.Address.ConnectionEpoch);
-		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick);
+		case GameplayOperation::BindInput:
+		{
+			const auto& Address = Request.Address;
+			if (!Lane.Bind(Address.ConnectionEpoch))
+			{
+				return false;
+			}
+			if (ActionEpochs[Index] != Address.ConnectionEpoch)
+			{
+				const MapActor Actor{Address.Subject.Profile, Address.Lease.Generation, Address.Body};
+				Actions[Index].emplace(Map, Actor, Address.ConnectionEpoch, 8);
+				ActionEpochs[Index] = Address.ConnectionEpoch;
+			}
+			return true;
+		}
+		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick());
 		case GameplayOperation::ReadActor:
-			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true};
 			return true;
 		}
 		return false;
 	}
 
+	void StageAction(const MapActionInput& Input) noexcept override
+	{
+		(void)Actions[Input.Actor.Profile - 1]->Stage(Input);
+	}
+
+	std::optional<ActionResultSubmission> PeekActionResult(const MapActor& Actor, u32) noexcept override
+	{
+		return Actions[Actor.Profile - 1]->PeekSubmission();
+	}
+
+	void ConfirmActionResult(const MapActor& Actor, const ActionResultSubmission& Receipt) noexcept override
+	{
+		(void)Actions[Actor.Profile - 1]->ConfirmSubmission(Receipt);
+	}
+
 	void Advance()
 	{
-		++Tick;
-		for (std::size_t Index = 0; Index < RestoreCount; ++Index)
-		{
-			if (const auto Command = Inputs[Index].Consume(Tick))
+		(void)Map.TickFixedPhases(std::chrono::milliseconds(20), [&](TickPhaseContext Phase) {
+			if (Phase.Phase == TickPhase::Decisions)
 			{
-				Positions[Index] += Command->Forward / 512.f;
-				Pitches[Index] = Command->Pitch * (3.14159265f / 32768.f);
+				for (std::size_t Index = 0; Index < RestoreCount; ++Index)
+				{
+					if (const auto Command = Inputs[Index].Consume(static_cast<u32>(Phase.Tick)))
+					{
+						Positions[Index] += Command->Forward / 512.f;
+						Pitches[Index] = Command->Pitch * (3.14159265f / 32768.f);
+					}
+				}
 			}
-		}
+			if (Phase.Phase == TickPhase::Weapons)
+			{
+				for (auto& ActionWindow : Actions)
+				{
+					if (ActionWindow)
+					{
+						(void)ActionWindow->RunNext([](u64, const InputAction&) { return ActionDecision{true, 0, 7}; });
+					}
+				}
+			}
+			return true;
+		}, [](u64) {});
 	}
 
 	std::size_t RestoreCount = 0;
 
 private:
+	[[nodiscard]] u32 Tick() const noexcept { return static_cast<u32>(Map.CompletedFixedTick()); }
+
 	bool Playable;
-	u32 Tick = 0;
 	xr_array<TransferSubject, 2> Survivors{};
 	xr_array<WorkerInputState, 2> Inputs;
+	AuthoritativeMap Map{AuthoritativeMap::TickMode::FixedStep};
+	xr_array<std::optional<FixedTickPlayerActions>, 2> Actions;
+	xr_array<u32, 2> ActionEpochs{};
 	xr_array<f32, 2> Positions{};
 	xr_array<f32, 2> Pitches{};
 };
@@ -1054,7 +1150,7 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 }
 
 bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime,
-	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr, const char* ReturnPortal = nullptr, PortalFailure Failure = PortalFailure::None)
+	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr, const char* ReturnPortal = nullptr, PortalFailure Failure = PortalFailure::None, bool VerifyActions = false)
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
@@ -1170,7 +1266,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 	std::puts("COOP-003 coordinator GNS peers connected=2");
 	if (Portal ? !CheckPortalTravel(A, B, SourceMap, TargetMap, Failure) :
 		RenderedProtocol ? !CheckRenderedSessions(A, B) :
-		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout) :
+		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout, VerifyActions) :
 		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
 	{
 		return false;
@@ -1346,7 +1442,8 @@ int main(int Count, char** Args)
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-replication") == 0)
 	{
-		return CheckExternal(Args[2], Args[0], "replication_source", nullptr, "8000", 4000, true) ? 0 : 1;
+		return CheckExternal(Args[2], Args[0], "replication_source", nullptr, "8000", 4000, true, false, {}, nullptr, nullptr,
+			PortalFailure::None, true) ? 0 : 1;
 	}
 	if (Count == 6 && std::strcmp(Args[1], "--native-admission") == 0)
 	{

@@ -313,17 +313,25 @@ xr_array<MapGameplayInput, MaxWorkerSurvivors> MapProcessInputs()
 	return Inputs;
 }
 
+const MapActionInput ProcessAction{MapProcessInputs().back().Actor, 1, {17, 15, InputActionKind::FirePress, 0}};
+const MapActionReceipt ProcessReceipt{ProcessAction.Actor, 1, 0};
+const ActionResultSubmission ProcessResult{ProcessAction.Actor.Body, 1, 1, {17, 46, ActionOutcome::Accepted, 0, 0}};
+
 int MapGameplayFixture(xr_string_view Mode)
 {
 	Require(CoopWorkerStdio::UseBinaryStreams(), "could not set map gameplay fixture binary streams");
 	const auto Read = [](xr_span<u8> Part) { return std::fread(Part.data(), 1, Part.size(), stdin); };
 	const auto Header = ReadFrame(Read);
 	const auto Request = Header ? DecodeMapGameplayRequest(*Header) : std::nullopt;
-	Require(Request && Request->Key == MapProcessKey && Request->InputCount == MaxWorkerSurvivors,
+	Require(Request && Request->Key == MapProcessKey && Request->InputCount == MaxWorkerSurvivors &&
+		Request->ActionCount == 1 && Request->ReceiptCount == 1,
 		"unexpected map gameplay fixture header");
-	xr_array<u8, MaxMapGameplayInputBytes> Payload;
-	const auto Inputs = ReadExact(Payload, Read) ? DecodeMapGameplayInputs(*Request, Payload) : std::nullopt;
-	Require(Inputs == MapProcessInputs(), "the batch fixture did not receive all input records");
+	const auto Size = MapGameplayRequestSize(*Request);
+	Require(Size && *Size > MaxMapGameplayInputBytes, "incorrect map request payload size");
+	SnapshotPayload Payload(*Size);
+	const auto Inputs = ReadExact(Payload, Read) ? DecodeMapGameplayBatch(*Request, Payload) : std::nullopt;
+	Require(Inputs && Inputs->Movement == MapProcessInputs() && Inputs->Actions.front() == ProcessAction &&
+		Inputs->Receipts.front() == ProcessReceipt, "the batch fixture did not receive all input records");
 	if (Mode == "--map-gameplay-stalled")
 	{
 		SDL_Delay(5000);
@@ -334,12 +342,13 @@ int MapGameplayFixture(xr_string_view Mode)
 	{
 		++Reply.Key.RequestId;
 	}
-	for (std::size_t Index = 0; Index < Inputs->size(); ++Index)
+	for (std::size_t Index = 0; Index < Inputs->Movement.size(); ++Index)
 	{
-		const auto& Input = (*Inputs)[Index];
+		const auto& Input = Inputs->Movement[Index];
 		Reply.Capture->Roster[Index] = {Input.Actor, {.Tick = 47, .Position = {static_cast<f32>(Index), 0, 0},
 			.LastAppliedInput = Input.Command.Sequence, .Alive = true}};
 	}
+	Reply.Capture->Roster.back().ActionResult = ProcessResult;
 	const auto Packet = EncodeMapGameplayReply(Reply);
 	Require(Packet.has_value(), "map gameplay fixture could not encode its reply");
 	const auto Write = [](xr_span<const u8> Bytes) {
@@ -370,7 +379,8 @@ void CheckMapGameplayProcess(const char* Program)
 		++WrongWorker.Worker.Incarnation;
 		Require(!Process.BeginMapGameplay(WrongWorker, Inputs, 5000) && !Process.BeginMapGameplay(MapProcessKey, Inputs, 0),
 			"invalid map scope or deadline opened a batch");
-		Require(Process.BeginMapGameplay(MapProcessKey, Inputs, Mode == "--map-gameplay-stalled" ? 150 : 5000),
+		Require(Process.BeginMapGameplay(MapProcessKey, Inputs, Mode == "--map-gameplay-stalled" ? 150 : 5000,
+			{{&ProcessAction, 1}, {&ProcessReceipt, 1}}),
 			"could not begin map gameplay exchange");
 		const WorkerCommand Transfer{Traveller, 0, WorkerOperation::Activate, ProcessAddress.Lease, 0, 1};
 		Require(!Process.BeginExchange(Transfer, 5000) && !Process.BeginGameplay({ProcessAddress}, 5000) &&
@@ -394,7 +404,8 @@ void CheckMapGameplayProcess(const char* Program)
 				Require(Progress.Status == WorkerExchangeStatus::Completed && Progress.Result &&
 					Progress.Result->Key == MapProcessKey && Progress.Result->Capture &&
 					Progress.Result->Capture->Count == MaxWorkerSurvivors && Progress.Result->Capture->Tick == 47 &&
-					Progress.Result->Capture->Roster.back().State.LastAppliedInput == MaxWorkerSurvivors - 1,
+					Progress.Result->Capture->Roster.back().State.LastAppliedInput == MaxWorkerSurvivors - 1 &&
+					Progress.Result->Capture->Roster.back().ActionResult == ProcessResult,
 					"fragmented maximum-size map capture did not complete");
 			}
 			else

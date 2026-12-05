@@ -28,6 +28,7 @@ add_executable(TestMultiplayerUnit
     WorkerSurvivorSnapshotTests.cpp
     ../../../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
     CoopWorkerIpcTests.cpp
+    CoopActionIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
     ClientMapLifecycleTests.cpp

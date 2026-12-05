@@ -99,14 +99,16 @@ bool WorkerProcess::BeginGameplay(const GameplayRequest& Request, u32 TimeoutMs)
 		BeginPacket(Request.Address, TimeoutMs, Header, {});
 }
 
-bool WorkerProcess::BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs) noexcept
+bool WorkerProcess::BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs,
+	MapActionBatch Actions) noexcept
 {
 	if (Key.Worker != Worker)
 	{
 		return false;
 	}
-	const auto Packet = EncodeMapGameplayRequest(Key, Inputs);
-	return Packet && BeginPacket(MapGameplayRequest{Key, static_cast<u8>(Inputs.size())}, TimeoutMs, Packet->Header, Packet->Payload());
+	const auto Packet = EncodeMapGameplayRequest(Key, Inputs, Actions);
+	const auto Request = Packet ? DecodeMapGameplayRequest(Packet->Header) : std::nullopt;
+	return Request && BeginPacket(*Request, TimeoutMs, Packet->Header, Packet->Payload());
 }
 
 bool WorkerProcess::BeginPacket(PendingRequest Request, u32 TimeoutMs, const Frame& Header, xr_span<const u8> Payload) noexcept

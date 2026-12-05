@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActionResult.h"
 #include "CoopWorkerGameplay.h"
 #include "CoopPortalEntry.h"
 
@@ -34,10 +35,45 @@ struct MapGameplayInput
 	bool operator==(const MapGameplayInput&) const = default;
 };
 
+inline constexpr u8 MaxMapActions = MaxWorkerSurvivors * MaxInputActions;
+
+struct MapActionInput
+{
+	MapActor Actor;
+	u32 ConnectionEpoch;
+	InputAction Action;
+
+	bool operator==(const MapActionInput&) const = default;
+};
+
+struct MapActionReceipt
+{
+	MapActor Actor;
+	u32 ConnectionEpoch;
+	u64 DemandId;
+
+	bool operator==(const MapActionReceipt&) const = default;
+};
+
+struct MapActionBatch
+{
+	xr_span<const MapActionInput> Inputs{};
+	xr_span<const MapActionReceipt> Receipts{};
+};
+
 struct MapGameplayRequest
 {
 	MapGameplayKey Key;
 	u8 InputCount = 0;
+	u8 ActionCount = 0;
+	u8 ReceiptCount = 0;
+};
+
+struct MapGameplayInputs
+{
+	xr_array<MapGameplayInput, MaxWorkerSurvivors> Movement{};
+	xr_array<MapActionInput, MaxMapActions> Actions{};
+	xr_array<MapActionReceipt, MaxWorkerSurvivors> Receipts{};
 };
 
 struct MapActorSample
@@ -45,6 +81,7 @@ struct MapActorSample
 	MapActor Actor;
 	ActorSnapshot State;
 	std::optional<PortalName> Portal;
+	std::optional<ActionResultSubmission> ActionResult;
 
 	bool operator==(const MapActorSample&) const = default;
 };
@@ -70,21 +107,28 @@ inline constexpr u16 MapGameplayInputSize = 46;
 inline constexpr u16 MapActorSampleSize = 63;
 inline constexpr u16 MaxMapGameplayInputBytes = MaxWorkerSurvivors * MapGameplayInputSize;
 inline constexpr u16 MapPortalSampleSize = 1 + PortalName::Capacity;
-inline constexpr u16 MaxMapGameplayReplyBytes = MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize);
+inline constexpr u16 MapActionInputSize = 40;
+inline constexpr u16 MapActionReceiptSize = 38;
+inline constexpr u16 MapActionResultSize = 1 + sizeof(u32) + sizeof(u64) + Wire::Detail::ActionOutcomeSize;
+inline constexpr u16 MaxMapGameplayRequestBytes =
+	MaxMapGameplayInputBytes + MaxMapActions * MapActionInputSize + MaxWorkerSurvivors * MapActionReceiptSize;
+inline constexpr u16 MaxMapGameplayReplyBytes = MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize + MapActionResultSize);
 
 struct MapGameplayPacket
 {
 	Frame Header{};
-	xr_array<u8, MaxMapGameplayReplyBytes> Bytes{};
+	xr_array<u8, MaxMapGameplayRequestBytes> Bytes{};
 	u16 Size = 0;
 
 	[[nodiscard]] xr_span<const u8> Payload() const noexcept { return xr_span(Bytes).first(Size); }
 };
 
-[[nodiscard]] std::optional<MapGameplayPacket> EncodeMapGameplayRequest(MapGameplayKey, xr_span<const MapGameplayInput>) noexcept;
+[[nodiscard]] std::optional<MapGameplayPacket> EncodeMapGameplayRequest(MapGameplayKey, xr_span<const MapGameplayInput>, MapActionBatch = {}) noexcept;
 [[nodiscard]] std::optional<MapGameplayRequest> DecodeMapGameplayRequest(const Frame&) noexcept;
 [[nodiscard]] std::optional<xr_array<MapGameplayInput, MaxWorkerSurvivors>> DecodeMapGameplayInputs(
 	const MapGameplayRequest&, xr_span<const u8>) noexcept;
+[[nodiscard]] std::optional<u16> MapGameplayRequestSize(const MapGameplayRequest&) noexcept;
+[[nodiscard]] std::optional<MapGameplayInputs> DecodeMapGameplayBatch(const MapGameplayRequest&, xr_span<const u8>) noexcept;
 [[nodiscard]] std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply&) noexcept;
 [[nodiscard]] std::optional<u16> MapGameplayReplySize(const Frame&, const MapGameplayRequest&) noexcept;
 [[nodiscard]] std::optional<MapGameplayReply> DecodeMapGameplayReply(

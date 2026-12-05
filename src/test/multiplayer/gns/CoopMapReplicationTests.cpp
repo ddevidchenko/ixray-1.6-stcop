@@ -128,6 +128,13 @@ public:
 		Session.Receive(Peer, xr_span(Bytes).first(*Size), Now);
 	}
 
+	void Actions(TransportPeer Peer, JoinIdentity Source, EntityRef Body, xr_span<const InputAction> Actions)
+	{
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = Wire::EncodePlayerInput({Source, 3, Body}, {}, Actions, Bytes);
+		Session.Receive(Peer, xr_span(Bytes).first(*Size), Now);
+	}
+
 	std::optional<CombatantBaseline> Baseline(TransportPeer Peer)
 	{
 		const auto Begin = Wire::DecodeBaselineBegin(Network.Find(Peer, Wire::MessageType::BaselineBegin));
@@ -325,6 +332,123 @@ bool CheckReplication()
 	return Passed;
 }
 
+bool CheckActionRelay()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	constexpr InputAction Press{4, 17, InputActionKind::FirePress, 0};
+	constexpr InputAction Release{5, 17, InputActionKind::Jump, 0};
+	const InputAction Bundle[]{Press, Release};
+	xr_array<MapActionInput, MaxMapActions> Actions;
+	xr_array<MapActionReceipt, MaxWorkerSurvivors> Receipts;
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now))
+	{
+		return false;
+	}
+	Host.Actions(A, Identity(A), First, Bundle);
+	bool Passed = Expect("actions require completed worker input binding", Session.TakeActions(Actions) == 0);
+	Host.Pump();
+	Host.Loaded(A);
+	if (!Session.Publish(Capture(9, {Sample(1, First, 9, 1)}), Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Barrier = Wire::DecodeServerJoinBarrier(Network.Find(A, Wire::MessageType::ServerJoinBarrier));
+	if (!Barrier)
+	{
+		return false;
+	}
+	Host.Ready(A, Barrier->Barrier);
+	const auto Binding = Session.BeginInputBind(94);
+	if (!Binding)
+	{
+		return false;
+	}
+	Session.CompleteInputBind({Binding->Address, true});
+	Host.Pump();
+
+	auto StaleIdentity = Identity(A);
+	--StaleIdentity.ConnectionEpoch;
+	Host.Actions(A, StaleIdentity, First, Bundle);
+	Host.Actions(A, Identity(A), Second, Bundle);
+	Passed &= Expect("actions from a stale epoch or another body are ignored", Session.TakeActions(Actions) == 0);
+	Host.Actions(A, Identity(A), First, Bundle);
+	const InputAction Conflicting[]{{Press.Id, Press.CommandSequence, InputActionKind::Reload, 0}, Release};
+	Host.Actions(A, Identity(A), First, Conflicting);
+	const MapActor Actor{1, Lease.Generation, First};
+	const u32 Epoch = Identity(A).ConnectionEpoch;
+	Passed &= Expect("actions-only input is scoped, ordered and coalesced until forwarded",
+		Session.TakeActions(xr_span(Actions).first(1)) == 1 && Actions.front() == MapActionInput{Actor, Epoch, Press} &&
+		Session.TakeActions(Actions) == 1 && Actions.front() == MapActionInput{Actor, Epoch, Release} &&
+		Session.TakeActions(Actions) == 0);
+	Host.Actions(A, Identity(A), First, Bundle);
+	Passed &= Expect("the worker can see action retries after forwarding", Session.TakeActions(Actions) == 2);
+	xr_array<InputAction, MaxInputActions> Full;
+	for (u32 Index = 0; Index < Full.size(); ++Index)
+	{
+		Full[Index] = {20 + Index, 30, InputActionKind::Jump, 0};
+	}
+	const InputAction Extra{40, 30, InputActionKind::Jump, 0};
+	Host.Actions(A, Identity(A), First, Full);
+	Host.Actions(A, Identity(A), First, {&Extra, 1});
+	Passed &= Expect("a full per-peer queue keeps the earlier actions",
+		Session.TakeActions(Actions) == Full.size() &&
+		std::ranges::equal(Full, xr_span(Actions).first(Full.size()), {}, std::identity{}, &MapActionInput::Action));
+	Host.Actions(A, Identity(A), First, {&Extra, 1});
+	Passed &= Expect("an overflowed action can use the next exchange after a retry",
+		Session.TakeActions(Actions) == 1 && Actions.front().Action == Extra);
+
+	ActionResultSubmission Head{First, Epoch, 0, {Press.Id, 10, ActionOutcome::Accepted, 0, 7}};
+	auto Publish = [&](u32 Tick, std::optional<ActionResultSubmission> Result) {
+		auto Pose = Sample(1, First, Tick, static_cast<f32>(Tick));
+		Pose.ActionResult = Result;
+		return Session.Publish(Capture(Tick, {Pose}), Host.Now);
+	};
+	auto StaleHead = Head;
+	--StaleHead.ConnectionEpoch;
+	Passed &= Publish(10, StaleHead);
+	Host.Pump();
+	Passed &= Expect("a result from an old input epoch is not delivered or receipted",
+		Network.Find(A, Wire::MessageType::ActionResult).empty() && Session.ActionReceipts(Receipts) == 0);
+
+	Network.Frames.clear();
+	Network.Blocked = std::pair(A, Wire::MessageType::ActionResult);
+	Passed &= Publish(11, Head);
+	Host.Pump();
+	Passed &= Publish(12, Head);
+	Host.Pump();
+	Passed &= Expect("result backpressure retains the worker head without holding up snapshots",
+		Network.Find(A, Wire::MessageType::ActionResult).empty() &&
+		!Network.Find(A, Wire::MessageType::SnapshotBatch).empty() && Session.ActionReceipts(Receipts) == 0);
+	Network.Blocked.reset();
+	Host.Pump();
+	const auto Result = Wire::DecodeActionResult(Network.Find(A, Wire::MessageType::ActionResult));
+	Passed &= Expect("reliable acceptance creates an exact worker receipt",
+		Result && Result->Identity == Identity(A) && Result->Body == First && Result->Result == Head.Result &&
+		Session.ActionReceipts(Receipts) == 1 && Receipts.front() == MapActionReceipt{Actor, Epoch, Head.DemandId});
+	Network.Frames.clear();
+	Passed &= Publish(13, Head);
+	Host.Pump();
+	Passed &= Expect("a repeated capture reoffers the receipt without sending a second reliable frame",
+		Network.Find(A, Wire::MessageType::ActionResult).empty() && Session.ActionReceipts(Receipts) == 1);
+	++Head.DemandId;
+	Passed &= Publish(14, Head);
+	Passed &= Expect("an old receipt is retired when the worker offers a new demand", Session.ActionReceipts(Receipts) == 0);
+	Host.Pump();
+	const auto Replayed = Wire::DecodeActionResult(Network.Find(A, Wire::MessageType::ActionResult));
+	Passed &= Expect("a fresh demand can deliver the same committed outcome again",
+		Replayed && Result && Replayed->MessageSequence > Result->MessageSequence && Replayed->Result == Head.Result &&
+		Session.ActionReceipts(Receipts) == 1 && Receipts.front().DemandId == Head.DemandId);
+	Passed &= Publish(15, std::nullopt);
+	Passed &= Expect("an empty worker head completes the handoff", Session.ActionReceipts(Receipts) == 0);
+	Session.Disconnect(A);
+	Passed &= Expect("disconnect discards old action relay state",
+		Session.TakeActions(Actions) == 0 && Session.ActionReceipts(Receipts) == 0);
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -350,6 +474,8 @@ bool CheckWorkerPeerIsolation()
 
 bool Run()
 {
-	return CheckReplication() && CheckWorkerPeerIsolation();
+	const bool Replicated = CheckReplication();
+	const bool Relayed = CheckActionRelay();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed;
 }
 }

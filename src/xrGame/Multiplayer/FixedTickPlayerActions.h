@@ -9,12 +9,7 @@
 
 namespace Multiplayer::Coop
 {
-struct PlayerActionInput
-{
-	Ipc::MapActor Actor;
-	u32 ConnectionEpoch;
-	InputAction Action;
-};
+using PlayerActionInput = Ipc::MapActionInput;
 
 struct ActionDecision
 {

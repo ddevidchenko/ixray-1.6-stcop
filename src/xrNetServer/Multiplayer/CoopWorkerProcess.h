@@ -49,7 +49,8 @@ public:
 	[[nodiscard]] WorkerExchangeProgress PollExchange() noexcept;
 	[[nodiscard]] bool BeginGameplay(const GameplayRequest&, u32 TimeoutMs) noexcept;
 	[[nodiscard]] GameplayExchangeProgress PollGameplay() noexcept;
-	[[nodiscard]] bool BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs) noexcept;
+	[[nodiscard]] bool BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs,
+		MapActionBatch Actions = {}) noexcept;
 	[[nodiscard]] MapGameplayExchangeProgress PollMapGameplay() noexcept;
 	[[nodiscard]] std::optional<int> PollExit() noexcept { return WaitForExit(0); }
 	[[nodiscard]] std::optional<int> ForceStop(u32 TimeoutMs) noexcept;

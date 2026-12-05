@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <limits>
 
+namespace CoopActionIpcTests { bool Run(); }
+
 namespace CoopWorkerIpcTests
 {
 namespace
@@ -908,6 +910,7 @@ bool Run()
 	Passed &= CheckPortalWire();
 	Passed &= CheckMapGameplayWire();
 	Passed &= CheckMapGameplayRouting();
+	Passed &= CoopActionIpcTests::Run();
 	if (Passed)
 	{
 		std::puts("Co-op worker IPC checks passed");

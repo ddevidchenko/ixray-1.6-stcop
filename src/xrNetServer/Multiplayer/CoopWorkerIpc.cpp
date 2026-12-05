@@ -278,6 +278,10 @@ std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerComman
 		return {};
 	}
 	World = Command.Subject.World;
+	if (Applied->LeaseChanged)
+	{
+		Current->InputEpoch = 0;
+	}
 	if (Applied->LeaseChanged && Command.Operation == WorkerOperation::Activate)
 	{
 		Current->Checkpoint = Command.Snapshot;
@@ -295,16 +299,56 @@ GameplayReply WorkerEndpoint::ApplyGameplay(const GameplayRequest& Request, IWor
 	GameplayReply Reply{Address};
 	if (Backend && World == Address.Subject.World && Address.Lease.Worker == Identity)
 	{
-		for (const auto& Slot : Residents)
+		for (auto& Slot : Residents)
 		{
 			if (Slot && Slot->Subject == Address.Subject && Slot->Body == Address.Body && Slot->Authority.CanSimulate(Address.Lease))
 			{
-				Reply.Accepted = Backend->ApplyGameplay(Request, Reply);
+				const bool Binding = Address.Operation == GameplayOperation::BindInput;
+				if (!Binding || Address.ConnectionEpoch >= Slot->InputEpoch)
+				{
+					Reply.Accepted = Backend->ApplyGameplay(Request, Reply);
+					if (Binding && Reply.Accepted)
+					{
+						Slot->InputEpoch = Address.ConnectionEpoch;
+					}
+				}
 				break;
 			}
 		}
 	}
 	return Reply;
+}
+
+void WorkerEndpoint::ApplyMapActions(MapGameplayKey Key, MapActionBatch Batch, IWorkerSurvivors& Backend) noexcept
+{
+	const auto IsBound = [&](const MapActor& Actor, u32 Epoch) {
+		const TransferSubject Subject{Key.World, Actor.Profile, Actor.Body.LifeId};
+		const MapLease Lease{Key.Worker, Actor.LeaseGeneration};
+		return std::ranges::any_of(Residents, [&](const auto& Slot) {
+			return Slot && Slot->Subject == Subject && Slot->Body == Actor.Body && Slot->InputEpoch == Epoch &&
+				Slot->Authority.CanSimulate(Lease);
+		});
+	};
+	// A receipt can clear a demand before a retry in the same exchange re-arms it.
+	for (const auto& Receipt : Batch.Receipts)
+	{
+		if (IsBound(Receipt.Actor, Receipt.ConnectionEpoch))
+		{
+			const auto Head = Backend.PeekActionResult(Receipt.Actor, Receipt.ConnectionEpoch);
+			if (Head && Head->Body == Receipt.Actor.Body && Head->ConnectionEpoch == Receipt.ConnectionEpoch &&
+				Head->DemandId == Receipt.DemandId)
+			{
+				Backend.ConfirmActionResult(Receipt.Actor, *Head);
+			}
+		}
+	}
+	for (const auto& Input : Batch.Inputs)
+	{
+		if (IsBound(Input.Actor, Input.ConnectionEpoch))
+		{
+			Backend.StageAction(Input);
+		}
+	}
 }
 
 u16 WorkerEndpoint::StageMapInputs(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, IWorkerSurvivors& Backend) noexcept
@@ -350,7 +394,13 @@ std::optional<MapGameplayReply> WorkerEndpoint::CaptureMap(const PendingMapCaptu
 			return {};
 		}
 		const auto Portal = Sample.Snapshot->Alive ? Backend.TakePortalEntry(Address) : std::nullopt;
-		Reply.Capture->Roster[Reply.Capture->Count++] = {{Slot->Subject.Profile, Lease->Generation, *Slot->Body}, *Sample.Snapshot, Portal};
+		const MapActor Actor{Slot->Subject.Profile, Lease->Generation, *Slot->Body};
+		auto Head = Slot->InputEpoch ? Backend.PeekActionResult(Actor, Slot->InputEpoch) : std::nullopt;
+		if (Head && (Head->Body != Actor.Body || Head->ConnectionEpoch != Slot->InputEpoch))
+		{
+			Head.reset();
+		}
+		Reply.Capture->Roster[Reply.Capture->Count++] = {Actor, *Sample.Snapshot, Portal, Head};
 	}
 	return Reply;
 }

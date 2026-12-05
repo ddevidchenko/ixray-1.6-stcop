@@ -33,7 +33,8 @@ public:
 	[[nodiscard]] bool Busy() const noexcept { return Pending != Operation::None; }
 	[[nodiscard]] bool BeginExchange(const WorkerCommand&, u32 TimeoutMs, xr_span<const u8> Payload = {}) noexcept;
 	[[nodiscard]] bool BeginGameplay(const Ipc::GameplayRequest&, u32 TimeoutMs) noexcept;
-	[[nodiscard]] bool BeginMapGameplay(Ipc::MapGameplayKey, xr_span<const Ipc::MapGameplayInput>, u32 TimeoutMs) noexcept;
+	[[nodiscard]] bool BeginMapGameplay(Ipc::MapGameplayKey, xr_span<const Ipc::MapGameplayInput>, u32 TimeoutMs,
+		Ipc::MapActionBatch = {}) noexcept;
 	[[nodiscard]] std::optional<WorkerIpcUpdate> Poll() noexcept;
 	[[nodiscard]] std::optional<int> PollExit() noexcept { return Process.PollExit(); }
 	[[nodiscard]] std::optional<int> Terminate() noexcept;

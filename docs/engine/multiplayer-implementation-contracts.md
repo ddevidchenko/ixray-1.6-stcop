@@ -398,6 +398,14 @@ The producer stages delivery from committed results and offers one result per pu
 
 A completed action retains its outcome until its serial window is retired. A retry of a pending result shares its delivery demand. A retry of a submitted result stages one new demand behind the existing backlog. A local demand ID distinguishes that resend from earlier transport confirmations. Advancing the action floor requires every received outcome in the retired prefix to have passed to the reliable transport, with any pending resend also accepted. [Sender](../../src/xrNetServer/Multiplayer/ActionResultSend.h) [Portable delivery tests](../../src/test/multiplayer/portable/ActionResultDeliveryTests.cpp)
 
+#### Worker action IPC
+
+The existing map-gameplay exchange carries actions independently of held commands. In a request, header bytes 43 and 44 count action records and transport receipts. Movement records come first, then actions, then receipts. Each action carries the 26-byte map actor key, a `u32` input connection epoch and the 10-byte action record. Each receipt carries the actor key, epoch and a `u64` worker demand ID. A request can carry up to eight distinct actions and one receipt per survivor life, with bounds of 128 actions and 16 receipts per exchange.
+
+In a capture reply, byte 43 counts result heads and byte 44 is zero. Heads follow the roster and portal records. Each head contains a `u8` roster index, `u32` input connection epoch, `u64` demand ID and the 24-byte action outcome and shot fields from the reliable result message. A capture has at most one head per roster actor. A result tick identifies the tick where the action committed and can precede the capture. Map exchanges without actions, results or receipts keep their existing byte layout.
+
+The worker decodes the complete request before staging inputs. It matches world, worker incarnation, active lease, exact body and accepted input epoch before applying receipts and actions. It applies receipts first, so a retry can renew delivery demand for an outcome confirmed in the same exchange. The coordinator routes each head to its owning ready peer. After the reliable transport accepts it, the coordinator echoes the receipt while the worker still offers that head. Worker captures of the same demand keep that receipt available without repeating the LAN send. The receipt confirms transport acceptance, and the worker still owns outcome retention and serial retirement. [Map IPC codec](../../src/xrNetServer/Multiplayer/CoopWorkerMapGameplay.cpp) [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp)
+
 ### Human and native-NPC state
 
 Use distinct typed human and stalker records under a common combatant envelope; do not serialize either class's memory layout or call the actor importer on a stalker. A first record contains:

@@ -40,6 +40,8 @@ public:
 	[[nodiscard]] std::optional<Ipc::GameplayRequest> BeginInputBind(u32 RequestId) noexcept;
 	void CompleteInputBind(const Ipc::GameplayReply&) noexcept;
 	[[nodiscard]] std::size_t TakeInputs(xr_span<Ipc::MapGameplayInput>) noexcept;
+	[[nodiscard]] std::size_t TakeActions(xr_span<Ipc::MapActionInput>) noexcept;
+	[[nodiscard]] std::size_t ActionReceipts(xr_span<Ipc::MapActionReceipt>) const noexcept;
 
 private:
 	struct MapImage

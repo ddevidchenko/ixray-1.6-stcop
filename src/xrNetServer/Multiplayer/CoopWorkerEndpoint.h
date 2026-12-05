@@ -76,6 +76,11 @@ public:
 	virtual std::optional<u32> CompletedGameplayTick() const noexcept { return {}; }
 	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
 	virtual std::optional<PortalName> TakePortalEntry(const GameplayAddress&) noexcept { return {}; }
+	// Called on the map authority lane for the active input binding.
+	virtual void StageAction(const MapActionInput&) noexcept {}
+	// Expose the oldest unconfirmed demand from completed ticks.
+	virtual std::optional<ActionResultSubmission> PeekActionResult(const MapActor&, u32) noexcept { return {}; }
+	virtual void ConfirmActionResult(const MapActor&, const ActionResultSubmission&) noexcept {}
 };
 
 class WorkerEndpoint
@@ -104,6 +109,7 @@ private:
 		WorkerAuthority Authority;
 		u64 Checkpoint = 0;
 		std::optional<EntityRef> Body;
+		u32 InputEpoch = 0;
 		SnapshotPayload Activation;
 		SnapshotPayload Frozen;
 	};
@@ -162,7 +168,12 @@ private:
 	WorkerPoll ReadMapInputs(ReadSome& Read, WriteFrame& Write, IWorkerSurvivors* Backend) noexcept
 	{
 		const auto Request = *PendingMapRequest;
-		const auto Bytes = xr_span(MapInputs).first(Request.InputCount * MapGameplayInputSize);
+		const auto Size = MapGameplayRequestSize(Request);
+		if (!Size)
+		{
+			return Terminal.emplace(WorkerPoll::Failed);
+		}
+		const auto Bytes = xr_span(MapInputs).first(*Size);
 		if (!Bytes.empty())
 		{
 			const auto Status = ReadSegment(Bytes, Read);
@@ -176,7 +187,7 @@ private:
 			}
 		}
 		PendingMapRequest.reset();
-		const auto Inputs = DecodeMapGameplayInputs(Request, Bytes);
+		const auto Inputs = DecodeMapGameplayBatch(Request, Bytes);
 		if (!Inputs)
 		{
 			return Terminal.emplace(WorkerPoll::Failed);
@@ -186,7 +197,9 @@ private:
 		{
 			return WriteMapReply({Request.Key}, Write);
 		}
-		const auto Staged = StageMapInputs(Request.Key, xr_span(*Inputs).first(Request.InputCount), *Backend);
+		const auto Staged = StageMapInputs(Request.Key, xr_span(Inputs->Movement).first(Request.InputCount), *Backend);
+		ApplyMapActions(Request.Key,
+			{xr_span(Inputs->Actions).first(Request.ActionCount), xr_span(Inputs->Receipts).first(Request.ReceiptCount)}, *Backend);
 		PendingCapture.emplace(PendingMapCapture{Request.Key, *Tick, Staged});
 		return WorkerPoll::Waiting;
 	}
@@ -278,6 +291,7 @@ private:
 
 	[[nodiscard]] GameplayReply ApplyGameplay(const GameplayRequest&, IWorkerSurvivors*) noexcept;
 
+	void ApplyMapActions(MapGameplayKey, MapActionBatch, IWorkerSurvivors&) noexcept;
 	[[nodiscard]] u16 StageMapInputs(MapGameplayKey, xr_span<const MapGameplayInput>, IWorkerSurvivors&) noexcept;
 	[[nodiscard]] std::optional<MapGameplayReply> CaptureMap(const PendingMapCapture&, u32 Tick, IWorkerSurvivors&) noexcept;
 
@@ -290,7 +304,7 @@ private:
 	SnapshotPayload Payload;
 	std::optional<MapGameplayRequest> PendingMapRequest;
 	std::optional<PendingMapCapture> PendingCapture;
-	xr_array<u8, MaxMapGameplayInputBytes> MapInputs;
+	xr_array<u8, MaxMapGameplayRequestBytes> MapInputs;
 	std::size_t Received = 0;
 };
 }

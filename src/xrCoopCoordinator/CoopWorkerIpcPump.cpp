@@ -32,10 +32,11 @@ bool WorkerIpcPump::BeginGameplay(const Ipc::GameplayRequest& Request, u32 Timeo
 	return true;
 }
 
-bool WorkerIpcPump::BeginMapGameplay(Ipc::MapGameplayKey Key, xr_span<const Ipc::MapGameplayInput> Inputs, u32 TimeoutMs) noexcept
+bool WorkerIpcPump::BeginMapGameplay(Ipc::MapGameplayKey Key, xr_span<const Ipc::MapGameplayInput> Inputs, u32 TimeoutMs,
+	Ipc::MapActionBatch Actions) noexcept
 {
 	const auto Started = SDL_GetTicksNS();
-	if (!Process.BeginMapGameplay(Key, Inputs, TimeoutMs))
+	if (!Process.BeginMapGameplay(Key, Inputs, TimeoutMs, Actions))
 	{
 		return false;
 	}

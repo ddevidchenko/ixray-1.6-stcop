@@ -33,7 +33,15 @@ struct ActionResultSubmission
 
 namespace Multiplayer::Wire
 {
-inline constexpr std::size_t ActionResultPayloadSize = 2 * sizeof(u16) + 3 * sizeof(u32) + 2 * sizeof(u64) + 2 * sizeof(u8);
+namespace Detail
+{
+inline constexpr std::size_t ActionOutcomeSize = 2 * sizeof(u64) + sizeof(u32) + sizeof(u16) + 2 * sizeof(u8);
+
+[[nodiscard]] std::optional<xr_array<u8, ActionOutcomeSize>> EncodeActionOutcome(const Coop::FixedTickActionResult&) noexcept;
+[[nodiscard]] std::optional<Coop::FixedTickActionResult> DecodeActionOutcome(xr_span<const u8, ActionOutcomeSize>) noexcept;
+}
+
+inline constexpr std::size_t ActionResultPayloadSize = sizeof(u16) + 2 * sizeof(u32) + Detail::ActionOutcomeSize;
 inline constexpr std::size_t ActionResultFrameSize = EnvelopeHeaderSize + ActionResultPayloadSize;
 
 struct PlayerActionResult

@@ -1,4 +1,5 @@
 #include "CoopMapReplication.h"
+#include "ActionResultSend.h"
 #include "BaselineSend.h"
 #include "CatchUpDespawn.h"
 #include "CatchUpEventQueue.h"
@@ -20,6 +21,86 @@ constexpr u64 ReliableDeadlineMs = 8000;
 constexpr u64 SnapshotAgeMs = 150;
 constexpr std::size_t MembershipCapacity = 4 * Ipc::MaxWorkerSurvivors;
 constexpr std::size_t MembershipFrameSize = Wire::EnvelopeHeaderSize + 21 + Wire::HumanCombatantRecordSize;
+
+// One map-worker binding owns the queue of retries and the result handoff.
+class ActionRelay
+{
+public:
+	void Stage(xr_span<const InputAction> Records) noexcept
+	{
+		for (const InputAction& Record : Records)
+		{
+			if (Count == Actions.size())
+			{
+				break;
+			}
+			const auto Queued = xr_span(Actions).first(Count);
+			if (std::ranges::find(Queued, Record.Id, &InputAction::Id) == Queued.end())
+			{
+				Actions[Count++] = Record;
+			}
+		}
+	}
+
+	std::size_t Take(Ipc::MapActor Actor, u32 Epoch, xr_span<Ipc::MapActionInput> Output) noexcept
+	{
+		const auto Size = std::min(Output.size(), Count);
+		if (!Size)
+		{
+			return 0;
+		}
+		for (std::size_t Index = 0; Index < Size; ++Index)
+		{
+			Output[Index] = {Actor, Epoch, Actions[Index]};
+		}
+		std::ranges::move(xr_span(Actions).subspan(Size, Count - Size), Actions.begin());
+		Count -= Size;
+		return Size;
+	}
+
+	bool Observe(const std::optional<ActionResultSubmission>& Head) noexcept
+	{
+		if (Pending)
+		{
+			// Until transport acceptance and a receipt, the worker still owes this exact head.
+			return Pending == Head;
+		}
+		if (Head && Delivered && Head->DemandId <= Delivered->DemandId)
+		{
+			ReceiptPending = Head == Delivered;
+			return ReceiptPending;
+		}
+		Pending = Head;
+		ReceiptPending = false;
+		return true;
+	}
+
+	[[nodiscard]] std::optional<ActionResultSubmission> PeekSubmission() const noexcept { return Pending; }
+
+	bool ConfirmSubmission(const ActionResultSubmission& Accepted) noexcept
+	{
+		if (Pending != Accepted)
+		{
+			return false;
+		}
+		Delivered = Accepted;
+		Pending.reset();
+		ReceiptPending = true;
+		return true;
+	}
+
+	[[nodiscard]] std::optional<u64> Receipt() const noexcept
+	{
+		return ReceiptPending ? std::optional(Delivered->DemandId) : std::nullopt;
+	}
+
+private:
+	xr_array<InputAction, MaxInputActions> Actions{};
+	std::size_t Count = 0;
+	std::optional<ActionResultSubmission> Pending;
+	std::optional<ActionResultSubmission> Delivered;
+	bool ReceiptPending = false;
+};
 
 PeerJoin::Clock::time_point At(u64 Now) noexcept
 {
@@ -59,7 +140,7 @@ struct MapReplicationSession::Peer
 		: Connection(Connection), Identity(Assignment.Peer()), Subject(Assignment.Grant.Survivor),
 		  Lease(Assignment.Grant.Lease), Body(Assignment.Body), Join(Identity, At(Now)),
 		  Control(ControlSlots, ControlSlots.size() * Wire::MaxMessageSize, ReliableDeadlineMs),
-		  Snapshots(Identity, SnapshotAgeMs)
+		  ActionSender(Identity, Body, ReliableDeadlineMs), Snapshots(Identity, SnapshotAgeMs)
 	{
 	}
 
@@ -145,6 +226,8 @@ struct MapReplicationSession::Peer
 		{
 			return;
 		}
+		// Forward retries independently of the held command window.
+		Actions.Stage(Input->GetRecords().GetActions());
 		// Held input can skip missing serials. An unreliable burst must not strand the receive window.
 		const UserCommand* Latest = nullptr;
 		for (const auto& Command : Input->GetRecords().GetCommands())
@@ -321,7 +404,16 @@ struct MapReplicationSession::Peer
 		{
 			return SelectBarrier(*Image, Events->GetSubmittedWatermark(), Now) && SubmitBarrier(Network);
 		}
-		return !InputWindow || SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
+		if (!InputWindow)
+		{
+			return true;
+		}
+		const auto Sent = ActionSender.SubmitNext(Actions, Control, NextSequence, Now, Send);
+		if (Sent != ActionResultSendStatus::Idle && Sent != ActionResultSendStatus::Deferred && Sent != ActionResultSendStatus::Submitted)
+		{
+			return false;
+		}
+		return SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
 	}
 
 	TransportPeer Connection;
@@ -349,6 +441,8 @@ struct MapReplicationSession::Peer
 	bool Closing = false;
 	std::optional<CommandReceiveWindow> InputWindow;
 	std::optional<UserCommand> PendingInput;
+	ActionRelay Actions;
+	ActionResultSend ActionSender;
 	SnapshotSendQueue Snapshots;
 	std::optional<u32> LastSnapshot;
 	u32 BaselineId = 0;
@@ -481,11 +575,25 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		Next.Actors[Index] = Sample.Actor;
 		Next.Records[Index] = *Record;
 	}
+	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)
 	{
-		if (Entry && !Next.Contains(Entry->Actor()))
+		if (!Entry || Entry->Closing)
+		{
+			continue;
+		}
+		const auto Actor = std::ranges::find(Actors, Entry->Actor(), &Ipc::MapActorSample::Actor);
+		if (Actor == Actors.end())
 		{
 			Entry->Closing = true;
+		}
+		else if (Entry->InputWindow)
+		{
+			const auto& Head = Actor->ActionResult;
+			if (!Head || (Head->Body == Entry->Body && Head->ConnectionEpoch == Entry->Identity.ConnectionEpoch))
+			{
+				Entry->Closing = !Entry->Actions.Observe(Head);
+			}
 		}
 	}
 	// Retire old references before adding replacements that may reuse object numbers.
@@ -591,6 +699,43 @@ std::size_t MapReplicationSession::TakeInputs(xr_span<Ipc::MapGameplayInput> Out
 		{
 			Output[Count++] = {Entry->Actor(), Entry->Identity.ConnectionEpoch, *Entry->PendingInput};
 			Entry->PendingInput.reset();
+		}
+	}
+	return Count;
+}
+
+std::size_t MapReplicationSession::TakeActions(xr_span<Ipc::MapActionInput> Output) noexcept
+{
+	std::size_t Count = 0;
+	for (const auto& Entry : Peers)
+	{
+		if (Count == Output.size())
+		{
+			break;
+		}
+		if (Entry && !Entry->Closing)
+		{
+			Count += Entry->Actions.Take(Entry->Actor(), Entry->Identity.ConnectionEpoch, Output.subspan(Count));
+		}
+	}
+	return Count;
+}
+
+std::size_t MapReplicationSession::ActionReceipts(xr_span<Ipc::MapActionReceipt> Output) const noexcept
+{
+	std::size_t Count = 0;
+	for (const auto& Entry : Peers)
+	{
+		if (Count == Output.size())
+		{
+			break;
+		}
+		if (Entry && !Entry->Closing)
+		{
+			if (const auto Demand = Entry->Actions.Receipt())
+			{
+				Output[Count++] = {Entry->Actor(), Entry->Identity.ConnectionEpoch, *Demand};
+			}
 		}
 	}
 	return Count;

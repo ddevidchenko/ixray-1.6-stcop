@@ -594,9 +594,13 @@ private:
 		if (Now >= Map.NextCapture && Map.Replication->HasPeers())
 		{
 			xr_array<MapGameplayInput, MaxWorkerSurvivors> Inputs;
+			xr_array<MapActionInput, MaxMapActions> Actions;
+			xr_array<MapActionReceipt, MaxWorkerSurvivors> Receipts;
 			const auto Count = Map.Replication->TakeInputs(Inputs);
+			const MapActionBatch Batch{xr_span(Actions).first(Map.Replication->TakeActions(Actions)),
+				xr_span(Receipts).first(Map.Replication->ActionReceipts(Receipts))};
 			Map.LastRequest = Request;
-			return Map.Pipe.BeginMapGameplay({World, Map.Pipe.Identity(), Request}, xr_span(Inputs).first(Count), GameplayTimeoutMs);
+			return Map.Pipe.BeginMapGameplay({World, Map.Pipe.Identity(), Request}, xr_span(Inputs).first(Count), GameplayTimeoutMs, Batch);
 		}
 		return true;
 	}

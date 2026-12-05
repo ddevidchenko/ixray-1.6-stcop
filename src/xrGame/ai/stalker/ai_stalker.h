@@ -9,6 +9,7 @@
 #pragma once
 
 #include "../../Multiplayer/WorkerStalkerSteering.h"
+#include "../../Multiplayer/WorkerStalkerPlanningClock.h"
 
 #include "../../Multiplayer/ArenaStalkerPose.h"
 #include "../../Multiplayer/LocalBotDifficulty.h"
@@ -151,6 +152,7 @@ private:
 	u32 HeadLookTime;
 private:
 	void FinishScheduledUpdate(u32 Elapsed, bool HasAuthority);
+	void UpdateStalkerPlans(u32 Elapsed);
 	float							m_fRankDisperison;
 	float							m_fRankVisibility;
 	float							m_fRankImmunity;
@@ -203,6 +205,7 @@ public:
 
 private:
 	Multiplayer::WorkerStalkerSteering WorkerSteering;
+	Multiplayer::WorkerStalkerPlanningClock WorkerPlanningClock;
 	bool WorkerOwnsAnimationTracks = false;
 	void SetWorkerAnimationTrackPlayback(bool Enabled);
 	void PlayMovementSound();

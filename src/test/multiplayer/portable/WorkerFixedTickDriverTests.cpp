@@ -9,6 +9,7 @@
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 #include "../../../xrGame/Multiplayer/SquadTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerSquadEnemyDistribution.h"
+#include "../../../xrGame/Multiplayer/WorkerStalkerPlanningClock.h"
 #include "../../../xrSound/SoundEventQueue.h"
 
 #include <array>
@@ -1052,6 +1053,93 @@ bool CheckWorkerSquadDistributionGate()
 	return Passed;
 }
 
+bool CheckWorkerStalkerPlanningElapsed()
+{
+	struct Turn
+	{
+		u64 Tick;
+		std::optional<u32> Elapsed;
+		bool operator==(const Turn&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::initializer_list<std::pair<std::chrono::milliseconds, bool>> Frames) {
+		WorkerFixedTickDriver Driver{Start};
+		const auto& Authority = Driver.Authority();
+		WorkerStalkerPlanningClock Planning;
+		std::vector<Turn> Turns;
+		for (const auto& [Now, Paused] : Frames)
+		{
+			const auto FrameTime = static_cast<u32>(5000 + Now.count());
+			Valid &= Driver.Advance(Start + Now, Paused, NoOpPhase, [&](u64 Tick) {
+				return RunWorkerStalkerDecisions([] {}, [] {}, [] {}, [] { return true; }, [] {}, [&] {
+					if (Tick != 2)
+					{
+						const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+						Turns.push_back({Tick, Planning.TryBegin(Authority, Clock)});
+					}
+				});
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+		}
+		return Turns;
+	};
+
+	const std::vector<Turn> Expected{{1, 20}, {3, 40}, {4, 20}};
+	const auto Regular = Sample({{20ms, false}, {40ms, false}, {60ms, false}, {80ms, false}});
+	const auto CatchUp = Sample({{80ms, false}});
+	const auto Paused = Sample({{40ms, false}, {5s, true}, {9s, false}, {9040ms, false}});
+	return Expect("worker planning starts with one tick and measures the time between due turns through catch-up and pauses",
+		Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
+bool CheckWorkerStalkerPlanningTurnGate()
+{
+	WorkerFixedTickDriver Driver{Start};
+	const auto& Authority = Driver.Authority();
+	WorkerStalkerPlanningClock Planning;
+	WorkerStalkerPlanningClock NewlyReady;
+	bool PhaseBound = !Planning.TryBegin(Authority, PerceptionClock::Worker(5000, &Authority));
+	bool OncePerTurn = true;
+	bool NewLife = true;
+	bool Advanced = true;
+	std::vector<std::optional<u32>> NativeTurns;
+	for (u64 Index = 1; Index <= 5; ++Index)
+	{
+		const auto FrameTime = static_cast<u32>(5000 + Index * 100);
+		Advanced &= Driver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOpPhase, [&](u64 Tick) {
+			const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+			PhaseBound &= !Planning.TryBegin(Authority, PerceptionClock(FrameTime));
+			if (Tick == 5)
+			{
+				Planning = {};
+			}
+			if (Tick != 3)
+			{
+				const auto Elapsed = Planning.TryBegin(Authority, Clock);
+				if (Tick != 2)
+				{
+					NativeTurns.push_back(Elapsed);
+				}
+				OncePerTurn &= !Planning.TryBegin(Authority, Clock);
+			}
+			if (Tick == 4)
+			{
+				NewLife &= NewlyReady.TryBegin(Authority, Clock) == 20;
+			}
+			return true;
+		}, [&](u64) {
+			PhaseBound &= !Planning.TryBegin(Authority, PerceptionClock::Worker(FrameTime, &Authority));
+			return true;
+		}, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+	}
+
+	bool Passed = Expect("worker elapsed time is available only in the simulation Decisions phase", Advanced && PhaseBound);
+	Passed &= Expect("a duplicate planning visit cannot spend elapsed time twice", OncePerTurn);
+	Passed &= Expect("a script-controlled turn advances the baseline and a new life starts with one tick",
+		NewLife && NativeTurns == std::vector<std::optional<u32>>{20, 40, 20});
+	return Passed;
+}
+
 bool CheckWorkerWeaponDecisions()
 {
 	WorkerDecisionsFixture Combined;
@@ -1125,6 +1213,8 @@ bool Run()
 	const bool Decisions = CheckWorkerWeaponDecisions();
 	const bool SquadDistribution = CheckWorkerSquadDistributionOrder();
 	const bool SquadDistributionGate = CheckWorkerSquadDistributionGate();
+	const bool PlanningElapsed = CheckWorkerStalkerPlanningElapsed();
+	const bool PlanningTurnGate = CheckWorkerStalkerPlanningTurnGate();
 	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
 	const bool PerceptionCadence = CheckWorkerPerceptionCadence();
 	const bool PerceptionAges = CheckPerceptionSavedAges();
@@ -1146,7 +1236,7 @@ bool Run()
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
-		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate;
+		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate && PlanningElapsed && PlanningTurnGate;
 }
 }
 

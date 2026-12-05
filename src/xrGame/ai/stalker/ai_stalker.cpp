@@ -121,6 +121,7 @@ CAI_Stalker::~CAI_Stalker			()
 void CAI_Stalker::reinit			()
 {
 	WorkerSteering = {};
+	WorkerPlanningClock = {};
 	CObjectHandler::reinit			(this);
 	sight().reinit					();
 	CCreature::reinit			();
@@ -1314,13 +1315,30 @@ void CAI_Stalker::FinishScheduledUpdate(u32 DT, bool HasAuthority)
 		VERIFY(_valid(Position()));
 		m_fTimeUpdateDelta = dt;
 		Device.Statistic->AI_Think.Begin();
-		if (GetScriptControl())
-			ProcessScripts();
-		else
+		const auto& Map = Level();
+		const bool Worker = Map.IsStandaloneMapWorker();
+		const auto* Authority = Worker && Map.Server ? Map.Server->WorkerTickAuthority() : nullptr;
+		const auto WorkerElapsed = Authority ? WorkerPlanningClock.TryBegin(*Authority, Map.WorkerPerceptionClock()) : std::nullopt;
 #ifdef DEBUG
-			if (Device.dwFrame > (spawn_time() + g_AI_inactive_time))
+		const bool AllowAutonomousPlanning = Device.dwFrame > (spawn_time() + g_AI_inactive_time);
+#else
+		constexpr bool AllowAutonomousPlanning = true;
 #endif
+		if (GetScriptControl())
+		{
+			ProcessScripts();
+		}
+		else if (AllowAutonomousPlanning)
+		{
+			if (WorkerElapsed)
+			{
+				UpdateStalkerPlans(*WorkerElapsed);
+			}
+			else if (!Worker)
+			{
 				Think();
+			}
+		}
 		m_dwLastUpdateTime = Device.dwTimeGlobal;
 		Device.Statistic->AI_Think.End();
 		VERIFY(_valid(Position()));
@@ -1397,12 +1415,15 @@ void CAI_Stalker::spawn_supplies	()
 
 void CAI_Stalker::Think()
 {
-	u32 update_delta = Device.dwTimeGlobal - m_dwLastUpdateTime;
+	UpdateStalkerPlans(Device.dwTimeGlobal - m_dwLastUpdateTime);
+}
 
+void CAI_Stalker::UpdateStalkerPlans(u32 Elapsed)
+{
 	try
 	{
 		PROF_EVENT("think/brain");
-		brain().update(update_delta);
+		brain().update(Elapsed);
 		if (W1GameplayTrace && !W1PlannerTraced && g_Alive())
 		{
 			TraceW1GameplayEvent("think");
@@ -1415,7 +1436,7 @@ void CAI_Stalker::Think()
 		return;
 
 	PROF_EVENT("think/movement");
-	movement().update(update_delta);
+	movement().update(Elapsed);
 }
 
 void CAI_Stalker::SelectAnimation(const Fvector &view, const Fvector &move, float speed)

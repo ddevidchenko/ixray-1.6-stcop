@@ -222,6 +222,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker squad enemy distribution runs in `Decisions`.** Scheduled stalkers collect observations before the squad processes periodic and fallback requests in one pass. Due stalkers read the shared assignments before their combat planners run. Portable tests exercise phase order, coalescing, catch-up and pauses. Native targeting and timing remain pending at W3. [Worker decisions](../../src/xrGame/xrServer_map_worker.cpp) [Squad request gate](../../src/xrGame/Multiplayer/WorkerSquadEnemyDistribution.h)
 
+**COOP-004 worker stalker brain and movement planning use simulation elapsed time.** A stalker’s first scheduled planning turn gets one 20 ms tick. Later turns use the time since that stalker’s previous scheduled turn in `Decisions`. Portable tests cover skipped turns, catch-up, pauses and reinitialization. Native planning remains pending at W3. [Planning clock](../../src/xrGame/Multiplayer/WorkerStalkerPlanningClock.h) [Native planning](../../src/xrGame/ai/stalker/ai_stalker.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

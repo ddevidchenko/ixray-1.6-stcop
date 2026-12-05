@@ -7,6 +7,59 @@
 #include "Weapon.h"
 #include "WeaponMagazined.h"
 #include "ai/stalker/ai_stalker.h"
+#include "Multiplayer/StalkerFiringCycle.h"
+
+namespace Multiplayer
+{
+class StalkerInventoryFiringCycle final : public IStalkerFiringCycle
+{
+public:
+	StalkerInventoryFiringCycle(CInventory& Inventory, CWeapon& Weapon) : Inventory(Inventory), Weapon(Weapon) {}
+
+	bool IsEquipped() const override
+	{
+		return Inventory.ActiveItem() == &Weapon;
+	}
+
+	bool IsFiring() const override
+	{
+		return Weapon.GetState() == CWeapon::eFire;
+	}
+
+	bool BurstComplete() const override
+	{
+		auto* Magazine = Weapon.cast_weapon_magazined();
+		return Magazine && Magazine->StopedAfterQueueFired();
+	}
+
+	void RequestFire() override
+	{
+		Inventory.Action(kWPN_FIRE, CMD_START);
+	}
+
+	void CancelFire() override
+	{
+		Inventory.Action(kWPN_FIRE, CMD_STOP);
+	}
+
+private:
+	void ClearCompletedBurst() override
+	{
+		if (auto* Magazine = Weapon.cast_weapon_magazined())
+		{
+			Magazine->StopedAfterQueueFired(false);
+		}
+	}
+
+	CInventory& Inventory;
+	CWeapon& Weapon;
+};
+}
+
+using Multiplayer::IStalkerFiringCycle;
+using Multiplayer::StalkerFireAction;
+using Multiplayer::StalkerFireMode;
+using Multiplayer::StalkerInventoryFiringCycle;
 
 class FRbmkObjectPropertyWeaponHidden final : public FRbmkGoapProperty
 {
@@ -68,14 +121,10 @@ class FRbmkObjectPropertyQueue final : public FRbmkGoapProperty
 public:
 	virtual bool GetProperty() const override
 	{
-		if (CWeaponMagazined* WeaponMagazined = ItemObject != nullptr ? ItemObject->cast_weapon_magazined() : nullptr)
-		{
-			return !WeaponMagazined->StopedAfterQueueFired();
-		}
-		return true;
+		return !FiringCycle->BurstComplete();
 	}
 
-	CWeapon* ItemObject;
+	IStalkerFiringCycle* FiringCycle = nullptr;
 };
 
 class FRbmkObjectPropertyMissileHidden final : public FRbmkGoapProperty
@@ -477,175 +526,99 @@ public:
 class FRbmkObjectActionAim : public FRbmkObjectActionWeaponBase
 {
 public:
-	FRbmkObjectActionAim& SetValue(bool* InAimed, bool InNeedValue,uint32* InAimTime)
+	FRbmkObjectActionAim& SetValue(bool* InAimed, bool InNeedValue, uint32* InAimTime, IStalkerFiringCycle& Cycle)
 	{
 		bAimed = InAimed;
 		bNeedValue = InNeedValue;
 		AimTime = InAimTime;
+		FiringCycle = &Cycle;
 		return *this;
 	}
 
-	virtual void Active() override
+	void Active() override
 	{
 		FRbmkObjectActionWeaponBase::Active();
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(ItemObject);
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
 		Timer = Device.dwTimeGlobal;
 	}
 
-	virtual void Update() override
+	void Update() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-		bool bCompleted = Device.dwTimeGlobal - Timer > 500;
-		if (bCompleted && bAimed)
+		if (!FiringCycle->IsEquipped() || Device.dwTimeGlobal - Timer <= 500)
+		{
+			return;
+		}
+		if (bAimed)
 		{
 			*bAimed = bNeedValue;
 		}
-		if (ItemObject && bCompleted)
-		{
-			if (CWeaponMagazined* WeaponMagazined = ItemObject->cast_weapon_magazined())
-			{
-				WeaponMagazined->StopedAfterQueueFired(false);
-			}
-		}
+		FiringCycle->RearmBurst();
 	}
 
 	bool* bAimed = nullptr;
 	bool bNeedValue = false;
 	uint32 Timer = 0;
 	uint32* AimTime = nullptr;
+	IStalkerFiringCycle* FiringCycle = nullptr;
 };
 
 
 class FRbmkObjectActionQueueWait : public FRbmkObjectActionWeaponBase
 {
 public:
-	FRbmkObjectActionQueueWait& SetValue(uint32* InQueueInterval)
+	FRbmkObjectActionQueueWait& SetValue(uint32* InQueueInterval, IStalkerFiringCycle& Cycle)
 	{
 		QueueInterval = InQueueInterval;
+		FiringCycle = &Cycle;
 		return *this;
 	}
 
-	virtual void Active() override
+	void Active() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(ItemObject);
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
 		Timer = Device.dwTimeGlobal;
 	}
 
-	virtual void Update() override
+	void Update() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-		bool bCompleted = Device.dwTimeGlobal - Timer > *QueueInterval;
-		if (ItemObject && bCompleted)
+		if (Device.dwTimeGlobal - Timer > *QueueInterval)
 		{
-			if (CWeaponMagazined* WeaponMagazined = ItemObject->cast_weapon_magazined())
-			{
-				WeaponMagazined->StopedAfterQueueFired(false);
-			}
+			FiringCycle->RearmBurst();
 		}
 	}
-	uint32*QueueInterval = nullptr;
+
+	uint32* QueueInterval = nullptr;
 	uint32 Timer = 0;
+	IStalkerFiringCycle* FiringCycle = nullptr;
 };
 
 
 class FRbmkObjectActionFire : public FRbmkObjectActionBase
 {
 public:
-
-	virtual void Active() override
+	FRbmkObjectActionFire& SetFiringCycle(IStalkerFiringCycle& Cycle, StalkerFireMode Mode = StalkerFireMode::Repeat)
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(ItemObject);
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-
-		if (!StalkerOwner->can_kill_member()) StalkerOwner->inventory().Action(kWPN_FIRE, CMD_START);
-		else StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
+		FiringCycle = &Cycle;
+		Fire = StalkerFireAction(Mode);
+		return *this;
 	}
 
-	virtual void Update() override
+	void Active() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-		if (!StalkerOwner->can_kill_member())
-		{
-			CWeapon* weapon = StalkerOwner->inventory().ActiveItem() ? StalkerOwner->inventory().ActiveItem()->cast_weapon() : NULL;
-			if (!weapon || (weapon->GetState() != CWeapon::eFire)) StalkerOwner->inventory().Action(kWPN_FIRE, CMD_START);
-		}
-		else
-		{
-			StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
-		}
+		Fire.Begin(*FiringCycle, GetOwner()->can_kill_member());
 	}
 
-	virtual void End()
+	void Update() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
+		Fire.Update(*FiringCycle, GetOwner()->can_kill_member());
 	}
 
-	uint32 Timer;
-};
-
-
-class FRbmkObjectActionFireNoReload : public FRbmkObjectActionBase
-{
-public:
-
-	virtual void Active() override
+	void End() override
 	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(ItemObject);
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-
-		if (!StalkerOwner->can_kill_member()) StalkerOwner->inventory().Action(kWPN_FIRE, CMD_START);
-		else StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
-
-
-		CWeapon* weapon = StalkerOwner->inventory().ActiveItem() ? StalkerOwner->inventory().ActiveItem()->cast_weapon() : NULL;
-		if (weapon && (weapon->GetState() == CWeapon::eFire)) bFired = true;
-		else bFired = false;
+		Fire.End(*FiringCycle);
 	}
 
-	virtual void Update() override
-	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		VERIFY(StalkerOwner->inventory().ActiveItem());
-		VERIFY(StalkerOwner->inventory().ActiveItem()->object().ID() == ItemObject->ID());
-		if (bFired)
-		{
-			if (!StalkerOwner->can_kill_member()) return;
-			StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
-			//		m_fired					= false;
-			return;
-		}
-
-		if (StalkerOwner->can_kill_member()) return;
-
-		CWeapon* weapon = StalkerOwner->inventory().ActiveItem() ? StalkerOwner->inventory().ActiveItem()->cast_weapon() : NULL;
-		if (!weapon || (weapon->GetState() != CWeapon::eFire)) StalkerOwner->inventory().Action(kWPN_FIRE, CMD_START);
-		if (weapon && (weapon->GetState() == CWeapon::eFire)) bFired = true;
-	}
-
-	virtual void End() override
-	{
-		CAI_Stalker* StalkerOwner = GetOwner();
-		StalkerOwner->inventory().Action(kWPN_FIRE, CMD_STOP);
-	}
-
-	bool bFired = false;
+private:
+	IStalkerFiringCycle* FiringCycle = nullptr;
+	StalkerFireAction Fire{StalkerFireMode::Repeat};
 };
 
 
@@ -806,6 +779,14 @@ public:
 	void SetWeapon(CWeapon* Weapon)
 	{
 		GoapPlanner.Owner  = Owner->Owner;
+		auto& Cycle = FiringCycle.emplace(static_cast<CAI_Stalker*>(GoapPlanner.Owner)->inventory(), *Weapon);
+		auto AddQueueProperty = [this, &Cycle](const char* InName)
+		{
+			shared_str Name = InName;
+			GoapPlanner.AddProperty<FRbmkObjectPropertyQueue>(Name)->FiringCycle = &Cycle;
+			return Name;
+		};
+
 		auto AddObjectProperty = [this,Weapon]<class C>(const char* InName)
 		{
 			shared_str Name = InName;
@@ -856,8 +837,8 @@ public:
 		shared_str NAME_Ready2 = AddConstProperty("Ready2", false);
 		shared_str NAME_Full1 = AddObjectProperty.template operator()<FRbmkObjectPropertyFull>("Full1");
 		shared_str NAME_Full2 = AddConstProperty("Full2", false);
-		shared_str NAME_QueueWait1 = AddObjectProperty.template operator()<FRbmkObjectPropertyQueue>("Queue1");
-		shared_str NAME_QueueWait2 = AddObjectProperty.template operator()<FRbmkObjectPropertyQueue>("Queue2");
+		shared_str NAME_QueueWait1 = AddQueueProperty("Queue1");
+		shared_str NAME_QueueWait2 = AddQueueProperty("Queue2");
 
 		shared_str NAME_Switch1 = AddConstProperty("Switch1", true);
 		shared_str NAME_Switch2 = AddConstProperty("Switch2", false);
@@ -946,7 +927,7 @@ public:
 			.AddEffect(NAME_IdleStrap, true);
 
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("Aim1")
-			.SetValue(bAimed1, true,&AimTime)
+			.SetValue(bAimed1, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_Strapped, false)
@@ -957,7 +938,7 @@ public:
 
 		// aim2
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("Aim2")
-			.SetValue(bAimed2, true,&AimTime)
+			.SetValue(bAimed2, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch2, true)
 			.AddCondition(NAME_Strapped, false)
@@ -968,7 +949,7 @@ public:
 
 		// aim_queue1
 		AddObjectAction.template operator()<FRbmkObjectActionQueueWait>("AimQueue1")
-			.SetValue(QueueInterval)
+			.SetValue(QueueInterval, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_QueueWait1, false)
@@ -979,7 +960,7 @@ public:
 
 		// aim_queue2
 		AddObjectAction.template operator()<FRbmkObjectActionQueueWait>("AimQueue2")
-			.SetValue(QueueInterval)
+			.SetValue(QueueInterval, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_QueueWait2, false)
@@ -990,6 +971,7 @@ public:
 
 		// fire1
 		AddObjectAction.template operator()<FRbmkObjectActionFire>("Fire1")
+			.SetFiringCycle(Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Ready1, true)
 			.AddCondition(NAME_Empty1, false)
@@ -1001,7 +983,8 @@ public:
 			.AddEffect(NAME_Firing1, true);
 
 		// fire no reload
-		AddObjectAction.template operator()<FRbmkObjectActionFireNoReload>("FireNoReload")
+		AddObjectAction.template operator()<FRbmkObjectActionFire>("FireNoReload")
+			.SetFiringCycle(Cycle, StalkerFireMode::Once)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_Strapped, false)
@@ -1010,6 +993,7 @@ public:
 
 		// fire2
 		AddObjectAction.template operator()<FRbmkObjectActionFire>("Fire2")
+			.SetFiringCycle(Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Ready2, true)
 			.AddCondition(NAME_Empty2, false)
@@ -1093,7 +1077,7 @@ public:
 			.AddEffect(NAME_Aimed2, false);
 
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("AimingReady1")
-			.SetValue(bAimed1, true,&AimTime)
+			.SetValue(bAimed1, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_Ready1, true)
@@ -1104,7 +1088,7 @@ public:
 			.AddEffect(NAME_Aimed2, false);
 
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("AimingReady2")
-			.SetValue(bAimed2, true,&AimTime)
+			.SetValue(bAimed2, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch2, true)
 			.AddCondition(NAME_Strapped, false)
@@ -1114,7 +1098,7 @@ public:
 			.AddEffect(NAME_Aimed1, false);
 
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("AimForceFull1")
-			.SetValue(bAimed1, true,&AimTime)
+			.SetValue(bAimed1, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch1, true)
 			.AddCondition(NAME_Ready1, true)
@@ -1126,7 +1110,7 @@ public:
 			.AddEffect(NAME_Aimed2, false);
 
 		AddObjectAction.template operator()<FRbmkObjectActionAim>("AimForceFull2")
-			.SetValue(bAimed2, true,&AimTime)
+			.SetValue(bAimed2, true, &AimTime, Cycle)
 			.AddCondition(NAME_Hidden, false)
 			.AddCondition(NAME_Switch2, true)
 			.AddCondition(NAME_Ready2, true)
@@ -1160,6 +1144,9 @@ public:
 	bool*				bUseEnough;
 	uint32*				QueueInterval;
 	uint32				AimTime = 500;
+
+private:
+	std::optional<StalkerInventoryFiringCycle> FiringCycle;
 };
 
 

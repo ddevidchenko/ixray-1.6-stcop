@@ -12,6 +12,8 @@
 #include "object_broker.h"
 #include "agent_manager.h"
 #include "agent_memory_manager.h"
+#include "agent_enemy_manager.h"
+#include "Level.h"
 #include "Explosive.h"
 #include "sound_player.h"
 #include "cover_point.h"
@@ -73,6 +75,10 @@ void CAgentMemberManager::remove				(CEntity *member)
 	u64							m = mask(stalker);
 	object().memory().update_memory_masks	(m);
 	object().memory().update_memory_mask	(m,m_combat_mask);
+	if (g_pGameLevel && Level().IsStandaloneMapWorker())
+	{
+		object().enemy().RemoveWorkerMember(m);
+	}
 
 	iterator					I = std::find_if(m_members.begin(),m_members.end(), CMemberPredicate(stalker));
 	VERIFY						(I != m_members.end());

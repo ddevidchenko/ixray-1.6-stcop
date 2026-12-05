@@ -150,6 +150,7 @@ private:
 	Fvector HeadLookOrientation;
 	u32 HeadLookTime;
 private:
+	void FinishScheduledUpdate(u32 Elapsed, bool HasAuthority);
 	float							m_fRankDisperison;
 	float							m_fRankVisibility;
 	float							m_fRankImmunity;
@@ -274,6 +275,9 @@ public:
 	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);
 	void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);
 	void DecideWorkerWeapons();
+	void BeginWorkerEnemySelection();
+	void FinishWorkerEnemySelection(u64 Tick);
+	void FinishWorkerStalkerTurn(u32 Elapsed);
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);
 	virtual void						Die									(CObject* who);

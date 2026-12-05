@@ -10,6 +10,7 @@
 #include "pch_script.h"
 #include "agent_enemy_manager.h"
 #include "agent_manager.h"
+#include "Level.h"
 #include "agent_memory_manager.h"
 #include "agent_member_manager.h"
 #include "ai_space.h"
@@ -589,10 +590,39 @@ void CAgentEnemyManager::assign_wounded			()
 	}
 }
 
-void CAgentEnemyManager::distribute_enemies		()
+void CAgentEnemyManager::distribute_enemies()
+{
+	if (g_pGameLevel && Level().IsStandaloneMapWorker())
+	{
+		WorkerDistribution.Request();
+		return;
+	}
+	DistributeEnemies(true);
+}
+
+void CAgentEnemyManager::RunWorkerDistribution(std::optional<Multiplayer::TickPhaseContext> Phase)
+{
+	if (WorkerDistribution.TryBegin(Phase))
+	{
+		DistributeEnemies(false);
+	}
+}
+
+bool CAgentEnemyManager::WorkerDistributionPublished(u64 Tick) const noexcept
+{
+	return WorkerDistribution.PublishedOn(Tick);
+}
+
+void CAgentEnemyManager::DistributeEnemies(bool ShareMemory)
 {
 	if (!object().member().combat_mask())
+	{
+		if (!ShareMemory)
+		{
+			m_enemies.clear();
+		}
 		return;
+	}
 
 	fill_enemies					();
 	
@@ -607,7 +637,10 @@ void CAgentEnemyManager::distribute_enemies		()
 		permutate_enemies			();
 	}
 
-	assign_enemy_masks				();
+	if (ShareMemory)
+	{
+		assign_enemy_masks();
+	}
 }
 
 struct wounded_predicate {
@@ -631,8 +664,23 @@ struct wounded_predicate {
 	}
 };
 
+void CAgentEnemyManager::RemoveWorkerMember(u64 Mask)
+{
+	for (auto& Enemy : m_enemies)
+	{
+		u64 Shared = Enemy.m_distribute_mask.get();
+		object().memory().update_memory_mask(Mask, Shared);
+		Enemy.m_distribute_mask.assign(Shared);
+	}
+	WorkerDistribution.Request();
+}
+
 void CAgentEnemyManager::remove_links			(CObject *object)
 {
+	if (g_pGameLevel && Level().IsStandaloneMapWorker())
+	{
+		std::erase_if(m_enemies, [object](const CMemberEnemy& Enemy) { return Enemy.m_object == object; });
+	}
 	m_wounded.erase					(
 		std::remove_if(
 			m_wounded.begin(),
@@ -724,6 +772,12 @@ bool CAgentEnemyManager::assigned_wounded		(const CEntityAlive *wounded, const C
 	}
 
 	return							(false);
+}
+
+bool CAgentEnemyManager::AssignedEnemy(const CEntityAlive* Enemy, u64 Mask) const
+{
+	const auto Assignment = std::find(m_enemies.begin(), m_enemies.end(), Enemy);
+	return Assignment != m_enemies.end() && Assignment->m_distribute_mask.test(Mask);
 }
 
 bool CAgentEnemyManager::useful_enemy			(const CEntityAlive *enemy, const CAI_Stalker *member) const

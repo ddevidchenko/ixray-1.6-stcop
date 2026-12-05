@@ -104,17 +104,7 @@ void CMemoryManager::update_enemies	(const bool &registered_in_combat)
 #endif // _DEBUG
 	enemy().update		();
 
-	if	(
-			m_stalker && 
-			(
-				!enemy().selected() || 
-				(
-					const_cast<CEntityAlive*>(enemy().selected())->cast_stalker() &&
-					const_cast<CEntityAlive*>(enemy().selected())->cast_stalker()->wounded()
-				)
-			) &&
-			registered_in_combat
-		)
+	if (NeedsSquadEnemyDistribution(registered_in_combat))
 	{
 		m_stalker->agent_manager().enemy().distribute_enemies	();
 
@@ -131,31 +121,74 @@ void CMemoryManager::update_enemies	(const bool &registered_in_combat)
 	}
 }
 
-void CMemoryManager::update			(float time_delta)
+bool CMemoryManager::NeedsSquadEnemyDistribution(bool Registered) const
 {
-	PROF_EVENT("CMemoryManager::update");
+	if (!Registered || !m_stalker)
+	{
+		return false;
+	}
+	const auto* Selected = enemy().selected();
+	auto* SelectedStalker = Selected ? const_cast<CEntityAlive*>(Selected)->cast_stalker() : nullptr;
+	return !Selected || (SelectedStalker && SelectedStalker->wounded());
+}
 
-	visual().update		(time_delta);
-	sound().update		();
-	hit().update		();
-	
-	bool				registered_in_combat = false;
-	if (m_stalker)
-		registered_in_combat	= m_stalker->agent_manager().member().registered_in_combat(m_stalker);
+bool CMemoryManager::RegisteredInCombat() const
+{
+	return m_stalker && m_stalker->agent_manager().member().registered_in_combat(m_stalker);
+}
 
-	// update enemies and items
-	enemy().reset		();
-	item().reset		();
+void CMemoryManager::UpdateObservations(float Seconds)
+{
+	visual().update(Seconds);
+	sound().update();
+	hit().update();
+}
+
+void CMemoryManager::ReadMemoryCandidates(bool Registered, bool IncludeWorkerAssignments)
+{
+	enemy().reset();
+	item().reset();
 
 	if (visual().enabled())
-		update			(visual().objects(),true);
+	{
+		update(visual().objects(), true, IncludeWorkerAssignments);
+	}
+	update(sound().objects(), Registered, IncludeWorkerAssignments);
+	update(hit().objects(), Registered, IncludeWorkerAssignments);
+}
 
-	update				(sound().objects(),registered_in_combat ? true : false);
-	update				(hit().objects(),registered_in_combat ? true : false);
-	
-	update_enemies		(registered_in_combat);
-	item().update		();
-	danger().update		();
+void CMemoryManager::BeginWorkerEnemySelection()
+{
+	const bool Registered = RegisteredInCombat();
+	ReadMemoryCandidates(Registered, Registered);
+	enemy().update();
+	if (NeedsSquadEnemyDistribution(Registered))
+	{
+		m_stalker->agent_manager().enemy().distribute_enemies();
+	}
+}
+
+void CMemoryManager::FinishWorkerEnemySelection(u64 Tick)
+{
+	const bool Registered = RegisteredInCombat();
+	if (Registered && m_stalker->agent_manager().enemy().WorkerDistributionPublished(Tick))
+	{
+		ReadMemoryCandidates(true, true);
+		enemy().update();
+	}
+	item().update();
+	danger().update();
+}
+
+void CMemoryManager::update(float Seconds)
+{
+	PROF_EVENT("CMemoryManager::update");
+	UpdateObservations(Seconds);
+	const bool Registered = RegisteredInCombat();
+	ReadMemoryCandidates(Registered, false);
+	update_enemies(Registered);
+	item().update();
+	danger().update();
 }
 
 void CMemoryManager::enable			(const CObject *object, bool enable)
@@ -166,7 +199,7 @@ void CMemoryManager::enable			(const CObject *object, bool enable)
 }
 
 template <typename T>
-void CMemoryManager::update			(const xr_vector<T> &objects, bool add_enemies)
+void CMemoryManager::update			(const xr_vector<T> &objects, bool add_enemies, bool IncludeWorkerAssignments)
 {
 	PROF_EVENT("CMemoryManager::update");
 	u64 mask = m_stalker ? m_stalker->agent_manager().member().mask(m_stalker) : 0;
@@ -176,7 +209,8 @@ void CMemoryManager::update			(const xr_vector<T> &objects, bool add_enemies)
 		if (!member.m_enabled)
 			continue;
 		
-		if (m_stalker && !member.m_squad_mask.test(mask))
+		const bool HasEvidence = !m_stalker || member.m_squad_mask.test(mask);
+		if (!HasEvidence && !IncludeWorkerAssignments)
 			continue;
 
 		if (!member.m_object)
@@ -184,6 +218,16 @@ void CMemoryManager::update			(const xr_vector<T> &objects, bool add_enemies)
 
 		if (member.m_object->getDestroy())
 			continue;
+
+		if (!HasEvidence)
+		{
+			auto* Enemy = const_cast<CGameObject*>(member.m_object)->cast_entity_alive();
+			if (Enemy && m_stalker->agent_manager().enemy().AssignedEnemy(Enemy, mask))
+			{
+				enemy().add(Enemy);
+			}
+			continue;
+		}
 
 		danger().add(member);
 		

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "member_enemy.h"
+#include "Multiplayer/WorkerSquadEnemyDistribution.h"
 
 class CAgentManager;
 class CMemberOrder;
@@ -29,6 +30,8 @@ private:
 	WOUNDED_ENEMIES			m_wounded;
 	bool					m_only_wounded_left;
 	bool					m_is_any_wounded;
+	Multiplayer::WorkerSquadEnemyDistribution WorkerDistribution;
+	void DistributeEnemies(bool ShareMemory);
 
 protected:
 	template <typename T>
@@ -48,6 +51,10 @@ public:
 	IC						CAgentEnemyManager	(CAgentManager *object);
 			void			update				();
 			void			distribute_enemies	();
+	void RunWorkerDistribution(std::optional<Multiplayer::TickPhaseContext> Phase);
+	[[nodiscard]] bool WorkerDistributionPublished(u64 Tick) const noexcept;
+	[[nodiscard]] bool AssignedEnemy(const CEntityAlive* Enemy, u64 Mask) const;
+	void RemoveWorkerMember(u64 Mask);
 	IC		ENEMIES			&enemies			();
 			void			remove_links		(CObject *object);
 

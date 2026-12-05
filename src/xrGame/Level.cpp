@@ -654,13 +654,14 @@ bool CLevel::AdvanceWorkerFrame()
 			::Sound->SetWorkerSoundTime(Tick * WorkerFixedTickDriver::TickMilliseconds);
 			return Server->ApplyWorkerBoundary();
 		},
-		[this](u64) {
+		[this](u64 Tick) {
 			return Multiplayer::RunWorkerStalkerDecisions(
 				[this] { seniority_holder().ExpireDangerLocations(WorkerPerceptionClock()); },
 				[] { ::Sound->RegisterPendingSoundEvents(SoundEventDispatchPass::FixedTick); },
 				[this] { SoundEvent_Dispatch(SoundEventDispatchPass::FixedTick); },
-				[] { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
-				[this] { Server->DecideWorkerStalkerWeapons(); });
+				[this] { return Server->CollectWorkerStalkerTurns(); },
+				[this, Tick] { Server->DistributeWorkerSquadEnemies(Tick); },
+				[this] { Server->PlanWorkerStalkerTurns(); });
 		},
 		[this](u64) { Server->PrepareWorkerMovement(); return true; },
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },

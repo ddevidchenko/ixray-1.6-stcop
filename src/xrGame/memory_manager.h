@@ -43,10 +43,13 @@ protected:
 
 private:
 			void				update_enemies				(const bool &registered_in_combat);
+	[[nodiscard]] bool NeedsSquadEnemyDistribution(bool RegisteredInCombat) const;
+	void ReadMemoryCandidates(bool RegisteredInCombat, bool IncludeWorkerAssignments);
+	[[nodiscard]] bool RegisteredInCombat() const;
 
 protected:
 	template <typename T>
-			void				update						(const xr_vector<T> &objects, bool add_enemies);
+			void				update						(const xr_vector<T> &objects, bool add_enemies, bool IncludeWorkerAssignments = false);
 
 public:
 								CMemoryManager				(CEntityAlive *entity_alive, CSound_UserDataVisitor *visitor);
@@ -55,6 +58,9 @@ public:
 	virtual	void				reinit						();
 	virtual	void				reload						(const char* section);
 	virtual	void				update						(float time_delta);
+	void UpdateObservations(float Seconds);
+	void BeginWorkerEnemySelection();
+	void FinishWorkerEnemySelection(u64 Tick);
 			void				remove_links				(CObject *object);
 	virtual void				on_restrictions_change		();
 

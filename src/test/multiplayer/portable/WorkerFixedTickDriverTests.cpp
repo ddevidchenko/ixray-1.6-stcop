@@ -8,8 +8,10 @@
 #include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 #include "../../../xrGame/Multiplayer/SquadTiming.h"
+#include "../../../xrGame/Multiplayer/WorkerSquadEnemyDistribution.h"
 #include "../../../xrSound/SoundEventQueue.h"
 
+#include <array>
 #include <cstdio>
 #include <vector>
 
@@ -338,7 +340,7 @@ bool CheckWorkerDangerLocationCadence()
 						Sampled.SchedulerSawRemoval = !HasLocation;
 					}
 					return true;
-				}, [] {});
+				}, [] {}, [] {});
 			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
 			if (Paused)
 			{
@@ -928,6 +930,8 @@ public:
 				ScheduledGoal = Tick;
 				return Tick != FailSchedulerAt;
 			}, [&] {
+				DistributionTicks.push_back(Tick);
+			}, [&] {
 				const auto Phase = Driver.Authority().ActiveTickPhase();
 				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick} && ScheduledGoal == Tick;
 				Visits.push_back({Tick, 4});
@@ -949,6 +953,7 @@ public:
 	SoundEventQueue<std::vector<SoundPulse>> AudioPulses;
 	std::vector<u64> PendingSounds;
 	std::vector<u64> ExpiryTicks;
+	std::vector<u64> DistributionTicks;
 	std::vector<std::vector<u64>> SchedulerSounds;
 	u64 FailBoundaryAt = 0;
 	u64 FailSchedulerAt = 0;
@@ -959,6 +964,93 @@ private:
 	u64 ScheduledGoal = 0;
 	u64 WeaponGoal = 0;
 };
+
+bool CheckWorkerSquadDistributionOrder()
+{
+	struct SquadTick
+	{
+		u64 Tick;
+		u16 Assignment;
+		bool operator==(const SquadTick&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::initializer_list<std::pair<std::chrono::milliseconds, bool>> Frames, bool Reverse) {
+		WorkerFixedTickDriver Driver{Start};
+		std::vector<SquadTick> Planned;
+		std::vector<u64> Distributed;
+		WorkerSquadEnemyDistribution Distribution;
+		u16 CurrentAssignment = 0;
+		for (const auto& [Now, Paused] : Frames)
+		{
+			Valid &= Driver.Advance(Start + Now, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Members = Reverse ? std::array<u16, 2>{2, 1} : std::array<u16, 2>{1, 2};
+				u16 LatestSeen = 0;
+				u16 Applied = 0;
+				return RunWorkerStalkerDecisions([] {}, [] {}, [] {}, [&] {
+					LatestSeen = static_cast<u16>(40 + Tick);
+					return true;
+				}, [&] {
+					const auto Phase = Driver.Authority().ActiveTickPhase();
+					const auto VisitDueStalkers = [&](const auto& Visit) {
+						for (const u16 Member : Members)
+						{
+							Visit(Member);
+						}
+					};
+					u16 Selected = 0;
+					RunWorkerSquadEnemySelection(VisitDueStalkers, [&](u16 Member) {
+						++Selected;
+						if ((Member == 1 && Tick == 1) || (Member == 2 && Tick <= 2))
+						{
+							Distribution.Request();
+						}
+					}, [&](u16) {
+						Valid &= Selected == Members.size() && Applied == 0;
+						if (Distribution.TryBegin(Phase))
+						{
+							Distributed.push_back(Tick);
+							CurrentAssignment = LatestSeen;
+							Valid &= Distribution.PublishedOn(Tick);
+						}
+					}, [&](u16) {
+						Valid &= CurrentAssignment == (Tick == 1 ? 41 : 42);
+						++Applied;
+					});
+				}, [&] {
+					Valid &= Applied == Members.size();
+					Planned.push_back({Tick, CurrentAssignment});
+				});
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+		}
+		Valid &= Distributed == std::vector<u64>{1, 2};
+		return Planned;
+	};
+	const std::vector<SquadTick> Expected{{1, 41}, {2, 42}, {3, 42}};
+	const auto Regular = Sample({{20ms, false}, {40ms, false}, {60ms, false}}, false);
+	const auto CatchUp = Sample({{60ms, false}}, true);
+	const auto Paused = Sample({{20ms, false}, {5s, true}, {9s, false}, {9040ms, false}}, true);
+	return Expect("worker squads publish one post-perception assignment for periodic and fallback requests before planning",
+		Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
+bool CheckWorkerSquadDistributionGate()
+{
+	WorkerSquadEnemyDistribution Requested;
+	WorkerSquadEnemyDistribution Idle;
+	Requested.Request();
+	bool Passed = Expect("worker squads defer distribution to Decisions",
+		!Requested.TryBegin(std::nullopt) && !Requested.TryBegin(TickPhaseContext{TickPhase::Prepare, 1}));
+	const TickPhaseContext First{TickPhase::Decisions, 1};
+	const TickPhaseContext Next{TickPhase::Decisions, 2};
+	Passed &= Expect("a request is isolated to its squad and publishes on its current tick",
+		Requested.TryBegin(First) && Requested.PublishedOn(1) && !Idle.TryBegin(First) && !Idle.PublishedOn(1));
+	Requested.Request();
+	Passed &= Expect("a request after distribution waits for the next tick",
+		!Requested.TryBegin(First) && Requested.TryBegin(Next) && Requested.PublishedOn(2) &&
+		!Requested.TryBegin(TickPhaseContext{TickPhase::Decisions, 3}));
+	return Passed;
+}
 
 bool CheckWorkerWeaponDecisions()
 {
@@ -1004,7 +1096,7 @@ bool CheckSoundDispatchAfterBoundaryFailure()
 	Host.FailBoundaryAt = 1;
 	return Expect("a failed boundary prevents sound registration, dispatch and scheduling",
 		!Host.Advance(Start + 20ms) && !Host.Driver.IsReady() && Host.Driver.CompletedTick() == 0 &&
-		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.ExpiryTicks.empty() &&
+		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.ExpiryTicks.empty() && Host.DistributionTicks.empty() &&
 		Host.PendingSounds.empty() && Host.SchedulerSounds.empty());
 }
 
@@ -1020,7 +1112,7 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 		Host.Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}, {2, 0}, {2, 1}, {2, 2}, {2, 3}} &&
 		Host.PreparedGoals == std::vector<u64>{1} && Host.PendingSounds.empty() &&
 		Host.SchedulerSounds == std::vector<std::vector<u64>>{{}, {41}} &&
-		Host.ExpiryTicks == std::vector<u64>{1, 2});
+		Host.ExpiryTicks == std::vector<u64>{1, 2} && Host.DistributionTicks == std::vector<u64>{1});
 }
 }
 
@@ -1031,6 +1123,8 @@ bool Run()
 	const bool Paused = CheckPauseAndFailure();
 	const bool Ownership = CheckWeaponDecisionOwnership();
 	const bool Decisions = CheckWorkerWeaponDecisions();
+	const bool SquadDistribution = CheckWorkerSquadDistributionOrder();
+	const bool SquadDistributionGate = CheckWorkerSquadDistributionGate();
 	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
 	const bool PerceptionCadence = CheckWorkerPerceptionCadence();
 	const bool PerceptionAges = CheckPerceptionSavedAges();
@@ -1052,7 +1146,7 @@ bool Run()
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
 		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
-		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction;
+		FrameGrenades && WorkerGrenades && WorkerAlarmEdges && FrameDeathReaction && WorkerDeathReaction && SquadDistribution && SquadDistributionGate;
 }
 }
 

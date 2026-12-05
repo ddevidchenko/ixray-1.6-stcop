@@ -1242,7 +1242,6 @@ void CAI_Stalker::shedule_Update(u32 DT)
 
 	while ((NET.size() > 2) && (NET[1].dwTimeStamp < dwTimeCL)) NET.pop_front();
 
-	Fvector				vNewPosition = Position();
 	VERIFY(_valid(Position()));
 	// *** general stuff
 	float dt = float(DT) / 1000.f;
@@ -1268,10 +1267,45 @@ void CAI_Stalker::shedule_Update(u32 DT)
 		update_can_kill_info();
 		process_enemies();
 
+		if (Level().IsStandaloneMapWorker() && HasAuthority)
+		{
+			auto* Server = Level().Server;
+			if (CanRunWorkerTick() && Server && Server->QueueWorkerStalkerTurn(ID(), DT))
+			{
+				memory().UpdateObservations(dt);
+			}
+			else
+			{
+				FinishScheduledUpdate(DT, false);
+			}
+			return;
+		}
+
 		PROF_EVENT("update memory");
 		memory().update(dt);
 	}
 
+	FinishScheduledUpdate(DT, HasAuthority);
+}
+
+void CAI_Stalker::BeginWorkerEnemySelection()
+{
+	memory().BeginWorkerEnemySelection();
+}
+
+void CAI_Stalker::FinishWorkerEnemySelection(u64 Tick)
+{
+	memory().FinishWorkerEnemySelection(Tick);
+}
+
+void CAI_Stalker::FinishWorkerStalkerTurn(u32 Elapsed)
+{
+	FinishScheduledUpdate(Elapsed, true);
+}
+
+void CAI_Stalker::FinishScheduledUpdate(u32 DT, bool HasAuthority)
+{
+	const float dt = static_cast<float>(DT) / 1000.f;
 	inherited::inherited::shedule_Update(DT);
 
 	if (HasAuthority)

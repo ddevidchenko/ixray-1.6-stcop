@@ -155,7 +155,7 @@ bool CheckWorkerVoiceRegistration()
 					Pulses.Drain(SoundEventDispatchPass::FixedTick, [&](const std::vector<SoundEvent>& Batch) {
 						Registered.insert(Registered.end(), Batch.begin(), Batch.end());
 					});
-				}, [] {}, [] { return true; }, [] {});
+				}, [] {}, [] { return true; }, [] {}, [] {});
 			}, NoOp, [](u64, u32) { return true; }, [&](u64 Tick) {
 				if (Tick == 1)
 				{

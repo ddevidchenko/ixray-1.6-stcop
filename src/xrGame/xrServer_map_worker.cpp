@@ -10,6 +10,9 @@
 #include "Multiplayer/WorkerObjectPlan.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "ai/stalker/ai_stalker.h"
+#include "agent_manager.h"
+#include "agent_enemy_manager.h"
+#include "../xrEngine/Engine.h"
 
 #include <algorithm>
 #include <limits>
@@ -96,6 +99,76 @@ CAI_Stalker* xrServer::FindWorkerStalker(Multiplayer::WorkerCombatant Life) noex
 	}
 	auto* Object = Level().Objects.net_Find(Life.Id);
 	return Object ? Object->cast_stalker() : nullptr;
+}
+
+bool xrServer::CollectWorkerStalkerTurns()
+{
+	WorkerStalkerTurns.clear();
+	const auto* Authority = WorkerTickAuthority();
+	const auto Phase = Authority ? Authority->ActiveTickPhase() : std::nullopt;
+	if (!Phase || Phase->Phase != Multiplayer::TickPhase::Decisions)
+	{
+		return false;
+	}
+
+	WorkerCollectingStalkerTurns = true;
+	const bool Advanced = Engine.Sheduler.UpdateFixedStep(Multiplayer::WorkerFixedTickDriver::TickMilliseconds);
+	WorkerCollectingStalkerTurns = false;
+	return Advanced;
+}
+
+bool xrServer::QueueWorkerStalkerTurn(u16 Id, u32 Elapsed)
+{
+	if (!WorkerCollectingStalkerTurns)
+	{
+		return false;
+	}
+
+	const auto Life = WorkerCombatantAt(Id, u64(-1));
+	if (!Life)
+	{
+		return false;
+	}
+	WorkerStalkerTurns.push_back({*Life, Elapsed});
+	return true;
+}
+
+void xrServer::DistributeWorkerSquadEnemies(u64 Tick)
+{
+	const auto* Authority = WorkerTickAuthority();
+	const auto Phase = Authority ? Authority->ActiveTickPhase() : std::nullopt;
+	if (Phase != Multiplayer::TickPhaseContext{Multiplayer::TickPhase::Decisions, Tick})
+	{
+		return;
+	}
+
+	std::ranges::sort(WorkerStalkerTurns, {}, [](const WorkerStalkerTurn& Turn) { return Turn.Life.Id; });
+	const auto VisitDueStalkers = [this](const auto& Visit) {
+		for (const auto& Turn : WorkerStalkerTurns)
+		{
+			if (auto* Stalker = FindWorkerStalker(Turn.Life); Stalker && Stalker->CanRunWorkerTick())
+			{
+				Visit(*Stalker);
+			}
+		}
+	};
+	Multiplayer::RunWorkerSquadEnemySelection(VisitDueStalkers,
+		[](CAI_Stalker& Stalker) { Stalker.BeginWorkerEnemySelection(); },
+		[Phase](CAI_Stalker& Stalker) { Stalker.agent_manager().enemy().RunWorkerDistribution(Phase); },
+		[Tick](CAI_Stalker& Stalker) { Stalker.FinishWorkerEnemySelection(Tick); });
+}
+
+void xrServer::PlanWorkerStalkerTurns()
+{
+	for (const auto& Turn : WorkerStalkerTurns)
+	{
+		if (auto* Stalker = FindWorkerStalker(Turn.Life); Stalker && Stalker->CanRunWorkerTick())
+		{
+			Stalker->FinishWorkerStalkerTurn(Turn.Elapsed);
+		}
+	}
+	WorkerStalkerTurns.clear();
+	DecideWorkerStalkerWeapons();
 }
 
 void xrServer::DecideWorkerStalkerWeapons()

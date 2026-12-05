@@ -156,6 +156,13 @@ private:
 		CWeaponMagazined& Weapon;
 		Multiplayer::Coop::WorkerFirearmBinding Binding;
 	};
+	struct WorkerStalkerTurn
+	{
+		Multiplayer::WorkerCombatant Life;
+		u32 Elapsed;
+	};
+	xr_vector<WorkerStalkerTurn> WorkerStalkerTurns;
+	bool WorkerCollectingStalkerTurns = false;
 	xr_vector<Multiplayer::WorkerCombatant> WorkerStalkers;
 	Multiplayer::WorkerStalkerSight WorkerStalkerSight;
 	Multiplayer::WorkerTargetHistory WorkerTargetHistory;
@@ -476,6 +483,10 @@ public:
 	[[nodiscard]] bool TickAuthoritativeMap();
 	[[nodiscard]] bool PrepareWorkerFrame(u64 CompletedTick);
 	[[nodiscard]] bool ApplyWorkerBoundary();
+	[[nodiscard]] bool CollectWorkerStalkerTurns();
+	[[nodiscard]] bool QueueWorkerStalkerTurn(u16 Id, u32 Elapsed);
+	void DistributeWorkerSquadEnemies(u64 Tick);
+	void PlanWorkerStalkerTurns();
 	void DecideWorkerStalkerWeapons();
 	[[nodiscard]] const Multiplayer::AuthoritativeMap* WorkerTickAuthority() const noexcept;
 	void PrepareWorkerMovement() noexcept;

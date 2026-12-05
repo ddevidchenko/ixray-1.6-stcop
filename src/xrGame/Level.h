@@ -284,6 +284,8 @@ protected:
 	bool OpenServerAdmission();
 	bool FinishMapWorkerStartup();
 	bool PrepareMapWorkerLevel();
+	bool RunRenderedMapProbe();
+	bool RenderedMapProbe = false;
 	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();

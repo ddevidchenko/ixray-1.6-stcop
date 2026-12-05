@@ -13,7 +13,7 @@ param(
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'RenderedMapLifecycle', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
     [string] $RuntimeCase = 'Join',
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',

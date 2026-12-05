@@ -11,6 +11,23 @@ function Assert-Result {
     if (!$Condition) { $Failures.Add($Description) }
 }
 
+$MapProbe = @'
+COOP-003 rendered map probe: map=mp_atp phase=version-rejected
+COOP-003 rendered map probe: map=mp_atp phase=cancelled
+COOP-003 rendered map probe: map=mp_atp phase=reopened
+COOP-003 rendered map probe: map=mp_atp phase=closed
+'@
+Assert-Result ((Get-W0RenderedMapOutcome $MapProbe 'mp_atp') -ceq 'ready') 'The standalone client proves version rejection, cancellation, reopening, and close.'
+Assert-Result ((Get-W0RenderedMapOutcome 'COOP-003 rendered map probe: map=mp_atp phase=missing' 'mp_atp') -ceq 'missing') 'The test-only build records the absent map lifecycle.'
+foreach ($Invalid in @(
+    $MapProbe.Replace('phase=cancelled', 'phase=reopened'),
+    $MapProbe.Replace('phase=version-rejected', 'phase=closed'),
+    $MapProbe.Replace('mp_atp', 'wrong_map'),
+    ($MapProbe + "`n[SteamNetClient] Connecting to server at 127.0.0.1:5445")
+)) {
+    Assert-Result ((Get-W0RenderedMapOutcome $Invalid 'mp_atp') -ceq 'failed') 'Missing, duplicated, misrouted or network-dependent evidence fails the standalone map probe.'
+}
+
 $BindFailure = '[SteamNetServer] Failed to listen on port 5446'
 $StartupFailure = 'Failed to start server.'
 Assert-Result ((Get-W0ListenerOutcome $BindFailure 5446) -ceq 'pending') 'A low-level bind error needs a propagated startup failure.'

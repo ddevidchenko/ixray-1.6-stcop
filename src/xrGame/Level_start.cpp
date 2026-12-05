@@ -46,6 +46,15 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 
 	pApp->LoadBegin				();
 
+	RenderedMapProbe = !g_dedicated_server && (!op_server || !*op_server) && op_client && *op_client &&
+		strstr(Core.Params, "-coop_rendered_map_probe");
+	if (RenderedMapProbe)
+	{
+		m_caClientOptions = op_client;
+		g_loading_events.emplace_back(this, &CLevel::RunRenderedMapProbe);
+		return true;
+	}
+
 	m_caServerOptions = op_server;
 	const bool RequestedWorker = Multiplayer::MapWorkerRequested(op_server ? op_server : "");
 	const bool OwnedWorker = Multiplayer::Coop::Ipc::NativeWorkerTransportOpen();

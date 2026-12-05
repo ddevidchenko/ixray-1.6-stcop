@@ -22,6 +22,19 @@ function Get-W0ListenerOutcome {
     return 'pending'
 }
 
+function Get-W0RenderedMapOutcome {
+    param([string] $Log, [string] $Map)
+    $Trace = [regex]::Matches($Log, '(?m)^COOP-003 rendered map probe: map=([a-z0-9_-]+) phase=([a-z-]+)\r?$')
+    if ($Log -cmatch '\[SteamNet(Server|Client)\] (Connecting|created on port)' -or
+        @($Trace | Where-Object { $_.Groups[1].Value -cne $Map }).Count) {
+        return 'failed'
+    }
+    $Phases = @($Trace | ForEach-Object { $_.Groups[2].Value }) -join '|'
+    if ($Phases -ceq 'missing') { return 'missing' }
+    if ($Phases -ceq 'version-rejected|cancelled|reopened|closed') { return 'ready' }
+    return 'failed'
+}
+
 function Get-W0MapAuthorityOutcome {
     param([string] $Output, [string] $Map, [int] $Port, [int] $Ticks)
 

@@ -27,6 +27,7 @@ add_executable(TestMultiplayerUnit
     CoopWorkerIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
+    ClientMapLifecycleTests.cpp
     LegacyMultipacketTests.cpp
     WeaponSpreadTests.cpp
     ScriptedTransportTests.cpp
@@ -102,6 +103,8 @@ add_test(NAME Multiplayer.WorkerCombat COMMAND TestMultiplayerUnit --worker-comb
 add_test(NAME Multiplayer.WorkerSurvivorSnapshot COMMAND TestMultiplayerUnit --worker-survivor-snapshot)
 set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat Multiplayer.WorkerSurvivorSnapshot PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
+add_test(NAME Multiplayer.ClientMapLifecycle COMMAND TestMultiplayerUnit --client-map-lifecycle)
+set_tests_properties(Multiplayer.ClientMapLifecycle PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyStartup COMMAND TestMultiplayerUnit --legacy-startup)
 add_test(NAME Multiplayer.LegacyMultipacket COMMAND TestMultiplayerUnit --legacy-multipacket)
 add_test(NAME Multiplayer.WeaponSpread COMMAND TestMultiplayerUnit --weapon-spread)

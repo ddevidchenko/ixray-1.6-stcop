@@ -65,6 +65,11 @@ namespace LegacyMultipacketTests
 bool Run();
 }
 
+namespace ClientMapLifecycleTests
+{
+bool Run();
+}
+
 namespace LegacyStartupTests
 {
 bool Run();
@@ -390,6 +395,10 @@ int main(int ArgumentCount, char** Arguments)
 		}
 		std::puts("Legacy multipacket checks passed");
 		return EXIT_SUCCESS;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--client-map-lifecycle") == 0)
+	{
+		return ClientMapLifecycleTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--legacy-startup") == 0)
 	{

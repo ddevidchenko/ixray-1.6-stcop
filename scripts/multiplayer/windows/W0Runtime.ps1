@@ -282,11 +282,34 @@ function Complete-W0Processes {
     if (@($Children | Where-Object { $_.entry.Contains('cleanupError') }).Count) { throw 'Process cleanup or engine log collection failed. See the process records.' }
 }
 
+function Invoke-W0RenderedMapLifecycle {
+    param([string] $Executable, [string] $Runtime, [string] $Map, [int] $Timeout)
+    $Report.workItems = @('COOP-003')
+    $Report.runtime.stage = 'standalone rendered map lifecycle'
+    $Child = Start-W0Process 'rendered-map' $Executable @('-r2', '-coop_rendered_map_probe', '-start', "client($Map)") $Runtime @('rs_fullscreen 0')
+    try {
+        $Report.runtime.timedOut = !$Child.process.WaitForExit($Timeout * 1000)
+    }
+    finally { Complete-W0Processes @($Child) $Runtime }
+
+    $Log = if ($Child.entry.engineLog) { Get-W0Log (Join-Path $Bundle $Child.entry.engineLog) } else { '' }
+    $Result = Get-W0RenderedMapOutcome $Log $Map
+    $Report.runtime.renderedMapLifecycle = $Result
+    if ($Report.runtime.timedOut -or $Child.entry.exitCode -ne 0 -or $Result -cne 'ready') {
+        throw 'The standalone rendered map lifecycle did not pass. See runtime.renderedMapLifecycle and the engine log.'
+    }
+    $Report.runtime.startupPassed = $true
+    return 'coop_rendered_map_lifecycle_passed'
+}
+
 function Invoke-W0Runtime {
     param([string] $Runtime, [string] $Map, $Config, [string] $Case, [string] $BinaryDirectory, [string] $NavigationFault = 'None')
 
     $ServerExecutable = Join-Path $BinaryDirectory 'xrServerCLI.exe'
     $ClientExecutable = Join-Path $BinaryDirectory 'xrEngine.exe'
+    if ($Case -eq 'RenderedMapLifecycle') {
+        return Invoke-W0RenderedMapLifecycle $ClientExecutable $Runtime $Map $Config.clientTimeoutSeconds
+    }
     $Children = @()
     $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot')
     $TraceArguments = @(if ($Case -eq 'StalkerGameplay') { '-w1_stalker_trace' }

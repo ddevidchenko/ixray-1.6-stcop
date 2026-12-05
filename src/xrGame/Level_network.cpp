@@ -131,6 +131,10 @@ extern CUISequencer * g_tutorial2;
 
 void CLevel::net_Stop()
 {
+	if (RenderedMapProbe)
+	{
+		return;
+	}
 	if (MapWorkerStartup)
 	{
 		Device.seqFrame.Remove(this);

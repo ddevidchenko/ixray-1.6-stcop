@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "ActionDeadline.h"
 #include "property_storage.h"
 #include "../xrScripts/script_export_space.h"
 #include "operator_abstract.h"
@@ -39,11 +40,14 @@ public:
 	CPropertyStorage			*m_storage;
 
 protected:
-	u32							m_start_level_time;
+	ActionDeadline Deadline;
 	u32							m_start_game_time;
 	u32							m_inertia_time;
 	mutable u16	m_weight;
 	bool						m_first_time;
+
+	[[nodiscard]] virtual std::optional<u64> ActionSimulationTime() const { return std::nullopt; }
+	[[nodiscard]] bool StartedThisTurn() const;
 
 #ifdef LOG_ACTION
 public:

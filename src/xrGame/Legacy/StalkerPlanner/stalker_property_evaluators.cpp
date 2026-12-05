@@ -9,6 +9,7 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "stalker_property_evaluators.h"
+#include "Multiplayer/StalkerCombatTiming.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_decision_space.h"
 #include "script_game_object.h"
@@ -450,9 +451,11 @@ bool CStalkerPropertyEvaluatorShouldThrowGrenade::evaluate	()
 	if (!m_storage->property(eWorldPropertyInCover) && !m_storage->property(eWorldPropertyPositionHolded) && !m_storage->property(eWorldPropertyEnemyDetoured))
 		return					(false);
 
-	// do not throw grenades too often
-	if (object().last_throw_time() + object().throw_time_interval() >= Device.dwTimeGlobal)
-		return					(false);
+	const auto Clock = object().memory().Perception();
+	if (!Multiplayer::GrenadeCooldownElapsed(Clock, object().last_throw_time(), object().throw_time_interval()))
+	{
+		return false;
+	}
 
 	// throw grenades only in case when we have them
 	if (object().inventory().ItemFromSlot(GRENADE_SLOT) == 0)
@@ -479,7 +482,7 @@ bool CStalkerPropertyEvaluatorShouldThrowGrenade::evaluate	()
 	if (object().Position().distance_to_sqr(position) < _sqr(10.f))
 		return					(false);
 
-	if (!object().agent_manager().member().can_throw_grenade(position))
+	if (!object().agent_manager().member().can_throw_grenade(position, Clock))
 		return					(false);
 
 	// setup throw target

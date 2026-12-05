@@ -75,7 +75,7 @@ void CStalkerActionReachEnemyLocation::finalize		()
 void CStalkerActionReachEnemyLocation::execute			()
 {
 #ifdef TEST_MENTAL_STATE
-	VERIFY								((start_level_time() == Device.dwTimeGlobal) || (object().movement().mental_state() == eMentalStateDanger));
+	VERIFY								(StartedThisTurn() || (object().movement().mental_state() == eMentalStateDanger));
 #endif // TEST_MENTAL_STATE
 
 	inherited::execute					();

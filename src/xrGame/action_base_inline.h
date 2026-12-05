@@ -66,7 +66,7 @@ void CBaseAction::initialize		()
 	if (m_use_log && xr_strlen(m_action_name))
 		debug_log		(eActionStateInitialized);
 #endif
-	m_start_level_time	= Device.dwTimeGlobal;
+	Deadline.Start(Device.dwTimeGlobal, ActionSimulationTime());
 	m_first_time		= true;
 }
 
@@ -94,13 +94,19 @@ void CBaseAction::finalize		()
 TEMPLATE_SPECIALIZATION
 bool CBaseAction::completed		() const
 {
-	return				(m_start_level_time + m_inertia_time <= Device.dwTimeGlobal);
+	return Deadline.Reached(Device.dwTimeGlobal, ActionSimulationTime(), m_inertia_time);
+}
+
+TEMPLATE_SPECIALIZATION
+bool CBaseAction::StartedThisTurn() const
+{
+	return Deadline.StartedThisTurn(Device.dwTimeGlobal, ActionSimulationTime());
 }
 
 TEMPLATE_SPECIALIZATION
 IC	u32	CBaseAction::start_level_time			() const
 {
-	return				(m_start_level_time);
+	return Deadline.StartFrameTime();
 }
 
 TEMPLATE_SPECIALIZATION

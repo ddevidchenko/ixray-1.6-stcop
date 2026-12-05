@@ -16,6 +16,7 @@
 #include "sound_player.h"
 #include "cover_point.h"
 #include "Grenade.h"
+#include "Multiplayer/StalkerCombatTiming.h"
 
 class CMemberPredicate2 {
 protected:
@@ -283,10 +284,12 @@ CMemberOrder *CAgentMemberManager::get_member	(const ALife::_OBJECT_ID &object_i
 	return				(&**I);
 }
 
-bool CAgentMemberManager::can_throw_grenade		(const Fvector &location) const
+bool CAgentMemberManager::can_throw_grenade(const Fvector& location, const Multiplayer::PerceptionClock& Clock) const
 {
-	if (Device.dwTimeGlobal <= m_last_throw_time + m_throw_time_interval)
-		return			(false);
+	if (!Multiplayer::GrenadeCooldownElapsed(Clock, m_last_throw_time, m_throw_time_interval))
+	{
+		return false;
+	}
 
 	typedef CAgentMemberManager::MEMBER_STORAGE	MEMBER_STORAGE;
 	const float						member_danger_radius_sqr = _sqr(5.f);
@@ -307,7 +310,7 @@ bool CAgentMemberManager::can_throw_grenade		(const Fvector &location) const
 	return							(true);
 }
 
-void CAgentMemberManager::on_throw_completed	()
+void CAgentMemberManager::on_throw_completed(const Multiplayer::PerceptionClock& Clock)
 {
-	m_last_throw_time				= Device.dwTimeGlobal;
+	m_last_throw_time = Clock.Now().Time;
 }

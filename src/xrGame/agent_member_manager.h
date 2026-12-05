@@ -14,6 +14,8 @@
 class CAgentManager;
 class CEntity;
 
+namespace Multiplayer { class PerceptionClock; }
+
 class CAgentMemberManager 
 {
 public:
@@ -27,7 +29,7 @@ private:
 	MEMBER_STORAGE					m_combat_members;
 	bool							m_actuality;
 	u64					m_combat_mask;
-	u32								m_last_throw_time;
+	u64								m_last_throw_time;
 	u32								m_throw_time_interval;
 
 protected:
@@ -58,8 +60,8 @@ public:
 			bool					can_detour				() const;
 			bool					cover_detouring			() const;
 			bool					can_cry_noninfo_phrase	() const;
-			bool					can_throw_grenade		(const Fvector &location) const;
-			void					on_throw_completed		();
+	bool can_throw_grenade(const Fvector& location, const Multiplayer::PerceptionClock& Clock) const;
+	void on_throw_completed(const Multiplayer::PerceptionClock& Clock);
 	IC		const u32				&throw_time_interval	() const;
 	IC		void					throw_time_interval		(const u32 &value);
 };

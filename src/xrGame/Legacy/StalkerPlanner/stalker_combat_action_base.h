@@ -20,6 +20,7 @@ public:
 
 protected:
 	typedef CStalkerActionBase						inherited;
+	[[nodiscard]] std::optional<u64> ActionSimulationTime() const override;
 
 protected:
 			void		setup_cover					(CCoverPoint const& cover);

@@ -1226,8 +1226,9 @@ void CAI_Stalker::update_throw_params		()
 
 void CAI_Stalker::on_throw_completed		()
 {
-	agent_manager().member().on_throw_completed	();
-	m_last_throw_time		= Device.dwTimeGlobal;
+	const auto Clock = memory().Perception();
+	agent_manager().member().on_throw_completed(Clock);
+	m_last_throw_time = Clock.Now().Time;
 }
 
 bool CAI_Stalker::critically_wounded		()

@@ -29,6 +29,11 @@ CStalkerActionCombatBase::CStalkerActionCombatBase	(CAI_Stalker *object, const c
 {
 }
 
+std::optional<u64> CStalkerActionCombatBase::ActionSimulationTime() const
+{
+	return object().memory().Perception().SimulationTime();
+}
+
 void CStalkerActionCombatBase::initialize			()
 {
 	inherited::initialize		();

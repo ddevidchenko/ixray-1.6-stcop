@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace Multiplayer
 {
@@ -29,6 +30,7 @@ public:
 	}
 
 	[[nodiscard]] PerceptionStamp Now() const noexcept { return Current; }
+	[[nodiscard]] std::optional<u64> SimulationTime() const noexcept { return FixedStep ? std::optional{Current.Time} : std::nullopt; }
 	[[nodiscard]] float CueDelta(float FrameSeconds) const noexcept
 	{
 		return FixedStep ? WorkerFixedTickDriver::TickSeconds : FrameSeconds;

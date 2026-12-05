@@ -1,5 +1,7 @@
 #include "../../../xrEngine/SchedulerUpdateClock.h"
 #include "../../../xrEngine/SoundEventDispatch.h"
+#include "../../../xrGame/ActionDeadline.h"
+#include "../../../xrGame/Multiplayer/StalkerCombatTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
 #include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
@@ -366,6 +368,123 @@ bool CheckWorkerEnemyTiming()
 		AtTick(154).Retained && !AtTick(155).Retained);
 }
 
+bool CheckCombatActionDeadline()
+{
+	ActionDeadline Deadline;
+	Deadline.Start(1000, std::nullopt);
+	bool Passed = Expect("legacy action deadlines and start stamps use frame time",
+		Deadline.StartFrameTime() == 1000 && Deadline.StartedThisTurn(1000, std::nullopt) &&
+		!Deadline.StartedThisTurn(1001, std::nullopt) && Deadline.Reached(1000, std::nullopt, 0) &&
+		!Deadline.Reached(1019, std::nullopt, 20) && Deadline.Reached(1020, std::nullopt, 20));
+
+	constexpr u64 StartTime = (u64{1} << 34) + 20;
+	Deadline.Start(1200, StartTime);
+	Passed &= Expect("combat action completion reads current inertia against the original simulation start",
+		Deadline.StartFrameTime() == 1200 && Deadline.StartedThisTurn(1300, StartTime) &&
+		!Deadline.StartedThisTurn(1200, StartTime + 20) &&
+		!Deadline.Reached(9000, StartTime + 40, 41) && Deadline.Reached(1200, StartTime + 40, 40) &&
+		!Deadline.Reached(9000, std::nullopt, 40) && !Deadline.Reached(9000, StartTime - 20, 0));
+
+	Deadline.Start(1230, StartTime + 40);
+	Passed &= Expect("reinitializing a combat action restarts its deadline",
+		!Deadline.Reached(1230, StartTime + 40, 20) && Deadline.Reached(1230, StartTime + 60, 20));
+
+	Deadline.Start(1400, std::nullopt);
+	Passed &= Expect("reusing an action with a frame clock clears its previous simulation deadline",
+		!Deadline.Reached(1419, StartTime + 100, 20) && Deadline.Reached(1420, std::nullopt, 20) &&
+		Deadline.StartedThisTurn(1400, std::nullopt));
+	return Passed;
+}
+
+bool CheckWorkerCombatPlannerTiming()
+{
+	struct CompletionTicks
+	{
+		u64 Action = 0;
+		u64 LookOut = 0;
+		u64 PersonalThrow = 0;
+		u64 SquadThrow = 0;
+		bool operator==(const CompletionTicks&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		WorkerFixedTickDriver Driver{Start};
+		const auto& Authority = Driver.Authority();
+		ActionDeadline Action;
+		CompletionTicks Ticks;
+		u64 LastPostureChange = 0;
+		u64 LastPersonalThrow = 0;
+		u64 LastSquadThrow = 0;
+		std::chrono::milliseconds WallTime{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			WallTime += Delta;
+			const u32 FrameTime = static_cast<u32>(WallTime.count());
+			const auto Result = Driver.Advance(Start + WallTime, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Authority);
+				if (Tick == 1)
+				{
+					Action.Start(FrameTime, Clock.SimulationTime());
+					LastPersonalThrow = LastSquadThrow = Clock.Now().Time;
+				}
+				if (Tick == 2)
+				{
+					LastSquadThrow = Clock.Now().Time;
+				}
+				if (!Ticks.Action && Action.Reached(FrameTime, Clock.SimulationTime(), 41))
+				{
+					Ticks.Action = Tick;
+				}
+				if (!Ticks.LookOut && LookOutPostureChangeDue(Clock, LastPostureChange))
+				{
+					Ticks.LookOut = Tick;
+					LastPostureChange = Clock.Now().Time;
+					Valid &= !LookOutPostureChangeDue(Clock, LastPostureChange);
+				}
+				if (!Ticks.PersonalThrow && GrenadeCooldownElapsed(Clock, LastPersonalThrow, 60))
+				{
+					Ticks.PersonalThrow = Tick;
+				}
+				if (!Ticks.SquadThrow && GrenadeCooldownElapsed(Clock, LastSquadThrow, 20))
+				{
+					Ticks.SquadThrow = Tick;
+				}
+				Valid &= Action.StartedThisTurn(FrameTime, Clock.SimulationTime()) == (Tick == 1);
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {});
+			Valid &= Result.has_value();
+		};
+
+		constexpr auto Duration = 5040ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 20ms)
+			{
+				Advance(5s, true);
+				Advance(4s, false);
+				const auto Clock = PerceptionClock::Worker(static_cast<u32>(WallTime.count()), &Authority);
+				Valid &= !Action.Reached(Clock.Now().FrameTime, Clock.SimulationTime(), 41) &&
+					!LookOutPostureChangeDue(Clock, LastPostureChange) &&
+					!GrenadeCooldownElapsed(Clock, LastPersonalThrow, 60);
+			}
+			Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Ticks;
+	};
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(20ms, true);
+	const bool Cadence = Expect("combat action, look-out and grenade deadlines keep their tick across catch-up and pause",
+		Valid && Regular == CompletionTicks{4, 250, 5, 4} && CatchUp == Regular && Paused == Regular);
+	const auto StartingWorker = PerceptionClock::Worker(9000, nullptr);
+	const bool Startup = Expect("combat cooldowns use the worker tick origin before the first tick",
+		StartingWorker.SimulationTime() == StartingWorker.Now().Time &&
+		!LookOutPostureChangeDue(StartingWorker, 0) && !GrenadeCooldownElapsed(StartingWorker, 0, 0) &&
+		!PerceptionClock(9000).SimulationTime() && LookOutPostureChangeDue(PerceptionClock(9000), 0) &&
+		GrenadeCooldownElapsed(PerceptionClock(9000), 0, 0));
+	return Cadence && Startup;
+}
+
 bool CheckHearingDecay()
 {
 	const float SameTick = DecayHearingThreshold(0.8f, 0.1f, 0.5f, 0.5f, 20, 0);
@@ -597,13 +716,15 @@ bool Run()
 	const bool PerceptionAges = CheckPerceptionSavedAges();
 	const bool EnemyFrames = CheckEnemyFrameTiming();
 	const bool EnemyTicks = CheckWorkerEnemyTiming();
+	const bool ActionDeadline = CheckCombatActionDeadline();
+	const bool CombatPlanner = CheckWorkerCombatPlannerTiming();
 	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
-		EnemyFrames && EnemyTicks;
+		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner;
 }
 }
 

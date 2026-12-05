@@ -81,7 +81,7 @@ IC	const bool &CAI_Stalker::throw_enabled						()
 	return					(m_throw_enabled);
 }
 
-IC	const u32 &CAI_Stalker::last_throw_time						() const
+IC	const u64 &CAI_Stalker::last_throw_time						() const
 {
 	return					(m_last_throw_time);
 }

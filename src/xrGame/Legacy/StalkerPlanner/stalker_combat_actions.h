@@ -128,7 +128,7 @@ protected:
 	typedef CStalkerActionCombatBase inherited;
 
 private:
-	u32					m_last_change_time;
+	u64					m_last_change_time;
 	CRandom32			m_crouch_look_out_random;
 
 public:

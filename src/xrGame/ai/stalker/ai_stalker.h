@@ -812,7 +812,7 @@ private:
 	Fvector								m_throw_collide_position;
 	bool								m_throw_enabled;
 
-	u32									m_last_throw_time;
+	u64									m_last_throw_time;
 	u32									m_throw_time_interval;
 
 #ifdef DEBUG
@@ -851,7 +851,7 @@ public:
 	IC		const Fvector				&throw_target						() const;
 			void						update_throw_params					(); 
 			void						on_throw_completed					();
-	IC		const u32					&last_throw_time					() const;
+	IC		const u64					&last_throw_time					() const;
 
 #ifdef DEBUG
 public:

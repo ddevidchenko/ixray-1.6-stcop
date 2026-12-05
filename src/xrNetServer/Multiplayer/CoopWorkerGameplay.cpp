@@ -87,14 +87,7 @@ Frame EncodeGameplayRequest(const GameplayRequest& Request) noexcept
 	{
 		return Request.Input == UserCommand{} ? Bytes : Frame{};
 	}
-	const auto Fields = xr_span(Bytes);
-	WriteLittleEndian(Fields.subspan<66, 4>(), Request.Input.Sequence);
-	WriteLittleEndian(Fields.subspan<70, 4>(), Request.Input.ClientTick);
-	Bytes[74] = static_cast<u8>(Request.Input.Forward);
-	Bytes[75] = static_cast<u8>(Request.Input.Right);
-	WriteLittleEndian(Fields.subspan<76, 2>(), Request.Input.Yaw);
-	WriteLittleEndian(Fields.subspan<78, 2>(), static_cast<u16>(Request.Input.Pitch));
-	WriteLittleEndian(Fields.subspan<80, 2>(), Request.Input.HeldButtons);
+	Detail::WriteGameplayInput(Request.Input, xr_span(Bytes).subspan<66>());
 	return Bytes;
 }
 
@@ -109,12 +102,8 @@ std::optional<GameplayRequest> DecodeGameplayRequest(xr_span<const u8> Bytes) no
 	{
 		return Zero(Bytes.subspan<66>()) ? std::optional(GameplayRequest{*Address}) : std::nullopt;
 	}
-	const UserCommand Input{
-		ReadLittleEndian<u32>(Bytes.subspan<66, 4>()), ReadLittleEndian<u32>(Bytes.subspan<70, 4>()),
-		std::bit_cast<s8>(Bytes[74]), std::bit_cast<s8>(Bytes[75]), ReadLittleEndian<u16>(Bytes.subspan<76, 2>()),
-		std::bit_cast<s16>(ReadLittleEndian<u16>(Bytes.subspan<78, 2>())), ReadLittleEndian<u16>(Bytes.subspan<80, 2>())
-	};
-	return Input.IsValid() ? std::optional(GameplayRequest{*Address, Input}) : std::nullopt;
+	const auto Input = Detail::ReadGameplayInput(Bytes.subspan<66, Detail::GameplayInputSize>());
+	return Input ? std::optional(GameplayRequest{*Address, *Input}) : std::nullopt;
 }
 
 Frame EncodeGameplayReply(const GameplayReply& Reply) noexcept
@@ -127,7 +116,7 @@ Frame EncodeGameplayReply(const GameplayReply& Reply) noexcept
 	Bytes[6] = Reply.Accepted;
 	if (Reply.Snapshot)
 	{
-		Bytes[7] = (Reply.Snapshot->Alive ? AliveFlag : 0) | (Reply.Snapshot->LastAppliedInput ? AppliedFlag : 0);
+		Bytes[7] = Detail::ActorSnapshotFlags(*Reply.Snapshot);
 		WriteLittleEndian(xr_span(Bytes).subspan<66, 4>(), Reply.Snapshot->Tick);
 	}
 	return Bytes;
@@ -185,9 +174,47 @@ std::optional<GameplayReply> DecodeGameplayReply(const Frame& Packet, const Game
 	{
 		return Reply;
 	}
+	Reply.Snapshot = Detail::ReadActorSnapshot(ReadLittleEndian<u32>(xr_span(Packet).subspan<66, 4>()), Packet[7], Payload);
+	return Reply.Snapshot ? std::optional(Reply) : std::nullopt;
+}
+
+namespace Detail
+{
+void WriteGameplayInput(const UserCommand& Input, xr_span<u8, GameplayInputSize> Fields) noexcept
+{
+	WriteLittleEndian(Fields.subspan<0, 4>(), Input.Sequence);
+	WriteLittleEndian(Fields.subspan<4, 4>(), Input.ClientTick);
+	Fields[8] = static_cast<u8>(Input.Forward);
+	Fields[9] = static_cast<u8>(Input.Right);
+	WriteLittleEndian(Fields.subspan<10, 2>(), Input.Yaw);
+	WriteLittleEndian(Fields.subspan<12, 2>(), static_cast<u16>(Input.Pitch));
+	WriteLittleEndian(Fields.subspan<14, 2>(), Input.HeldButtons);
+}
+
+std::optional<UserCommand> ReadGameplayInput(xr_span<const u8, GameplayInputSize> Bytes) noexcept
+{
+	const UserCommand Input{
+		ReadLittleEndian<u32>(Bytes.subspan<0, 4>()), ReadLittleEndian<u32>(Bytes.subspan<4, 4>()),
+		std::bit_cast<s8>(Bytes[8]), std::bit_cast<s8>(Bytes[9]), ReadLittleEndian<u16>(Bytes.subspan<10, 2>()),
+		std::bit_cast<s16>(ReadLittleEndian<u16>(Bytes.subspan<12, 2>())), ReadLittleEndian<u16>(Bytes.subspan<14, 2>())
+	};
+	return Input.IsValid() ? std::optional(Input) : std::nullopt;
+}
+
+u8 ActorSnapshotFlags(const ActorSnapshot& State) noexcept
+{
+	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0);
+}
+
+std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const u8> Payload) noexcept
+{
+	if (Payload.size() != ActorSnapshotSize || (Flags & ~(AliveFlag | AppliedFlag)))
+	{
+		return {};
+	}
 	ActorSnapshot State;
-	State.Tick = ReadLittleEndian<u32>(xr_span(Packet).subspan<66, 4>());
-	State.Alive = (Packet[7] & AliveFlag) != 0;
+	State.Tick = Tick;
+	State.Alive = (Flags & AliveFlag) != 0;
 	const auto ReadFloat = [&] {
 		const auto Value = std::bit_cast<f32>(ReadLittleEndian<u32>(Payload.first<4>()));
 		Payload = Payload.subspan(4);
@@ -204,7 +231,7 @@ std::optional<GameplayReply> DecodeGameplayReply(const Frame& Packet, const Game
 	State.Yaw = ReadFloat();
 	State.Pitch = ReadFloat();
 	const u32 Sequence = ReadLittleEndian<u32>(Payload.first<4>());
-	if (Packet[7] & AppliedFlag)
+	if (Flags & AppliedFlag)
 	{
 		State.LastAppliedInput = Sequence;
 	}
@@ -214,7 +241,7 @@ std::optional<GameplayReply> DecodeGameplayReply(const Frame& Packet, const Game
 	{
 		return {};
 	}
-	Reply.Snapshot = State;
-	return Reply;
+	return State;
+}
 }
 }

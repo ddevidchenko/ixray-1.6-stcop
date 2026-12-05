@@ -99,6 +99,16 @@ bool WorkerProcess::BeginGameplay(const GameplayRequest& Request, u32 TimeoutMs)
 		BeginPacket(Request.Address, TimeoutMs, Header, {});
 }
 
+bool WorkerProcess::BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs) noexcept
+{
+	if (Key.Worker != Worker)
+	{
+		return false;
+	}
+	const auto Packet = EncodeMapGameplayRequest(Key, Inputs);
+	return Packet && BeginPacket(MapGameplayRequest{Key, static_cast<u8>(Inputs.size())}, TimeoutMs, Packet->Header, Packet->Payload());
+}
+
 bool WorkerProcess::BeginPacket(PendingRequest Request, u32 TimeoutMs, const Frame& Header, xr_span<const u8> Payload) noexcept
 {
 	if (Failed || Pending || !TimeoutMs)
@@ -162,6 +172,26 @@ GameplayExchangeProgress WorkerProcess::PollGameplay() noexcept
 	return {Status, Reply};
 }
 
+MapGameplayExchangeProgress WorkerProcess::PollMapGameplay() noexcept
+{
+	if (!Pending || !std::holds_alternative<MapGameplayRequest>(Pending->Request))
+	{
+		return {WorkerExchangeStatus::Failed, {}};
+	}
+	const auto Status = PollPacket();
+	if (Status != WorkerExchangeStatus::Completed)
+	{
+		return {Status, {}};
+	}
+	auto Reply = DecodeMapGameplayReply(Pending->ReplyHeader, std::get<MapGameplayRequest>(Pending->Request), *Pending->ReplyPayload);
+	if (!Reply)
+	{
+		return {FailExchange(), {}};
+	}
+	Pending.reset();
+	return {Status, std::move(Reply)};
+}
+
 WorkerExchangeStatus WorkerProcess::PollPacket() noexcept
 {
 	auto& Work = *Pending;
@@ -219,9 +249,13 @@ WorkerExchangeStatus WorkerProcess::PollPacket() noexcept
 				Size = SnapshotSize(Work.ReplyHeader);
 			}
 		}
+		else if (const auto* Address = std::get_if<GameplayAddress>(&Work.Request))
+		{
+			Size = GameplayReplySize(Work.ReplyHeader, *Address);
+		}
 		else
 		{
-			Size = GameplayReplySize(Work.ReplyHeader, std::get<GameplayAddress>(Work.Request));
+			Size = MapGameplayReplySize(Work.ReplyHeader, std::get<MapGameplayRequest>(Work.Request));
 		}
 		if (!Size)
 		{

@@ -59,4 +59,13 @@ using ActorSnapshotPayload = xr_array<u8, ActorSnapshotSize>;
 [[nodiscard]] std::optional<u16> GameplayReplySize(const Frame&, const GameplayAddress&) noexcept;
 [[nodiscard]] std::optional<GameplayReply> DecodeGameplayReply(const Frame&, const GameplayAddress&, xr_span<const u8>) noexcept;
 
+namespace Detail
+{
+inline constexpr std::size_t GameplayInputSize = 16;
+void WriteGameplayInput(const UserCommand&, xr_span<u8, GameplayInputSize>) noexcept;
+[[nodiscard]] std::optional<UserCommand> ReadGameplayInput(xr_span<const u8, GameplayInputSize>) noexcept;
+[[nodiscard]] u8 ActorSnapshotFlags(const ActorSnapshot&) noexcept;
+[[nodiscard]] std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const u8>) noexcept;
+}
+
 }

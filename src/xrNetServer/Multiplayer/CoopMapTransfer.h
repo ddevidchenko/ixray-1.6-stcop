@@ -78,6 +78,7 @@ public:
 	[[nodiscard]] std::optional<WorkerApplication> Preview(const WorkerCommand& Command, u64 FrozenSnapshot = 0) const noexcept;
 	[[nodiscard]] std::optional<WorkerApplication> Apply(const WorkerCommand& Command, u64 FrozenSnapshot = 0) noexcept;
 	[[nodiscard]] bool CanSimulate(const MapLease& Lease) const noexcept;
+	[[nodiscard]] std::optional<MapLease> ActiveLease() const noexcept { return Active ? std::optional(Active->Lease) : std::nullopt; }
 
 private:
 	TransferSubject Subject;

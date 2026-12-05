@@ -92,12 +92,11 @@ bool CheckListener(const char* Executable)
 	}
 
 	constexpr MapWorker GameplayIdentity{1, 1};
-	constexpr GameplayAddress Read{Activation.Subject, {GameplayIdentity, 2}, {7, 5, Activation.Subject.Life}, 0, 1,
-		GameplayOperation::ReadActor};
+	constexpr MapGameplayKey Read{Activation.Subject.World, GameplayIdentity, 1};
 	WorkerProcess GameplayWorker(GameplayIdentity, Args, 100);
 	if (!Expect("a slow gameplay snapshot does not wait in the coordinator pump",
-		GameplayWorker.Pid() && GameplayWorker.BeginGameplay({Read}, 15000) &&
-		GameplayWorker.PollGameplay().Status == WorkerExchangeStatus::Pending))
+		GameplayWorker.Pid() && GameplayWorker.BeginMapGameplay(Read, {}, 15000) &&
+		GameplayWorker.PollMapGameplay().Status == WorkerExchangeStatus::Pending))
 	{
 		return false;
 	}
@@ -106,7 +105,7 @@ bool CheckListener(const char* Executable)
 	if (!Expect("two direct-IP peers can reach connected on the same socket while transfer and gameplay requests are pending",
 		Connect(Runtime, A, Address) && Connect(Runtime, B, Address) && Until(5000, [&] {
 			return Listener.Poll() && Worker.PollExchange().Status == WorkerExchangeStatus::Pending &&
-				GameplayWorker.PollGameplay().Status == WorkerExchangeStatus::Pending &&
+				GameplayWorker.PollMapGameplay().Status == WorkerExchangeStatus::Pending &&
 				Connected(A) && Connected(B) && Listener.Peers().size() == 2;
 		})))
 	{
@@ -127,7 +126,7 @@ bool CheckListener(const char* Executable)
 		Worker.PollExchange().Status == WorkerExchangeStatus::Pending);
 	GameplayWorker.RequestStop();
 	Passed &= Expect("shutdown cancels the gameplay request",
-		GameplayWorker.PollGameplay().Status == WorkerExchangeStatus::Failed && GameplayWorker.ForceStop(2000).has_value());
+		GameplayWorker.PollMapGameplay().Status == WorkerExchangeStatus::Failed && GameplayWorker.ForceStop(2000).has_value());
 	Worker.RequestStop();
 	Passed &= Expect("worker shutdown cancels the outstanding exchange without waiting for its deadline",
 		Worker.PollExchange().Status == WorkerExchangeStatus::Failed && Worker.ForceStop(2000).has_value());

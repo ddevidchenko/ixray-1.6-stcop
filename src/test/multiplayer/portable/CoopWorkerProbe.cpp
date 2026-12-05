@@ -13,6 +13,7 @@
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cstdio>
@@ -300,6 +301,112 @@ void CheckGameplayProcess(const char* Program)
 	}
 }
 
+constexpr MapGameplayKey MapProcessKey{Traveller.World, {0, 1}, 81};
+
+xr_array<MapGameplayInput, MaxWorkerSurvivors> MapProcessInputs()
+{
+	xr_array<MapGameplayInput, MaxWorkerSurvivors> Inputs;
+	for (u8 Index = 0; Index < Inputs.size(); ++Index)
+	{
+		Inputs[Index] = {{100u + Index, 6, {Index, 4, 1}}, 1, {Index, 0, 127, 0, 0, 0, 0}};
+	}
+	return Inputs;
+}
+
+int MapGameplayFixture(xr_string_view Mode)
+{
+	Require(CoopWorkerStdio::UseBinaryStreams(), "could not set map gameplay fixture binary streams");
+	const auto Read = [](xr_span<u8> Part) { return std::fread(Part.data(), 1, Part.size(), stdin); };
+	const auto Header = ReadFrame(Read);
+	const auto Request = Header ? DecodeMapGameplayRequest(*Header) : std::nullopt;
+	Require(Request && Request->Key == MapProcessKey && Request->InputCount == MaxWorkerSurvivors,
+		"unexpected map gameplay fixture header");
+	xr_array<u8, MaxMapGameplayInputBytes> Payload;
+	const auto Inputs = ReadExact(Payload, Read) ? DecodeMapGameplayInputs(*Request, Payload) : std::nullopt;
+	Require(Inputs == MapProcessInputs(), "the batch fixture did not receive all input records");
+	if (Mode == "--map-gameplay-stalled")
+	{
+		SDL_Delay(5000);
+		return 0;
+	}
+	MapGameplayReply Reply{MapProcessKey, MapGameplayCapture{47, u16(-1), MaxWorkerSurvivors}};
+	if (Mode == "--map-gameplay-mismatch")
+	{
+		++Reply.Key.RequestId;
+	}
+	for (std::size_t Index = 0; Index < Inputs->size(); ++Index)
+	{
+		const auto& Input = (*Inputs)[Index];
+		Reply.Capture->Roster[Index] = {Input.Actor, {.Tick = 47, .Position = {static_cast<f32>(Index), 0, 0},
+			.LastAppliedInput = Input.Command.Sequence, .Alive = true}};
+	}
+	const auto Packet = EncodeMapGameplayReply(Reply);
+	Require(Packet.has_value(), "map gameplay fixture could not encode its reply");
+	const auto Write = [](xr_span<const u8> Bytes) {
+		Require(std::fwrite(Bytes.data(), 1, Bytes.size(), stdout) == Bytes.size() && std::fflush(stdout) == 0,
+			"could not return map gameplay fixture reply");
+	};
+	Write(xr_span(Packet->Header).first(15));
+	SDL_Delay(100);
+	Write(xr_span(Packet->Header).subspan(15));
+	Write(Packet->Payload().first(139));
+	SDL_Delay(100);
+	if (Mode != "--map-gameplay-truncated")
+	{
+		Write(Packet->Payload().subspan(139));
+	}
+	return 0;
+}
+
+void CheckMapGameplayProcess(const char* Program)
+{
+	for (const xr_string_view Mode : {"--map-gameplay-fragments", "--map-gameplay-mismatch",
+		"--map-gameplay-truncated", "--map-gameplay-stalled"})
+	{
+		const char* Args[]{Program, Mode.data(), nullptr};
+		WorkerProcess Process(MapProcessKey.Worker, Args, 0);
+		const auto Inputs = MapProcessInputs();
+		auto WrongWorker = MapProcessKey;
+		++WrongWorker.Worker.Incarnation;
+		Require(!Process.BeginMapGameplay(WrongWorker, Inputs, 5000) && !Process.BeginMapGameplay(MapProcessKey, Inputs, 0),
+			"invalid map scope or deadline opened a batch");
+		Require(Process.BeginMapGameplay(MapProcessKey, Inputs, Mode == "--map-gameplay-stalled" ? 150 : 5000),
+			"could not begin map gameplay exchange");
+		const WorkerCommand Transfer{Traveller, 0, WorkerOperation::Activate, ProcessAddress.Lease, 0, 1};
+		Require(!Process.BeginExchange(Transfer, 5000) && !Process.BeginGameplay({ProcessAddress}, 5000) &&
+			!Process.BeginMapGameplay(MapProcessKey, {}, 5000), "the three request types must share one in-flight slot");
+		Require(Process.PollExchange().Status == WorkerExchangeStatus::Failed &&
+			Process.PollGameplay().Status == WorkerExchangeStatus::Failed && Process.IsOpen(),
+			"polling the wrong type interfered with a map exchange");
+		u32 PendingPolls = 0;
+		for (;;)
+		{
+			const auto Progress = Process.PollMapGameplay();
+			if (Progress.Status == WorkerExchangeStatus::Pending)
+			{
+				++PendingPolls;
+				SDL_Delay(1);
+				continue;
+			}
+			Require(PendingPolls > 1, "the owner did not retain control while waiting for the map worker");
+			if (Mode == "--map-gameplay-fragments")
+			{
+				Require(Progress.Status == WorkerExchangeStatus::Completed && Progress.Result &&
+					Progress.Result->Key == MapProcessKey && Progress.Result->Capture &&
+					Progress.Result->Capture->Count == MaxWorkerSurvivors && Progress.Result->Capture->Tick == 47 &&
+					Progress.Result->Capture->Roster.back().State.LastAppliedInput == MaxWorkerSurvivors - 1,
+					"fragmented maximum-size map capture did not complete");
+			}
+			else
+			{
+				Require(Progress.Status == WorkerExchangeStatus::Failed && !Progress.Result && !Process.IsOpen(),
+					"truncated, mismatched or stalled map reply failed to retire the pipe");
+			}
+			break;
+		}
+	}
+}
+
 struct MapInput
 {
 	std::string Directory;
@@ -489,6 +596,86 @@ public:
 			std::printf("COOP-003 native gameplay phase=verified actor=%zu body=%u generation=%u tick=%u pid=%llu\n",
 				Index, static_cast<unsigned>(Bodies[Index].Body.ObjectId), Bodies[Index].Body.Generation, Neutral.Tick, Pid(Worker));
 		}
+		const auto Batch = [&](xr_span<const MapGameplayInput> Inputs) {
+			const MapGameplayKey Key{Traveller.World, Worker.Identity(), ++RequestId};
+			Require(Worker.BeginMapGameplay(Key, Inputs, ExchangeDeadlineMs), "could not begin native map gameplay exchange");
+			for (;;)
+			{
+				auto Progress = Worker.PollMapGameplay();
+				if (Progress.Status != WorkerExchangeStatus::Pending)
+				{
+					Require(Progress.Status == WorkerExchangeStatus::Completed && Progress.Result && Progress.Result->Capture,
+						"native map gameplay exchange failed");
+					return *Progress.Result->Capture;
+				}
+				SDL_Delay(1);
+			}
+		};
+		const auto PoseOf = [](const MapGameplayCapture& Capture, const GameplayAddress& Address) {
+			const MapActor Identity{Address.Subject.Profile, Address.Lease.Generation, Address.Body};
+			const auto Actors = Capture.Actors();
+			const auto Found = std::ranges::find(Actors, Identity, &MapActorSample::Actor);
+			Require(Found != Actors.end() && Found->State.Alive && Found->State.Tick == Capture.Tick,
+				"native map capture did not contain the body on the shared tick");
+			return Found->State;
+		};
+		const auto StartMap = Batch({});
+		Require(StartMap.Count == 2 && !StartMap.StagedInputs, "native map baseline needs exactly the two survivors");
+		const ActorSnapshot Origins[]{PoseOf(StartMap, Bodies[0]), PoseOf(StartMap, Bodies[1])};
+		MapGameplayInput Inputs[2];
+		// Move back toward the original spawn points after the single-body checks.
+		constexpr f32 UnitsPerRadian = 65536.f / (2.f * std::numbers::pi_v<f32>);
+		for (u32 Index = 0; Index < 2; ++Index)
+		{
+			const auto& Body = Bodies[Index];
+			const auto Turn = static_cast<u16>(std::lround((Yaws[Index] + std::numbers::pi_v<f32>) * UnitsPerRadian));
+			Inputs[Index] = {{Body.Subject.Profile, Body.Lease.Generation, Body.Body}, Body.ConnectionEpoch,
+				{1000u * (Index + 1), 0, 127, 0, Turn, static_cast<s16>(Index ? -2048 : 2048), 0}};
+		}
+		const u64 BatchDeadline = SDL_GetTicks() + 4000;
+		u32 PreviousTick = StartMap.Tick;
+		u32 BothMoved = 0;
+		for (;;)
+		{
+			Require(SDL_GetTicks() < BatchDeadline, "batched commands did not move both worker-owned actors");
+			const auto Current = Batch(Inputs);
+			Require(Current.Count == 2 && Current.StagedInputs == 3 && IsSequenceNewer(Current.Tick, PreviousTick),
+				"native map capture did not acknowledge both commands on a new shared tick");
+			PreviousTick = Current.Tick;
+			bool Moved[2]{};
+			for (u32 Index = 0; Index < 2; ++Index)
+			{
+				const auto Pose = PoseOf(Current, Bodies[Index]);
+				Require(Pose.LastAppliedInput == Inputs[Index].Command.Sequence &&
+					std::abs(Pose.Pitch - Inputs[Index].Command.Pitch / UnitsPerRadian) < .01f,
+					"native map capture did not reflect the batch applied to the correct actor");
+				Moved[Index] = Distance(Origins[Index], Pose) > .20f;
+			}
+			if (Moved[0] && Moved[1])
+			{
+				BothMoved = Current.Tick;
+				break;
+			}
+			++Inputs[0].Command.Sequence;
+			++Inputs[1].Command.Sequence;
+			SDL_Delay(15);
+		}
+		++Inputs[0].ConnectionEpoch;
+		++Inputs[1].Command.Sequence;
+		const auto Mixed = Batch(Inputs);
+		Require(Mixed.StagedInputs == 2 && PoseOf(Mixed, Bodies[0]).LastAppliedInput == Inputs[0].Command.Sequence &&
+			PoseOf(Mixed, Bodies[1]).LastAppliedInput == Inputs[1].Command.Sequence,
+			"a stale epoch interfered with another actor's valid input");
+		Require(!Batch(Inputs).StagedInputs, "a replayed batch renewed an input");
+		const WorkerCommand Fence{Bodies[0].Subject, 1, WorkerOperation::Fence, Bodies[0].Lease, 0, 0};
+		const auto Fenced = Worker.Exchange(Fence, ExchangeDeadlineMs);
+		const auto Remaining = Batch({});
+		Require(Fenced && Fenced->Reply.Accepted && Remaining.Count == 1 && IsSequenceNewer(Remaining.Tick, BothMoved),
+			"the post-fence roster did not fall to one survivor");
+		(void)PoseOf(Remaining, Bodies[1]);
+		std::printf("COOP-003 native map gameplay phase=verified tick=%u first=%u second=%u remaining_tick=%u pid=%llu\n",
+			BothMoved, static_cast<unsigned>(Bodies[0].Body.ObjectId), static_cast<unsigned>(Bodies[1].Body.ObjectId),
+			Remaining.Tick, Pid(Worker));
 		Require(Worker.Stop() == 0, "native gameplay worker did not stop cleanly");
 	}
 
@@ -822,12 +1009,23 @@ int main(int Count, char** Args)
 		{
 			return GameplayFixture(Mode);
 		}
-		if (Count == 2 && Mode == "--synthetic-gameplay")
+		if (Count == 2 && Mode.starts_with("--map-gameplay-"))
+		{
+			return MapGameplayFixture(Mode);
+		}
+		if (Count == 2 && (Mode == "--synthetic-gameplay" || Mode == "--synthetic-map-gameplay"))
 		{
 			Require(SDL_Init(0), "unable to initialize the process runtime");
 			const struct GameplaySdlGuard { ~GameplaySdlGuard() { SDL_Quit(); } } Sdl;
 			const auto Program = fs::absolute(Utf8Path(Args[0])).u8string();
-			CheckGameplayProcess(reinterpret_cast<const char*>(Program.c_str()));
+			if (Mode == "--synthetic-map-gameplay")
+			{
+				CheckMapGameplayProcess(reinterpret_cast<const char*>(Program.c_str()));
+			}
+			else
+			{
+				CheckGameplayProcess(reinterpret_cast<const char*>(Program.c_str()));
+			}
 			return 0;
 		}
 		const bool NativeJournal = Count == 7 && Mode == "--native-journal";

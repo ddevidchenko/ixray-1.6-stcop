@@ -156,6 +156,8 @@ $GameplayLog = @'
 COOP-003 native gameplay phase=verified actor=0 body=4 generation=11 tick=62 pid=50
 COOP-003 native gameplay phase=verified actor=1 body=5 generation=12 tick=75 pid=50
 '@
+$MapGameplayRecord = 'COOP-003 native map gameplay phase=verified tick=85 first=4 second=5 remaining_tick=97 pid=50'
+$GameplayLog += "`n$MapGameplayRecord"
 $GameplayWorkerLog = 'COOP-003 map worker ready: map=mp_coop_source clients=0'
 $GameplayEvidence = Get-CoopGameplayEvidence $GameplayLog $GameplayWorkerLog $NativeMaps[0]
 Assert-Result ($GameplayEvidence.status -ceq 'ready' -and $GameplayEvidence.actors.Count -eq 2) 'The gameplay checkpoint proves two different live bodies answered on one clientless worker.'
@@ -167,6 +169,17 @@ foreach ($Bad in @(
     Assert-Result ((Get-CoopGameplayEvidence $Bad $GameplayWorkerLog $NativeMaps[0]).status -ceq 'failed') 'Duplicate actor, tick or mismatched process evidence cannot pass.'
 }
 Assert-Result ((Get-CoopGameplayEvidence $GameplayLog ($GameplayWorkerLog.Replace('clients=0', 'clients=1')) $NativeMaps[0]).status -ceq 'failed') 'The worker log must prove clientless startup.'
+Assert-Result ($GameplayEvidence.Contains('mapCapture') -and $GameplayEvidence.mapCapture.tick -eq 85 -and $GameplayEvidence.mapCapture.remainingTick -eq 97) 'The checkpoint retains the shared tick and the first post-fence roster evidence.'
+foreach ($BadBatch in @(
+    $GameplayLog.Replace($MapGameplayRecord, ''),
+    $GameplayLog.Replace('first=4 second=5', 'first=4 second=6'),
+    $GameplayLog.Replace('remaining_tick=97', 'remaining_tick=85'),
+    $GameplayLog.Replace('tick=85 first=', 'tick=75 first='),
+    $GameplayLog.Replace('remaining_tick=97 pid=50', 'remaining_tick=97 pid=51')
+)) {
+    Assert-Result ((Get-CoopGameplayEvidence $BadBatch $GameplayWorkerLog $NativeMaps[0]).status -ceq 'failed') 'Missing, stale or mismatched map capture evidence cannot pass.'
+}
+
 
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {

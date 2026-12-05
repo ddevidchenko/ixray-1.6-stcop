@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CoopWorkerGameplay.h"
+#include "CoopWorkerMapGameplay.h"
 
 #include <variant>
 
@@ -23,6 +23,12 @@ struct GameplayExchangeProgress
 	std::optional<GameplayReply> Result;
 };
 
+struct MapGameplayExchangeProgress
+{
+	WorkerExchangeStatus Status;
+	std::optional<MapGameplayReply> Result;
+};
+
 // An owned child and its anonymous stdin/stdout pipes. Call on the serialized coordinator lane.
 class WorkerProcess
 {
@@ -43,11 +49,13 @@ public:
 	[[nodiscard]] WorkerExchangeProgress PollExchange() noexcept;
 	[[nodiscard]] bool BeginGameplay(const GameplayRequest&, u32 TimeoutMs) noexcept;
 	[[nodiscard]] GameplayExchangeProgress PollGameplay() noexcept;
+	[[nodiscard]] bool BeginMapGameplay(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, u32 TimeoutMs) noexcept;
+	[[nodiscard]] MapGameplayExchangeProgress PollMapGameplay() noexcept;
 	[[nodiscard]] std::optional<int> PollExit() noexcept { return WaitForExit(0); }
 	[[nodiscard]] std::optional<int> ForceStop(u32 TimeoutMs) noexcept;
 
 private:
-	using PendingRequest = std::variant<WorkerCommand, GameplayAddress>;
+	using PendingRequest = std::variant<WorkerCommand, GameplayAddress, MapGameplayRequest>;
 
 	struct PendingExchange
 	{

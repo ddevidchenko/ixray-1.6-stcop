@@ -137,6 +137,7 @@ private:
 		std::optional<Multiplayer::EntityRef> BodyFor(const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
 		bool ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
+		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 		void AdvanceTick() noexcept { ++Tick; }
 
 	private:

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "CoopWorkerGameplay.h"
+#include "CoopWorkerMapGameplay.h"
 
 #include <algorithm>
 
@@ -71,6 +71,7 @@ public:
 	virtual bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept = 0;
 	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
 	virtual std::optional<EntityRef> BodyFor(const WorkerCommand&) noexcept { return {}; }
+	virtual std::optional<u32> CompletedGameplayTick() const noexcept { return {}; }
 	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
 };
 
@@ -110,7 +111,85 @@ private:
 		xr_span<const u8> Payload;
 	};
 
-	// Partial headers and payloads stay private until the complete message is ready.
+	struct PendingMapCapture
+	{
+		MapGameplayKey Key;
+		u32 StagedAt;
+		u16 StagedInputs;
+	};
+
+	template <class ReadSome>
+	PipeStatus ReadSegment(xr_span<u8> Destination, ReadSome& Read) noexcept
+	{
+		const auto Pending = Destination.subspan(Received);
+		const auto Result = Read(Pending);
+		if (Result.Status == PipeStatus::Closed && !Result.Count && !Received)
+		{
+			return PipeStatus::Closed;
+		}
+		if (Result.Status == PipeStatus::Idle && !Result.Count)
+		{
+			return PipeStatus::Idle;
+		}
+		if (Result.Status != PipeStatus::Data || !Result.Count || Result.Count > Pending.size())
+		{
+			return PipeStatus::Error;
+		}
+		Received += Result.Count;
+		if (Received < Destination.size())
+		{
+			return PipeStatus::Idle;
+		}
+		Received = 0;
+		return PipeStatus::Data;
+	}
+
+	template <class WriteFrame>
+	WorkerPoll WriteMapReply(const MapGameplayReply& Reply, WriteFrame& Write) noexcept
+	{
+		const auto Packet = EncodeMapGameplayReply(Reply);
+		if (!Packet || !Write(Packet->Header, Packet->Payload()))
+		{
+			return Terminal.emplace(WorkerPoll::Failed);
+		}
+		return WorkerPoll::Replied;
+	}
+
+	template <class ReadSome, class WriteFrame>
+	WorkerPoll ReadMapInputs(ReadSome& Read, WriteFrame& Write, IWorkerSurvivors* Backend) noexcept
+	{
+		const auto Request = *PendingMapRequest;
+		const auto Bytes = xr_span(MapInputs).first(Request.InputCount * MapGameplayInputSize);
+		if (!Bytes.empty())
+		{
+			const auto Status = ReadSegment(Bytes, Read);
+			if (Status == PipeStatus::Idle)
+			{
+				return WorkerPoll::Waiting;
+			}
+			if (Status != PipeStatus::Data)
+			{
+				return Terminal.emplace(WorkerPoll::Failed);
+			}
+		}
+		PendingMapRequest.reset();
+		const auto Inputs = DecodeMapGameplayInputs(Request, Bytes);
+		if (!Inputs)
+		{
+			return Terminal.emplace(WorkerPoll::Failed);
+		}
+		const auto Tick = Backend ? Backend->CompletedGameplayTick() : std::nullopt;
+		if (!Tick || (World && *World != Request.Key.World) || Request.Key.Worker != Identity)
+		{
+			return WriteMapReply({Request.Key}, Write);
+		}
+		const auto Staged = StageMapInputs(Request.Key, xr_span(*Inputs).first(Request.InputCount), *Backend);
+		PendingCapture.emplace(PendingMapCapture{Request.Key, *Tick, Staged});
+		return WorkerPoll::Waiting;
+	}
+
+	// Requests are fully decoded before they reach the simulation. A map reply
+	// uses the next completed tick, even if the request contains zero inputs.
 	template <class ReadSome, class WriteFrame>
 	[[nodiscard]] WorkerPoll PollImpl(u32 ArrivalNodes, ReadSome Read, WriteFrame Write, IWorkerSurvivors* Backend) noexcept
 	{
@@ -118,30 +197,42 @@ private:
 		{
 			return *Terminal;
 		}
-		const auto Destination = PendingCommand ? xr_span<u8>(Payload) : xr_span<u8>(Input);
-		auto Pending = Destination.subspan(Received);
-		const auto Result = Read(Pending);
-		if (Result.Status == PipeStatus::Closed && !Result.Count && !Received && !PendingCommand)
+		if (PendingCapture)
+		{
+			const auto Tick = Backend ? Backend->CompletedGameplayTick() : std::nullopt;
+			if (Tick == PendingCapture->StagedAt)
+			{
+				return WorkerPoll::Waiting;
+			}
+			const auto Reply = Tick ? CaptureMap(*PendingCapture, *Tick, *Backend) : std::nullopt;
+			PendingCapture.reset();
+			return Reply ? WriteMapReply(*Reply, Write) : Terminal.emplace(WorkerPoll::Failed);
+		}
+		if (PendingMapRequest)
+		{
+			return ReadMapInputs(Read, Write, Backend);
+		}
+		const auto Status = ReadSegment(PendingCommand ? xr_span<u8>(Payload) : xr_span<u8>(Input), Read);
+		if (Status == PipeStatus::Closed && !PendingCommand)
 		{
 			return Terminal.emplace(WorkerPoll::Closed);
 		}
-		if (Result.Status == PipeStatus::Idle && !Result.Count)
+		if (Status == PipeStatus::Idle)
 		{
 			return WorkerPoll::Waiting;
 		}
-		if (Result.Status != PipeStatus::Data || !Result.Count || Result.Count > Pending.size())
+		if (Status != PipeStatus::Data)
 		{
 			return Terminal.emplace(WorkerPoll::Failed);
 		}
-		Received += Result.Count;
-		if (Received < Destination.size())
-		{
-			return WorkerPoll::Waiting;
-		}
 
-		Received = 0;
 		if (!PendingCommand)
 		{
+			PendingMapRequest = DecodeMapGameplayRequest(Input);
+			if (PendingMapRequest)
+			{
+				return ReadMapInputs(Read, Write, Backend);
+			}
 			if (const auto Gameplay = DecodeGameplayRequest(Input))
 			{
 				const auto Reply = ApplyGameplay(*Gameplay, Backend);
@@ -184,13 +275,19 @@ private:
 
 	[[nodiscard]] GameplayReply ApplyGameplay(const GameplayRequest&, IWorkerSurvivors*) noexcept;
 
+	[[nodiscard]] u16 StageMapInputs(MapGameplayKey, xr_span<const MapGameplayInput>, IWorkerSurvivors&) noexcept;
+	[[nodiscard]] std::optional<MapGameplayReply> CaptureMap(const PendingMapCapture&, u32 Tick, IWorkerSurvivors&) noexcept;
+
 	MapWorker Identity;
 	std::optional<WorldIdentity> World;
-	xr_array<std::optional<Resident>, 16> Residents;
+	xr_array<std::optional<Resident>, MaxWorkerSurvivors> Residents;
 	std::optional<WorkerPoll> Terminal;
 	Frame Input{};
 	std::optional<WorkerCommand> PendingCommand;
 	SnapshotPayload Payload;
+	std::optional<MapGameplayRequest> PendingMapRequest;
+	std::optional<PendingMapCapture> PendingCapture;
+	xr_array<u8, MaxMapGameplayInputBytes> MapInputs;
 	std::size_t Received = 0;
 };
 }

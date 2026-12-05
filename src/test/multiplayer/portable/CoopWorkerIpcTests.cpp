@@ -559,6 +559,254 @@ bool CheckGameplayRouting()
 	return Passed;
 }
 
+bool CheckMapGameplayWire()
+{
+	using namespace Multiplayer;
+	const MapGameplayKey Key{Survivor.World, Swamps, 42};
+	xr_array<MapGameplayInput, MaxWorkerSurvivors + 1> Inputs{};
+	MapGameplayCapture Capture{7, u16(-1), MaxWorkerSurvivors};
+	for (u8 Index = 0; Index < MaxWorkerSurvivors; ++Index)
+	{
+		const MapActor Actor{100u + Index, 33, {Index, 123, 14}};
+		Inputs[Index] = {Actor, 5, {Index, 9, -127, 127, 42, -16384, PlayerHeldButtonMask}};
+		Capture.Roster[Index] = {Actor, {7, {1, 2, static_cast<f32>(Index)}, {4, 5, 6}, .5f, -.25f, Index, Index != 1}};
+	}
+	const auto Commands = xr_span(Inputs).first(MaxWorkerSurvivors);
+	const auto Request = EncodeMapGameplayRequest(Key, Commands);
+	const auto Response = EncodeMapGameplayReply({Key, Capture});
+	bool Passed = Expect("all 16 input commands and poses fit in one bounded request and reply",
+		Request && Request->Size == MaxMapGameplayInputBytes && Response && Response->Size == MaxMapGameplayReplyBytes);
+	if (!Request || !Response)
+	{
+		return false;
+	}
+	const auto Header = DecodeMapGameplayRequest(Request->Header);
+	const auto Accepted = Header ? DecodeMapGameplayInputs(*Header, Request->Payload()) : std::nullopt;
+	const auto Result = Header ? DecodeMapGameplayReply(Response->Header, *Header, Response->Payload()) : std::nullopt;
+	Passed &= Expect("the complete map identity, every input and the shared capture tick survive the wire",
+		Header && Header->Key == Key && Header->InputCount == MaxWorkerSurvivors &&
+		Accepted && std::ranges::equal(*Accepted, Commands) && Result && Result->Capture &&
+		Result->Capture->Tick == 7 && Result->Capture->StagedInputs == u16(-1) &&
+		std::ranges::equal(Result->Capture->Actors(), Capture.Actors()));
+	if (!Header)
+	{
+		return false;
+	}
+	Passed &= Expect("input count, payload length, pending identity and staged mask are bounded",
+		!EncodeMapGameplayRequest(Key, Inputs) &&
+		!DecodeMapGameplayInputs(*Header, Request->Payload().first(Request->Size - 1)) &&
+		!DecodeMapGameplayReply(Response->Header, *Header, Response->Payload().first(Response->Size - 1)) &&
+		!MapGameplayReplySize(Response->Header, {{Key.World, Key.Worker, Key.RequestId + 1}, Header->InputCount}) &&
+		!MapGameplayReplySize(Response->Header, {Key, 15}));
+	auto WrongHeader = Request->Header;
+	WrongHeader[7] = MaxWorkerSurvivors + 1;
+	auto Duplicate = *Request;
+	std::ranges::copy(Request->Payload().first(MapGameplayInputSize), Duplicate.Bytes.begin() + MapGameplayInputSize);
+	Passed &= Expect("corrupt counts and duplicate commands for the same survivor are rejected",
+		!DecodeMapGameplayRequest(WrongHeader) && !DecodeMapGameplayInputs(*Header, Duplicate.Payload()));
+	auto Mixed = Capture;
+	++Mixed.Roster[1].State.Tick;
+	auto NonFinite = Capture;
+	NonFinite.Roster[1].State.Position[0] = std::numeric_limits<f32>::quiet_NaN();
+	const auto BadSample = EncodeMapGameplayReply({Key, NonFinite});
+	Passed &= Expect("mixed ticks and non-finite poses cannot form a map capture",
+		!EncodeMapGameplayReply({Key, Mixed}) &&
+		(!BadSample || !DecodeMapGameplayReply(BadSample->Header, *Header, BadSample->Payload())));
+	const auto Empty = EncodeMapGameplayReply({Key, MapGameplayCapture{0}});
+	const auto Rejection = EncodeMapGameplayReply({Key, {}});
+	const auto EmptyCapture = Empty ? DecodeMapGameplayReply(Empty->Header, {Key, 0}, Empty->Payload()) : std::nullopt;
+	const auto Rejected = Rejection ? DecodeMapGameplayReply(Rejection->Header, {Key, 0}, Rejection->Payload()) : std::nullopt;
+	Passed &= Expect("an empty capture at tick zero differs from a rejected request",
+		EmptyCapture && EmptyCapture->Capture && EmptyCapture->Capture->Actors().empty() && Rejected && !Rejected->Capture);
+	return Passed;
+}
+
+class MapGameplayBackend final : public IWorkerSurvivors
+{
+public:
+	std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
+	bool Restore(const WorkerCommand& Command, xr_span<const u8>) noexcept override
+	{
+		Inputs[Command.Subject.Profile - 1] = {};
+		return true;
+	}
+	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override { return SnapshotPayload{1}; }
+	std::optional<Multiplayer::EntityRef> BodyFor(const WorkerCommand& Command) noexcept override
+	{
+		return Multiplayer::EntityRef{static_cast<u16>(Command.Subject.Profile), static_cast<u32>(Command.Lease.Generation), Command.Subject.Life};
+	}
+	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
+	{
+		const auto& Address = Request.Address;
+		auto& Lane = Inputs[Address.Subject.Profile - 1];
+		switch (Address.Operation)
+		{
+		case GameplayOperation::BindInput: return Address.Subject.Profile != DeadProfile && Lane.Bind(Address.ConnectionEpoch);
+		case GameplayOperation::SubmitInput:
+			++StageCalls;
+			return Address.Subject.Profile != DeadProfile && Lane.Stage(Address.ConnectionEpoch, Request.Input, Tick);
+		case GameplayOperation::ReadActor:
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {static_cast<f32>(Address.Body.ObjectId), 0, 0},
+				.LastAppliedInput = Lane.LastApplied(), .Alive = Address.Subject.Profile != DeadProfile};
+			return true;
+		}
+		return false;
+	}
+	void Advance()
+	{
+		++Tick;
+		for (auto& Lane : Inputs)
+		{
+			(void)Lane.Consume(Tick);
+		}
+	}
+	xr_array<WorkerInputState, MaxWorkerSurvivors> Inputs;
+	u32 Tick = u32(-1);
+	u32 StageCalls = 0;
+	u64 DeadProfile = 0;
+};
+
+bool CheckMapGameplayRouting()
+{
+	using namespace Multiplayer;
+	const SnapshotPayload Seed{1};
+	MapGameplayBackend Backend;
+	WorkerEndpoint Endpoint(Swamps);
+	Frame Receipt{};
+	SnapshotPayload Payload;
+	std::size_t Offset = 0;
+	const auto Poll = [&](const Frame& Header, xr_span<const u8> Body, std::size_t Limit) {
+		return Endpoint.Poll(83, [&](xr_span<u8> Output) {
+			const auto Segment = Offset < FrameSize ? xr_span<const u8>(Header).subspan(Offset) : Body.subspan(Offset - FrameSize);
+			const auto Count = std::min({Output.size(), Segment.size(), Limit});
+			std::ranges::copy(Segment.first(Count), Output.begin());
+			Offset += Count;
+			return Count ? PipeRead{PipeStatus::Data, Count} : PipeRead{PipeStatus::Idle};
+		}, [&](const Frame& Reply, xr_span<const u8> Bytes) {
+			Receipt = Reply;
+			Payload.assign(Bytes.begin(), Bytes.end());
+			return true;
+		}, Backend);
+	};
+	const auto Send = [&](const Frame& Header, xr_span<const u8> Body = {}) {
+		Offset = 0;
+		const auto First = Poll(Header, Body, FrameSize);
+		return First == WorkerPoll::Waiting ? Poll(Header, Body, Body.size()) : First;
+	};
+	const auto Grant = [&](u32 Profile, u64 Generation = 1) {
+		return WorkerCommand{{Survivor.World, Profile, 1}, 0, WorkerOperation::Activate, {Swamps, Generation}, 0, 1};
+	};
+	const auto Bind = [&](const WorkerCommand& Activation, u32 Epoch) {
+		const GameplayAddress Address{Activation.Subject, Activation.Lease, *Backend.BodyFor(Activation), Epoch, 1, GameplayOperation::BindInput};
+		return Send(EncodeGameplayRequest({Address})) == WorkerPoll::Replied &&
+			DecodeGameplayReply(Receipt, Address, Payload) == GameplayReply{Address, true};
+	};
+	bool Passed = true;
+	xr_array<MapGameplayInput, MaxWorkerSurvivors> Inputs{};
+	for (u32 Profile = 1; Profile <= MaxWorkerSurvivors; ++Profile)
+	{
+		const auto Activation = Grant(Profile);
+		Passed &= Expect("the full map roster can activate", Send(EncodeCommand(Activation, 1), Seed) == WorkerPoll::Replied &&
+			Bind(Activation, Profile));
+		Inputs[Profile - 1] = {{Profile, 1, *Backend.BodyFor(Activation)}, Profile, {Profile - 1, 0, 127, 0, 0, 0, 0}};
+	}
+	const MapGameplayKey Key{Survivor.World, Swamps, 12};
+	for (const MapGameplayKey Stale : {
+		MapGameplayKey{{Key.World.ServerSession, Key.World.WorldEpoch + 1}, Key.Worker, 11},
+		MapGameplayKey{Key.World, {Key.Worker.Map, Key.Worker.Incarnation + 1}, 11}})
+	{
+		const auto Packet = EncodeMapGameplayRequest(Stale, xr_span(Inputs).first(1));
+		const auto Rejection = Packet && Send(Packet->Header, Packet->Payload()) == WorkerPoll::Replied
+			? DecodeMapGameplayReply(Receipt, {Stale, 1}, Payload) : std::nullopt;
+		Passed &= Expect("a request for a stale worker incarnation or world gets no input or roster access",
+			Rejection && !Rejection->Capture && Backend.StageCalls == 0);
+	}
+	const auto Batch = EncodeMapGameplayRequest(Key, Inputs);
+	if (!Expect("encode a full gameplay exchange", Batch.has_value()))
+	{
+		return false;
+	}
+	Offset = 0;
+	Passed &= Expect("neither a partial header nor a partial input list stages movement",
+		Poll(Batch->Header, Batch->Payload(), 17) == WorkerPoll::Waiting && Backend.StageCalls == 0);
+	for (u32 PollIndex = 0; PollIndex < 7; ++PollIndex)
+	{
+		Passed &= Poll(Batch->Header, Batch->Payload(), 17) == WorkerPoll::Waiting;
+	}
+	Passed &= Expect("the partial body still has no effect", Backend.StageCalls == 0);
+	Passed &= Expect("the finished batch stages once and waits for a new worker tick",
+		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting &&
+		Backend.StageCalls == MaxWorkerSurvivors && !Backend.Inputs[0].LastApplied() &&
+		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting);
+	Backend.Advance();
+	Passed &= Expect("the tick after input staging completes the reply, including tick wrap",
+		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+	auto Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
+	Passed &= Expect("the capture contains every actor at tick zero with its own applied serial",
+		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors && Reply->Capture->StagedInputs == u16(-1) &&
+		std::ranges::all_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) {
+			return Actor.State.Tick == 0 && Actor.State.LastAppliedInput == Actor.Actor.Profile - 1;
+		}));
+	const auto First = Grant(1);
+	const WorkerCommand Fence{First.Subject, 2, WorkerOperation::Fence, First.Lease, 0, 0};
+	Passed &= Expect("an active survivor can fence between batches", Send(EncodeCommand(Fence)) == WorkerPoll::Replied);
+	const auto Regrant = Grant(1, 2);
+	Passed &= Expect("the object ID can be reused by an actor with a newer body generation",
+		Send(EncodeCommand(Regrant, 1), Seed) == WorkerPoll::Replied);
+	Inputs[0].Actor.LeaseGeneration = 2; // The lease has changed, but this command carries the previous body.
+	++Inputs[1].ConnectionEpoch;
+	Inputs[2].Actor.LeaseGeneration = 2;
+	--Inputs[3].Command.Sequence;
+	++Inputs.back().Command.Sequence;
+	Backend.DeadProfile = 7;
+	++Inputs[6].Command.Sequence;
+	const auto Mixed = EncodeMapGameplayRequest(Key, Inputs);
+	if (!Mixed)
+	{
+		return false;
+	}
+	Passed &= Expect("a mix of valid, duplicate, stale and out-of-order inputs still stages valid movement",
+		Send(Mixed->Header, Mixed->Payload()) == WorkerPoll::Waiting);
+	Backend.Advance();
+	Passed &= Expect("the mixed batch replies at the next tick",
+		Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+	Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
+	Passed &= Expect("stale entries cannot suppress valid input or make the roster omit the new body",
+		Reply && Reply->Capture && Reply->Capture->StagedInputs == u16(1u << (MaxWorkerSurvivors - 1)) &&
+		std::ranges::any_of(Reply->Capture->Actors(), [&](const MapActorSample& Sample) {
+			return Sample.Actor.Profile == 1 && Sample.Actor.Body == *Backend.BodyFor(Regrant) &&
+				Sample.Actor.LeaseGeneration == 2 && !Sample.State.LastAppliedInput;
+		}) &&
+		std::ranges::any_of(Reply->Capture->Actors(), [](const MapActorSample& Sample) {
+			return Sample.Actor.Profile == 7 && !Sample.State.Alive;
+		}));
+	const WorkerCommand FinalFence{First.Subject, 3, WorkerOperation::Fence, Regrant.Lease, 0, 0};
+	Passed &= Expect("fence removes the re-granted body", Send(EncodeCommand(FinalFence)) == WorkerPoll::Replied);
+	const auto Sample = EncodeMapGameplayRequest(Key, {});
+	if (!Sample)
+	{
+		return false;
+	}
+	Passed &= Expect("a roster-only request also waits for a new worker tick",
+		Send(Sample->Header, Sample->Payload()) == WorkerPoll::Waiting);
+	Backend.Advance();
+	Passed &= Expect("the roster-only request completes after the tick",
+		Poll(Sample->Header, Sample->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+	Reply = DecodeMapGameplayReply(Receipt, {Key, 0}, Payload);
+	Passed &= Expect("the next capture omits the fenced survivor but retains the other 15",
+		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors - 1 &&
+		std::ranges::none_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) { return Actor.Actor.Profile == 1; }));
+
+	auto Invalid = *Batch;
+	// Duplicate the second record in the final slot so valid earlier inputs are decoded first.
+	const auto Second = Batch->Payload().subspan(MapGameplayInputSize, MapGameplayInputSize);
+	std::ranges::copy(Second, Invalid.Bytes.begin() + (MaxWorkerSurvivors - 1) * MapGameplayInputSize);
+	const auto StageCalls = Backend.StageCalls;
+	Passed &= Expect("a malformed final record leaves the entire input batch unapplied",
+		Send(Invalid.Header, Invalid.Payload()) == WorkerPoll::Failed && Backend.StageCalls == StageCalls);
+	return Passed;
+}
+
 }
 
 bool Run()
@@ -572,6 +820,8 @@ bool Run()
 	Passed &= CheckGameplayWire();
 	Passed &= CheckWorkerInput();
 	Passed &= CheckGameplayRouting();
+	Passed &= CheckMapGameplayWire();
+	Passed &= CheckMapGameplayRouting();
 	if (Passed)
 	{
 		std::puts("Co-op worker IPC checks passed");

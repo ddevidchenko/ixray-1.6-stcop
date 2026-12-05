@@ -386,7 +386,7 @@ function Invoke-CoopTwoMapProbe {
 
 function Get-CoopGameplayEvidence {
     param([string] $Log, [string] $WorkerLog, [string] $Map)
-    $Evidence = [ordered] @{ status = 'failed'; error = $null; map = $Map; actors = @() }
+    $Evidence = [ordered] @{ status = 'failed'; error = $null; map = $Map; actors = @(); mapCapture = $null }
     $Records = [regex]::Matches($Log, '(?m)^COOP-003 native gameplay phase=verified actor=([01]) body=(\d+) generation=([1-9]\d*) tick=([1-9]\d*) pid=([1-9]\d*)\r?$')
     $Ready = [regex]::Escape("COOP-003 map worker ready: map=$Map clients=0")
     if ($Records.Count -ne 2 -or $WorkerLog -cnotmatch "(?m)^$Ready\r?$") {
@@ -409,6 +409,20 @@ function Get-CoopGameplayEvidence {
         $Evidence.error = 'Expected two distinct bodies from ordered ticks on the same worker.'
         return $Evidence
     }
+    $Captures = [regex]::Matches($Log, '(?m)^COOP-003 native map gameplay phase=verified tick=([1-9]\d*) first=(\d+) second=(\d+) remaining_tick=([1-9]\d*) pid=([1-9]\d*)\r?$')
+    if ($Captures.Count -ne 1 -or $Captures[0].Index -le $Records[1].Index) {
+        $Evidence.error = 'Expected one verified map capture after the individual actor checks.'
+        return $Evidence
+    }
+    $Fields = $Captures[0].Groups
+    $Tick = [uint32] $Fields[1].Value
+    $RemainingTick = [uint32] $Fields[4].Value
+    if ([uint16] $Fields[2].Value -ne $First.body -or [uint16] $Fields[3].Value -ne $Second.body -or
+        [uint64] $Fields[5].Value -ne $First.workerPid -or $Tick -le $Second.tick -or $RemainingTick -le $Tick) {
+        $Evidence.error = 'The map capture must contain the same bodies and show a later post-fence tick on the same worker.'
+        return $Evidence
+    }
+    $Evidence.mapCapture = [ordered] @{ tick = $Tick; remainingTick = $RemainingTick; workerPid = $First.workerPid }
     $Evidence.status = 'ready'
     return $Evidence
 }

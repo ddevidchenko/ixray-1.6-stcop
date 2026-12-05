@@ -1,5 +1,6 @@
 #include "CoopWorkerIpc.h"
 #include "CoopWorkerEndpoint.h"
+#include "SerialSequence.h"
 #include "WireEndian.h"
 
 #include <algorithm>
@@ -296,6 +297,53 @@ GameplayReply WorkerEndpoint::ApplyGameplay(const GameplayRequest& Request, IWor
 				break;
 			}
 		}
+	}
+	return Reply;
+}
+
+u16 WorkerEndpoint::StageMapInputs(MapGameplayKey Key, xr_span<const MapGameplayInput> Inputs, IWorkerSurvivors& Backend) noexcept
+{
+	u16 Staged = 0;
+	for (std::size_t Index = 0; Index < Inputs.size(); ++Index)
+	{
+		const auto& [Actor, ConnectionEpoch, Command] = Inputs[Index];
+		const GameplayAddress Address{
+			{Key.World, Actor.Profile, Actor.Body.LifeId}, {Key.Worker, Actor.LeaseGeneration},
+			Actor.Body, ConnectionEpoch, Key.RequestId, GameplayOperation::SubmitInput
+		};
+		if (ApplyGameplay({Address, Command}, &Backend).Accepted)
+		{
+			Staged |= static_cast<u16>(1u << Index);
+		}
+	}
+	return Staged;
+}
+
+std::optional<MapGameplayReply> WorkerEndpoint::CaptureMap(const PendingMapCapture& Pending, u32 Tick, IWorkerSurvivors& Backend) noexcept
+{
+	if (!IsSequenceNewer(Tick, Pending.StagedAt))
+	{
+		return {};
+	}
+	MapGameplayReply Reply{Pending.Key, MapGameplayCapture{Tick, Pending.StagedInputs}};
+	for (const auto& Slot : Residents)
+	{
+		if (!Slot || !Slot->Body)
+		{
+			continue;
+		}
+		const auto Lease = Slot->Authority.ActiveLease();
+		if (!Lease)
+		{
+			return {};
+		}
+		const GameplayAddress Address{Slot->Subject, *Lease, *Slot->Body, 0, Pending.Key.RequestId, GameplayOperation::ReadActor};
+		GameplayReply Sample{Address};
+		if (!Backend.ApplyGameplay({Address}, Sample) || !Sample.Snapshot || Sample.Snapshot->Tick != Tick)
+		{
+			return {};
+		}
+		Reply.Capture->Roster[Reply.Capture->Count++] = {{Slot->Subject.Profile, Lease->Generation, *Slot->Body}, *Sample.Snapshot};
 	}
 	return Reply;
 }

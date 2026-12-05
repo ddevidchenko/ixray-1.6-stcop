@@ -1,7 +1,9 @@
 #include "StdAfx.h"
 #include "step_manager.h"
 #include "entity_alive.h"
+#include "CharacterPhysicsSupport.h"
 #include "../Include/xrRender/Kinematics.h"
+#include "../Include/xrRender/KinematicsAnimated.h"
 #include "Level.h"
 #include "GamePersistent.h"
 #include "material_manager.h"
@@ -168,6 +170,9 @@ void CStepManager::on_animation_start(MotionID motion_id, CBlend *blend)
 	m_blend	= blend;
 	if (!m_blend) return;
 
+	StepVisual = m_object->Visual();
+	StepPlaybackGeneration = blend->GetPlaybackGeneration();
+
 	if (!g_dedicated_server)
 	{
 		if (TIKLimbsController* LimbController = m_object->GetComponent<TIKLimbsController>())
@@ -251,44 +256,8 @@ void CStepManager::update(bool b_hud_view)
 			if ( !mtl_pair )
 							break;
 
-			// Играть звук
-			if(b_play && is_on_ground() )
-			{
-				m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view);
-				PlayRainStep(b_hud_view);
-				PlayExoStep(b_hud_view);
-			}
-
-			CGameObject* object = m_object->cast_game_object();
-			if (object)
-			{
-				object->FootStepCallback(m_step_info.params.step[i].power, b_play, is_on_ground(), b_hud_view);
-			}
-
-			// Играть партиклы
-			if(b_play && !mtl_pair->CollideParticles.empty())	
-			{
-				const char* ps_name = *mtl_pair->CollideParticles[::Random.randI(0, (u32)mtl_pair->CollideParticles.size())];
-
-				//отыграть партиклы столкновения материалов
-				xr_shared_ptr<CParticlesObject> ps = Particles::Details::Create(ps_name,true);
-
-				// вычислить позицию и направленность партикла
-				Fmatrix pos; 
-
-				// установить направление
-				pos.k.set(Fvector().set(0.0f,1.0f,0.0f));
-				Fvector::generate_orthonormal_basis(pos.k, pos.j, pos.i);
-
-				// установить позицию
-				pos.c.set(get_foot_position(ELegType(i)));
-
-				ps->UpdateParent(pos,Fvector().set(0.f,0.f,0.f));
-				GamePersistent().ps_needtoplay.push_back(ps);
-			}
-
-			// Play Camera FXs
-			event_on_step();
+			EmitFootstep(*mtl_pair, i, step.step[i].power, b_hud_view,
+				b_play ? StepFeedback::SoundAndParticles : StepFeedback::Silent);
 
 			// обновить поле handle
 			m_step_info.activity[i].handled	= true;
@@ -312,6 +281,111 @@ void CStepManager::update(bool b_hud_view)
 			m_step_info.activity[i].cycle	= m_step_info.cur_cycle;
 		}
 	}
+}
+
+CStepManager::WorkerStepSample CStepManager::SampleWorkerStepTrack() const
+{
+	if (!m_blend || m_step_info.disable || StepVisual != m_object->Visual() ||
+		m_blend->GetPlaybackGeneration() != StepPlaybackGeneration ||
+		m_blend->blend_state() != CBlend::eAccrue || !m_blend->playing || !(m_blend->speed > 0.f))
+	{
+		return {};
+	}
+	return {m_blend, {StepPlaybackGeneration, m_blend->GetForwardLoops(), m_blend->timeCurrent}};
+}
+
+void CStepManager::CaptureWorkerFootsteps(WorkerStepSample Before)
+{
+	PendingWorkerFootsteps.clear();
+	if (!Before.Blend || Before.Blend != m_blend || StepVisual != m_object->Visual() || m_step_info.disable ||
+		m_blend->GetPlaybackGeneration() != Before.Start.Playback || !(m_blend->speed > 0.f))
+	{
+		return;
+	}
+
+	static_assert(MAX_LEGS_COUNT == Multiplayer::WorkerFootstepMaxLegs);
+	xr_array<Multiplayer::WorkerFootstepMarker, MAX_LEGS_COUNT> Markers{};
+	const u32 Legs = std::min<u32>(m_legs_count, MAX_LEGS_COUNT);
+	for (u32 Foot = 0; Foot < Legs; ++Foot)
+	{
+		const auto& Step = m_step_info.params.step[Foot];
+		Markers[Foot] = {Foot, Step.time, Step.power};
+	}
+
+	Multiplayer::CollectWorkerFootsteps(Before.Start,
+		{m_blend->GetPlaybackGeneration(), m_blend->GetForwardLoops(), m_blend->timeCurrent},
+		m_blend->timeTotal - END_EPS, m_step_info.params.cycles, {Markers.data(), Legs},
+		[this](const auto& Marker) { PendingWorkerFootsteps.push_back(Marker); });
+}
+
+void CStepManager::ProcessWorkerFootsteps()
+{
+	if (PendingWorkerFootsteps.empty())
+	{
+		return;
+	}
+
+	xr_vector<Multiplayer::WorkerFootstepMarker> Steps;
+	Steps.swap(PendingWorkerFootsteps);
+	const auto* Physics = m_object->character_physics_support();
+	if (!Physics || !Physics->movement()->CharacterExist())
+	{
+		return;
+	}
+
+	auto* Material = m_object->material().get_current_pair();
+	if (!Material)
+	{
+		return;
+	}
+
+	const auto* Visual = m_object->Visual();
+	for (const auto& Step : Steps)
+	{
+		if (m_object->Visual() != Visual || m_object->getDestroy() || m_object->object_removed() || !m_object->g_Alive())
+		{
+			break;
+		}
+		EmitFootstep(*Material, Step.Foot, Step.Power, false, StepFeedback::Sound);
+	}
+}
+
+void CStepManager::ClearWorkerFootsteps()
+{
+	StepVisual = nullptr;
+	m_blend = nullptr;
+	PendingWorkerFootsteps.clear();
+}
+
+void CStepManager::EmitFootstep(SGameMtlPair& Material, u32 Foot, float Power, bool HudView, StepFeedback Feedback)
+{
+	const bool Play = Feedback != StepFeedback::Silent;
+	if (Play && is_on_ground())
+	{
+		m_step_sound.play_next(&Material, m_object, Power, HudView);
+		PlayRainStep(HudView);
+		PlayExoStep(HudView);
+	}
+
+	if (auto* Object = m_object->cast_game_object())
+	{
+		Object->FootStepCallback(Power, Play, is_on_ground(), HudView);
+	}
+
+	if (Feedback == StepFeedback::SoundAndParticles && !Material.CollideParticles.empty())
+	{
+		const char* Name = *Material.CollideParticles[::Random.randI(0, static_cast<u32>(Material.CollideParticles.size()))];
+		auto Effect = Particles::Details::Create(Name, true);
+
+		Fmatrix Pose;
+		Pose.k.set(0.f, 1.f, 0.f);
+		Fvector::generate_orthonormal_basis(Pose.k, Pose.j, Pose.i);
+		Pose.c.set(get_foot_position(static_cast<ELegType>(Foot)));
+		Effect->UpdateParent(Pose, Fvector().set(0.f, 0.f, 0.f));
+		GamePersistent().ps_needtoplay.push_back(Effect);
+	}
+
+	event_on_step();
 }
 
 //////////////////////////////////////////////////////////////////////////

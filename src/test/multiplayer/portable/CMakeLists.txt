@@ -23,6 +23,7 @@ add_executable(TestMultiplayerUnit
     WorkerStalkerFirearmTests.cpp
     WorkerStalkerSteeringTests.cpp
     WorkerStalkerSightTests.cpp
+    WorkerFootstepsTests.cpp
     AnimationTrackClockTests.cpp
     WorkerTargetHistoryTests.cpp
     WorkerProjectileLifecycleTests.cpp
@@ -167,6 +168,7 @@ add_test(NAME Multiplayer.StalkerFiringCycle COMMAND TestMultiplayerUnit --stalk
 add_test(NAME Multiplayer.WorkerStalkerFirearm COMMAND TestMultiplayerUnit --worker-stalker-firearm)
 add_test(NAME Multiplayer.WorkerStalkerSteering COMMAND TestMultiplayerUnit --worker-stalker-steering)
 add_test(NAME Multiplayer.WorkerStalkerSight COMMAND TestMultiplayerUnit --worker-stalker-sight)
+add_test(NAME Multiplayer.WorkerFootsteps COMMAND TestMultiplayerUnit --worker-footsteps)
 add_test(NAME Multiplayer.AnimationTrackClock COMMAND TestMultiplayerUnit --animation-track-clock)
 add_test(NAME Multiplayer.WorkerTargetHistory COMMAND TestMultiplayerUnit --worker-target-history)
 add_test(NAME Multiplayer.WorkerProjectileLifecycle COMMAND TestMultiplayerUnit --worker-projectile-lifecycle)
@@ -185,7 +187,7 @@ add_test(NAME Multiplayer.CombatantBaselineImport COMMAND TestMultiplayerUnit --
 add_test(NAME Multiplayer.CombatantBarrier COMMAND TestMultiplayerUnit --combatant-barrier)
 add_test(NAME Multiplayer.CombatantBarrierApply COMMAND TestMultiplayerUnit --combatant-barrier-apply)
 set_tests_properties(
-    Multiplayer.Sequence Multiplayer.MapSyncDeadline Multiplayer.LegacyClockSync Multiplayer.LegacyStartup Multiplayer.LegacyMultipacket Multiplayer.WeaponSpread Multiplayer.ScriptedTransport Multiplayer.TransportInbox Multiplayer.TransportEventRouter Multiplayer.WireEnvelope Multiplayer.WirePayload Multiplayer.ClientHello Multiplayer.ServerWelcome Multiplayer.AdmissionReject Multiplayer.PendingAdmission Multiplayer.AdmissionCompletion Multiplayer.PendingAdmissionLimit Multiplayer.PeerJoin Multiplayer.ClientJoin Multiplayer.BaselineTransfer Multiplayer.BaselineStaging Multiplayer.BaselineRecords Multiplayer.BaselineStagingBudget Multiplayer.BaselineRebase Multiplayer.PeerRebase Multiplayer.CatchUpEventQueue Multiplayer.ClientCatchUp Multiplayer.StalkerNavigation Multiplayer.StalkerAuthority Multiplayer.StalkerFiringCycle Multiplayer.WorkerStalkerFirearm Multiplayer.WorkerStalkerSteering Multiplayer.WorkerStalkerSight Multiplayer.AnimationTrackClock Multiplayer.WorkerTargetHistory Multiplayer.WorkerProjectileLifecycle Multiplayer.W1NavigationOption Multiplayer.CombatantRegistry Multiplayer.ParticipantConnection Multiplayer.CatchUpDespawn Multiplayer.CombatantReplicas Multiplayer.ReplicaSnapshot Multiplayer.SnapshotBatch Multiplayer.CombatantSnapshot Multiplayer.ReplicaSnapshotDispatch Multiplayer.ReplicaSnapshotQueue Multiplayer.CombatantBaseline Multiplayer.CombatantBaselineImport Multiplayer.CombatantBarrier Multiplayer.CombatantBarrierApply
+    Multiplayer.Sequence Multiplayer.MapSyncDeadline Multiplayer.LegacyClockSync Multiplayer.LegacyStartup Multiplayer.LegacyMultipacket Multiplayer.WeaponSpread Multiplayer.ScriptedTransport Multiplayer.TransportInbox Multiplayer.TransportEventRouter Multiplayer.WireEnvelope Multiplayer.WirePayload Multiplayer.ClientHello Multiplayer.ServerWelcome Multiplayer.AdmissionReject Multiplayer.PendingAdmission Multiplayer.AdmissionCompletion Multiplayer.PendingAdmissionLimit Multiplayer.PeerJoin Multiplayer.ClientJoin Multiplayer.BaselineTransfer Multiplayer.BaselineStaging Multiplayer.BaselineRecords Multiplayer.BaselineStagingBudget Multiplayer.BaselineRebase Multiplayer.PeerRebase Multiplayer.CatchUpEventQueue Multiplayer.ClientCatchUp Multiplayer.StalkerNavigation Multiplayer.StalkerAuthority Multiplayer.StalkerFiringCycle Multiplayer.WorkerStalkerFirearm Multiplayer.WorkerStalkerSteering Multiplayer.WorkerStalkerSight Multiplayer.WorkerFootsteps Multiplayer.AnimationTrackClock Multiplayer.WorkerTargetHistory Multiplayer.WorkerProjectileLifecycle Multiplayer.W1NavigationOption Multiplayer.CombatantRegistry Multiplayer.ParticipantConnection Multiplayer.CatchUpDespawn Multiplayer.CombatantReplicas Multiplayer.ReplicaSnapshot Multiplayer.SnapshotBatch Multiplayer.CombatantSnapshot Multiplayer.ReplicaSnapshotDispatch Multiplayer.ReplicaSnapshotQueue Multiplayer.CombatantBaseline Multiplayer.CombatantBaselineImport Multiplayer.CombatantBarrier Multiplayer.CombatantBarrierApply
     PROPERTIES LABELS multiplayer
 )
 

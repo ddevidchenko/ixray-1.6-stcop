@@ -247,7 +247,7 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 		},
 		[this](Multiplayer::WorkerCombatant Life, const Multiplayer::WorkerStalkerSightStep& Step) {
 			auto* Stalker = FindWorkerStalker(Life);
-			return Stalker && Stalker->CanRunWorkerTick() && Stalker->UpdateWorkerSight(Step);
+			return Stalker && Stalker->CanRunWorkerTick() && Stalker->FinalizeWorkerPose(Step);
 		},
 		[this, Authority, Tick](Multiplayer::WorkerCombatant Life) {
 			const auto Equipped = FindWorkerStalkerEquipment(Life);

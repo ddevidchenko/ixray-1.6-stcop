@@ -233,6 +233,11 @@ namespace AnimationTrackClockTests
 bool Run();
 }
 
+namespace WorkerFootstepsTests
+{
+bool Run();
+}
+
 namespace WorkerStalkerSightTests
 {
 bool Run();
@@ -630,6 +635,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--animation-track-clock") == 0)
 	{
 		return AnimationTrackClockTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-footsteps") == 0)
+	{
+		return WorkerFootstepsTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-sight") == 0)
 	{

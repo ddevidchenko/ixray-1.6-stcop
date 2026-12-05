@@ -48,6 +48,8 @@ public:
 	xr_hash_map<u16, NotifyKeyframes> notifies = {}; // per bone notifies
 private:
 	ECurvature		blend = ECurvature::eFREE_SLOT;
+	u32 PlaybackGeneration = 0;
+	u32 ForwardLoops = 0;
 public:
 	float			blendAccrue = 0.0f;	// increasing
 	float			blendFalloff = 0.0f;	// decreasing
@@ -71,7 +73,14 @@ IC	bool			update_falloff		( float dt );
 IC	bool			update				( float dt, PlayCallback _Callback );
 IC	ECurvature		blend_state			(  )const { return blend ;}
 IC	void			set_free_state		( ){ blend = eFREE_SLOT; }
-IC	void			set_accrue_state	( ){ blend = eAccrue; }
+IC	void set_accrue_state()
+	{
+		blend = eAccrue;
+		++PlaybackGeneration;
+		ForwardLoops = 0;
+	}
+	[[nodiscard]] u32 GetPlaybackGeneration() const { return PlaybackGeneration; }
+	[[nodiscard]] u32 GetForwardLoops() const { return ForwardLoops; }
 IC	void			set_falloff_state	( ){ blend = eFalloff; }
 IC	void			set					( const CBlend &r ){ *this = r; }
 #ifdef	DEBUG
@@ -107,6 +116,8 @@ const CBlend& operator=( const CBlend& r )
 	Callback			=	r.Callback				;
 	CallbackParam		=	r.CallbackParam			;
 	dwFrame				=	r.dwFrame				;
+	PlaybackGeneration = r.PlaybackGeneration;
+	ForwardLoops = r.ForwardLoops;
 	return *this; 
 }
 
@@ -170,8 +181,11 @@ IC	bool CBlend::update_time			( float dt )
 	{
 		if( at_begin )
 			timeCurrent+= timeTotal;
-		if( at_end )
-			timeCurrent -= ( timeTotal-END_EPS );
+		if (at_end)
+		{
+			timeCurrent -= (timeTotal - END_EPS);
+			++ForwardLoops;
+		}
 		VERIFY( timeCurrent>=0.f );
 		return false;
 	}

@@ -1,8 +1,10 @@
 #pragma once
 #include "step_manager_defs.h"
+#include "Multiplayer/WorkerFootsteps.h"
 
 class CEntityAlive;
 class CBlend;
+class IRenderVisual;
 struct SGameMtlPair;
 class CStepManager {
 	u8					m_legs_count = {};
@@ -14,6 +16,9 @@ class CStepManager {
 
 	u16					m_foot_bones[MAX_LEGS_COUNT] = {};
 	CBlend*				m_blend = nullptr;
+	const IRenderVisual* StepVisual = nullptr;
+	u32 StepPlaybackGeneration = 0;
+	xr_vector<Multiplayer::WorkerFootstepMarker> PendingWorkerFootsteps;
 	struct material_sound
 	{
 		u8				m_last_step_sound_played;
@@ -44,9 +49,23 @@ public:
 	void PlayExoStep(const bool bHudView);
 	void CheckExo();
 protected:
+	struct WorkerStepSample
+	{
+		const CBlend* Blend = nullptr;
+		Multiplayer::WorkerFootstepTrackPosition Start{};
+	};
+
+	[[nodiscard]] WorkerStepSample SampleWorkerStepTrack() const;
+	void CaptureWorkerFootsteps(WorkerStepSample Before);
+	void ProcessWorkerFootsteps();
+	void ClearWorkerFootsteps();
+
 			Fvector		get_foot_position		(ELegType leg_type);
 	virtual bool		is_on_ground			()						{return true;}
 private:
+	enum class StepFeedback { Silent, Sound, SoundAndParticles };
+	void EmitFootstep(SGameMtlPair& Material, u32 Foot, float Power, bool HudView, StepFeedback Feedback);
+
 			void		reload_foot_bones		();
 			void		load_foot_bones			(CInifile::Sect &data);
 			

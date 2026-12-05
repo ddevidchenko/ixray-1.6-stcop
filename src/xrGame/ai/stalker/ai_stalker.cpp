@@ -936,6 +936,7 @@ void CAI_Stalker::SetWorkerAnimationTrackPlayback(bool Enabled)
 		return;
 	}
 
+	ClearWorkerFootsteps();
 	WorkerOwnsAnimationTracks = Enabled;
 	if (auto* Tracks = Visual() ? Visual()->dcast_PKinematicsAnimated() : nullptr)
 	{
@@ -947,11 +948,14 @@ bool CAI_Stalker::AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightSt
 {
 	auto* Model = Visual();
 	auto* Tracks = Model ? Model->dcast_PKinematicsAnimated() : nullptr;
+	const auto StepSample = SampleWorkerStepTrack();
 	if (!Tracks || !Tracks->AdvanceFixedTracks(Step.Tick, Step.Seconds) || Visual() != Model || !CanRunWorkerTick())
 	{
 		return false;
 	}
 
+	// The selector can replace the blend that just advanced.
+	CaptureWorkerFootsteps(StepSample);
 	UpdateMovementAnimation();
 	if (Visual() != Model || !CanRunWorkerTick())
 	{
@@ -967,7 +971,7 @@ bool CAI_Stalker::AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightSt
 	return Visual() == Model;
 }
 
-bool CAI_Stalker::UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step)
+bool CAI_Stalker::FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step)
 {
 	auto* Model = Visual();
 	eye_pp_s0();
@@ -992,7 +996,8 @@ bool CAI_Stalker::UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& S
 	}
 
 	eye_pp_s0();
-	return true;
+	ProcessWorkerFootsteps();
+	return Visual() == Model && CanRunWorkerTick();
 }
 
 void CAI_Stalker::update_object_handler	()
@@ -1156,7 +1161,10 @@ void CAI_Stalker::UpdateCL()
 			PublishArenaPose();
 		}
 
-		CStepManager::update(false);
+		if (!WorkerOwnsAnimationTracks)
+		{
+			CStepManager::update(false);
+		}
 
 		if (!WorkerOwnsSight && weapon_shot_effector().IsActive())
 		{

@@ -198,6 +198,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker animation tracks wired to fixed ticks.** After position history, each live worker stalker advances its active cycles and effects by 20 ms, updates native animation selection, and samples any scripted root transform before sight and muzzle capture. Bone queries and blend creation use the current track state. A visual change during pose evaluation defers muzzle capture to the next tick, and death returns playback to the native frame path. [Track clock](../../src/Include/xrRender/AnimationTrackClock.h) [Native pose pass](../../src/xrGame/ai/stalker/ai_stalker.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerStalkerSightTests.cpp)
 
+**COOP-004 worker stalker footsteps wired to fixed ticks.** The worker collects authored footstep markers crossed by the active blend as it advances. After the stalker pose refreshes, the worker dispatches material step sounds and native footstep callbacks before muzzle capture. The blend’s loop and playback identity keep paused tracks, replacement clips and catch-up ticks from replaying earlier steps. [Footstep timing](../../src/xrGame/Multiplayer/WorkerFootsteps.h) [Native step manager](../../src/xrGame/step_manager.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerFootstepsTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

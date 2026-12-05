@@ -270,7 +270,7 @@ public:
 	void PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
 	void SyncWorkerSteeringPose();
 	[[nodiscard]] bool AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step);
-	[[nodiscard]] bool UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step);
+	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);
 	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);

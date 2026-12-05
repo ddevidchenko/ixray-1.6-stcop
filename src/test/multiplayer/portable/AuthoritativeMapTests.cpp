@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace AuthoritativeMapTests
@@ -13,6 +14,8 @@ using Multiplayer::FixedStepClock;
 using namespace std::chrono_literals;
 using Multiplayer::MapLifecycleProbeRequested;
 using Multiplayer::MapWorkerRequested;
+using Multiplayer::TickPhase;
+using Multiplayer::TickPhaseContext;
 
 bool Expect(const char* Description, bool Condition)
 {
@@ -230,6 +233,185 @@ bool CheckFixedStepCommitAndReset()
 	return Passed;
 }
 
+bool CheckFixedTickPhaseOrder()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<TickPhaseContext> Phases;
+	std::vector<std::pair<u64, std::size_t>> Publications;
+	const auto Execute = [&](TickPhaseContext Context) { Phases.push_back(Context); return true; };
+	const auto Publish = [&](u64 Tick) { Publications.emplace_back(Tick, Phases.size()); };
+	const auto Part = Map.TickFixedPhases(19ms, Execute, Publish);
+	const bool Idle = !Map.TickFixedPhases(-1ns, Execute, Publish) && Phases.empty() && Publications.empty();
+	const auto First = Map.TickFixedPhases(1ms, Execute, Publish);
+	const auto Overload = Map.TickFixedPhases(180ms, Execute, Publish);
+	const auto Drain = Map.TickFixedPhases(0ns, Execute, Publish);
+
+	std::vector<TickPhaseContext> Expected;
+	std::vector<std::pair<u64, std::size_t>> ExpectedPublications;
+	for (u64 Tick = 1; Tick <= 9; ++Tick)
+	{
+		Expected.insert(Expected.end(), {
+			{TickPhase::Boundary, Tick},
+			{TickPhase::Decisions, Tick},
+			{TickPhase::Prepare, Tick},
+			{TickPhase::Physics, Tick, 1},
+			{TickPhase::Physics, Tick, 2},
+			{TickPhase::Physics, Tick, 3},
+			{TickPhase::PoseHistory, Tick},
+			{TickPhase::Weapons, Tick},
+			{TickPhase::ResolveAndCommit, Tick},
+		});
+		ExpectedPublications.emplace_back(Tick, Expected.size());
+	}
+	bool Passed = Expect("phases run only on due ticks, and catch-up obeys the fixed-step budget",
+		Idle && Part == FixedStepClock::Update{0, 0, 19ms, 0ns} && First == FixedStepClock::Update{1, 1, 0ns, 0ns} &&
+		Overload == FixedStepClock::Update{4, 5, 80ms, 20ms} && Drain == FixedStepClock::Update{4, 9, 0ns, 0ns});
+	Passed &= Expect("each tick runs three ordered physics substeps, commits and publishes before the next tick",
+		Phases == Expected && Publications == ExpectedPublications);
+	return Passed;
+}
+
+bool CheckFixedTickPhaseDependencies()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	int Position = 0;
+	int CapturedPosition = 0;
+	int CommittedHits = 0;
+	bool DoorOpen = false;
+	bool CapturedDoorOpen = false;
+	bool QueuedFire = true;
+	bool Intent = false;
+	bool PreparedFire = false;
+	bool PendingHit = false;
+	std::vector<int> FiringOrigins;
+	std::vector<int> PublishedHits;
+	const auto Execute = [&](TickPhaseContext Context) {
+		switch (Context.Phase)
+		{
+		case TickPhase::Boundary:
+			DoorOpen = Context.Tick != 2;
+			if (Context.Tick == 3)
+			{
+				QueuedFire = false;
+			}
+			break;
+		case TickPhase::Decisions: Intent = QueuedFire; break;
+		case TickPhase::Prepare: PreparedFire = Intent; break;
+		case TickPhase::Physics: ++Position; break;
+		case TickPhase::PoseHistory:
+			CapturedPosition = Position;
+			CapturedDoorOpen = DoorOpen;
+			break;
+		case TickPhase::Weapons:
+			if (PreparedFire)
+			{
+				FiringOrigins.push_back(CapturedPosition);
+				PendingHit = CapturedDoorOpen;
+			}
+			break;
+		case TickPhase::ResolveAndCommit:
+			CommittedHits += PendingHit;
+			PendingHit = false;
+			break;
+		}
+		return true;
+	};
+	const auto Result = Map.TickFixedPhases(60ms, Execute, [&](u64) { PublishedHits.push_back(CommittedHits); });
+	return Expect("post-movement fire uses captured blockers, boundary changes clear pending intent, and publication sees committed hits",
+		Result == FixedStepClock::Update{3, 3, 0ns, 0ns} && FiringOrigins == std::vector<int>{3, 6} &&
+		PublishedHits == std::vector<int>{1, 1, 1});
+}
+
+bool CheckFixedTickPhaseInterruptions(TickPhaseContext Failure, std::size_t ExpectedPhaseCalls)
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<TickPhaseContext> Phases;
+	std::vector<u64> Published;
+	const auto Publish = [&](u64 Tick) { Published.push_back(Tick); };
+	const auto Deferred = Map.TickFixedPhases(40ms, [&](TickPhaseContext Context) {
+		Phases.push_back(Context);
+		return false;
+	}, Publish);
+	bool Passed = Expect("a deferred boundary leaves the same tick due and never publishes",
+		Deferred == FixedStepClock::Update{0, 0, 40ms, 0ns} && Phases == std::vector<TickPhaseContext>{{TickPhase::Boundary, 1}} &&
+		Published.empty());
+
+	Phases.clear();
+	const auto FailDuringTick = [&](TickPhaseContext Context) {
+		Phases.push_back(Context);
+		return Context != Failure;
+	};
+	const auto Failed = Map.TickFixedPhases(0ns, FailDuringTick, Publish);
+	Passed &= Expect("a late phase failure aborts all remaining phases and prevents replay of partial simulation",
+		Failed == FixedStepClock::Update{1, 1, 0ns, 0ns} && Published == std::vector<u64>{1} &&
+		Phases.size() == ExpectedPhaseCalls && Phases.front() == TickPhaseContext{TickPhase::Boundary, 1} &&
+		Phases.back() == Failure && !Map.TickFixedPhases(20ms, FailDuringTick, Publish));
+	return Passed;
+}
+
+bool CheckFixedTickPhaseOwnership()
+{
+	AuthoritativeMap Manual;
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	std::vector<TickPhaseContext> Phases;
+	int Publications = 0;
+	const auto Execute = [&](TickPhaseContext Context) {
+		Phases.push_back(Context);
+		if (Context.Phase == TickPhase::Physics && Context.PhysicsSubstep == 2)
+		{
+			Map.Stop();
+		}
+		return true;
+	};
+	const auto Publish = [&](u64) { ++Publications; };
+	bool Passed = Expect("a phased update is exclusive to a ready fixed-step map",
+		Manual.Initialize([] { return true; }) && !Manual.TickFixedPhases(20ms, Execute, Publish) &&
+		!Map.TickFixedPhases(20ms, Execute, Publish) && Phases.empty() && Publications == 0 &&
+		Map.Initialize([] { return true; }));
+	const auto Stopped = Map.TickFixedPhases(80ms, Execute, Publish);
+	Passed &= Expect("stopping inside a physics substep prevents later substeps, commit and publication",
+		Stopped == FixedStepClock::Update{0, 0, 0ns, 0ns} && Publications == 0 &&
+		Phases == std::vector<TickPhaseContext>{
+			{TickPhase::Boundary, 1}, {TickPhase::Decisions, 1}, {TickPhase::Prepare, 1},
+			{TickPhase::Physics, 1, 1}, {TickPhase::Physics, 1, 2}} &&
+		!Map.TickFixedPhases(20ms, Execute, Publish));
+	return Passed;
+}
+
+bool CheckFixedTickStopsInPublish()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	std::vector<TickPhaseContext> Phases;
+	std::vector<u64> Published;
+	bool NestedRejected = false;
+	const auto Execute = [&](TickPhaseContext Context) { Phases.push_back(Context); return true; };
+	const auto Stopped = Map.TickFixedPhases(80ms, Execute, [&](u64 Tick) {
+		Published.push_back(Tick);
+		NestedRejected = !Map.TickFixedPhases(20ms, Execute, [](u64) {}) &&
+			!Map.TickFixed(20ms, [](u64) { return true; }) && !Map.ResetFixedStepClock();
+		Map.Stop();
+	});
+	return Expect("publication retains the committed tick when it stops the map and cannot start another update",
+		Stopped == FixedStepClock::Update{1, 1, 0ns, 0ns} && NestedRejected && Phases.size() == 9 &&
+		Published == std::vector<u64>{1} && !Map.TickFixedPhases(20ms, Execute, [](u64) {}));
+}
+
 bool CheckWorkerMode()
 {
 	AuthoritativeMap Map;
@@ -268,6 +450,12 @@ bool Run()
 	Passed &= CheckFixedStepBudget();
 	Passed &= CheckFixedStepLifecycle();
 	Passed &= CheckFixedStepCommitAndReset();
+	Passed &= CheckFixedTickPhaseOrder();
+	Passed &= CheckFixedTickPhaseDependencies();
+	Passed &= CheckFixedTickPhaseInterruptions({TickPhase::Physics, 2, 2}, 14);
+	Passed &= CheckFixedTickPhaseInterruptions({TickPhase::ResolveAndCommit, 2}, 18);
+	Passed &= CheckFixedTickPhaseOwnership();
+	Passed &= CheckFixedTickStopsInPublish();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

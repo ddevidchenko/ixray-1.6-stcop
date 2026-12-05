@@ -2,6 +2,7 @@
 
 #include "../../xrCore/_stl_extensions_nonalloc.h"
 
+#include "AuthoritativeTickPhases.h"
 #include "FixedStepClock.h"
 
 #include <optional>
@@ -65,16 +66,27 @@ public:
 	template <class Advance>
 	[[nodiscard]] std::optional<FixedStepClock::Update> TickFixed(FixedStepClock::Duration Elapsed, Advance AdvanceMap)
 	{
-		if (Mode != TickMode::FixedStep || Elapsed < FixedStepClock::Duration::zero())
-		{
-			return {};
-		}
-		std::optional<FixedStepClock::Update> Result;
-		RunTick([&] {
-			Result = Clock.Advance(Elapsed, [&](u64 Tick) { return AdvanceMap(Tick) && Map == MapState::Ready; });
-			return true;
-		});
-		return Result;
+		return AdvanceFixed(Elapsed, AdvanceMap, [](u64) {});
+	}
+
+	// Both callbacks are non-throwing. ExecutePhase can defer at the boundary.
+	// A later failure stops the map because earlier phases may have changed it.
+	// PublishTick runs after the clock records the completed tick.
+	template <class Execute, class Publish>
+	[[nodiscard]] std::optional<FixedStepClock::Update> TickFixedPhases(
+		FixedStepClock::Duration Elapsed, Execute ExecutePhase, Publish PublishTick) noexcept
+	{
+		const auto ExecuteTick = [&](u64 Tick) {
+			return Detail::RunAuthoritativeTickPhases(Tick, [&](TickPhaseContext Context) {
+				const bool Completed = ExecutePhase(Context);
+				if (!Completed && Context.Phase != TickPhase::Boundary)
+				{
+					Stop();
+				}
+				return Completed && Map == MapState::Ready;
+			});
+		};
+		return AdvanceFixed(Elapsed, ExecuteTick, PublishTick);
 	}
 
 	// Reset between updates, retaining the completed tick as the map's time anchor.
@@ -116,6 +128,21 @@ public:
 private:
 	enum class MapState { Empty, Initializing, Ready, Stopped };
 	enum class AdmissionState { Closed, Opening, Open };
+
+	template <class Advance, class Publish>
+	std::optional<FixedStepClock::Update> AdvanceFixed(FixedStepClock::Duration Elapsed, Advance& AdvanceMap, Publish&& PublishTick)
+	{
+		if (Mode != TickMode::FixedStep || Elapsed < FixedStepClock::Duration::zero())
+		{
+			return {};
+		}
+		std::optional<FixedStepClock::Update> Result;
+		RunTick([&] {
+			Result = Clock.Advance(Elapsed, [&](u64 Tick) { return AdvanceMap(Tick) && Map == MapState::Ready; }, PublishTick);
+			return true;
+		});
+		return Result;
+	}
 
 	template <class Advance>
 	bool RunTick(Advance AdvanceMap)

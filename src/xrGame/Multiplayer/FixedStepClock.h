@@ -29,8 +29,8 @@ private:
 	static constexpr u32 MaxTicksPerUpdate = 4;
 	static constexpr Duration MaxDebt = Period * 8;
 
-	template <class Step>
-	Update Advance(Duration Elapsed, Step AdvanceTick)
+	template <class Step, class Publish>
+	Update Advance(Duration Elapsed, Step AdvanceTick, Publish& PublishTick)
 	{
 		const auto Accepted = std::min(Elapsed, MaxDebt - Debt);
 		Debt += Accepted;
@@ -44,6 +44,7 @@ private:
 			Debt -= Period;
 			++CompletedTick;
 			++ExecutedTicks;
+			PublishTick(CompletedTick);
 		}
 		return {ExecutedTicks, CompletedTick, Debt, Elapsed - Accepted};
 	}

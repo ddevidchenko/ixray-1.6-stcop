@@ -11,6 +11,15 @@ struct WorkerIpcFailure
 
 using WorkerIpcUpdate = std::variant<Ipc::WorkerExchange, Ipc::GameplayReply, Ipc::MapGameplayReply, WorkerIpcFailure>;
 
+struct MapGameplayIpcTiming
+{
+	u64 Samples = 0;
+	u64 TotalNs = 0;
+	u64 MaxNs = 0;
+
+	bool operator==(const MapGameplayIpcTiming&) const = default;
+};
+
 // Owns one worker's exchange slot. Poll once per coordinator pass without waiting on the child.
 class WorkerIpcPump
 {
@@ -20,6 +29,7 @@ public:
 	[[nodiscard]] MapWorker Identity() const noexcept { return Process.Identity(); }
 	[[nodiscard]] u64 Pid() const noexcept { return Process.Pid(); }
 	[[nodiscard]] bool IsOpen() const noexcept { return Process.IsOpen(); }
+	[[nodiscard]] MapGameplayIpcTiming MapGameplayTiming() const noexcept { return Timing; }
 	[[nodiscard]] bool Busy() const noexcept { return Pending != Operation::None; }
 	[[nodiscard]] bool BeginExchange(const WorkerCommand&, u32 TimeoutMs, xr_span<const u8> Payload = {}) noexcept;
 	[[nodiscard]] bool BeginGameplay(const Ipc::GameplayRequest&, u32 TimeoutMs) noexcept;
@@ -39,5 +49,7 @@ private:
 
 	Ipc::WorkerProcess Process;
 	Operation Pending = Operation::None;
+	MapGameplayIpcTiming Timing;
+	u64 MapGameplayStartNs = 0;
 };
 }

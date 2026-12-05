@@ -162,6 +162,12 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
             $DestLog = if ($Scenario -eq 'Recovery') { $RecoveredTarget } else { $Target }
             $FinalTraveller = switch ($Scenario) { 'Rollback' { $RollbackClient } 'Recovery' { $RecoveryClient } default { $ReunionClient } }
             $FinalHost = switch ($Scenario) { 'Rollback' { $RollbackHost } 'Recovery' { $RecoveryHost } default { $ReunionHost } }
+            $SourceTiming = 'COOP-003 coordinator phase=map-ipc map=0 incarnation=1 samples=400 total_ns=14000000000 max_ns=50000000'
+            $DestTiming = switch ($Scenario) {
+                'Reunion' { 'COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=80 total_ns=240000000 max_ns=7000000' }
+                'Recovery' { "COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=0 total_ns=0 max_ns=0`nCOOP-003 coordinator phase=map-ipc map=1 incarnation=2 samples=80 total_ns=240000000 max_ns=7000000" }
+                default { 'COOP-003 coordinator phase=map-ipc map=1 incarnation=1 samples=0 total_ns=0 max_ns=0' }
+            }
             $Journal = New-Item -ItemType Directory -Path (Join-Path $Runtime 'coop-survivors-45') -Force
             Set-Content -LiteralPath (Join-Path $Journal.FullName '1-1.ctj') -Value 'fixture'
             Set-Content -LiteralPath (Join-Path $Journal.FullName '2-1.ctj') -Value 'fixture'
@@ -193,7 +199,8 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
                         if ($Path -cmatch '^coop-native-coordinator-45-([01])(?:-2)?$') {
                             return "COOP-003 map worker ready: map=$($Maps[[int] $Matches[1]]) clients=0"
                         }
-                        return $FinalHost + "`nCOOP-003 coordinator phase=stopped"
+                        if ($State.children[0].process.HasExited) { return "$FinalHost`n$DestTiming`n$SourceTiming`nCOOP-003 coordinator phase=stopped" }
+                        return $FinalHost
                     }
                 }
             }
@@ -223,6 +230,35 @@ Assert-Result (($RecoveryArguments -join '|') -ceq $Expected.Replace('1.0|--port
             $Expected = "coop_rendered_$($Scenario.ToLowerInvariant())_passed"
             Assert-Result ($Actual -ceq $Expected -and $State.cleaned -and $Report.runtime.evidence.landmarksObserved) 'The runner must finish the selected path and collect its three owned processes.'
             Assert-Result (Test-Path -LiteralPath (Join-Path $Bundle 'coop-survivors-45/1-1.ctj')) 'The runner must retain the traveller journal in the results bundle.'
+            Assert-Result ($Report.runtime.evidence.Contains('mapGameplayIpc')) 'The runner must collect map gameplay IPC timing after coordinator shutdown.'
+            $Timing = $Report.runtime.evidence.mapGameplayIpc
+            Assert-Result ($Timing.Count -eq $Report.runtime.evidence.workers.Count -and $Timing[0].map -eq 0 -and
+                $Timing[0].incarnation -eq 1 -and $Timing[0].pid -eq 101 -and $Timing[0].samples -eq 400 -and
+                $Timing[0].totalNs -eq 14000000000 -and $Timing[0].meanNs -eq 35000000 -and $Timing[0].maxNs -eq 50000000) 'The source report must retain the full timing values and exact worker identity.'
+            if ($Scenario -ne 'Reunion') {
+                Assert-Result ($Timing[1].pid -eq 102 -and $Timing[1].samples -eq 0 -and $null -eq $Timing[1].meanNs) 'An unused destination has no observed IPC latency.'
+            }
+            if ($Scenario -ne 'Rollback') {
+                $DestinationPid = if ($Scenario -eq 'Recovery') { 103 } else { 102 }
+                Assert-Result ($Timing[-1].map -eq 1 -and $Timing[-1].pid -eq $DestinationPid -and
+                    $Timing[-1].samples -eq 80 -and $Timing[-1].meanNs -eq 3000000) 'The destination timing must select the worker that served the traveller.'
+            }
+            $FinalEvidenceLog = "$FinalHost`n$DestTiming`n$SourceTiming`nCOOP-003 coordinator phase=stopped"
+            foreach ($InvalidTiming in @(
+                $FinalEvidenceLog.Replace($SourceTiming, ''),
+                $FinalEvidenceLog.Replace($SourceTiming, "$SourceTiming`n$SourceTiming"),
+                $FinalEvidenceLog.Replace($SourceTiming, $SourceTiming.Replace('map=0 incarnation=1', 'map=0 incarnation=2')),
+                $FinalEvidenceLog.Replace($SourceTiming, $SourceTiming.Replace('samples=400 total_ns=14000000000 max_ns=50000000', 'samples=0 total_ns=0 max_ns=0')),
+                $FinalEvidenceLog.Replace($SourceTiming, $SourceTiming.Replace('max_ns=50000000', 'max_ns=34999999')),
+                $FinalEvidenceLog.Replace($SourceTiming, $SourceTiming.Replace('total_ns=14000000000', 'total_ns=4')),
+                $FinalEvidenceLog.Replace($SourceTiming, $SourceTiming.Replace('total_ns=14000000000', 'total_ns=bogus'))
+            )) {
+                Assert-Result (!(Get-CoopTravelIpcEvidence $InvalidTiming $Report.runtime.evidence)) 'The timing report must reject missing, duplicate, foreign or inconsistent records.'
+            }
+            if ($Scenario -ne 'Reunion') {
+                $UnexpectedSample = $FinalEvidenceLog.Replace('samples=0 total_ns=0 max_ns=0', 'samples=1 total_ns=5 max_ns=5')
+                Assert-Result (!(Get-CoopTravelIpcEvidence $UnexpectedSample $Report.runtime.evidence)) 'The failed worker was never assigned to either client.'
+            }
         }
     }
     finally {

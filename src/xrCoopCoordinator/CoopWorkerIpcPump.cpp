@@ -1,5 +1,8 @@
 #include "CoopWorkerIpcPump.h"
 
+#include <SDL3/SDL_timer.h>
+
+#include <algorithm>
 #include <utility>
 
 namespace Multiplayer::Coop
@@ -31,10 +34,12 @@ bool WorkerIpcPump::BeginGameplay(const Ipc::GameplayRequest& Request, u32 Timeo
 
 bool WorkerIpcPump::BeginMapGameplay(Ipc::MapGameplayKey Key, xr_span<const Ipc::MapGameplayInput> Inputs, u32 TimeoutMs) noexcept
 {
+	const auto Started = SDL_GetTicksNS();
 	if (!Process.BeginMapGameplay(Key, Inputs, TimeoutMs))
 	{
 		return false;
 	}
+	MapGameplayStartNs = Started;
 	Pending = Operation::MapGameplay;
 	return true;
 }
@@ -53,7 +58,18 @@ std::optional<WorkerIpcUpdate> WorkerIpcPump::Poll() noexcept
 	{
 	case Operation::Transfer: return Finish(Process.PollExchange());
 	case Operation::Gameplay: return Finish(Process.PollGameplay());
-	case Operation::MapGameplay: return Finish(Process.PollMapGameplay());
+	case Operation::MapGameplay:
+	{
+		auto Reply = Process.PollMapGameplay();
+		if (Reply.Result && Reply.Result->Capture)
+		{
+			const u64 ElapsedNs = SDL_GetTicksNS() - MapGameplayStartNs;
+			++Timing.Samples;
+			Timing.TotalNs += ElapsedNs;
+			Timing.MaxNs = std::max(Timing.MaxNs, ElapsedNs);
+		}
+		return Finish(std::move(Reply));
+	}
 	case Operation::None: return {};
 	}
 	return {};

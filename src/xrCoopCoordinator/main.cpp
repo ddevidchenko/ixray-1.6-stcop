@@ -158,6 +158,15 @@ struct CoordinatorMap
 	u64 FailedAt = 0;
 };
 
+void LogMapGameplayIpcTiming(const WorkerIpcPump& Worker) noexcept
+{
+	const auto Identity = Worker.Identity();
+	const auto Timing = Worker.MapGameplayTiming();
+	std::printf("COOP-003 coordinator phase=map-ipc map=%u incarnation=%llu samples=%llu total_ns=%llu max_ns=%llu\n",
+		Identity.Map, static_cast<unsigned long long>(Identity.Incarnation), static_cast<unsigned long long>(Timing.Samples),
+		static_cast<unsigned long long>(Timing.TotalNs), static_cast<unsigned long long>(Timing.MaxNs));
+}
+
 class Coordinator : private IMapReplicationTransport
 {
 public:
@@ -197,6 +206,7 @@ public:
 		for (const auto& Worker : Workers)
 		{
 			const auto Exit = Worker->Pipe.Stop();
+			LogMapGameplayIpcTiming(Worker->Pipe);
 			if (!Exit || (*Exit != 0 && !Worker->Failed))
 			{
 				std::fprintf(stderr, "COOP-003 coordinator phase=worker-stop-failed map=%u\n", Worker->Pipe.Identity().Map);
@@ -455,6 +465,7 @@ private:
 			{
 				// A replacement must acknowledge a restored life before another automatic restart.
 				Replacement->CanReplace = false;
+				LogMapGameplayIpcTiming(Map->Pipe);
 				Map = std::move(Replacement);
 				Admissions->WorkerReplaced(Next);
 				std::printf("COOP-003 coordinator phase=worker-replaced map=%u incarnation=%llu\n",

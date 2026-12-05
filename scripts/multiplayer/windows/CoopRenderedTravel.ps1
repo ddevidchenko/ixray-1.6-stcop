@@ -151,6 +151,42 @@ function Get-CoopTravelEvidence {
     }
 }
 
+function Get-CoopTravelIpcEvidence {
+    param([string] $CoordinatorLog, $Evidence)
+
+    $Records = [regex]::Matches($CoordinatorLog, '(?m)^COOP-003 coordinator phase=map-ipc\b[^\r\n]*')
+    if ($Records.Count -ne $Evidence.workers.Count) { return }
+    $ByWorker = @{}
+    foreach ($Record in $Records) {
+        if ($Record.Value -cnotmatch '^COOP-003 coordinator phase=map-ipc map=(\d+) incarnation=([1-9]\d*) samples=(\d+) total_ns=(\d+) max_ns=(\d+)$') { return }
+        $Key = "$($Matches[1]):$($Matches[2])"
+        if ($ByWorker.ContainsKey($Key)) { return }
+        $ByWorker[$Key] = [ordered] @{ samples = [uint64] $Matches[3]; totalNs = [uint64] $Matches[4]; maxNs = [uint64] $Matches[5] }
+    }
+
+    $Assignments = @($Evidence.traveller) + @($Evidence.stayer)
+    $Timings = [Collections.Generic.List[object]]::new()
+    foreach ($Worker in $Evidence.workers) {
+        $Timing = $ByWorker["$($Worker.map):$($Worker.incarnation)"]
+        if (!$Timing) { return }
+        $Assigned = @($Assignments | Where-Object { $_.worker -eq $Worker.map -and $_.incarnation -eq $Worker.incarnation }).Count -gt 0
+        $MeanNs = if ($Timing.samples) { [double] $Timing.totalNs / $Timing.samples }
+        if (($Timing.samples -gt 0) -ne $Assigned -or $Timing.maxNs -gt $Timing.totalNs -or
+            (!$Timing.samples -and $Timing.totalNs) -or $MeanNs -gt $Timing.maxNs) { return }
+
+        $Timings.Add([ordered] @{
+            map = $Worker.map
+            incarnation = $Worker.incarnation
+            pid = $Worker.pid
+            samples = $Timing.samples
+            totalNs = $Timing.totalNs
+            meanNs = $MeanNs
+            maxNs = $Timing.maxNs
+        })
+    }
+    return $Timings
+}
+
 function New-CoopTravelCoordinatorArguments {
     param([string] $Server, [string[]] $Maps, [uint32[]] $Arrivals, [ValidateSet('Reunion', 'Rollback', 'Recovery')][string] $Scenario = 'Reunion')
     @('--listen', '127.0.0.1', '0', '--run-for-ms', '360000', '--map-version', '1.0')
@@ -273,6 +309,10 @@ function Invoke-CoopRenderedTravelCheckpoint {
         if (!(Get-CoopTravelEvidence $FinalLog $TravellerLog $StayerLog $Maps -Scenario $Scenario)) {
             throw 'The completed coordinator log contains unexpected assignments or worker failures.'
         }
+        $Report.runtime.stage = 'collecting map gameplay IPC timing'
+        $Timing = @(Get-CoopTravelIpcEvidence $FinalLog $Evidence)
+        if ($Timing.Count -ne $Evidence.workers.Count) { throw 'Expected map gameplay IPC timing for each worker incarnation.' }
+        $Evidence.mapGameplayIpc = $Timing
         foreach ($Worker in $Evidence.workers) {
             $Overlay = "coop-native-coordinator-$($A.world)-$($Worker.map)"
             if ($Worker.incarnation -ne 1) { $Overlay += "-$($Worker.incarnation)" }

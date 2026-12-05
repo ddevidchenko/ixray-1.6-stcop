@@ -812,7 +812,7 @@ int PauseFixtureWorker()
 		return 1;
 	}
 	Frame Request;
-	if (std::fread(Request.data(), 1, Request.size(), stdin) != Request.size() || !DecodeCommand(Request))
+	if (std::fread(Request.data(), 1, Request.size(), stdin) != Request.size() || (!DecodeCommand(Request) && !DecodeMapGameplayRequest(Request)))
 	{
 		return 1;
 	}
@@ -869,14 +869,38 @@ bool CheckWorkerIpcIsolation(const char* Executable)
 	{
 		return false;
 	}
+	const MapGameplayKey Rejected{{World.ServerSession + 1, World.WorldEpoch}, ActiveMap, 1};
+	if (!Expect("activation, input bind and rejected map requests do not create timing samples",
+		Active.BeginMapGameplay(Rejected, {}, DeadlineMs) && AwaitActive() &&
+		std::holds_alternative<MapGameplayReply>(*Update) && !std::get<MapGameplayReply>(*Update).Capture &&
+		Active.MapGameplayTiming() == MapGameplayIpcTiming{} && Paused.MapGameplayTiming() == MapGameplayIpcTiming{}))
+	{
+		return false;
+	}
 	const auto Capture = [&](u32 Sequence, f32 PreviousPosition) {
 		const MapGameplayKey Key{World, ActiveMap, Sequence + 1};
 		const MapGameplayInput Input{{Survivor.Profile, Lease.Generation, Body}, Epoch, {Sequence, 0, 127, 0, 0, 0, 0}};
 		Update.reset();
-		if (!Active.BeginMapGameplay(Key, xr_span(&Input, 1), DeadlineMs) || !Until(DeadlineMs, [&] {
+		const auto Before = Active.MapGameplayTiming();
+		if (!Active.BeginMapGameplay(Key, xr_span(&Input, 1), DeadlineMs) || Active.MapGameplayTiming() != Before)
+		{
+			return std::optional<f32>{};
+		}
+		const auto Waiting = SDL_GetTicksNS();
+		SDL_Delay(3);
+		const auto Waited = SDL_GetTicksNS() - Waiting;
+		if (Active.BeginMapGameplay(Key, {}, DeadlineMs) || !Until(DeadlineMs, [&] {
 			(void)Paused.Poll();
 			return (Update = Active.Poll()).has_value();
 		}))
+		{
+			return std::optional<f32>{};
+		}
+		const auto After = Active.MapGameplayTiming();
+		const auto Elapsed = After.TotalNs - Before.TotalNs;
+		if (!Expect("each completed map capture adds one sample including time spent waiting for the reply poll",
+			After.Samples == Before.Samples + 1 && After.TotalNs >= Before.TotalNs && Elapsed >= Waited &&
+			After.MaxNs == std::max(Before.MaxNs, Elapsed) && !Active.Poll() && Active.MapGameplayTiming() == After))
 		{
 			return std::optional<f32>{};
 		}
@@ -903,8 +927,26 @@ bool CheckWorkerIpcIsolation(const char* Executable)
 	{
 		return false;
 	}
-	return Expect("the healthy map still applies input and publishes captures after the other lane fails",
-		Active.IsOpen() && Capture(3, *Second).has_value() && Active.Stop() == 0 && Paused.Stop() == 0);
+	if (!Expect("the healthy map still applies input and publishes captures after the other lane fails",
+		Active.IsOpen() && Capture(3, *Second).has_value() && Paused.Stop() == 0 &&
+		Active.MapGameplayTiming().Samples == 3 && Paused.MapGameplayTiming() == MapGameplayIpcTiming{}))
+	{
+		return false;
+	}
+	if (!Expect("a capture with no player commands still measures the worker round trip",
+		Active.BeginMapGameplay({World, ActiveMap, 5}, {}, DeadlineMs) && AwaitActive() &&
+		std::holds_alternative<MapGameplayReply>(*Update) && std::get<MapGameplayReply>(*Update).Capture &&
+		Active.Stop() == 0 && Active.MapGameplayTiming().Samples == 4))
+	{
+		return false;
+	}
+
+	WorkerIpcPump TimedOut(PausedMap, PausedArguments);
+	return Expect("a map capture with no reply does not contribute timing samples",
+		TimedOut.BeginMapGameplay({World, PausedMap, 1}, {}, 1000) && !TimedOut.Poll() && TimedOut.Busy() &&
+		Until(DeadlineMs, [&] { return (Fault = TimedOut.Poll()).has_value(); }) &&
+		std::holds_alternative<WorkerIpcFailure>(*Fault) && TimedOut.Stop() == 0 &&
+		TimedOut.MapGameplayTiming() == MapGameplayIpcTiming{});
 }
 
 enum class PortalFailure { None, BeforeCommit, AfterCommit };
@@ -1146,6 +1188,28 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		Log.find("COOP-003 coordinator phase=stopped") != std::string::npos))
 	{
 		return false;
+	}
+	if (Portal)
+	{
+		const auto HasTiming = [&](u32 Map, u32 Incarnation, bool Captures) {
+			const auto Prefix = "phase=map-ipc map=" + std::to_string(Map) + " incarnation=" +
+				std::to_string(Incarnation) + " samples=";
+			const auto Record = Log.find(Prefix);
+			if (Record == Log.npos || Log.find(Prefix, Record + Prefix.size()) != Log.npos)
+			{
+				return false;
+			}
+			const auto First = Log.data() + Record + Prefix.size();
+			u64 Samples = 0;
+			const auto Parsed = std::from_chars(First, Log.data() + Log.size(), Samples);
+			return Parsed.ec == std::errc{} && (Samples != 0) == Captures;
+		};
+		if (!Expect("map IPC summaries belong to the original and replacement worker incarnations",
+			HasTiming(0, 1, true) && HasTiming(1, 1, Failure == PortalFailure::None) &&
+			(Failure != PortalFailure::AfterCommit || HasTiming(1, 2, true))))
+		{
+			return false;
+		}
 	}
 	if (Failure == PortalFailure::None)
 	{

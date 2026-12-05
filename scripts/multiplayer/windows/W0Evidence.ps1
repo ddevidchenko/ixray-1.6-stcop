@@ -89,6 +89,29 @@ function Get-W0MapPhysicsOutcome {
     return 'invalid'
 }
 
+function Get-W0MapObjectsOutcome {
+    param([string] $Output, [string] $Map)
+
+    $Prefix = 'COOP-003 map objects: '
+    $Outcome = 'pending'
+    foreach ($Line in ($Output -split '\r?\n')) {
+        if ($Line.StartsWith($Prefix, [StringComparison]::Ordinal)) {
+            if ($Outcome -cne 'pending') { return 'invalid' }
+            $Expected = "${Prefix}map=$Map status="
+            $Suffix = ' clients=0 admission=closed'
+            if (!$Line.StartsWith($Expected, [StringComparison]::Ordinal) -or
+                !$Line.EndsWith($Suffix, [StringComparison]::Ordinal)) { return 'invalid' }
+            $Outcome = $Line.Substring($Expected.Length, $Line.Length - $Expected.Length - $Suffix.Length)
+            if ($Outcome -cnotin @('ready', 'missing', 'fixture_error', 'failed')) { return 'invalid' }
+        }
+        elseif ($Outcome -ceq 'pending' -and (
+            $Line.StartsWith('COOP-003 map tick: ', [StringComparison]::Ordinal) -or
+            $Line.StartsWith('[SteamNetServer] created on port ', [StringComparison]::Ordinal) -or
+            $Line.StartsWith('[SteamNetClient] Connecting to server at ', [StringComparison]::Ordinal))) { return 'invalid' }
+    }
+    return $Outcome
+}
+
 function Get-W1NavigationOutcome {
     param([string] $Output, [string] $Map, [bool] $ServerReady, [bool] $RequireBeforeListener)
 

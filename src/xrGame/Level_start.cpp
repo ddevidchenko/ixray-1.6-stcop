@@ -204,6 +204,12 @@ bool CLevel::OpenServerAdmission()
 			MapProbePhysics = physics_world();
 			Msg("COOP-003 map physics: map=%s phase=before_admission status=%s",
 				map_data.m_name.c_str(), MapProbePhysics ? "ready" : "missing");
+			if (strstr(Core.Params, "-coop_live_objects_probe"))
+			{
+				const char* Outcome = ProbeLiveObjects();
+				Msg("COOP-003 map objects: map=%s status=%s clients=%u admission=closed",
+					map_data.m_name.c_str(), Outcome, Server->GetClientsCount());
+			}
 		}
 		if (Server->GetClientsCount() != 0 || !Server->TickAuthoritativeMap() || Server->GetClientsCount() != 0)
 		{

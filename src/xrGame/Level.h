@@ -282,6 +282,7 @@ protected:
 	bool				net_start1				();
 	bool				net_start2				();
 	bool OpenServerAdmission();
+	const char* ProbeLiveObjects();
 	void FailServerStartup();
 	[[nodiscard]] bool StartMapPhysics();
 	void StopMapPhysics();

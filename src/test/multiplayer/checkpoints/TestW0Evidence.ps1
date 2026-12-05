@@ -60,6 +60,23 @@ Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace 'mp_other' 5446) -ceq 'inv
 Assert-Result ((Get-W0MapPhysicsOutcome $PhysicsTrace 'mp_atp' 5447) -ceq 'invalid') 'Physics evidence must belong to the requested dedicated listener.'
 Assert-Result ((Get-W0MapPhysicsOutcome "$PhysicsTrace`n$PhysicsReused" 'mp_atp' 5446) -ceq 'invalid') 'Duplicate reuse evidence cannot pass.'
 
+$ObjectsPrefix = 'COOP-003 map objects: map=mp_atp'
+$ObjectsReady = "$ObjectsPrefix status=ready clients=0 admission=closed"
+$ObjectsMissing = "$ObjectsPrefix status=missing clients=0 admission=closed"
+$ObjectsFixtureError = "$ObjectsPrefix status=fixture_error clients=0 admission=closed"
+Assert-Result ((Get-W0MapObjectsOutcome '' 'mp_atp') -ceq 'pending') 'Wait for object lifecycle evidence.'
+Assert-Result ((Get-W0MapObjectsOutcome "$ObjectsReady`r`n$MapTicks`r`n$MapListener`r`n$InternalJoin" 'mp_atp') -ceq 'ready') 'The zero-client object lifecycle must precede the first standalone tick and listener.'
+Assert-Result ((Get-W0MapObjectsOutcome "$ObjectsMissing`n$MapTicks`n$MapListener" 'mp_atp') -ceq 'missing') 'The valid fixture with no live objects before admission is the baseline regression.'
+Assert-Result ((Get-W0MapObjectsOutcome "$ObjectsFixtureError`n$MapTicks`n$MapListener" 'mp_atp') -ceq 'fixture_error') 'Fixture failure must stay distinct from the regression.'
+Assert-Result ((Get-W0MapObjectsOutcome "$MapTick1`n$ObjectsReady`n$MapListener" 'mp_atp') -ceq 'invalid') 'Late object operations cannot pass.'
+Assert-Result ((Get-W0MapObjectsOutcome "$InternalJoin`n$ObjectsReady" 'mp_atp') -ceq 'invalid') 'A prior connection attempt invalidates object evidence.'
+Assert-Result ((Get-W0MapObjectsOutcome "$ObjectsReady`n$ObjectsMissing`n$MapListener" 'mp_atp') -ceq 'invalid') 'Conflicting records cannot pass.'
+Assert-Result ((Get-W0MapObjectsOutcome $ObjectsReady.Replace("clients=0", "clients=1") 'mp_atp') -ceq 'invalid') 'A connected client invalidates object evidence.'
+Assert-Result ((Get-W0MapObjectsOutcome $ObjectsReady 'mp_other') -ceq 'invalid') 'Object evidence must name the requested map.'
+Assert-Result ((Get-W0MapObjectsOutcome "$ObjectsReady`n$ObjectsReady" 'mp_atp') -ceq 'invalid') 'Duplicate success evidence cannot hide two runs of the probe.'
+Assert-Result ((Get-W0MapObjectsOutcome $ObjectsReady.Replace("status=ready", "status=failed") 'mp_atp') -ceq 'failed') 'A failed lifecycle operation is distinct from a missing fixture.'
+Assert-Result ((Get-W0MapObjectsOutcome "$MapTicks`n$MapListener" 'mp_atp') -ceq 'invalid') 'Startup without any object record does not exercise the lifecycle.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

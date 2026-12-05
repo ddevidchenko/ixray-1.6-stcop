@@ -21,6 +21,7 @@ function Initialize-W0Runtime {
 
     if (!$IsWindows -or ![Environment]::UserInteractive) { throw 'W0 runtime requires an interactive Windows desktop.' }
     $StalkerGameplay = $RuntimeCase -eq 'StalkerGameplay'
+    $StalkerFixture = $RuntimeCase -in @('StalkerGameplay', 'MapWorkerCombat')
     if (($RuntimeCase -eq 'Observe' -or $StalkerGameplay) -and [Console]::IsInputRedirected) {
         throw "Run $RuntimeCase from a PowerShell terminal with keyboard input."
     }
@@ -39,9 +40,9 @@ function Initialize-W0Runtime {
     }
     $Report.runtime = [ordered] @{ case = $RuntimeCase; map = $Map; inputFiles = @(); port = $null; processes = @(); readyPeers = @(); startupPassed = $false; stage = 'asset preflight'; timedOut = $false }
 
-    if ($RuntimeCase -in @('MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents')) { $Report.workItems = $Config.mapAuthority.workItems }
+    if ($RuntimeCase -in @('MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat')) { $Report.workItems = $Config.mapAuthority.workItems }
 
-    if ($StalkerGameplay) {
+    if ($StalkerFixture) {
         $Report.workItems = $Config.stalkerGameplay.workItems
         $Report.runtime.fixtureStatus = 'pending'
     }
@@ -51,25 +52,25 @@ function Initialize-W0Runtime {
         $MapFiles = @(Get-ChildItem -LiteralPath (Join-Path $Install 'mp') -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -like "$Map.db*" -or $_.Name -like "$Map.xdb*" } | ForEach-Object FullName)
         if (!$MapFiles.Count) {
-            if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'missing' }
+            if ($StalkerFixture) { $Report.runtime.fixtureStatus = 'missing' }
             throw "Missing fixture for $Map. Supply a loose level or a map-named archive in mp/."
         }
     }
 
-    if ($RuntimeCase -in @('StalkerNavigation', 'StalkerGameplay')) {
-        if (!$StalkerGameplay) { $Report.workItems = $Config.stalkerNavigation.workItems }
+    if ($RuntimeCase -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat')) {
+        if (!$StalkerFixture) { $Report.workItems = $Config.stalkerNavigation.workItems }
         $Report.runtime.navigationStatus = 'pending'
         if (Test-Path -LiteralPath (Join-Path $MapDirectory 'alife.spawn')) {
-            if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'invalid' }
+            if ($StalkerFixture) { $Report.runtime.fixtureStatus = 'invalid' }
             throw 'Use the W1 staging script to prepare a map with level.ai and no alife.spawn.'
         }
         $RequiredFiles = @($Config.stalkerNavigation.files)
-        if ($StalkerGameplay) { $RequiredFiles += $Config.stalkerGameplay.files }
+        if ($StalkerFixture) { $RequiredFiles += $Config.stalkerGameplay.files }
         foreach ($Name in $RequiredFiles) {
             $Path = Join-Path $MapDirectory $Name
             $Asset = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
             if (!$Asset -or $Asset.PSIsContainer -or ($Asset.Attributes -band [IO.FileAttributes]::ReparsePoint) -or !$Asset.Length) {
-                if ($StalkerGameplay) { $Report.runtime.fixtureStatus = 'missing' }
+                if ($StalkerFixture) { $Report.runtime.fixtureStatus = 'missing' }
                 throw "W1 $RuntimeCase fixture requires a nonempty loose file at $Path."
             }
             $MapFiles += $Asset.FullName
@@ -93,7 +94,7 @@ function Initialize-W0Runtime {
         $Hash = (Get-FileHash -LiteralPath (Join-Path $Runtime $RelativePath) -Algorithm SHA256).Hash
         [ordered] @{ path = $RelativePath; sha256 = $Hash }
     })
-    if ($StalkerGameplay) {
+    if ($StalkerFixture) {
         $Report.runtime.fixtureStatus = 'staged'
         $Report.runtime.fixtureManifest = 'w1-fixture.json'
         Copy-Item -LiteralPath (Join-Path $Runtime "gamedata/levels/$Map/w1-fixture.json") -Destination $Bundle
@@ -286,11 +287,12 @@ function Invoke-W0Runtime {
     $ServerExecutable = Join-Path $BinaryDirectory 'xrServerCLI.exe'
     $ClientExecutable = Join-Path $BinaryDirectory 'xrEngine.exe'
     $Children = @()
-    $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay')
+    $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat')
     $TraceArguments = @(if ($Case -eq 'StalkerGameplay') { '-w1_stalker_trace' }
         elseif ($Case -eq 'MapObjects') { '-coop_live_objects_probe' }
         elseif ($Case -eq 'MapWorker') { '-coop_map_worker_probe' }
-        elseif ($Case -eq 'MapWorkerEvents') { '-coop_map_worker_event_probe' })
+        elseif ($Case -eq 'MapWorkerEvents') { '-coop_map_worker_event_probe' }
+        elseif ($Case -eq 'MapWorkerCombat') { '-coop_map_worker_combat_probe' })
     $PreListenerCheck = $UsesStalkerNavigation -and $Config.stalkerNavigation.PSObject.Properties['preListener'] -and
         $Config.stalkerNavigation.preListener
     if ($NavigationFault -ne 'None') {
@@ -312,10 +314,23 @@ function Invoke-W0Runtime {
             $ServerOptions += '/' + $Config.stalkerNavigation.serverOption
         }
         if ($Case -in @('MapAuthority', 'MapObjects')) { $ServerOptions += '/' + $Config.mapAuthority.serverOption }
-        if ($Case -in @('MapWorker', 'MapWorkerEvents')) { $ServerOptions += '/coop_map_worker=1' }
+        if ($Case -in @('MapWorker', 'MapWorkerEvents', 'MapWorkerCombat')) { $ServerOptions += '/coop_map_worker=1' }
         $Server = Start-W0Process 'server' $ServerExecutable ($TraceArguments + @('-start', "server($ServerOptions)", "client(localhost/port=$Port/name=W0Server)")) $Runtime
         $Children += $Server
         $ServerOutput = Join-Path $Bundle $Server.entry.stdout
+
+        if ($Case -eq 'MapWorkerCombat') {
+            Wait-W0Evidence 'combat and scoring on native worker ticks' $Config.serverTimeoutSeconds {
+                $Output = Get-W0Log $ServerOutput
+                $Report.runtime.navigationStatus = Get-W1NavigationOutcome $Output $Map
+                $Outcome = Get-W0WorkerCombatOutcome $Output $Map
+                $Report.runtime.workerCombat = $Outcome
+                if ($Outcome -cin @('missing', 'network_started', 'invalid', 'failed')) { throw "Native worker combat evidence was $Outcome." }
+                return $Outcome -ceq 'ready' -and $Report.runtime.navigationStatus -ceq 'ready'
+            } $Children
+            $Report.runtime.startupPassed = $true
+            return 'coop_worker_combat_passed'
+        }
 
         if ($Case -eq 'MapWorkerEvents') {
             Wait-W0Evidence 'local events on successive native worker ticks' $Config.serverTimeoutSeconds {

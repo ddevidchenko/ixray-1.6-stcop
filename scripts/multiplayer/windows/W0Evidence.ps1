@@ -89,12 +89,20 @@ function Get-W0MapPhysicsOutcome {
     return 'invalid'
 }
 
+function Get-W0WorkerCombatOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker combat: ' @('queued', 'hit', 'death', 'stable')
+}
+
 function Get-W0WorkerLocalEventsOutcome {
     param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 local events: ' @('queued', 'spawned', 'dropped', 'taken', 'destroyed')
+}
 
-    $Prefix = 'COOP-003 local events: '
+function Get-W0WorkerPhasesOutcome {
+    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases)
+
     $Pattern = '^' + [regex]::Escape("${Prefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0$'
-    $Phases = @('queued', 'spawned', 'dropped', 'taken', 'destroyed')
     $Next = 0
     $PreviousTick = [uint32] 0
     $Missing = $false

@@ -102,6 +102,18 @@ private:
 	bool PrepareWorkerProbeTick();
 	bool TickWorkerProbe();
 	bool TickWorkerEventProbe();
+	bool SeedWorkerCombatProbe();
+	bool TickWorkerCombatProbe();
+	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
+	struct
+	{
+		CombatProbePhase Phase = CombatProbePhase::Inactive;
+		u16 Attacker = u16(-1);
+		u16 Victim = u16(-1);
+		u32 Tick = 0;
+		float StartingHealth = 0;
+		u64 DeathTime = 0;
+	} WorkerCombatProbe;
 
 	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, EventSpawn, EventDrop, EventTake, EventDestroy, Complete };
 	struct

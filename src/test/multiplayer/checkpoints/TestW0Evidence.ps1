@@ -114,6 +114,23 @@ Assert-Result ((Get-W0WorkerLocalEventsOutcome $EventTrace 'mp_other') -ceq 'inv
 Assert-Result ((Get-W0WorkerLocalEventsOutcome ($EventTrace.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Every event must be applied with zero admitted clients.'
 Assert-Result ((Get-W0WorkerLocalEventsOutcome "$EventTrace`n$EventDestroyed" 'mp_atp') -ceq 'invalid') 'Duplicate success evidence cannot pass.'
 
+$CombatPrefix = 'COOP-003 worker combat: map=mp_atp'
+$CombatQueued = "$CombatPrefix phase=queued tick=1 clients=0"
+$CombatHit = "$CombatPrefix phase=hit tick=2 clients=0"
+$CombatDeath = "$CombatPrefix phase=death tick=3 clients=0"
+$CombatStable = "$CombatPrefix phase=stable tick=4 clients=0"
+$CombatTrace = "$CombatQueued`r`n$CombatHit`r`n$CombatDeath`r`n$CombatStable"
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatQueued`n$CombatHit`n$CombatDeath" 'mp_atp') -ceq 'pending') 'A first death does not prove duplicate suppression.'
+Assert-Result ((Get-W0WorkerCombatOutcome $CombatTrace 'mp_atp') -ceq 'ready') 'The worker applies a nonlethal hit, scores a death and retains that score on the next tick.'
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatQueued`n$CombatPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'missing') 'An otherwise live worker that loses the queued hit reproduces the regression.'
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'invalid') 'Missing application requires confirmed submission.'
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatTrace`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No client connection may participate in combat.'
+Assert-Result ((Get-W0WorkerCombatOutcome ($CombatTrace.Replace('tick=3', 'tick=2')) 'mp_atp') -ceq 'invalid') 'Each checkpoint phase requires its own tick.'
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatQueued`n$CombatDeath`n$CombatHit`n$CombatStable" 'mp_atp') -ceq 'invalid') 'Scoring may only follow a proven hit and death.'
+Assert-Result ((Get-W0WorkerCombatOutcome $CombatTrace 'mp_other') -ceq 'invalid') 'The requested map must own the applied hits.'
+Assert-Result ((Get-W0WorkerCombatOutcome ($CombatTrace.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Every phase must have zero admitted clients.'
+Assert-Result ((Get-W0WorkerCombatOutcome "$CombatTrace`n$CombatStable" 'mp_atp') -ceq 'invalid') 'Duplicate success evidence cannot pass.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

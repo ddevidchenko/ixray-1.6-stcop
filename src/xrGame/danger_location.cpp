@@ -9,7 +9,7 @@
 #include "StdAfx.h"
 #include "danger_location.h"
 
-bool CDangerLocation::useful	() const
+bool CDangerLocation::useful(const Multiplayer::PerceptionClock& Clock) const
 {
-	return		(!(Device.dwTimeGlobal > m_level_time + m_interval));
+	return Timing.Retained(Clock);
 }

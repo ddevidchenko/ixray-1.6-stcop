@@ -10,14 +10,13 @@
 
 #include "GameObject.h"
 
-IC	CDangerObjectLocation::CDangerObjectLocation	(const CGameObject *object, u32 level_time, u32 interval, float radius, const u64 &mask)
+IC	CDangerObjectLocation::CDangerObjectLocation	(const CGameObject *object, u32 interval, float radius, const u64 &mask)
+	: CDangerLocation(interval)
 {
 	VERIFY			(object);
 	m_object		= object;
 	m_object_id		= object->ID();
 	m_cached_position = object->Position();
-	m_level_time	= level_time;
-	m_interval		= interval;
 	m_radius		= radius;
 	m_mask.assign	(mask);
 }

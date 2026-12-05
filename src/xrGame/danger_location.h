@@ -9,20 +9,23 @@
 #pragma once
 
 #include "memory_space.h"
+#include "Multiplayer/DangerLocationTiming.h"
 
 class CObject;
 
 class CDangerLocation : 
 	public intrusive_base
 {
+protected:
+	explicit CDangerLocation(u32 Interval) : Timing(Interval) {}
+
 public:
-	u32		m_level_time;
-	u32		m_interval;
+	Multiplayer::DangerLocationTiming Timing;
 	float	m_radius;
 	Flags64	m_mask;
 
 public:
-	virtual bool			useful		() const;
+	virtual bool			useful		(const Multiplayer::PerceptionClock& Clock) const;
 	virtual const Fvector	&position	() const = 0;
 
 

@@ -11,6 +11,7 @@
 #include "seniority_hierarchy_space.h"
 
 class CTeamHierarchyHolder;
+namespace Multiplayer { class PerceptionClock; }
 
 class CSeniorityHierarchyHolder {
 private:
@@ -27,6 +28,7 @@ public:
 	virtual							~CSeniorityHierarchyHolder	();
 			CTeamHierarchyHolder	&team						(u32 team_id);
 	IC		const TEAM_REGISTRY		&teams						() const;
+	void ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock);
 };
 
 #include "seniority_hierarchy_holder_inline.h"

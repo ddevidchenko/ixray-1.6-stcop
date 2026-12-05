@@ -147,7 +147,7 @@ bool CheckWorkerVoiceRegistration()
 		{
 			const auto Result = TickDriver.Advance(Start + Time, Paused, NoOp, [&](u64 Tick) {
 				const u64 Now = Tick * Driver::TickMilliseconds;
-				return RunWorkerStalkerDecisions([&] {
+				return RunWorkerStalkerDecisions([] {}, [&] {
 					if (Voice.Advance(Now, 5) == WorkerSoundPlaybackEvent::Pulse)
 					{
 						Pulses.Push({Now, true});

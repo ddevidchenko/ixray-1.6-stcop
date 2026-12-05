@@ -656,6 +656,7 @@ bool CLevel::AdvanceWorkerFrame()
 		},
 		[this](u64) {
 			return Multiplayer::RunWorkerStalkerDecisions(
+				[this] { seniority_holder().ExpireDangerLocations(WorkerPerceptionClock()); },
 				[] { ::Sound->RegisterPendingSoundEvents(SoundEventDispatchPass::FixedTick); },
 				[this] { SoundEvent_Dispatch(SoundEventDispatchPass::FixedTick); },
 				[] { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },

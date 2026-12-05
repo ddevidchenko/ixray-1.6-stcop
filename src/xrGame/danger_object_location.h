@@ -19,9 +19,9 @@ private:
 	mutable Fvector			m_cached_position;
 
 public:
-	IC						CDangerObjectLocation	(const CGameObject *object, u32 level_time, u32 interval, float radius, const u64 &mask = u64(-1));
+	IC						CDangerObjectLocation	(const CGameObject *object, u32 interval, float radius, const u64 &mask = u64(-1));
 	virtual const Fvector	&position				() const;
-	virtual bool			useful					() const;
+	bool useful(const Multiplayer::PerceptionClock& Clock) const override;
 	virtual	bool			operator==				(const CObject *object) const;
 };
 

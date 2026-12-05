@@ -27,8 +27,6 @@ private:
 
 protected:
 	IC		CAgentManager		&object					() const;
-			void				remove_old_danger_covers();
-
 
 public:
 	IC							CAgentLocationManager	(CAgentManager *object);
@@ -36,6 +34,7 @@ public:
 	IC		CDangerLocationPtr	location				(const CObject *object);
 	IC		void				clear					();
 			void				update					();
+	void ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock);
 			void				add						(CDangerLocationPtr location);
 			float				danger					(const CCoverPoint *cover, CAI_Stalker *member) const;
 			bool				suitable				(CAI_Stalker *object, const CCoverPoint *location, bool use_enemy_info) const;

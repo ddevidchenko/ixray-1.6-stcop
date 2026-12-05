@@ -11,6 +11,7 @@
 #include "squad_hierarchy_holder.h"
 #include "Entity.h"
 #include "agent_manager.h"
+#include "agent_location_manager.h"
 #include "agent_member_manager.h"
 #include "agent_memory_manager.h"
 #include "ai/stalker/ai_stalker.h"
@@ -18,6 +19,14 @@
 #include "visual_memory_manager.h"
 #include "sound_memory_manager.h"
 #include "hit_memory_manager.h"
+
+void CGroupHierarchyHolder::ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock)
+{
+	if (m_agent_manager)
+	{
+		m_agent_manager->location().ExpireDangerLocations(Clock);
+	}
+}
 
 CGroupHierarchyHolder::~CGroupHierarchyHolder			()
 {

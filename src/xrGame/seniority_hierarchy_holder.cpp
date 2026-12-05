@@ -9,7 +9,34 @@
 #include "StdAfx.h"
 #include "seniority_hierarchy_holder.h"
 #include "team_hierarchy_holder.h"
+#include "squad_hierarchy_holder.h"
+#include "group_hierarchy_holder.h"
 #include "object_broker.h"
+
+void CSeniorityHierarchyHolder::ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock)
+{
+	for (auto* Team : teams())
+	{
+		if (!Team)
+		{
+			continue;
+		}
+		for (auto* Squad : Team->squads())
+		{
+			if (!Squad)
+			{
+				continue;
+			}
+			for (auto* Group : Squad->groups())
+			{
+				if (Group)
+				{
+					Group->ExpireDangerLocations(Clock);
+				}
+			}
+		}
+	}
+}
 
 CSeniorityHierarchyHolder::~CSeniorityHierarchyHolder	()
 {

@@ -214,6 +214,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 native worker combat planner deadlines use simulation time.** Combat actions capture their start tick at initialization and use it to check completion and first-turn behavior. The look-out posture interval and the personal and squad grenade cooldowns use the same clock. Fixed-tick catch-up and pauses preserve the deadline boundaries. [Action deadline](../../src/xrGame/ActionDeadline.h) [Combat action clock](../../src/xrGame/Legacy/StalkerPlanner/stalker_combat_action_base.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 worker stalker squad danger locations use the perception clock.** The squad manager stamps new and repeated warnings with simulation time. Cover avoidance decays to neutral over the configured interval, and `Decisions` removes expired warnings before the scheduler runs. Portable tests cover catch-up, pauses and the deadline boundary. Native cover invalidation remains pending at W3. [Warning timing](../../src/xrGame/Multiplayer/DangerLocationTiming.h) [Squad integration](../../src/xrGame/agent_location_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

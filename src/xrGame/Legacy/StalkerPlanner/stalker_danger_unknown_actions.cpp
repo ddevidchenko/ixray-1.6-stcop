@@ -153,7 +153,6 @@ void CStalkerActionDangerUnknownSearch::execute							()
 		object().agent_manager().location().add		(
 			new CDangerCoverLocation(
 				object().agent_manager().member().member(&object()).cover(),
-				Device.dwTimeGlobal,
 				DANGER_INTERVAL,
 				DANGER_DISTANCE
 			)

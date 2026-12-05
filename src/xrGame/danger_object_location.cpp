@@ -12,12 +12,7 @@
 
 static bool IsObjectValid(const CGameObject* object, u16 object_id)
 {
-	if (object == nullptr)
-	{
-		return false;
-	}
-
-	return g_pGameLevel->Objects.net_Find(object_id) == object;
+	return object && g_pGameLevel && g_pGameLevel->Objects.net_Find(object_id) == object;
 }
 
 const Fvector& CDangerObjectLocation::position() const
@@ -30,14 +25,9 @@ const Fvector& CDangerObjectLocation::position() const
 	return (m_cached_position);
 }
 
-bool CDangerObjectLocation::useful() const
+bool CDangerObjectLocation::useful(const Multiplayer::PerceptionClock& Clock) const
 {
-	if (IsObjectValid(m_object, m_object_id))
-	{
-		return true;
-	}
-
-	return (CDangerLocation::useful());
+	return Timing.Retained(Clock, IsObjectValid(m_object, m_object_id));
 }
 
 bool CDangerObjectLocation::operator==(const CObject* object) const

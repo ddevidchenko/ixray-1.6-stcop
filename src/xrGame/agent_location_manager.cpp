@@ -13,36 +13,21 @@
 #include "agent_enemy_manager.h"
 #include "ai/stalker/ai_stalker.h"
 #include "cover_point.h"
+#include "Level.h"
 
 const float MIN_SUITABLE_ENEMY_DISTANCE = 3.f;//10.f;
 
-struct CRemoveOldDangerCover {
-	typedef CAgentMemberManager::MEMBER_STORAGE MEMBER_STORAGE;
-
-	CAgentMemberManager		*m_members;
-
-	IC			CRemoveOldDangerCover	(CAgentMemberManager *members)
+namespace
+{
+Multiplayer::PerceptionClock SquadDangerClock() noexcept
+{
+	if (g_pGameLevel)
 	{
-		VERIFY				(members);
-		m_members			= members;
+		return Level().WorkerPerceptionClock();
 	}
-
-	IC	bool	operator()				(const CAgentLocationManager::CDangerLocationPtr &location) const
-	{
-		if (!location->useful()) {
-			MEMBER_STORAGE::iterator		I = m_members->members().begin();
-			MEMBER_STORAGE::iterator		E = m_members->members().end();
-			for ( ; I != E; ++I) {
-				if (!location->mask().test(m_members->mask(&(*I)->object())))
-					continue;
-
-				(*I)->object().on_danger_location_remove	(*location);
-			}
-		}
-
-		return			(!location->useful());
-	}
-};
+	return Multiplayer::PerceptionClock(Device.dwTimeGlobal);
+}
+}
 
 struct CDangerLocationPredicate {
 	Fvector				m_position;
@@ -129,74 +114,78 @@ void CAgentLocationManager::make_suitable	(CAI_Stalker *object, const CCoverPoin
 	}
 }
 
-void CAgentLocationManager::add	(CDangerLocationPtr location)
+void CAgentLocationManager::add(CDangerLocationPtr Location)
 {
-	typedef CAgentMemberManager::MEMBER_STORAGE MEMBER_STORAGE;
-	MEMBER_STORAGE::iterator		I = object().member().members().begin();
-	MEMBER_STORAGE::iterator		E = object().member().members().end();
-	for ( ; I != E; ++I) {
-		if	(!location->mask().test(object().member().mask(&(*I)->object())))
-			continue;
-
-		(*I)->object().on_danger_location_add	(*location);
+	const auto Clock = SquadDangerClock();
+	auto& Members = object().member();
+	for (auto* Member : Members.members())
+	{
+		if (Location->mask().test(Members.mask(&Member->object())))
+		{
+			Member->object().on_danger_location_add(*Location);
+		}
 	}
 
-	CDangerLocationPtr				danger = this->location(location->position());
-	if (!danger) {
-		m_danger_locations.push_back(location);
-		return;
+	if (auto Existing = location(Location->position()))
+	{
+		Existing->Timing.Refresh(Clock, Location->Timing);
+		Existing->m_radius = std::max(Existing->m_radius, Location->m_radius);
 	}
-
-	danger->m_level_time			= location->m_level_time;
-	
-	if (danger->m_interval < location->m_interval)
-		danger->m_interval			= location->m_interval;
-	
-	if (danger->m_radius < location->m_radius)
-		danger->m_radius			= location->m_radius;
-}
-
-void CAgentLocationManager::remove_old_danger_covers	()
-{
-	m_danger_locations.erase	(
-		std::remove_if(
-			m_danger_locations.begin(),
-			m_danger_locations.end(),
-			CRemoveOldDangerCover(
-				&object().member()
-			)
-		),
-		m_danger_locations.end()
-	);
-}
-
-float CAgentLocationManager::danger		(const CCoverPoint *cover, CAI_Stalker *member) const
-{
-	float						result = 1;
-	u64				mask = object().member().mask(member);
-	LOCATIONS::const_iterator	I = m_danger_locations.begin();
-	LOCATIONS::const_iterator	E = m_danger_locations.end();
-	for ( ; I != E; ++I) {
-		if (Device.dwTimeGlobal > (*I)->m_level_time + (*I)->m_interval)
-			continue;
-
-		if (!(*I)->mask().test(mask))
-			continue;
-
-		float					distance = 1.f + (*I)->position().distance_to(cover->position());
-		if (distance > (*I)->m_radius)
-			continue;
-
-		result					*= 
-			float(Device.dwTimeGlobal - (*I)->m_level_time)/float((*I)->m_interval);
+	else
+	{
+		Location->Timing.Start(Clock);
+		m_danger_locations.push_back(Location);
 	}
-
-	return						(result);
 }
 
-void CAgentLocationManager::update	()
+void CAgentLocationManager::ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock)
 {
-	remove_old_danger_covers	();
+	auto& Members = object().member();
+	std::erase_if(m_danger_locations, [&](const CDangerLocationPtr& Location) {
+		if (Location->useful(Clock))
+		{
+			return false;
+		}
+
+		for (auto* Member : Members.members())
+		{
+			if (Location->mask().test(Members.mask(&Member->object())))
+			{
+				Member->object().on_danger_location_remove(*Location);
+			}
+		}
+		return true;
+	});
+}
+
+float CAgentLocationManager::danger(const CCoverPoint* Cover, CAI_Stalker* Member) const
+{
+	const auto Clock = SquadDangerClock();
+	const u64 Mask = object().member().mask(Member);
+	float Result = 1.f;
+	for (const auto& Location : m_danger_locations)
+	{
+		if (!Location->mask().test(Mask))
+		{
+			continue;
+		}
+
+		const auto Factor = Location->Timing.CoverFactor(Clock);
+		if (Factor && 1.f + Location->position().distance_to(Cover->position()) <= Location->m_radius)
+		{
+			Result *= *Factor;
+		}
+	}
+	return Result;
+}
+
+void CAgentLocationManager::update()
+{
+	const auto Clock = SquadDangerClock();
+	if (!Clock.SimulationTime())
+	{
+		ExpireDangerLocations(Clock);
+	}
 }
 
 void CAgentLocationManager::remove_links(CObject *object)

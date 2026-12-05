@@ -27,6 +27,8 @@ namespace GroupHierarchyHolder {
 	typedef xr_vector<CEntity*>						MEMBER_REGISTRY;
 }
 
+namespace Multiplayer { class PerceptionClock; }
+
 class CGroupHierarchyHolder {
 private:
 	typedef GroupHierarchyHolder::VISIBLE_OBJECTS	VISIBLE_OBJECTS;
@@ -83,6 +85,8 @@ public:
 			void					register_member				(CEntity *member);
 			void					unregister_member			(CEntity *member);
 	IC		CSquadHierarchyHolder	&squad						() const;
+
+	void ExpireDangerLocations(const Multiplayer::PerceptionClock& Clock);
 
 #ifdef SQUAD_HIERARCHY_HOLDER_USE_LEADER
 public:

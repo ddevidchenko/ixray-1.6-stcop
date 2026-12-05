@@ -1,6 +1,7 @@
 #include "../../../xrEngine/SchedulerUpdateClock.h"
 #include "../../../xrEngine/SoundEventDispatch.h"
 #include "../../../xrGame/ActionDeadline.h"
+#include "../../../xrGame/Multiplayer/DangerLocationTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerCombatTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
@@ -48,6 +49,106 @@ bool CheckSchedulerHandoff()
 		Clock.FrameUpdateTime(12000) == 4040 && Clock.FrameUpdateTime(12015) == 4055 && !Clock.AdvanceFixedStep(20));
 	Passed &= Expect("a second worker resumes from the scheduler time after handoff",
 		Clock.BeginFixedStep(12100) && Clock.AdvanceFixedStep(20) == 4160);
+	return Passed;
+}
+
+bool CheckDangerLocationRefresh()
+{
+	DangerLocationTiming Warning(60);
+	Warning.Start(PerceptionClock(1000));
+	Warning.Refresh(PerceptionClock(1040), DangerLocationTiming(20));
+	bool Passed = Expect("a shorter repeated warning restarts the previous duration",
+		Warning.CoverFactor(PerceptionClock(1040)) == 0.f &&
+		Warning.CoverFactor(PerceptionClock(1070)) == 0.5f &&
+		Warning.CoverFactor(PerceptionClock(1100)) == 1.f &&
+		!Warning.Retained(PerceptionClock(1101)));
+	Warning.Refresh(PerceptionClock(1120), DangerLocationTiming(100));
+	Passed &= Expect("a longer repeated warning extends the duration from its newest stamp",
+		Warning.CoverFactor(PerceptionClock(1170)) == 0.5f &&
+		Warning.Retained(PerceptionClock(1220)) &&
+		!Warning.Retained(PerceptionClock(1221)));
+	Passed &= Expect("a registered source retains its location after the cover penalty has ended",
+		Warning.Retained(PerceptionClock(1221), true) && !Warning.CoverFactor(PerceptionClock(1221)) &&
+		!Warning.Retained(PerceptionClock(1221), false));
+	DangerLocationTiming Instant(0);
+	Instant.Start(PerceptionClock(2000));
+	Passed &= Expect("a zero-duration warning is neutral at its stamp and expires afterwards",
+		!Instant.CoverFactor(PerceptionClock(2000)) &&
+		Instant.Retained(PerceptionClock(2000)) && !Instant.Retained(PerceptionClock(2001)));
+	return Passed;
+}
+
+bool CheckWorkerDangerLocationCadence()
+{
+	struct Observation
+	{
+		u64 Tick;
+		std::optional<float> CoverFactor;
+		bool Retained;
+		bool operator==(const Observation&) const = default;
+	};
+
+	struct Result
+	{
+		std::vector<Observation> Observations;
+		std::vector<u64> RemovedAt;
+		bool SchedulerSawRemoval = false;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::initializer_list<std::pair<std::chrono::milliseconds, bool>> Frames) {
+		WorkerFixedTickDriver Driver{Start};
+		DangerLocationTiming Warning(40);
+		bool HasLocation = false;
+		Result Sampled;
+		for (const auto& [Frame, Paused] : Frames)
+		{
+			const auto FrameTime = static_cast<u32>(1000 + Frame.count());
+			const auto PreviousCount = Sampled.Observations.size();
+			Valid &= Driver.Advance(Start + Frame, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Driver.Authority());
+				return RunWorkerStalkerDecisions([&] {
+					if (HasLocation && !Warning.Retained(Clock))
+					{
+						Sampled.RemovedAt.push_back(Tick);
+						HasLocation = false;
+					}
+				}, [] {}, [] {}, [&] {
+					if (Tick == 1)
+					{
+						Warning.Start(Clock);
+						HasLocation = true;
+					}
+					Sampled.Observations.push_back({Tick, Warning.CoverFactor(Clock), Warning.Retained(Clock)});
+					if (Tick == 4)
+					{
+						Sampled.SchedulerSawRemoval = !HasLocation;
+					}
+					return true;
+				}, [] {});
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+			if (Paused)
+			{
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Driver.Authority());
+				Valid &= Sampled.Observations.size() == PreviousCount && Warning.CoverFactor(Clock) == 0.5f &&
+					Warning.Retained(Clock);
+			}
+		}
+		return Sampled;
+	};
+
+	const auto Regular = Sample({{20ms, false}, {40ms, false}, {60ms, false}, {80ms, false}, {100ms, false}});
+	const auto CatchUp = Sample({{80ms, false}, {100ms, false}});
+	const auto Paused = Sample({{40ms, false}, {8000ms, true}, {16000ms, true}, {16000ms, false}, {16060ms, false}});
+	const std::vector<Observation> Expected{
+		{1, 0.f, true}, {2, 0.5f, true}, {3, 1.f, true}, {4, std::nullopt, false}, {5, std::nullopt, false}};
+	bool Passed = Expect("cover decay and inclusive expiry use the same tick ages through catch-up and pauses",
+		Valid && Regular.Observations == Expected && CatchUp.Observations == Expected && Paused.Observations == Expected);
+	const auto PrunedBeforeScheduler = [](const Result& Sampled) {
+		return Sampled.RemovedAt == std::vector<u64>{4} && Sampled.SchedulerSawRemoval;
+	};
+	Passed &= Expect("fixed decisions prune expired warnings once before the scheduler",
+		PrunedBeforeScheduler(Regular) && PrunedBeforeScheduler(CatchUp) && PrunedBeforeScheduler(Paused));
 	return Passed;
 }
 
@@ -595,8 +696,11 @@ public:
 			return Tick != FailBoundaryAt;
 		}, [this](u64 Tick) {
 			return RunWorkerStalkerDecisions([&] {
+				ExpiryTicks.push_back(Tick);
+			}, [&] {
 				const auto Phase = Driver.Authority().ActiveTickPhase();
-				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick};
+				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick} &&
+					!ExpiryTicks.empty() && ExpiryTicks.back() == Tick;
 				Visits.push_back({Tick, 1});
 				RegisterSounds(SoundEventDispatchPass::FixedTick);
 			}, [&] {
@@ -631,6 +735,7 @@ public:
 	std::vector<u64> PreparedGoals;
 	SoundEventQueue<std::vector<SoundPulse>> AudioPulses;
 	std::vector<u64> PendingSounds;
+	std::vector<u64> ExpiryTicks;
 	std::vector<std::vector<u64>> SchedulerSounds;
 	u64 FailBoundaryAt = 0;
 	u64 FailSchedulerAt = 0;
@@ -686,7 +791,8 @@ bool CheckSoundDispatchAfterBoundaryFailure()
 	Host.FailBoundaryAt = 1;
 	return Expect("a failed boundary prevents sound registration, dispatch and scheduling",
 		!Host.Advance(Start + 20ms) && !Host.Driver.IsReady() && Host.Driver.CompletedTick() == 0 &&
-		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.PendingSounds.empty() && Host.SchedulerSounds.empty());
+		Host.Visits == std::vector<TickVisit>{{1, 0}} && Host.ExpiryTicks.empty() &&
+		Host.PendingSounds.empty() && Host.SchedulerSounds.empty());
 }
 
 bool CheckWeaponDecisionsAfterSchedulerFailure()
@@ -700,7 +806,8 @@ bool CheckWeaponDecisionsAfterSchedulerFailure()
 		!Host.Advance(Start + 80ms) &&
 		Host.Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}, {2, 0}, {2, 1}, {2, 2}, {2, 3}} &&
 		Host.PreparedGoals == std::vector<u64>{1} && Host.PendingSounds.empty() &&
-		Host.SchedulerSounds == std::vector<std::vector<u64>>{{}, {41}});
+		Host.SchedulerSounds == std::vector<std::vector<u64>>{{}, {41}} &&
+		Host.ExpiryTicks == std::vector<u64>{1, 2});
 }
 }
 
@@ -718,13 +825,15 @@ bool Run()
 	const bool EnemyTicks = CheckWorkerEnemyTiming();
 	const bool ActionDeadline = CheckCombatActionDeadline();
 	const bool CombatPlanner = CheckWorkerCombatPlannerTiming();
+	const bool DangerRefresh = CheckDangerLocationRefresh();
+	const bool DangerCadence = CheckWorkerDangerLocationCadence();
 	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
-		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner;
+		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence;
 }
 }
 

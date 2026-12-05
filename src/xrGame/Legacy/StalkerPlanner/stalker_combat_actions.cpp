@@ -765,7 +765,6 @@ void CStalkerActionDetourEnemy::initialize		()
 		object().agent_manager().location().add	(
 			new CDangerCoverLocation(
 				object().agent_manager().member().member(m_object).cover(),
-				Device.dwTimeGlobal,
 				TEMP_DANGER_INTERVAL,
 				TEMP_DANGER_DISTANCE
 				,object().agent_manager().member().mask(&object())

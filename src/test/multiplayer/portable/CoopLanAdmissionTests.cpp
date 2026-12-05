@@ -162,6 +162,30 @@ bool CheckReconnectDuringActivation()
 	return Ok;
 }
 
+bool CheckWorkerUnavailable()
+{
+	LanAdmissions Admissions(World, Source, Snapshot);
+	(void)Join(Admissions, A, {1});
+	const auto First = Admissions.BeginActivation();
+	if (!First || !Admissions.CompleteActivation(Source, {{*First, true, 0, EntityRef{14, 15, 1}}, {}}))
+	{
+		return false;
+	}
+	(void)Join(Admissions, B, {2});
+	const auto Pending = Admissions.BeginActivation();
+	if (!Pending)
+	{
+		return false;
+	}
+	xr_array<TransportPeer, MaxLanSurvivors> Peers;
+	const auto Count = Admissions.DisableInitialMap(Peers);
+	return Expect("the unavailable map releases its live and queued peers and rejects late activations and rejoin attempts",
+		Count == 2 && Peers[0] == A && Peers[1] == B && !Admissions.BodyFor(A) && !Admissions.AwaitingWorker() &&
+		!Admissions.CompleteActivation(Source, {{*Pending, true, 0, EntityRef{16, 17, 1}}, {}}) &&
+		Rejected(Join(Admissions, ReusedA, {1}, 9), ReusedA, 9, AdmissionRejectReason::ServerBusy) &&
+		!Admissions.BeginActivation() && Admissions.DisableInitialMap(Peers) == 0);
+}
+
 bool CheckGrantCodec()
 {
 	constexpr LanGrant Grant{{World, 19, 9}, {{17, 81}, 92}, 55, 33};
@@ -216,7 +240,7 @@ bool Run()
 	const bool Binding = CheckBinding();
 	const bool Disconnect = CheckDisconnectAndCapacity();
 	const bool Reconnect = CheckReconnectDuringActivation();
-	if (!CheckGrantCodec() || !CheckPlayableMessages() || !Binding || !Disconnect || !Reconnect)
+	if (!CheckGrantCodec() || !CheckPlayableMessages() || !CheckWorkerUnavailable() || !Binding || !Disconnect || !Reconnect)
 	{
 		return false;
 	}

@@ -30,6 +30,7 @@ public:
 
 	[[nodiscard]] bool Admit(TransportPeer Peer, const LanGrant&, EntityRef Body, u64 Now) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
+	void ClosePeers(IMapReplicationTransport&) noexcept;
 	void Receive(TransportPeer Peer, xr_span<const u8> Packet, u64 Now) noexcept;
 	[[nodiscard]] bool Publish(const Ipc::MapGameplayReply&, u64 Now) noexcept;
 	void Pump(IMapReplicationTransport&, u64 Now) noexcept;

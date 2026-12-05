@@ -9,6 +9,7 @@
 #include "WorkerSurvivorSnapshot.h"
 #include "../portable/Platform/CoopWorkerStdio.h"
 #include "CoopWorkerProcess.h"
+#include "CoopWorkerIpcPump.h"
 
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_main.h>
@@ -764,7 +765,7 @@ private:
 	xr_array<f32, 2> Pitches{};
 };
 
-int CheckFixtureWorker(MapWorker Worker, bool Playable = false)
+int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2)
 {
 	if (!CoopWorkerStdio::UseBinaryStreams())
 	{
@@ -788,17 +789,125 @@ int CheckFixtureWorker(MapWorker Worker, bool Playable = false)
 		}
 		if (Status == WorkerPoll::Closed)
 		{
-			return Actors.RestoreCount == (Worker.Map == 0 ? 2 : 0) ? 0 : 1;
+			return Actors.RestoreCount == ExpectedRestores ? 0 : 1;
 		}
 	}
 }
 
-bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false)
+int PauseFixtureWorker()
+{
+	if (!CoopWorkerStdio::UseBinaryStreams())
+	{
+		return 1;
+	}
+	Frame Request;
+	if (std::fread(Request.data(), 1, Request.size(), stdin) != Request.size() || !DecodeCommand(Request))
+	{
+		return 1;
+	}
+	// Withhold the reply until the coordinator closes this lane's input.
+	while (std::getchar() != EOF)
+	{
+	}
+	return 0;
+}
+
+bool CheckWorkerIpcIsolation(const char* Executable)
+{
+	constexpr WorldIdentity World{71, 1};
+	constexpr MapWorker PausedMap{0, 1}, ActiveMap{1, 1};
+	constexpr TransferSubject Survivor{World, 1, 1};
+	constexpr MapLease Lease{ActiveMap, 1};
+	constexpr u32 Epoch = 19;
+	constexpr u32 DeadlineMs = 3000;
+	const char* PausedArguments[]{Executable, "--fixture-ipc-paused", nullptr};
+	const char* ActiveArguments[]{Executable, "--fixture-ipc-active", nullptr};
+	WorkerIpcPump Paused(PausedMap, PausedArguments);
+	WorkerIpcPump Active(ActiveMap, ActiveArguments);
+	const auto Snapshot = EncodeSurvivorSnapshot({});
+	const WorkerCommand Activate{Survivor, 0, WorkerOperation::Activate, Lease, 0, 1};
+	std::optional<WorkerIpcUpdate> Update;
+	const auto AwaitActive = [&] {
+		return Until(DeadlineMs, [&] { return (Update = Active.Poll()).has_value(); });
+	};
+	if (!Expect("a transfer reply reaches the lane that issued the activation",
+		Paused.IsOpen() && Active.IsOpen() && Snapshot && Active.BeginExchange(Activate, DeadlineMs, *Snapshot) &&
+		AwaitActive() && std::holds_alternative<WorkerExchange>(*Update)))
+	{
+		return false;
+	}
+	const auto Spawn = std::get<WorkerExchange>(*Update).Reply;
+	if (!Expect("the active worker activates the expected life and returns its live body",
+		Spawn.Command == Activate && Spawn.Accepted && Spawn.Body.has_value()))
+	{
+		return false;
+	}
+	const auto Body = *Spawn.Body;
+	const GameplayRequest Bind{{Survivor, Lease, Body, Epoch, 1, GameplayOperation::BindInput}};
+	if (!Expect("gameplay binds on the same lane after activation completes",
+		Active.BeginGameplay(Bind, DeadlineMs) && AwaitActive() && std::holds_alternative<GameplayReply>(*Update) &&
+		std::get<GameplayReply>(*Update).Accepted && std::get<GameplayReply>(*Update).Address == Bind.Address))
+	{
+		return false;
+	}
+	const WorkerCommand Prepare{{World, 2, 1}, 1, WorkerOperation::Prepare, {PausedMap, 2}, 1, 0};
+	if (!Expect("the pending transfer occupies only its own worker's exchange slot",
+		Paused.BeginExchange(Prepare, DeadlineMs) && Paused.Busy() && !Active.Busy() &&
+		!Paused.BeginMapGameplay({World, PausedMap, 2}, {}, DeadlineMs) && !Paused.Poll() &&
+		!Active.BeginMapGameplay({World, PausedMap, 2}, {}, DeadlineMs) && Active.IsOpen() && !Active.Busy()))
+	{
+		return false;
+	}
+	const auto Capture = [&](u32 Sequence, f32 PreviousPosition) {
+		const MapGameplayKey Key{World, ActiveMap, Sequence + 1};
+		const MapGameplayInput Input{{Survivor.Profile, Lease.Generation, Body}, Epoch, {Sequence, 0, 127, 0, 0, 0, 0}};
+		Update.reset();
+		if (!Active.BeginMapGameplay(Key, xr_span(&Input, 1), DeadlineMs) || !Until(DeadlineMs, [&] {
+			(void)Paused.Poll();
+			return (Update = Active.Poll()).has_value();
+		}))
+		{
+			return std::optional<f32>{};
+		}
+		const auto* Reply = std::get_if<MapGameplayReply>(&*Update);
+		if (!Reply || Reply->Key != Key || !Reply->Capture || Reply->Capture->Count != 1 || Reply->Capture->StagedInputs != 1)
+		{
+			return std::optional<f32>{};
+		}
+		const auto& Sample = Reply->Capture->Actors().front();
+		return Sample.Actor == Input.Actor && Sample.State.LastAppliedInput == Sequence && Sample.State.Position[2] > PreviousPosition
+			? std::optional(Sample.State.Position[2]) : std::nullopt;
+	};
+	const auto First = Capture(1, 0.f);
+	const auto Second = First ? Capture(2, *First) : std::nullopt;
+	if (!Expect("another map applies successive inputs while the first worker's transfer reply is withheld",
+		Second.has_value() && Paused.IsOpen() && Paused.Busy()))
+	{
+		return false;
+	}
+	std::optional<WorkerIpcUpdate> Fault;
+	if (!Expect("the stalled worker reports one terminal IPC failure and clears its own busy slot",
+		Until(5000, [&] { return (Fault = Paused.Poll()).has_value(); }) && std::holds_alternative<WorkerIpcFailure>(*Fault) &&
+		!Paused.Busy() && !Paused.IsOpen() && !Paused.Poll() && !Paused.BeginExchange(Prepare, DeadlineMs)))
+	{
+		return false;
+	}
+	return Expect("the healthy map still applies input and publishes captures after the other lane fails",
+		Active.IsOpen() && Capture(3, *Second).has_value() && Active.Stop() == 0 && Paused.Stop() == 0);
+}
+
+bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime,
+	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {})
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
 	{
-		Args.insert(Args.end(), {"--map-version", "1.0", Worker, SourceMap, nullptr});
+		Args.insert(Args.end(), {"--map-version", "1.0", Worker, SourceMap});
+		if (TargetMap)
+		{
+			Args.push_back(TargetMap);
+		}
+		Args.push_back(nullptr);
 	}
 	else
 	{
@@ -855,7 +964,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 			return false;
 		}
 		const auto WorkerCount = xr_string_view(Log).substr(End, LineEnd - End);
-		const auto Expected = Playable ? " workers=1" : " workers=2";
+		const auto Expected = TargetMap ? " workers=2" : " workers=1";
 		auto Count = WorkerCount;
 		if (Count.ends_with("\r"))
 		{
@@ -867,6 +976,17 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 	if (!Expect("the standalone coordinator publishes the bound UDP port", Port != 0))
 	{
 		return false;
+	}
+	if (TargetExit)
+	{
+		const auto ExitMessage = "phase=worker-exited map=1 exit=" + std::to_string(*TargetExit) + " ";
+		if (!Expect("the coordinator reports the second worker's exit before clients join", Until(3000, [&] {
+			Read();
+			return Log.find(ExitMessage) != std::string::npos;
+		})))
+		{
+			return false;
+		}
 	}
 	LanRuntime Runtime;
 	Client A, B;
@@ -893,7 +1013,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 	});
 	Read();
 	return Expect("the standalone coordinator stops its workers and listener",
-		Stopped && Exit == 0 && Log.find("COOP-003 coordinator phase=stopped") != std::string::npos);
+		Stopped && Exit == (TargetExit ? 1 : 0) && Log.find("COOP-003 coordinator phase=stopped") != std::string::npos);
 }
 }
 
@@ -904,6 +1024,14 @@ int main(int Count, char** Args)
 	if (Count == 2 && std::strcmp(Args[1], "--replication-state") == 0)
 	{
 		return CoopMapReplicationTests::Run() ? 0 : 1;
+	}
+	if (Count == 2 && std::strcmp(Args[1], "--fixture-ipc-paused") == 0)
+	{
+		return PauseFixtureWorker();
+	}
+	if (Count == 2 && std::strcmp(Args[1], "--fixture-ipc-active") == 0)
+	{
+		return CheckFixtureWorker({1, 1}, true, 1);
 	}
 	if (Count == 2 && std::strcmp(Args[1], "--silent-worker") == 0)
 	{
@@ -918,6 +1046,10 @@ int main(int Count, char** Args)
 		}
 		const xr_string_view Map = Args[8];
 		const xr_string_view Index = Args[2];
+		if (Index == "1" && Map == "server(isolation_failure/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			return 7;
+		}
 		if (Index == "0" && Map == "server(replication_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
 		{
 			return CheckFixtureWorker({0, 1}, true);
@@ -925,7 +1057,7 @@ int main(int Count, char** Args)
 		if ((Index == "0" && Map == "server(admission_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") ||
 			(Index == "1" && Map == "server(admission_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)"))
 		{
-			return CheckFixtureWorker({Index == "0" ? 0u : 1u, 1});
+			return CheckFixtureWorker({Index == "0" ? 0u : 1u, 1}, false, Index == "0" ? 2 : 0);
 		}
 		return ((Index == "0" && Map == "server(fixture_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") ||
 			(Index == "1" && Map == "server(fixture_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")) &&
@@ -936,6 +1068,10 @@ int main(int Count, char** Args)
 		return 1;
 	}
 	const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;
+	if (Count == 2 && std::strcmp(Args[1], "--fixture-worker-ipc-isolation") == 0)
+	{
+		return CheckWorkerIpcIsolation(Args[0]) ? 0 : 1;
+	}
 	if (Count == 6 && std::strcmp(Args[1], "--native") == 0)
 	{
 		return CheckExternal(Args[2], Args[3], Args[4], Args[5], "60000") ? 0 : 1;
@@ -947,6 +1083,10 @@ int main(int Count, char** Args)
 	if (Count == 2 && std::strcmp(Args[1], "--fixture-rendered-replacement") == 0)
 	{
 		return CheckRenderedReplacementGns() ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-failed-worker") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "replication_source", "isolation_failure", "8000", 3000, true, true, 7) ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-rendered-session") == 0)
 	{

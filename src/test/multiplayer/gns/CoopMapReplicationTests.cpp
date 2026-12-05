@@ -316,10 +316,32 @@ bool CheckReplication()
 		Session.TakeInputs(Movement) == 0 && !Session.HasPeers());
 	return Passed;
 }
+
+bool CheckWorkerPeerIsolation()
+{
+	constexpr MapWorker AnotherWorker{1, 3};
+	MapReplicationSession Failed(World, Worker, "failed_map", "1.0");
+	MapReplicationSession Healthy(World, AnotherWorker, "healthy_map", "1.0");
+	Transport Network;
+	auto OtherGrant = Grant(B, 2);
+	OtherGrant.Lease.Worker = AnotherWorker;
+	if (!Failed.Admit(A, Grant(A, 1), First, 1) || !Healthy.Admit(B, OtherGrant, Second, 1))
+	{
+		return false;
+	}
+	Failed.ClosePeers(Network);
+	Failed.ClosePeers(Network);
+	Failed.Pump(Network, 2);
+	Healthy.Pump(Network, 2);
+	return Expect("failing a map closes only the peers assigned to that replication session",
+		!Failed.HasPeers() && Healthy.HasPeers() && Network.Closed == std::vector{A} &&
+		Network.Find(A, Wire::MessageType::CoopMapAssignment).empty() &&
+		!Network.Find(B, Wire::MessageType::CoopMapAssignment).empty());
+}
 }
 
 bool Run()
 {
-	return CheckReplication();
+	return CheckReplication() && CheckWorkerPeerIsolation();
 }
 }

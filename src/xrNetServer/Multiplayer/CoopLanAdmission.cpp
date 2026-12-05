@@ -91,6 +91,10 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 	const auto Reject = [&](Wire::AdmissionRejectReason Reason) {
 		return LanReply{Peer, Wire::AdmissionReject{Hello->MessageSequence, Reason}};
 	};
+	if (!InitialMapAvailable)
+	{
+		return Reject(Wire::AdmissionRejectReason::ServerBusy);
+	}
 	if (Hello->Rules != LanAdmissionRules)
 	{
 		return Reject(Wire::AdmissionRejectReason::IncompatibleRules);
@@ -173,6 +177,21 @@ void LanAdmissions::Disconnect(TransportPeer Peer) noexcept
 	}
 }
 
+std::size_t LanAdmissions::DisableInitialMap(xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept
+{
+	InitialMapAvailable = false;
+	InFlight = nullptr;
+	std::size_t Count = 0;
+	for (auto& Entry : Residents)
+	{
+		if (Entry && Entry->Peer.Handle)
+		{
+			Peers[Count++] = std::exchange(Entry->Peer, {});
+		}
+	}
+	return Count;
+}
+
 std::optional<EntityRef> LanAdmissions::BodyFor(TransportPeer Peer) const noexcept
 {
 	if (Peer.Handle)
@@ -201,7 +220,7 @@ std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexce
 
 std::optional<WorkerCommand> LanAdmissions::BeginActivation() noexcept
 {
-	if (InFlight)
+	if (!InitialMapAvailable || InFlight)
 	{
 		return {};
 	}

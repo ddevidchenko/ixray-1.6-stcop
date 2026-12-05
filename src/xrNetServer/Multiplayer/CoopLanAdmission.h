@@ -53,6 +53,7 @@ public:
 
 	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
+	[[nodiscard]] std::size_t DisableInitialMap(xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept;
 	[[nodiscard]] std::optional<EntityRef> BodyFor(TransportPeer Peer) const noexcept;
 	[[nodiscard]] std::optional<WorkerCommand> BeginActivation() noexcept;
 	[[nodiscard]] bool AwaitingWorker() const noexcept { return InFlight != nullptr; }
@@ -81,5 +82,6 @@ private:
 	u64 LastProfile = 0;
 	xr_array<std::optional<Resident>, MaxLanSurvivors> Residents{};
 	Resident* InFlight = nullptr;
+	bool InitialMapAvailable = true;
 };
 }

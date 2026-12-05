@@ -423,6 +423,19 @@ void MapReplicationSession::Disconnect(TransportPeer Connection) noexcept
 	}
 }
 
+void MapReplicationSession::ClosePeers(IMapReplicationTransport& Network) noexcept
+{
+	for (auto& Entry : Peers)
+	{
+		if (Entry)
+		{
+			const auto Connection = Entry->Connection;
+			Entry.reset();
+			Network.ClosePeer(Connection);
+		}
+	}
+}
+
 void MapReplicationSession::Receive(TransportPeer Connection, xr_span<const u8> Packet, u64 Now) noexcept
 {
 	if (auto* Entry = Find(Connection))

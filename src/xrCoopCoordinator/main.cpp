@@ -2,7 +2,7 @@
 #include "CoopLanAdmission.h"
 #include "CoopMapReplication.h"
 #include "CoopNativeWorkerLaunch.h"
-#include "CoopWorkerProcess.h"
+#include "CoopWorkerIpcPump.h"
 #include "LoopbackListener.h"
 #include "WorkerSurvivorSnapshot.h"
 
@@ -90,12 +90,26 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		}
 		Settings.Maps.emplace_back(Map);
 	}
-	if (!Settings.MapVersion.empty() && Settings.Maps.size() != 1)
-	{
-		return {};
-	}
-	return Settings;
+	return Settings.Maps.empty() ? std::nullopt : std::optional(std::move(Settings));
 }
+
+struct CoordinatorMap
+{
+	CoordinatorMap(WorldIdentity World, MapWorker Identity, const char* const* Arguments, xr_string_view Map, xr_string_view Version)
+		: Pipe(Identity, Arguments, 5000)
+	{
+		if (!Version.empty())
+		{
+			Replication.emplace(World, Identity, Map, Version);
+		}
+	}
+
+	WorkerIpcPump Pipe;
+	std::optional<MapReplicationSession> Replication;
+	u64 NextCapture = 0;
+	u32 LastRequest = 0;
+	bool Failed = false;
+};
 
 class Coordinator : private IMapReplicationTransport
 {
@@ -109,14 +123,10 @@ public:
 		}
 		int Result = 1;
 		auto Snapshot = EncodeSurvivorSnapshot({});
+		World = {std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
 		if (Snapshot && StartWorkers(Settings))
 		{
-			World = {std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
-			Admissions.emplace(World, Workers.front()->Identity(), std::move(*Snapshot));
-			if (!Settings.MapVersion.empty())
-			{
-				Replication.emplace(World, Workers.front()->Identity(), Settings.Maps.front(), Settings.MapVersion);
-			}
+			Admissions.emplace(World, Workers.front()->Pipe.Identity(), std::move(*Snapshot));
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
@@ -125,16 +135,20 @@ public:
 		Listener.Close();
 		for (const auto& Worker : Workers)
 		{
-			Worker->RequestStop();
+			Worker->Pipe.RequestStop();
 		}
 		bool Stopped = true;
 		for (const auto& Worker : Workers)
 		{
-			const auto Exit = Worker->Stop();
-			if (!Exit || *Exit != 0)
+			const auto Exit = Worker->Pipe.Stop();
+			if (!Exit || (*Exit != 0 && !Worker->Failed))
 			{
-				std::fprintf(stderr, "COOP-003 coordinator phase=worker-stop-failed map=%u\n", Worker->Identity().Map);
+				std::fprintf(stderr, "COOP-003 coordinator phase=worker-stop-failed map=%u\n", Worker->Pipe.Identity().Map);
 				Stopped = false;
+			}
+			if (Worker->Failed)
+			{
+				Result = 1;
 			}
 		}
 		Workers.clear();
@@ -157,8 +171,8 @@ private:
 				return false;
 			}
 			const NativeWorkerLaunch Launch(Settings.Engine, Identity, Map, Overlay.c_str());
-			auto Worker = std::make_unique<WorkerProcess>(Identity, Launch.Get(), 5000);
-			if (!Worker->IsOpen())
+			auto Worker = std::make_unique<CoordinatorMap>(World, Identity, Launch.Get(), Map, Settings.MapVersion);
+			if (!Worker->Pipe.IsOpen())
 			{
 				std::fprintf(stderr, "Could not start worker for %s. %s\n", Map.c_str(), SDL_GetError());
 				return false;
@@ -171,11 +185,12 @@ private:
 	static void Dispatch(void* Context, const TransportEvent& Event) noexcept
 	{
 		auto& Host = *static_cast<Coordinator*>(Context);
+		auto& Replication = Host.Workers.front()->Replication;
 		if (Event.Kind == TransportEventKind::Disconnected)
 		{
-			if (Host.Replication)
+			if (Replication)
 			{
-				Host.Replication->Disconnect(Event.Peer);
+				Replication->Disconnect(Event.Peer);
 			}
 			Host.Admissions->Disconnect(Event.Peer);
 			return;
@@ -186,9 +201,9 @@ private:
 		}
 		const auto Packet = Event.GetPayload();
 		const auto Envelope = Wire::DecodeEnvelope(Packet);
-		if (Host.Replication && Envelope && Envelope->Header.Type != Wire::MessageType::ClientHello)
+		if (Replication && Envelope && Envelope->Header.Type != Wire::MessageType::ClientHello)
 		{
-			Host.Replication->Receive(Event.Peer, Packet, SDL_GetTicks());
+			Replication->Receive(Event.Peer, Packet, SDL_GetTicks());
 			return;
 		}
 		Host.Reply(Host.Admissions->Receive(Event.Peer, Packet));
@@ -220,7 +235,8 @@ private:
 		std::size_t Length = 0;
 		if (const auto* Grant = std::get_if<LanGrant>(&Response->Message))
 		{
-			if (Replication)
+			// Initial admissions still originate on the first configured map.
+			if (auto& Replication = Workers.front()->Replication)
 			{
 				const auto Body = Admissions->BodyFor(Response->Peer);
 				if (!Body || !Replication->Admit(Response->Peer, *Grant, *Body, SDL_GetTicks()))
@@ -243,87 +259,126 @@ private:
 		}
 	}
 
-	bool PumpAdmissions(WorkerProcess& Worker)
+	void DisableWorker(CoordinatorMap& Map, std::optional<int> ExitCode = {}) noexcept
 	{
-		if (Admissions->AwaitingWorker())
+		Map.Failed = true;
+		Map.Pipe.RequestStop();
+		const auto Identity = Map.Pipe.Identity();
+		if (ExitCode)
 		{
-			const auto Exchange = Worker.PollExchange();
-			if (Exchange.Status == WorkerExchangeStatus::Pending)
+			std::printf("COOP-003 coordinator phase=worker-exited map=%u exit=%d incarnation=%llu\n",
+				Identity.Map, *ExitCode, static_cast<unsigned long long>(Identity.Incarnation));
+		}
+		else
+		{
+			std::printf("COOP-003 coordinator phase=worker-exchange-failed map=%u incarnation=%llu\n",
+				Identity.Map, static_cast<unsigned long long>(Identity.Incarnation));
+		}
+		std::fflush(stdout);
+		if (Map.Replication)
+		{
+			Map.Replication->ClosePeers(*this);
+			Map.Replication.reset();
+		}
+		if (&Map == Workers.front().get())
+		{
+			xr_array<TransportPeer, MaxLanSurvivors> Peers;
+			const auto Count = Admissions->DisableInitialMap(Peers);
+			for (const auto& Peer : xr_span(Peers).first(Count))
 			{
-				return true;
+				Listener.Disconnect(Peer);
 			}
-			if (!Exchange.Result)
+		}
+	}
+
+	bool ApplyUpdate(CoordinatorMap& Map, const WorkerIpcUpdate& Update, u64 Now)
+	{
+		if (const auto* Activation = std::get_if<WorkerExchange>(&Update))
+		{
+			if (&Map != Workers.front().get())
 			{
 				return false;
 			}
-			const auto Response = Admissions->CompleteActivation(Worker.Identity(), *Exchange.Result);
+			const auto Response = Admissions->CompleteActivation(Map.Pipe.Identity(), *Activation);
 			if (!Response)
 			{
 				return false;
 			}
 			Reply(*Response);
+			return true;
 		}
-		const auto Command = Admissions->BeginActivation();
-		constexpr u32 ActivationTimeoutMs = 90000;
-		return !Command || Worker.BeginExchange(*Command, ActivationTimeoutMs, Admissions->ActivationSnapshot());
-	}
-
-	bool PumpWorker(WorkerProcess& Worker, u64 Now)
-	{
-		if (Sampling)
-		{
-			const auto Progress = Worker.PollMapGameplay();
-			if (Progress.Status == WorkerExchangeStatus::Pending)
-			{
-				return true;
-			}
-			Sampling = false;
-			if (!Progress.Result || !Replication->Publish(*Progress.Result, Now))
-			{
-				return false;
-			}
-			NextCapture = Now + 16;
-		}
-		if (Binding)
-		{
-			const auto Progress = Worker.PollGameplay();
-			if (Progress.Status == WorkerExchangeStatus::Pending)
-			{
-				return true;
-			}
-			Binding = false;
-			if (!Progress.Result)
-			{
-				return false;
-			}
-			Replication->CompleteInputBind(*Progress.Result);
-		}
-		if (!PumpAdmissions(Worker))
+		if (!Map.Replication)
 		{
 			return false;
 		}
-		if (!Replication || Admissions->AwaitingWorker())
+		if (const auto* Bind = std::get_if<GameplayReply>(&Update))
+		{
+			Map.Replication->CompleteInputBind(*Bind);
+			return true;
+		}
+		const auto* Capture = std::get_if<MapGameplayReply>(&Update);
+		Map.NextCapture = Now + 16;
+		return Capture && Map.Replication->Publish(*Capture, Now);
+	}
+
+	bool BeginWorkerRequest(CoordinatorMap& Map, u64 Now)
+	{
+		if (&Map == Workers.front().get())
+		{
+			constexpr u32 ActivationTimeoutMs = 90000;
+			if (const auto Command = Admissions->BeginActivation())
+			{
+				return Map.Pipe.BeginExchange(*Command, ActivationTimeoutMs, Admissions->ActivationSnapshot());
+			}
+		}
+		if (!Map.Replication)
 		{
 			return true;
 		}
 		constexpr u32 GameplayTimeoutMs = 5000;
-		const u32 Request = LastRequest == u32(-1) ? 1u : LastRequest + 1u;
-		if (const auto Bind = Replication->BeginInputBind(Request))
+		const u32 Request = Map.LastRequest == u32(-1) ? 1u : Map.LastRequest + 1u;
+		if (const auto Bind = Map.Replication->BeginInputBind(Request))
 		{
-			LastRequest = Request;
-			Binding = Worker.BeginGameplay(*Bind, GameplayTimeoutMs);
-			return Binding;
+			Map.LastRequest = Request;
+			return Map.Pipe.BeginGameplay(*Bind, GameplayTimeoutMs);
 		}
-		if (Now >= NextCapture && Replication->HasPeers())
+		if (Now >= Map.NextCapture && Map.Replication->HasPeers())
 		{
 			xr_array<MapGameplayInput, MaxWorkerSurvivors> Inputs;
-			const auto Count = Replication->TakeInputs(Inputs);
-			LastRequest = Request;
-			Sampling = Worker.BeginMapGameplay({World, Worker.Identity(), Request},
-				xr_span(Inputs).first(Count), GameplayTimeoutMs);
-			return Sampling;
+			const auto Count = Map.Replication->TakeInputs(Inputs);
+			Map.LastRequest = Request;
+			return Map.Pipe.BeginMapGameplay({World, Map.Pipe.Identity(), Request}, xr_span(Inputs).first(Count), GameplayTimeoutMs);
 		}
 		return true;
+	}
+
+	void PumpWorker(CoordinatorMap& Map, u64 Now)
+	{
+		if (Map.Failed)
+		{
+			return;
+		}
+		if (const auto Update = Map.Pipe.Poll())
+		{
+			if (const auto* Failure = std::get_if<WorkerIpcFailure>(&*Update))
+			{
+				DisableWorker(Map, Failure->ExitCode);
+				return;
+			}
+			if (!ApplyUpdate(Map, *Update, Now))
+			{
+				DisableWorker(Map);
+				return;
+			}
+		}
+		if (Map.Replication)
+		{
+			Map.Replication->Pump(*this, Now);
+		}
+		if (!Map.Pipe.Busy() && !BeginWorkerRequest(Map, Now))
+		{
+			DisableWorker(Map);
+		}
 	}
 
 	int Pump(u32 RunTimeMs)
@@ -336,22 +391,15 @@ private:
 				std::puts("COOP-003 coordinator phase=listener-failed");
 				return 1;
 			}
+			const auto Now = SDL_GetTicks();
+			bool AnyAvailable = false;
 			for (const auto& Worker : Workers)
 			{
-				if (const auto Exit = Worker->PollExit())
-				{
-					std::fprintf(stderr, "COOP-003 coordinator phase=worker-exited map=%u exit=%d\n", Worker->Identity().Map, *Exit);
-					return 1;
-				}
+				PumpWorker(*Worker, Now);
+				AnyAvailable |= !Worker->Failed;
 			}
-			const auto Now = SDL_GetTicks();
-			if (Replication)
+			if (!AnyAvailable)
 			{
-				Replication->Pump(*this, Now);
-			}
-			if (!PumpWorker(*Workers.front(), Now))
-			{
-				std::puts("COOP-003 coordinator phase=worker-exchange-failed");
 				return 1;
 			}
 			SDL_Delay(1);
@@ -359,16 +407,11 @@ private:
 		return 0;
 	}
 
-	std::vector<std::unique_ptr<WorkerProcess>> Workers;
+	std::vector<std::unique_ptr<CoordinatorMap>> Workers;
 	LanRuntime Runtime;
 	LanListener Listener{Runtime};
 	std::optional<LanAdmissions> Admissions;
-	std::optional<MapReplicationSession> Replication;
 	WorldIdentity World;
-	u64 NextCapture = 0;
-	u32 LastRequest = 0;
-	bool Sampling = false;
-	bool Binding = false;
 };
 }
 

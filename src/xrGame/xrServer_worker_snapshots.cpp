@@ -229,7 +229,7 @@ bool PrepareSurvivorItemForAttach(CInventory& Inventory, CInventoryItem& Item, c
 }
 }
 
-CActor* xrServer::FindLiveWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record)
+CActor* xrServer::FindWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record)
 {
 	auto* Entity = ID_to_entity(Actor.Id);
 	if (!StandaloneMapWorker || !Entity || Entity->owner || Entity->ID_Parent != u16(-1) ||
@@ -242,7 +242,13 @@ CActor* xrServer::FindLiveWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE
 	auto* Object = Level().Objects.net_Find(Actor.Id);
 	auto* Body = Object ? Object->cast_actor() : nullptr;
 	return Record && Record->m_holderID == u16(-1) && Body && Body->IsWorkerOwned() && Body->Local() &&
-		Body->g_Alive() && !Body->getDestroy() ? Body : nullptr;
+		!Body->getDestroy() ? Body : nullptr;
+}
+
+CActor* xrServer::FindLiveWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record)
+{
+	auto* Body = FindWorkerSurvivor(Actor, Record);
+	return Body && Body->g_Alive() ? Body : nullptr;
 }
 
 std::optional<Multiplayer::SurvivorSnapshotBytes> xrServer::CaptureWorkerSurvivor(Multiplayer::WorkerCombatant Actor)

@@ -25,6 +25,7 @@ param(
     [string] $AnomalyRoot,
     [ValidateCount(0, 2)][ValidatePattern('^[a-z0-9_-]{1,63}$')][string[]] $NativeMaps = @(),
     [switch] $NativeSnapshots,
+    [switch] $NativeGameplay,
     [switch] $NativeRestart,
     [switch] $NativeListener,
     [switch] $NativeAdmission,
@@ -49,6 +50,9 @@ if ($NativeRestart -and (!$NativeTwoMap -or $NativeSnapshots)) { throw '-NativeR
 $CoordinatorProbe = $NativeListener -or $NativeAdmission
 if ($CoordinatorProbe -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or ($NativeListener -and $NativeAdmission))) {
     throw 'Select either -NativeListener or -NativeAdmission with the native two-map checkpoint.'
+}
+if ($NativeGameplay -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or $CoordinatorProbe)) {
+    throw '-NativeGameplay requires the native two-map checkpoint on its own.'
 }
 $NativeMaps = @($NativeMaps | ForEach-Object { $_.ToLowerInvariant() })
 $ImportMode = !$NativeTwoMap -and $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
@@ -279,7 +283,7 @@ try {
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
         . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
         . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-        $NativeOptions = if ($NativeSnapshots -or $NativeRestart -or $CoordinatorProbe) { @{ Snapshots = $true } } else { @{} }
+        $NativeOptions = if ($NativeSnapshots -or $NativeGameplay -or $NativeRestart -or $CoordinatorProbe) { @{ Snapshots = $true } } else { @{} }
         $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime @NativeOptions
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         $Targets = @('xrServerCLI')
@@ -300,6 +304,9 @@ try {
             $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config
             if ($NativeRestart) {
                 $Report.status = Invoke-CoopNativeRestartProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds
+            }
+            elseif ($NativeGameplay) {
+                $Report.status = Invoke-CoopNativeGameplayProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds
             }
             else {
                 $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds @NativeOptions

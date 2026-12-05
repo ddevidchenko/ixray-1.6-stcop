@@ -1,6 +1,8 @@
 #pragma once
 
-#include "CoopWorkerIpc.h"
+#include "CoopWorkerGameplay.h"
+
+#include <algorithm>
 
 namespace Multiplayer::Coop::Ipc
 {
@@ -14,6 +16,53 @@ struct PipeRead
 
 enum class WorkerPoll { Waiting, Replied, Closed, Failed };
 
+// A worker can finish its tick even if the coordinator has stopped reading.
+class WorkerReplyBuffer
+{
+public:
+	[[nodiscard]] bool HasReply() const noexcept { return Size != 0; }
+
+	[[nodiscard]] bool Queue(const Frame& Header, xr_span<const u8> Payload) noexcept
+	{
+		if (HasReply() || Payload.size() > MaxSnapshotPayload)
+		{
+			return false;
+		}
+		std::ranges::copy(Header, Bytes.begin());
+		std::ranges::copy(Payload, Bytes.begin() + FrameSize);
+		Size = FrameSize + Payload.size();
+		return true;
+	}
+
+	template <class WriteSome>
+	[[nodiscard]] WorkerPoll Flush(WriteSome Write) noexcept
+	{
+		const auto Remaining = xr_span<const u8>(Bytes).first(Size).subspan(Sent);
+		const auto Result = Write(Remaining);
+		if (Result.Status == PipeStatus::Idle && !Result.Count)
+		{
+			return WorkerPoll::Waiting;
+		}
+		if (Result.Status != PipeStatus::Data || !Result.Count || Result.Count > Remaining.size())
+		{
+			return WorkerPoll::Failed;
+		}
+		Sent += Result.Count;
+		if (Sent < Size)
+		{
+			return WorkerPoll::Waiting;
+		}
+		Sent = 0;
+		Size = 0;
+		return WorkerPoll::Replied;
+	}
+
+private:
+	xr_array<u8, FrameSize + MaxSnapshotPayload> Bytes;
+	std::size_t Size = 0;
+	std::size_t Sent = 0;
+};
+
 class IWorkerSurvivors
 {
 public:
@@ -21,6 +70,8 @@ public:
 	// Complete both operations on the map authority lane before the endpoint sends the reply.
 	virtual bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept = 0;
 	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
+	virtual std::optional<EntityRef> BodyFor(const WorkerCommand&) noexcept { return {}; }
+	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
 };
 
 class WorkerEndpoint
@@ -48,6 +99,7 @@ private:
 		TransferSubject Subject;
 		WorkerAuthority Authority;
 		u64 Checkpoint = 0;
+		std::optional<EntityRef> Body;
 		SnapshotPayload Activation;
 		SnapshotPayload Frozen;
 	};
@@ -90,6 +142,16 @@ private:
 		Received = 0;
 		if (!PendingCommand)
 		{
+			if (const auto Gameplay = DecodeGameplayRequest(Input))
+			{
+				const auto Reply = ApplyGameplay(*Gameplay, Backend);
+				const auto Payload = Reply.Snapshot ? EncodeActorSnapshot(*Reply.Snapshot) : ActorSnapshotPayload{};
+				if (!Write(EncodeGameplayReply(Reply), Reply.Snapshot ? xr_span<const u8>(Payload) : xr_span<const u8>{}))
+				{
+					return Terminal.emplace(WorkerPoll::Failed);
+				}
+				return WorkerPoll::Replied;
+			}
 			PendingCommand = DecodeCommand(Input);
 			if (!PendingCommand)
 			{
@@ -119,6 +181,8 @@ private:
 
 	[[nodiscard]] std::optional<Response> Apply(const WorkerCommand& Command, u32 ArrivalNodes,
 		xr_span<const u8> Payload, IWorkerSurvivors* Backend) noexcept;
+
+	[[nodiscard]] GameplayReply ApplyGameplay(const GameplayRequest&, IWorkerSurvivors*) noexcept;
 
 	MapWorker Identity;
 	std::optional<WorldIdentity> World;

@@ -1,0 +1,220 @@
+#include "CoopWorkerGameplay.h"
+#include "WireEndian.h"
+
+#include <bit>
+
+namespace Multiplayer::Coop::Ipc
+{
+namespace
+{
+using Wire::Detail::ReadLittleEndian;
+using Wire::Detail::WriteLittleEndian;
+
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 1};
+constexpr u8 GameplayRequestKind = 1;
+constexpr u8 GameplayReplyKind = 2;
+constexpr u8 AliveFlag = 1;
+constexpr u8 AppliedFlag = 2;
+
+bool ValidAddress(const GameplayAddress& Address) noexcept
+{
+	if (!Address.Subject.IsBound() || !Address.Lease.Worker.Incarnation || !Address.Lease.Generation ||
+		!Address.Body.IsAssigned() || Address.Body.LifeId != Address.Subject.Life || !Address.RequestId)
+	{
+		return false;
+	}
+	switch (Address.Operation)
+	{
+	case GameplayOperation::BindInput:
+	case GameplayOperation::SubmitInput: return Address.ConnectionEpoch != 0;
+	case GameplayOperation::ReadActor: return Address.ConnectionEpoch == 0;
+	}
+	return false;
+}
+
+Frame EncodeAddress(const GameplayAddress& Address, u8 Kind) noexcept
+{
+	if (!ValidAddress(Address))
+	{
+		return {};
+	}
+	Frame Bytes{GameplaySignature[0], GameplaySignature[1], GameplaySignature[2], GameplaySignature[3], Kind,
+		static_cast<u8>(Address.Operation)};
+	const auto Fields = xr_span(Bytes);
+	WriteLittleEndian(Fields.subspan<8, 8>(), Address.Subject.World.ServerSession);
+	WriteLittleEndian(Fields.subspan<16, 4>(), Address.Subject.World.WorldEpoch);
+	WriteLittleEndian(Fields.subspan<20, 8>(), Address.Subject.Profile);
+	WriteLittleEndian(Fields.subspan<28, 4>(), Address.Subject.Life);
+	WriteLittleEndian(Fields.subspan<32, 8>(), Address.Lease.Worker.Incarnation);
+	WriteLittleEndian(Fields.subspan<40, 4>(), Address.Lease.Worker.Map);
+	WriteLittleEndian(Fields.subspan<44, 8>(), Address.Lease.Generation);
+	WriteLittleEndian(Fields.subspan<52, 4>(), Address.ConnectionEpoch);
+	WriteLittleEndian(Fields.subspan<56, 2>(), Address.Body.ObjectId);
+	WriteLittleEndian(Fields.subspan<58, 4>(), Address.Body.Generation);
+	WriteLittleEndian(Fields.subspan<62, 4>(), Address.RequestId);
+	return Bytes;
+}
+
+std::optional<GameplayAddress> DecodeAddress(xr_span<const u8> Bytes, u8 Kind) noexcept
+{
+	if (Bytes.size() != FrameSize || !std::ranges::equal(Bytes.first<4>(), GameplaySignature) || Bytes[4] != Kind)
+	{
+		return {};
+	}
+	const u32 Life = ReadLittleEndian<u32>(Bytes.subspan<28, 4>());
+	const GameplayAddress Address{
+		{{ReadLittleEndian<u64>(Bytes.subspan<8, 8>()), ReadLittleEndian<u32>(Bytes.subspan<16, 4>())},
+			ReadLittleEndian<u64>(Bytes.subspan<20, 8>()), Life},
+		{{ReadLittleEndian<u32>(Bytes.subspan<40, 4>()), ReadLittleEndian<u64>(Bytes.subspan<32, 8>())},
+			ReadLittleEndian<u64>(Bytes.subspan<44, 8>())},
+		{ReadLittleEndian<u16>(Bytes.subspan<56, 2>()), ReadLittleEndian<u32>(Bytes.subspan<58, 4>()), Life},
+		ReadLittleEndian<u32>(Bytes.subspan<52, 4>()), ReadLittleEndian<u32>(Bytes.subspan<62, 4>()),
+		static_cast<GameplayOperation>(Bytes[5])
+	};
+	return ValidAddress(Address) ? std::optional(Address) : std::nullopt;
+}
+
+bool Zero(xr_span<const u8> Bytes) noexcept
+{
+	return std::ranges::all_of(Bytes, [](u8 Byte) { return Byte == 0; });
+}
+}
+
+Frame EncodeGameplayRequest(const GameplayRequest& Request) noexcept
+{
+	auto Bytes = EncodeAddress(Request.Address, GameplayRequestKind);
+	if (Request.Address.Operation != GameplayOperation::SubmitInput)
+	{
+		return Request.Input == UserCommand{} ? Bytes : Frame{};
+	}
+	const auto Fields = xr_span(Bytes);
+	WriteLittleEndian(Fields.subspan<66, 4>(), Request.Input.Sequence);
+	WriteLittleEndian(Fields.subspan<70, 4>(), Request.Input.ClientTick);
+	Bytes[74] = static_cast<u8>(Request.Input.Forward);
+	Bytes[75] = static_cast<u8>(Request.Input.Right);
+	WriteLittleEndian(Fields.subspan<76, 2>(), Request.Input.Yaw);
+	WriteLittleEndian(Fields.subspan<78, 2>(), static_cast<u16>(Request.Input.Pitch));
+	WriteLittleEndian(Fields.subspan<80, 2>(), Request.Input.HeldButtons);
+	return Bytes;
+}
+
+std::optional<GameplayRequest> DecodeGameplayRequest(xr_span<const u8> Bytes) noexcept
+{
+	const auto Address = DecodeAddress(Bytes, GameplayRequestKind);
+	if (!Address || Bytes[6] || Bytes[7])
+	{
+		return {};
+	}
+	if (Address->Operation != GameplayOperation::SubmitInput)
+	{
+		return Zero(Bytes.subspan<66>()) ? std::optional(GameplayRequest{*Address}) : std::nullopt;
+	}
+	const UserCommand Input{
+		ReadLittleEndian<u32>(Bytes.subspan<66, 4>()), ReadLittleEndian<u32>(Bytes.subspan<70, 4>()),
+		std::bit_cast<s8>(Bytes[74]), std::bit_cast<s8>(Bytes[75]), ReadLittleEndian<u16>(Bytes.subspan<76, 2>()),
+		std::bit_cast<s16>(ReadLittleEndian<u16>(Bytes.subspan<78, 2>())), ReadLittleEndian<u16>(Bytes.subspan<80, 2>())
+	};
+	return Input.IsValid() ? std::optional(GameplayRequest{*Address, Input}) : std::nullopt;
+}
+
+Frame EncodeGameplayReply(const GameplayReply& Reply) noexcept
+{
+	if (Reply.Snapshot.has_value() != (Reply.Accepted && Reply.Address.Operation == GameplayOperation::ReadActor))
+	{
+		return {};
+	}
+	auto Bytes = EncodeAddress(Reply.Address, GameplayReplyKind);
+	Bytes[6] = Reply.Accepted;
+	if (Reply.Snapshot)
+	{
+		Bytes[7] = (Reply.Snapshot->Alive ? AliveFlag : 0) | (Reply.Snapshot->LastAppliedInput ? AppliedFlag : 0);
+		WriteLittleEndian(xr_span(Bytes).subspan<66, 4>(), Reply.Snapshot->Tick);
+	}
+	return Bytes;
+}
+
+ActorSnapshotPayload EncodeActorSnapshot(const ActorSnapshot& State) noexcept
+{
+	ActorSnapshotPayload Bytes{};
+	auto Fields = xr_span<u8>(Bytes);
+	const auto WriteFloat = [&](f32 Value) {
+		WriteLittleEndian(Fields.first<4>(), std::bit_cast<u32>(Value));
+		Fields = Fields.subspan(4);
+	};
+	for (const f32 Value : State.Position)
+	{
+		WriteFloat(Value);
+	}
+	for (const f32 Value : State.Velocity)
+	{
+		WriteFloat(Value);
+	}
+	WriteFloat(State.Yaw);
+	WriteFloat(State.Pitch);
+	WriteLittleEndian(Fields.first<4>(), State.LastAppliedInput.value_or(0));
+	return Bytes;
+}
+
+std::optional<u16> GameplayReplySize(const Frame& Packet, const GameplayAddress& Address) noexcept
+{
+	const auto Bytes = xr_span(Packet);
+	if (DecodeAddress(Bytes, GameplayReplyKind) != Address || Bytes[6] > 1)
+	{
+		return {};
+	}
+	if (Bytes[6] && Address.Operation == GameplayOperation::ReadActor)
+	{
+		if ((Bytes[7] & ~(AliveFlag | AppliedFlag)) || !Zero(Bytes.subspan<70>()))
+		{
+			return {};
+		}
+		return ActorSnapshotSize;
+	}
+	return !Bytes[7] && Zero(Bytes.subspan<66>()) ? std::optional<u16>(0) : std::nullopt;
+}
+
+std::optional<GameplayReply> DecodeGameplayReply(const Frame& Packet, const GameplayAddress& Address, xr_span<const u8> Payload) noexcept
+{
+	const auto Size = GameplayReplySize(Packet, Address);
+	if (!Size || Payload.size() != *Size)
+	{
+		return {};
+	}
+	GameplayReply Reply{Address, Packet[6] != 0};
+	if (!*Size)
+	{
+		return Reply;
+	}
+	ActorSnapshot State;
+	State.Tick = ReadLittleEndian<u32>(xr_span(Packet).subspan<66, 4>());
+	State.Alive = (Packet[7] & AliveFlag) != 0;
+	const auto ReadFloat = [&] {
+		const auto Value = std::bit_cast<f32>(ReadLittleEndian<u32>(Payload.first<4>()));
+		Payload = Payload.subspan(4);
+		return Value;
+	};
+	for (auto& Value : State.Position)
+	{
+		Value = ReadFloat();
+	}
+	for (auto& Value : State.Velocity)
+	{
+		Value = ReadFloat();
+	}
+	State.Yaw = ReadFloat();
+	State.Pitch = ReadFloat();
+	const u32 Sequence = ReadLittleEndian<u32>(Payload.first<4>());
+	if (Packet[7] & AppliedFlag)
+	{
+		State.LastAppliedInput = Sequence;
+	}
+	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
+	if (!std::ranges::all_of(State.Position, Finite) || !std::ranges::all_of(State.Velocity, Finite) ||
+		!Finite(State.Yaw) || !Finite(State.Pitch) || (Sequence && !State.LastAppliedInput))
+	{
+		return {};
+	}
+	Reply.Snapshot = State;
+	return Reply;
+}
+}

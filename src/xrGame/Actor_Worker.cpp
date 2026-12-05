@@ -1,8 +1,12 @@
 #include "StdAfx.h"
 #include "Actor.h"
+#include "ActorCondition.h"
 #include "CharacterPhysicsSupport.h"
 #include "Inventory.h"
 #include "antigas.h"
+#include "../xrNetServer/Multiplayer/CoopWorkerGameplay.h"
+
+#include <numbers>
 
 void CActor::UpdateActorEquipmentProtection()
 {
@@ -27,15 +31,68 @@ void CActor::UpdateActorPhysicsAndEquipment(u32 Delta)
 	m_pPhysics_support->in_shedule_Update(Delta);
 }
 
+bool CActor::BindWorkerInput(u32 Epoch) noexcept
+{
+	return IsWorkerOwned() && g_Alive() && WorkerInput.Bind(Epoch);
+}
+
+bool CActor::StageWorkerInput(u32 Epoch, const Multiplayer::UserCommand& Input) noexcept
+{
+	return IsWorkerOwned() && g_Alive() && WorkerInput.Stage(Epoch, Input, Device.dwTimeGlobal);
+}
+
+Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick) noexcept
+{
+	auto* Movement = character_physics_support()->movement();
+	const Fvector Velocity = Movement->CharacterExist() ? Movement->GetVelocity() : Fvector{};
+	return {Tick, {Position().x, Position().y, Position().z}, {Velocity.x, Velocity.y, Velocity.z},
+		r_torso.yaw, r_torso.pitch, WorkerInput.LastApplied(), g_Alive()};
+}
+
+void CActor::UpdateWorkerMovement()
+{
+	const auto Input = WorkerInput.Consume(Device.dwTimeGlobal);
+	Fvector Acceleration{};
+	mstate_old = mstate_real;
+	mstate_real &= ~mcAnyMove;
+	if (Input)
+	{
+		constexpr f32 RadiansPerUnit = (2.f * std::numbers::pi_v<f32>) / 65536.f;
+		r_model_yaw = Input->Yaw * RadiansPerUnit;
+		r_model_yaw_dest = r_model_yaw;
+		r_model_yaw_delta = 0.f;
+		r_torso = SRotation(r_model_yaw, Input->Pitch * RadiansPerUnit, 0.f);
+		unaffected_r_torso = r_torso;
+		const Fvector CurrentPosition = Position();
+		XFORM().rotateY(-r_model_yaw);
+		XFORM().c = CurrentPosition;
+
+		if (!conditions().IsCantWalk() && !conditions().IsCantWalkWeight() && !IsTalking())
+		{
+			const auto Move = Input->GetMove();
+			if (Input->Forward)
+			{
+				mstate_real |= Input->Forward > 0 ? mcFwd : mcBack;
+			}
+			if (Input->Right)
+			{
+				mstate_real |= Input->Right > 0 ? mcRStrafe : mcLStrafe;
+			}
+			Acceleration.set(Move.Right, 0.f, Move.Forward);
+			XFORM().transform_dir(Acceleration);
+			Acceleration.mul(m_fWalkAccel);
+		}
+	}
+	g_Physics(Acceleration, 0.f, Device.fTimeDelta);
+}
+
 void CActor::UpdateWorkerActorFrame()
 {
 	UpdateActorEquipmentProtection();
 	UpdateInventoryOwner(Device.dwTimeDelta);
 	if (g_Alive() && character_physics_support()->movement()->CharacterExist())
 	{
-		// The body rests under native physics until a worker-owned input path supplies movement.
-		Fvector Acceleration{};
-		g_Physics(Acceleration, 0.f, Device.fTimeDelta);
+		UpdateWorkerMovement();
 		g_SetAnimation(mstate_real);
 
 		Fvector CenterPosition;

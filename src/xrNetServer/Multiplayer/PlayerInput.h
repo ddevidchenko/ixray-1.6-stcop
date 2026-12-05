@@ -3,8 +3,14 @@
 #include "BoundMessage.h"
 #include "CombatantIdentity.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace Multiplayer
 {
+inline constexpr s8 MaxMoveAxis = 127;
+inline constexpr s16 MaxInputPitch = 16384;
+
 inline constexpr std::size_t MaxInputCommands = 4;
 inline constexpr std::size_t MaxInputActions = 8;
 
@@ -36,7 +42,19 @@ struct UserCommand
 	s16 Pitch;
 	u16 HeldButtons;
 
-	[[nodiscard]] MoveInput GetMove() const noexcept;
+	[[nodiscard]] MoveInput GetMove() const noexcept
+	{
+		const auto ForwardAxis = static_cast<f32>(Forward);
+		const auto RightAxis = static_cast<f32>(Right);
+		const auto Scale = std::max(static_cast<f32>(MaxMoveAxis), std::hypot(ForwardAxis, RightAxis));
+		return {ForwardAxis / Scale, RightAxis / Scale};
+	}
+
+	[[nodiscard]] bool IsValid() const noexcept
+	{
+		return Forward >= -MaxMoveAxis && Right >= -MaxMoveAxis &&
+			Pitch >= -MaxInputPitch && Pitch <= MaxInputPitch && (HeldButtons & ~PlayerHeldButtonMask) == 0;
+	}
 	bool operator==(const UserCommand&) const = default;
 };
 

@@ -2,6 +2,7 @@
 #include "CoopCoordinatorTransfer.h"
 #include "CoopNativeWorkerLaunch.h"
 #include "CoopWorkerEndpoint.h"
+#include "CoopWorkerInputState.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
 #include "WorkerSurvivorSnapshot.h"
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -222,6 +224,82 @@ int WorkerMain(MapWorker Identity, xr_string_view Directory, bool Snapshots)
 	}
 }
 
+constexpr GameplayAddress ProcessAddress{Traveller, {{0, 1}, 9}, {4, 33, Traveller.Life}, 0, 23, GameplayOperation::ReadActor};
+
+int GameplayFixture(xr_string_view Mode)
+{
+	Require(CoopWorkerStdio::UseBinaryStreams(), "could not set gameplay fixture binary streams");
+	auto Request = ReadFrame([](xr_span<u8> Part) { return std::fread(Part.data(), 1, Part.size(), stdin); });
+	Require(Request && DecodeGameplayRequest(*Request) == GameplayRequest{ProcessAddress}, "unexpected gameplay fixture request");
+	if (Mode == "--gameplay-stalled")
+	{
+		SDL_Delay(5000);
+		return 0;
+	}
+	auto Address = ProcessAddress;
+	if (Mode == "--gameplay-mismatch")
+	{
+		++Address.RequestId;
+	}
+	const ActorSnapshot State{.Tick = 7, .Position = {1, 2, 3}, .LastAppliedInput = 0, .Alive = true};
+	const auto Header = EncodeGameplayReply({Address, true, State});
+	const auto Payload = EncodeActorSnapshot(State);
+	const auto Write = [](xr_span<const u8> Bytes) {
+		Require(std::fwrite(Bytes.data(), 1, Bytes.size(), stdout) == Bytes.size() && std::fflush(stdout) == 0,
+			"could not return gameplay fixture reply");
+	};
+	Write(xr_span(Header).first(15));
+	SDL_Delay(120);
+	Write(xr_span(Header).subspan(15));
+	Write(xr_span(Payload).first(9));
+	SDL_Delay(120);
+	Write(xr_span(Payload).subspan(9));
+	return 0;
+}
+
+void CheckGameplayProcess(const char* Program)
+{
+	for (const xr_string_view Mode : {"--gameplay-stalled", "--gameplay-mismatch", "--gameplay-fragments"})
+	{
+		const char* Args[]{Program, Mode.data(), nullptr};
+		WorkerProcess Process(ProcessAddress.Lease.Worker, Args, 0);
+		auto WrongWorker = ProcessAddress;
+		++WrongWorker.Lease.Worker.Incarnation;
+		Require(!Process.BeginGameplay({WrongWorker}, 5000) && !Process.BeginGameplay({ProcessAddress}, 0),
+			"bad gameplay bound or address opened an exchange");
+		Require(Process.BeginGameplay({ProcessAddress}, Mode == "--gameplay-stalled" ? 150 : 5000),
+			"could not begin gameplay exchange");
+		const WorkerCommand Transfer{Traveller, 0, WorkerOperation::Activate, ProcessAddress.Lease, 0, 1};
+		Require(!Process.BeginGameplay({ProcessAddress}, 5000) && !Process.BeginExchange(Transfer, 5000),
+			"gameplay and transfer must share one bounded in-flight exchange");
+		u32 PendingPolls = 0;
+		for (;;)
+		{
+			const auto Progress = Process.PollGameplay();
+			if (Progress.Status == WorkerExchangeStatus::Pending)
+			{
+				++PendingPolls;
+				SDL_Delay(1);
+				continue;
+			}
+			Require(PendingPolls > 1, "the owner did not retain control while waiting for the worker");
+			if (Mode == "--gameplay-fragments")
+			{
+				Require(Progress.Status == WorkerExchangeStatus::Completed && Progress.Result &&
+					Progress.Result->Address == ProcessAddress && Progress.Result->Snapshot &&
+					Progress.Result->Snapshot->Tick == 7 && Progress.Result->Snapshot->LastAppliedInput == 0 &&
+					Progress.Result->Snapshot->Position[2] == 3, "fragmented gameplay frame did not complete");
+			}
+			else
+			{
+				Require(Progress.Status == WorkerExchangeStatus::Failed && !Progress.Result && !Process.IsOpen() &&
+					!Process.BeginGameplay({ProcessAddress}, 5000), "mismatch or timeout failed to retire the pipe");
+			}
+			break;
+		}
+	}
+}
+
 struct MapInput
 {
 	std::string Directory;
@@ -290,6 +368,128 @@ public:
 	Scenario(std::string Executable, xr_array<MapInput, 2> Maps, bool Native, bool Snapshots)
 		: Executable(std::move(Executable)), Maps(std::move(Maps)), Native(Native), Snapshots(Snapshots)
 	{
+	}
+
+	void RunGameplay()
+	{
+		auto Worker = Start({0, 1}, "gameplay", true);
+		const auto Grid = ArenaWalkGrid::Grid::Read(ReadAsset(fs::path("gamedata") / "levels" /
+			Utf8Path(Maps[0].Directory) / "level.ai"));
+		Require(Grid && !Grid->GetNodes().empty(), "worker gameplay requires a walk grid");
+		const auto First = ArrivalPose(*Grid, 1);
+		u32 CompanionNode = 0;
+		f32 Shortest = std::numeric_limits<f32>::infinity();
+		for (u32 Node = 2; Node <= Grid->GetNodes().size(); ++Node)
+		{
+			const auto Candidate = ArrivalPose(*Grid, Node);
+			const f32 Distance = std::hypot(Candidate.X - First.X, Candidate.Z - First.Z);
+			if (Distance >= 3.f && Distance < Shortest && std::abs(Candidate.Y - First.Y) < .20f)
+			{
+				Shortest = Distance;
+				CompanionNode = Node;
+			}
+		}
+		Require(CompanionNode != 0, "source gameplay arena needs two same-height walk nodes at least three metres apart");
+		const auto Second = ArrivalPose(*Grid, CompanionNode);
+		const f32 FirstYaw = std::atan2(First.X - Second.X, Second.Z - First.Z);
+		const f32 Yaws[]{FirstYaw, FirstYaw + std::numbers::pi_v<f32>};
+		const SurvivorPose Starts[]{First, Second};
+		const TransferSubject Subjects[]{Traveller, Companion};
+		GameplayAddress Bodies[2]{};
+		u32 RequestId = 0;
+		for (std::size_t Index = 0; Index < 2; ++Index)
+		{
+			SurvivorSnapshot Snapshot;
+			Snapshot.Health = 1.f;
+			Snapshot.Pose = Starts[Index];
+			Snapshot.Pose->Yaw = Yaws[Index];
+			const auto Bytes = EncodeSurvivorSnapshot(Snapshot);
+			const WorkerCommand Grant{Subjects[Index], 0, WorkerOperation::Activate, {Worker.Identity(), 1}, 0, InitialSnapshot};
+			const auto Receipt = Bytes ? Worker.Exchange(Grant, ExchangeDeadlineMs, *Bytes) : std::nullopt;
+			Require(Receipt && Receipt->Reply.Accepted && Receipt->Reply.Body, "native activation did not return a worker body generation");
+			Bodies[Index] = {Grant.Subject, Grant.Lease, *Receipt->Reply.Body, 1, 0, GameplayOperation::BindInput};
+		}
+		Require(Bodies[0].Body.ObjectId != Bodies[1].Body.ObjectId, "both gameplay grants selected the same actor");
+		const auto Send = [&](GameplayAddress Address, GameplayOperation Operation, UserCommand Input = {}) {
+			Address.Operation = Operation;
+			Address.RequestId = ++RequestId;
+			if (Operation == GameplayOperation::ReadActor)
+			{
+				Address.ConnectionEpoch = 0;
+			}
+			Require(Worker.BeginGameplay({Address, Input}, ExchangeDeadlineMs), "could not begin native gameplay request");
+			for (;;)
+			{
+				auto Progress = Worker.PollGameplay();
+				if (Progress.Status != WorkerExchangeStatus::Pending)
+				{
+					Require(Progress.Status == WorkerExchangeStatus::Completed && Progress.Result, "native gameplay exchange failed");
+					return *Progress.Result;
+				}
+				SDL_Delay(1);
+			}
+		};
+		const auto Read = [&](GameplayAddress Address) {
+			const auto Reply = Send(Address, GameplayOperation::ReadActor);
+			Require(Reply.Snapshot && Reply.Snapshot->Alive, "the native actor did not yield a live post-tick snapshot");
+			return *Reply.Snapshot;
+		};
+		for (const auto& Body : Bodies)
+		{
+			Require(Send(Body, GameplayOperation::BindInput).Accepted, "native actor did not bind its connection");
+		}
+		auto WrongBody = Bodies[0];
+		WrongBody.Body.ObjectId = Bodies[1].Body.ObjectId;
+		auto WrongLease = Bodies[0];
+		++WrongLease.Lease.Generation;
+		auto WrongEpoch = Bodies[0];
+		++WrongEpoch.ConnectionEpoch;
+		for (const auto& Wrong : {WrongBody, WrongLease, WrongEpoch})
+		{
+			Require(!Send(Wrong, GameplayOperation::SubmitInput, {1, 0, 127, 0, 0, 0, 0}).Accepted,
+				"native actor admitted input from the wrong body, lease or epoch");
+		}
+		const auto Distance = [](const ActorSnapshot& A, const ActorSnapshot& B) {
+			return std::hypot(A.Position[0] - B.Position[0], A.Position[2] - B.Position[2]);
+		};
+		SDL_Delay(500); // Let both actors settle on the floor before measuring movement.
+		for (std::size_t Index = 0; Index < 2; ++Index)
+		{
+			const std::size_t Other = 1 - Index;
+			const auto StartPose = Read(Bodies[Index]);
+			const auto OtherPose = Read(Bodies[Other]);
+			constexpr f32 UnitsPerRadian = 65536.f / (2.f * std::numbers::pi_v<f32>);
+			UserCommand Input{1, 0, 127, 0, static_cast<u16>(std::lround(Yaws[Index] * UnitsPerRadian)), 1024, 0};
+			const u64 Deadline = SDL_GetTicks() + 4000;
+			for (;;)
+			{
+				Require(SDL_GetTicks() < Deadline, "worker-owned input did not move its actor on the source floor");
+				Require(Send(Bodies[Index], GameplayOperation::SubmitInput, Input).Accepted, "native actor rejected a newer command");
+				const auto Moved = Read(Bodies[Index]);
+				Require(IsSequenceNewer(Moved.Tick, StartPose.Tick) && Moved.LastAppliedInput == Input.Sequence &&
+					std::abs(Moved.Pitch - .098175f) < .01f, "snapshot did not observe the applied input on a later tick");
+				if (Distance(StartPose, Moved) > .20f)
+				{
+					break;
+				}
+				++Input.Sequence;
+				SDL_Delay(15);
+			}
+			auto Older = Input;
+			--Older.Sequence;
+			Require(!Send(Bodies[Index], GameplayOperation::SubmitInput, Input).Accepted &&
+				!Send(Bodies[Index], GameplayOperation::SubmitInput, Older).Accepted &&
+				Distance(OtherPose, Read(Bodies[Other])) < .12f, "a replay, old command or input on another body took effect");
+			SDL_Delay(700);
+			const auto Settled = Read(Bodies[Index]);
+			SDL_Delay(150);
+			const auto Neutral = Read(Bodies[Index]);
+			Require(IsSequenceNewer(Neutral.Tick, Settled.Tick) && Neutral.LastAppliedInput == Input.Sequence &&
+				Distance(Neutral, Settled) < .08f, "expired native input did not return to neutral");
+			std::printf("COOP-003 native gameplay phase=verified actor=%zu body=%u generation=%u tick=%u pid=%llu\n",
+				Index, static_cast<unsigned>(Bodies[Index].Body.ObjectId), Bodies[Index].Body.Generation, Neutral.Tick, Pid(Worker));
+		}
+		Require(Worker.Stop() == 0, "native gameplay worker did not stop cleanly");
 	}
 
 	void RunSplit()
@@ -429,7 +629,7 @@ public:
 private:
 	static unsigned long long Pid(const WorkerProcess& Worker) noexcept { return static_cast<unsigned long long>(Worker.Pid()); }
 
-	WorkerProcess Start(MapWorker Identity, const char* Stage) const
+	WorkerProcess Start(MapWorker Identity, const char* Stage, bool Gameplay = false) const
 	{
 		const auto& Input = Maps[Identity.Map];
 		if (Native)
@@ -440,7 +640,7 @@ private:
 				"-coop_map_worker_pose_probe"};
 			const bool CheckPose = Snapshots && Identity.Map == 0 && xr_string_view(Stage) != "split";
 			const NativeWorkerLaunch Launch(Executable.c_str(), Identity, Input.Directory, Overlay.c_str(),
-				xr_span(ProbeOptions).first(CheckPose ? 2 : 1));
+				xr_span(ProbeOptions).first(Gameplay ? 0 : (CheckPose ? 2 : 1)));
 			return WorkerProcess(Identity, Launch.Get(), 5000);
 		}
 		const auto Index = std::to_string(Identity.Map);
@@ -618,14 +818,27 @@ int main(int Count, char** Args)
 			Require(Worker.Map < 2 && Worker.Incarnation, "invalid worker identity");
 			return WorkerMain(Worker, Args[4], Mode == "--snapshot-worker");
 		}
+		if (Count == 2 && Mode.starts_with("--gameplay-"))
+		{
+			return GameplayFixture(Mode);
+		}
+		if (Count == 2 && Mode == "--synthetic-gameplay")
+		{
+			Require(SDL_Init(0), "unable to initialize the process runtime");
+			const struct GameplaySdlGuard { ~GameplaySdlGuard() { SDL_Quit(); } } Sdl;
+			const auto Program = fs::absolute(Utf8Path(Args[0])).u8string();
+			CheckGameplayProcess(reinterpret_cast<const char*>(Program.c_str()));
+			return 0;
+		}
 		const bool NativeJournal = Count == 7 && Mode == "--native-journal";
 		const bool FixtureJournal = Count == 4 && Mode == "--synthetic-journal";
 		const bool JournalMode = NativeJournal || FixtureJournal;
 		const bool Fixture = FixtureJournal || (Count == 2 && (Mode == Synthetic || Mode == "--synthetic-snapshots"));
-		const bool Native = NativeJournal || (Count == 5 && (Mode == "--native" || Mode == "--native-snapshots"));
+		const bool NativeGameplay = Count == 5 && Mode == "--native-gameplay";
+		const bool Native = NativeJournal || NativeGameplay || (Count == 5 && (Mode == "--native" || Mode == "--native-snapshots"));
 		const bool Snapshots = JournalMode || Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
 		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
-			"usage: CoopWorkerProbe --native or --native-snapshots <server> <source-map> <target-map>; "
+			"usage: CoopWorkerProbe --native, --native-snapshots or --native-gameplay <server> <source-map> <target-map>; "
 			"--native-journal <write|recover> <journal-dir> <server> <source-map> <target-map>; "
 			"--maps <source-dir> <arrival> <target-dir> <arrival>");
 		Require(SDL_Init(0), "unable to initialize the process runtime");
@@ -660,6 +873,11 @@ int main(int Count, char** Args)
 					Check.RecoverRestartJournal(File, After);
 				}
 			}
+			return 0;
+		}
+		if (NativeGameplay)
+		{
+			Check.RunGameplay();
 			return 0;
 		}
 		Check.RunSplit();

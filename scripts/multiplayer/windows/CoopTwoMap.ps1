@@ -383,3 +383,56 @@ function Invoke-CoopTwoMapProbe {
     return 'coop_two_map_ipc_passed'
 }
 
+
+function Get-CoopGameplayEvidence {
+    param([string] $Log, [string] $WorkerLog, [string] $Map)
+    $Evidence = [ordered] @{ status = 'failed'; error = $null; map = $Map; actors = @() }
+    $Records = [regex]::Matches($Log, '(?m)^COOP-003 native gameplay phase=verified actor=([01]) body=(\d+) generation=([1-9]\d*) tick=([1-9]\d*) pid=([1-9]\d*)\r?$')
+    $Ready = [regex]::Escape("COOP-003 map worker ready: map=$Map clients=0")
+    if ($Records.Count -ne 2 -or $WorkerLog -cnotmatch "(?m)^$Ready\r?$") {
+        $Evidence.error = 'Expected both native actor checks and a clientless worker.'
+        return $Evidence
+    }
+    for ($Index = 0; $Index -lt 2; ++$Index) {
+        $Fields = $Records[$Index].Groups
+        if ([int] $Fields[1].Value -ne $Index -or [uint16] $Fields[2].Value -eq 65535) {
+            $Evidence.error = 'The native actors were missing or out of order.'
+            return $Evidence
+        }
+        $Evidence.actors += [ordered] @{
+            body = [uint16] $Fields[2].Value; generation = [uint32] $Fields[3].Value
+            tick = [uint32] $Fields[4].Value; workerPid = [uint64] $Fields[5].Value
+        }
+    }
+    $First, $Second = $Evidence.actors
+    if ($First.body -eq $Second.body -or $First.workerPid -ne $Second.workerPid -or $First.tick -ge $Second.tick) {
+        $Evidence.error = 'Expected two distinct bodies from ordered ticks on the same worker.'
+        return $Evidence
+    }
+    $Evidence.status = 'ready'
+    return $Evidence
+}
+
+function Invoke-CoopNativeGameplayProbe {
+    param([string] $Program, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout)
+    $Report.nativeTwoMap.stage = 'native worker gameplay IPC'
+    $ProcessError = $null
+    try {
+        $null = Invoke-CheckpointStep 'coop-worker-gameplay' $Program (@('--native-gameplay', $Engine) + $Maps) $Runtime $Timeout
+    }
+    catch { $ProcessError = $_.Exception.Message }
+    Copy-CoopNativeWorkerLogs $Runtime
+    $LogPath = Join-Path $Bundle 'logs/coop-worker-gameplay.stdout.log'
+    $Log = if (Test-Path -LiteralPath $LogPath) { [IO.File]::ReadAllText($LogPath) } else { '' }
+    $WorkerLogs = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-gameplay-0-1-*.log' |
+        ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+    $Evidence = Get-CoopGameplayEvidence $Log ($WorkerLogs -join "`n") $Maps[0]
+    $Report.nativeTwoMap.evidence = $Evidence
+    if ($ProcessError) {
+        $Evidence.status = 'failed'
+        $Evidence.processError = $ProcessError
+    }
+    if ($Evidence.status -cne 'ready') { throw 'Native worker gameplay validation failed. See nativeTwoMap.evidence and the worker logs.' }
+    $Report.nativeTwoMap.stage = 'native worker gameplay IPC complete'
+    return 'coop_worker_gameplay_passed'
+}

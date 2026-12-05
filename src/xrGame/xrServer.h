@@ -110,6 +110,7 @@ private:
 	bool LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
 	bool UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
 	bool RegisterWorkerRecord(CSE_Abstract& Record, bool Survivor);
+	CActor* FindWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record);
 	CActor* FindLiveWorkerSurvivor(Multiplayer::WorkerCombatant Actor, CSE_ALifeCreatureActor*& Record);
 	void RegisterServerEntity(CSE_Abstract* Entity);
 	CSE_Abstract* ProcessSpawnPacket(NET_Packet& Packet, xrClientData* Client, bool AttachToPlayer,
@@ -133,6 +134,10 @@ private:
 		bool Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept override;
 		std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> CaptureAndRemove(
 			const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
+		std::optional<Multiplayer::EntityRef> BodyFor(const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
+		bool ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
+			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
+		void AdvanceTick() noexcept { ++Tick; }
 
 	private:
 		struct Resident
@@ -143,6 +148,7 @@ private:
 		};
 		xrServer& Server;
 		xr_vector<Resident> Residents;
+		u32 Tick = 0;
 	} WorkerIpcSurvivors{*this};
 	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
 	void TraceWorkerStalkerProbe(const char* Phase);

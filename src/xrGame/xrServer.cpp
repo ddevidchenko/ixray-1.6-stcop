@@ -270,6 +270,7 @@ bool xrServer::TickAuthoritativeMap()
 			}
 			Level().BulletManager().Update(Device.fTimeDelta);
 			Level().UpdateLiveObjects();
+			WorkerIpcSurvivors.AdvanceTick();
 			return TickWorkerProbe();
 		}
 		return true;

@@ -4,6 +4,8 @@
 #include <SDL3/SDL_process.h>
 #include <SDL3/SDL_timer.h>
 
+#include <utility>
+
 namespace Multiplayer::Coop::Ipc
 {
 WorkerProcess::WorkerProcess(MapWorker Worker, const char* const* Arguments, u32 GracefulStopMs) noexcept
@@ -82,12 +84,24 @@ std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Comma
 
 bool WorkerProcess::BeginExchange(const WorkerCommand& Command, u32 TimeoutMs, xr_span<const u8> Payload) noexcept
 {
-	if (Failed || Pending || Command.Lease.Worker != Worker || !TimeoutMs || Payload.size() > MaxSnapshotPayload)
+	if (Command.Lease.Worker != Worker || Payload.size() > MaxSnapshotPayload)
 	{
 		return false;
 	}
 	const auto Header = EncodeCommand(Command, static_cast<u16>(Payload.size()));
-	if (!DecodeCommand(Header))
+	return DecodeCommand(Header) && BeginPacket(Command, TimeoutMs, Header, Payload);
+}
+
+bool WorkerProcess::BeginGameplay(const GameplayRequest& Request, u32 TimeoutMs) noexcept
+{
+	const auto Header = EncodeGameplayRequest(Request);
+	return Request.Address.Lease.Worker == Worker && DecodeGameplayRequest(Header) &&
+		BeginPacket(Request.Address, TimeoutMs, Header, {});
+}
+
+bool WorkerProcess::BeginPacket(PendingRequest Request, u32 TimeoutMs, const Frame& Header, xr_span<const u8> Payload) noexcept
+{
+	if (Failed || Pending || !TimeoutMs)
 	{
 		return false;
 	}
@@ -97,7 +111,7 @@ bool WorkerProcess::BeginExchange(const WorkerCommand& Command, u32 TimeoutMs, x
 		Packet.reserve(FrameSize + Payload.size());
 		Packet.insert(Packet.end(), Header.begin(), Header.end());
 		Packet.insert(Packet.end(), Payload.begin(), Payload.end());
-		Pending.emplace(PendingExchange{.Command = Command, .Deadline = SDL_GetTicks() + TimeoutMs, .Outbound = std::move(Packet)});
+		Pending.emplace(PendingExchange{.Request = Request, .Deadline = SDL_GetTicks() + TimeoutMs, .Outbound = std::move(Packet)});
 		return true;
 	}
 	catch (...)
@@ -106,19 +120,50 @@ bool WorkerProcess::BeginExchange(const WorkerCommand& Command, u32 TimeoutMs, x
 	}
 }
 
-WorkerExchangeProgress WorkerProcess::FailExchange() noexcept
+WorkerExchangeStatus WorkerProcess::FailExchange() noexcept
 {
 	Failed = true;
 	Pending.reset();
-	return {WorkerExchangeStatus::Failed, {}};
+	return WorkerExchangeStatus::Failed;
 }
 
 WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 {
-	if (Failed || !Pending)
+	if (!Pending || !std::holds_alternative<WorkerCommand>(Pending->Request))
 	{
 		return {WorkerExchangeStatus::Failed, {}};
 	}
+	const auto Status = PollPacket();
+	if (Status != WorkerExchangeStatus::Completed)
+	{
+		return {Status, {}};
+	}
+	auto Work = std::exchange(Pending, std::nullopt);
+	return {Status, WorkerExchange{*DecodeReply(Work->ReplyHeader), std::move(*Work->ReplyPayload)}};
+}
+
+GameplayExchangeProgress WorkerProcess::PollGameplay() noexcept
+{
+	if (!Pending || !std::holds_alternative<GameplayAddress>(Pending->Request))
+	{
+		return {WorkerExchangeStatus::Failed, {}};
+	}
+	const auto Status = PollPacket();
+	if (Status != WorkerExchangeStatus::Completed)
+	{
+		return {Status, {}};
+	}
+	auto Reply = DecodeGameplayReply(Pending->ReplyHeader, std::get<GameplayAddress>(Pending->Request), *Pending->ReplyPayload);
+	if (!Reply)
+	{
+		return {FailExchange(), {}};
+	}
+	Pending.reset();
+	return {Status, Reply};
+}
+
+WorkerExchangeStatus WorkerProcess::PollPacket() noexcept
+{
 	auto& Work = *Pending;
 	if (SDL_GetTicks() >= Work.Deadline)
 	{
@@ -137,7 +182,7 @@ WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 		Work.Sent += Sent;
 		if (Work.Sent < Work.Outbound.size())
 		{
-			return {WorkerExchangeStatus::Pending, {}};
+			return WorkerExchangeStatus::Pending;
 		}
 	}
 
@@ -155,7 +200,7 @@ WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 		Work.Received += Received;
 		return Work.Received == Bytes.size();
 	};
-	if (!Work.Reply)
+	if (!Work.ReplyPayload)
 	{
 		const auto Header = Read(Work.ReplyHeader);
 		if (!Header)
@@ -164,16 +209,27 @@ WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 		}
 		if (!*Header)
 		{
-			return {WorkerExchangeStatus::Pending, {}};
+			return WorkerExchangeStatus::Pending;
 		}
-		const auto Reply = DecodeReply(Work.ReplyHeader);
-		if (!Reply || Reply->Command != Work.Command)
+		std::optional<u16> Size;
+		if (const auto* Command = std::get_if<WorkerCommand>(&Work.Request))
+		{
+			if (const auto Reply = DecodeReply(Work.ReplyHeader); Reply && Reply->Command == *Command)
+			{
+				Size = SnapshotSize(Work.ReplyHeader);
+			}
+		}
+		else
+		{
+			Size = GameplayReplySize(Work.ReplyHeader, std::get<GameplayAddress>(Work.Request));
+		}
+		if (!Size)
 		{
 			return FailExchange();
 		}
 		try
 		{
-			Work.Reply.emplace(WorkerExchange{*Reply, SnapshotPayload(SnapshotSize(Work.ReplyHeader))});
+			Work.ReplyPayload.emplace(*Size);
 		}
 		catch (...)
 		{
@@ -182,18 +238,16 @@ WorkerExchangeProgress WorkerProcess::PollExchange() noexcept
 		Work.Received = 0;
 	}
 
-	const auto Body = Read(Work.Reply->Payload);
+	const auto Body = Read(*Work.ReplyPayload);
 	if (!Body)
 	{
 		return FailExchange();
 	}
 	if (!*Body)
 	{
-		return {WorkerExchangeStatus::Pending, {}};
+		return WorkerExchangeStatus::Pending;
 	}
-	auto Result = std::move(Work.Reply);
-	Pending.reset();
-	return {WorkerExchangeStatus::Completed, std::move(Result)};
+	return WorkerExchangeStatus::Completed;
 }
 
 std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept

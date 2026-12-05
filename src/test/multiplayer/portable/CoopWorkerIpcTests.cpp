@@ -1,8 +1,10 @@
 #include "CoopWorkerIpc.h"
 #include "CoopWorkerEndpoint.h"
+#include "CoopWorkerInputState.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 
 namespace CoopWorkerIpcTests
 {
@@ -337,6 +339,226 @@ bool CheckSnapshotPayloads()
 		Ready && !ReceiveReply(Host, Swamps, EncodeReply({Fence, true, 92}, 1)) && Host.NextCommand() == Fence);
 	return Passed;
 }
+bool CheckReplyBackpressure()
+{
+	WorkerReplyBuffer Buffer;
+	const Frame Header = EncodeReply({Prepare, true, 0});
+	SnapshotPayload Body(MaxSnapshotPayload + 1);
+	for (std::size_t Index = 0; Index < Body.size(); ++Index)
+	{
+		Body[Index] = static_cast<u8>(Index % 251);
+	}
+	bool Passed = Expect("oversize replies never occupy the queue", !Buffer.Queue(Header, Body) && !Buffer.HasReply());
+	Body.pop_back();
+	Passed &= Expect("there is room for one maximal reply only", Buffer.Queue(Header, Body) && !Buffer.Queue(Header, {}));
+	Passed &= Expect("a full pipe leaves the original bytes queued",
+		Buffer.Flush([](xr_span<const u8>) { return PipeRead{PipeStatus::Idle}; }) == WorkerPoll::Waiting && Buffer.HasReply());
+	SnapshotPayload Written;
+	const auto Write = [&](xr_span<const u8> Remaining) {
+		const auto Chunk = Remaining.first(std::min<std::size_t>(997, Remaining.size()));
+		Written.insert(Written.end(), Chunk.begin(), Chunk.end());
+		return PipeRead{PipeStatus::Data, Chunk.size()};
+	};
+	for (std::size_t Call = 0; Buffer.HasReply() && Call < 60; ++Call)
+	{
+		const auto Progress = Buffer.Flush(Write);
+		if (Progress == WorkerPoll::Failed)
+		{
+			break;
+		}
+	}
+	Passed &= Expect("short writes preserve the header and payload byte order",
+		!Buffer.HasReply() && Written.size() == FrameSize + Body.size() && std::ranges::equal(xr_span(Written).first(FrameSize), Header) &&
+		std::ranges::equal(xr_span(Written).subspan(FrameSize), Body));
+	Passed &= Expect("an impossible count cannot complete a queued reply", Buffer.Queue(Header, {}) &&
+		Buffer.Flush([](xr_span<const u8> Bytes) { return PipeRead{PipeStatus::Data, Bytes.size() + 1}; }) == WorkerPoll::Failed);
+	return Passed;
+}
+
+bool CheckGameplayWire()
+{
+	using namespace Multiplayer;
+	const GameplayAddress Address{Survivor, Lease, {3, 5, Survivor.Life}, 2, 12, GameplayOperation::SubmitInput};
+	const GameplayRequest Input{Address, {0, 29, 127, -127, 0x9999, -16384, PlayerHeldButtonMask}};
+	const auto Packet = EncodeGameplayRequest(Input);
+	bool Passed = Expect("gameplay commands preserve the full input, lease and connection identity",
+		DecodeGameplayRequest(Packet) == Input && !DecodeCommand(Packet) &&
+		!DecodeGameplayRequest(xr_span(Packet).first(FrameSize - 1)));
+	auto Invalid = Input;
+	Invalid.Input.Forward = -128;
+	Passed &= Expect("the private pipe enforces the same axis bounds as LAN input", !DecodeGameplayRequest(EncodeGameplayRequest(Invalid)));
+	Invalid = Input;
+	Invalid.Input.HeldButtons |= 0x8000;
+	Passed &= Expect("unassigned held buttons are rejected", !DecodeGameplayRequest(EncodeGameplayRequest(Invalid)));
+	auto BadPacket = Packet;
+	BadPacket[7] = 128;
+	Passed &= Expect("reserved bits fail closed", !DecodeGameplayRequest(BadPacket));
+
+	auto Read = Address;
+	Read.Operation = GameplayOperation::ReadActor;
+	Read.ConnectionEpoch = 0;
+	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true};
+	const GameplayReply Reply{Read, true, State};
+	const auto Header = EncodeGameplayReply(Reply);
+	const auto Bytes = EncodeActorSnapshot(State);
+	Passed &= Expect("an actor snapshot uses a fixed body and preserves serial zero as an applied command",
+		GameplayReplySize(Header, Read) == ActorSnapshotSize && DecodeGameplayReply(Header, Read, Bytes) == Reply);
+	auto WrongRead = Read;
+	++WrongRead.RequestId;
+	Passed &= Expect("an unrelated reply or a truncated snapshot cannot complete an exchange",
+		!GameplayReplySize(Header, WrongRead) && !DecodeGameplayReply(Header, Read, xr_span(Bytes).first(Bytes.size() - 1)));
+	auto InvalidState = State;
+	InvalidState.Position[0] = std::numeric_limits<f32>::infinity();
+	Passed &= Expect("non-finite snapshots are rejected", !DecodeGameplayReply(Header, Read, EncodeActorSnapshot(InvalidState)));
+	Passed &= Expect("an accepted sample must provide a snapshot", !GameplayReplySize(EncodeGameplayReply({Read, true}), Read));
+	const GameplayReply Rejected{Read};
+	const auto Rejection = EncodeGameplayReply(Rejected);
+	Passed &= Expect("stale live requests get a well-formed negative response without a body",
+		GameplayReplySize(Rejection, Read) == 0 && DecodeGameplayReply(Rejection, Read, {}) == Rejected);
+	return Passed;
+}
+
+bool CheckWorkerInput()
+{
+	using namespace Multiplayer;
+	WorkerInputState First;
+	WorkerInputState Second;
+	const UserCommand BeforeWrap{u32(-1), 22, 127, 0, 321, 0, 0};
+	const UserCommand AfterWrap{0, 5, 0, -127, 642, 0, 0};
+	bool Passed = Expect("input requires a bound connection",
+		!First.Bind(0) && !First.Stage(1, BeforeWrap, 100) && !First.Consume(100));
+	Passed &= Expect("each body has its own command lane",
+		First.Bind(3) && Second.Bind(3) && First.Stage(3, BeforeWrap, 100) &&
+		Second.Stage(3, AfterWrap, 100) && !First.LastApplied() &&
+		First.Consume(101) == BeforeWrap && Second.Consume(101) == AfterWrap);
+	Passed &= Expect("the newest serial wins across wrap and stale epochs cannot submit",
+		First.Stage(3, AfterWrap, 102) && !First.Stage(3, BeforeWrap, 103) &&
+		!First.Stage(3, AfterWrap, 104) && !First.Stage(4, BeforeWrap, 104) &&
+		!First.Stage(2, BeforeWrap, 104) && First.Consume(105) == AfterWrap && First.LastApplied() == 0);
+	Passed &= Expect("input replay and idempotent bind cannot renew a held command",
+		First.Bind(3) && First.Consume(102 + WorkerInputState::HoldMs) == AfterWrap &&
+		!First.Consume(103 + WorkerInputState::HoldMs) && First.LastApplied() == 0);
+	Passed &= Expect("a new epoch clears hold and serial without permitting an old rebind",
+		First.Bind(4) && !First.Bind(3) && !First.Consume(118) && !First.LastApplied() &&
+		First.Stage(4, BeforeWrap, u32(-1)) && First.Consume(0) == BeforeWrap &&
+		!First.Consume(WorkerInputState::HoldMs));
+	Passed &= Expect("a command that expired before its first physics step stays unapplied",
+		Second.Bind(4) && Second.Stage(4, BeforeWrap, 200) && !Second.Consume(201 + WorkerInputState::HoldMs) &&
+		!Second.LastApplied() && !Second.Stage(4, BeforeWrap, 201 + WorkerInputState::HoldMs));
+	return Passed;
+}
+class GameplayBackend final : public IWorkerSurvivors
+{
+public:
+	bool Restore(const WorkerCommand&, xr_span<const u8>) noexcept override { return true; }
+	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override { return SnapshotPayload{1}; }
+	std::optional<Multiplayer::EntityRef> BodyFor(const WorkerCommand& Command) noexcept override
+	{
+		return Multiplayer::EntityRef{static_cast<u16>(Command.Subject.Profile), static_cast<u32>(Command.Lease.Generation), Command.Subject.Life};
+	}
+	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
+	{
+		const auto& Address = Request.Address;
+		auto& Lane = Address.Subject == Survivor ? First : Second;
+		switch (Address.Operation)
+		{
+		case GameplayOperation::BindInput: return Lane.Bind(Address.ConnectionEpoch);
+		case GameplayOperation::SubmitInput: return Lane.Stage(Address.ConnectionEpoch, Request.Input, Tick);
+		case GameplayOperation::ReadActor:
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {static_cast<f32>(Address.Body.ObjectId), 0, 0},
+				.LastAppliedInput = Lane.LastApplied(), .Alive = true};
+			return true;
+		}
+		return false;
+	}
+
+	WorkerInputState First;
+	WorkerInputState Second;
+	u32 Tick = 41;
+};
+
+bool CheckGameplayRouting()
+{
+	const TransferSubject Companion{Survivor.World, Survivor.Profile + 1, 1};
+	const WorkerCommand Grant{Survivor, 0, WorkerOperation::Activate, Lease, 0, 1};
+	const WorkerCommand OtherGrant{Companion, 0, WorkerOperation::Activate, {Swamps, 5}, 0, 1};
+	GameplayBackend Backend;
+	WorkerEndpoint Endpoint(Swamps);
+	const SnapshotPayload Seed{1};
+	Frame Receipt{};
+	SnapshotPayload Payload;
+	const auto Exchange = [&](const Frame& Packet, xr_span<const u8> Body = {}) {
+		std::size_t Offset = 0;
+		const auto Read = [&](xr_span<u8> Output) {
+			const auto Segment = Offset < FrameSize ? xr_span<const u8>(Packet).subspan(Offset) : Body.subspan(Offset - FrameSize);
+			const auto Count = std::min({Output.size(), Segment.size(), std::size_t{19}});
+			std::ranges::copy(Segment.first(Count), Output.begin());
+			Offset += Count;
+			return Count ? PipeRead{PipeStatus::Data, Count} : PipeRead{PipeStatus::Idle};
+		};
+		const auto Write = [&](const Frame& Reply, xr_span<const u8> Bytes) {
+			Receipt = Reply;
+			Payload.assign(Bytes.begin(), Bytes.end());
+			return true;
+		};
+		for (std::size_t Poll = 0; Poll <= Packet.size() + Body.size(); ++Poll)
+		{
+			const auto Result = Endpoint.Poll(83, Read, Write, Backend);
+			if (Result != WorkerPoll::Waiting)
+			{
+				return Result;
+			}
+		}
+		return WorkerPoll::Waiting;
+	};
+	const auto Activate = [&](const WorkerCommand& Command) {
+		return Exchange(EncodeCommand(Command, 1), Seed) == WorkerPoll::Replied &&
+			DecodeReply(Receipt).and_then([](auto Reply) { return Reply.Body; }) == Backend.BodyFor(Command);
+	};
+	bool Passed = Expect("activation and its retry return the live body generation",
+		Activate(Grant) && Activate(OtherGrant) && Activate(Grant));
+	const auto Send = [&](GameplayAddress Address, Multiplayer::UserCommand Input = {}) {
+		if (Exchange(EncodeGameplayRequest({Address, Input})) != WorkerPoll::Replied)
+		{
+			return std::optional<GameplayReply>{};
+		}
+		return DecodeGameplayReply(Receipt, Address, Payload);
+	};
+	const GameplayAddress First{Survivor, Grant.Lease, *Backend.BodyFor(Grant), 2, 1, GameplayOperation::BindInput};
+	const GameplayAddress Second{Companion, OtherGrant.Lease, *Backend.BodyFor(OtherGrant), 3, 2, GameplayOperation::BindInput};
+	Passed &= Expect("both bodies can bind independently", Send(First) == GameplayReply{First, true} &&
+		Send(Second) == GameplayReply{Second, true});
+	auto Bad = First;
+	Bad.Body.ObjectId = Second.Body.ObjectId;
+	Passed &= Expect("a correct life and lease cannot control another object", Send(Bad) == GameplayReply{Bad});
+	Bad = First;
+	++Bad.Body.Generation;
+	Passed &= Expect("a correct object number with the wrong generation cannot bind", Send(Bad) == GameplayReply{Bad});
+	Bad = First;
+	++Bad.Lease.Generation;
+	Passed &= Expect("an old lease cannot borrow the body's input lane", Send(Bad) == GameplayReply{Bad});
+	Bad = First;
+	++Bad.Lease.Worker.Incarnation;
+	Passed &= Expect("a stale worker incarnation cannot borrow the body's input lane", Send(Bad) == GameplayReply{Bad});
+	auto Input = First;
+	Input.Operation = GameplayOperation::SubmitInput;
+	const Multiplayer::UserCommand Command{6, 8, 127, 0, 0, 0, 0};
+	Passed &= Expect("one worker accepts input only for the selected body",
+		Send(Input, Command) == GameplayReply{Input, true} && Send(Input, Command) == GameplayReply{Input} &&
+		Backend.First.Consume(++Backend.Tick) == Command && !Backend.Second.Consume(Backend.Tick));
+	auto Read = First;
+	Read.Operation = GameplayOperation::ReadActor;
+	Read.ConnectionEpoch = 0;
+	const auto Snapshot = Send(Read);
+	Passed &= Expect("snapshot echoes the exact live body and reports the tick that consumed its command",
+		Snapshot && Snapshot->Snapshot && Snapshot->Snapshot->Tick == 42 && Snapshot->Snapshot->LastAppliedInput == 6);
+	const WorkerCommand Fence{Survivor, 89, WorkerOperation::Fence, Lease, 0, 0};
+	Passed &= Expect("a fenced body cannot be sampled or accept more input",
+		Exchange(EncodeCommand(Fence)) == WorkerPoll::Replied && Send(Read) == GameplayReply{Read} &&
+		Send(Input, Command) == GameplayReply{Input} && Send(Second) == GameplayReply{Second, true});
+	return Passed;
+}
+
 }
 
 bool Run()
@@ -346,6 +568,10 @@ bool Run()
 	Passed &= CheckPipeAndRouting();
 	Passed &= CheckEndpoint();
 	Passed &= CheckSnapshotPayloads();
+	Passed &= CheckReplyBackpressure();
+	Passed &= CheckGameplayWire();
+	Passed &= CheckWorkerInput();
+	Passed &= CheckGameplayRouting();
 	if (Passed)
 	{
 		std::puts("Co-op worker IPC checks passed");

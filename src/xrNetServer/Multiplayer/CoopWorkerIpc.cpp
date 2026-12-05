@@ -15,6 +15,7 @@ using Wire::Detail::WriteLittleEndian;
 constexpr xr_array<u8, 4> Signature{'C', 'M', 'W', 2};
 constexpr u8 CommandKind = 1;
 constexpr u8 ReplyKind = 2;
+constexpr u8 BodyDetail = 1;
 
 u8 OperationCode(WorkerOperation Operation) noexcept
 {
@@ -75,7 +76,7 @@ Frame Encode(const WorkerCommand& Command, u8 Kind, bool Accepted, u64 FrozenSna
 std::optional<WorkerReply> Decode(xr_span<const u8> Bytes, u8 Kind) noexcept
 {
 	if (Bytes.size() != FrameSize || Bytes[0] != Signature[0] || Bytes[1] != Signature[1] ||
-		Bytes[2] != Signature[2] || Bytes[3] != Signature[3] || Bytes[4] != Kind || Bytes[6] > 1 || Bytes[7] != 0)
+		Bytes[2] != Signature[2] || Bytes[3] != Signature[3] || Bytes[4] != Kind || Bytes[6] > 1 || Bytes[7] > BodyDetail)
 	{
 		return {};
 	}
@@ -98,7 +99,17 @@ std::optional<WorkerReply> Decode(xr_span<const u8> Bytes, u8 Kind) noexcept
 	{
 		return {};
 	}
-	return WorkerReply{Command, Bytes[6] != 0, ReadLittleEndian<u64>(Bytes.subspan<72, 8>())};
+	const auto Detail = ReadLittleEndian<u64>(Bytes.subspan<72, 8>());
+	if (!Bytes[7])
+	{
+		return WorkerReply{Command, Bytes[6] != 0, Detail};
+	}
+	const EntityRef Body{static_cast<u16>(Detail), static_cast<u32>(Detail >> 16), Command.Subject.Life};
+	if (Kind != ReplyKind || *Operation != WorkerOperation::Activate || !Bytes[6] || (Detail >> 48) || !Body.IsAssigned())
+	{
+		return {};
+	}
+	return WorkerReply{Command, true, 0, Body};
 }
 }
 
@@ -109,7 +120,18 @@ Frame EncodeCommand(const WorkerCommand& Command, u16 PayloadSize) noexcept
 
 Frame EncodeReply(const WorkerReply& Reply, u16 PayloadSize) noexcept
 {
-	return Encode(Reply.Command, ReplyKind, Reply.Accepted, Reply.FrozenSnapshot, PayloadSize);
+	if (!Reply.Body)
+	{
+		return Encode(Reply.Command, ReplyKind, Reply.Accepted, Reply.FrozenSnapshot, PayloadSize);
+	}
+	if (Reply.Body->LifeId != Reply.Command.Subject.Life || Reply.FrozenSnapshot)
+	{
+		return {};
+	}
+	const u64 Detail = static_cast<u64>(Reply.Body->Generation) << 16 | Reply.Body->ObjectId;
+	auto Bytes = Encode(Reply.Command, ReplyKind, Reply.Accepted, Detail, PayloadSize);
+	Bytes[7] = BodyDetail;
+	return Bytes;
 }
 
 u16 SnapshotSize(const Frame& Packet) noexcept
@@ -224,6 +246,7 @@ std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerComman
 				return {};
 			}
 			Current->Activation.assign(Payload.begin(), Payload.end());
+			Current->Body = Backend->BodyFor(Command);
 		}
 		else if (!std::ranges::equal(Current->Activation, Payload))
 		{
@@ -239,9 +262,10 @@ std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerComman
 		}
 		Current->Frozen = std::move(*Bytes);
 		Current->Activation.clear();
+		Current->Body.reset();
 	}
 
-	const auto Applied = Current->Authority.Apply(Command, Frozen);
+	auto Applied = Current->Authority.Apply(Command, Frozen);
 	if (!Applied)
 	{
 		return {};
@@ -251,7 +275,30 @@ std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerComman
 	{
 		Current->Checkpoint = Command.Snapshot;
 	}
+	if (Command.Operation == WorkerOperation::Activate)
+	{
+		Applied->Reply.Body = Current->Body;
+	}
 	return Response{Applied->Reply, Command.Operation == WorkerOperation::Fence ? xr_span<const u8>(Current->Frozen) : xr_span<const u8>{}};
 }
+
+GameplayReply WorkerEndpoint::ApplyGameplay(const GameplayRequest& Request, IWorkerSurvivors* Backend) noexcept
+{
+	const auto& Address = Request.Address;
+	GameplayReply Reply{Address};
+	if (Backend && World == Address.Subject.World && Address.Lease.Worker == Identity)
+	{
+		for (const auto& Slot : Residents)
+		{
+			if (Slot && Slot->Subject == Address.Subject && Slot->Body == Address.Body && Slot->Authority.CanSimulate(Address.Lease))
+			{
+				Reply.Accepted = Backend->ApplyGameplay(Request, Reply);
+				break;
+			}
+		}
+	}
+	return Reply;
+}
+
 }
 

@@ -220,11 +220,12 @@ if(IXRAY_COOP_WORKER_PROBE)
         )
     endif()
     add_test(NAME Multiplayer.CoopWorkerProcesses COMMAND CoopWorkerProbe --synthetic)
+    add_test(NAME Multiplayer.CoopWorkerGameplayProcesses COMMAND CoopWorkerProbe --synthetic-gameplay)
     add_test(NAME Multiplayer.CoopWorkerSnapshotProcesses COMMAND CoopWorkerProbe --synthetic-snapshots)
     add_test(NAME Multiplayer.CoopCoordinatorRestart COMMAND ${CMAKE_COMMAND} -DProbe=$<TARGET_FILE:CoopWorkerProbe>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/CoopCoordinatorRestart.cmake)
     set_tests_properties(Multiplayer.CoopCoordinatorRestart PROPERTIES LABELS multiplayer TIMEOUT 45)
-    set_tests_properties(Multiplayer.CoopWorkerProcesses Multiplayer.CoopWorkerSnapshotProcesses PROPERTIES LABELS multiplayer TIMEOUT 30)
+    set_tests_properties(Multiplayer.CoopWorkerProcesses Multiplayer.CoopWorkerGameplayProcesses Multiplayer.CoopWorkerSnapshotProcesses PROPERTIES LABELS multiplayer TIMEOUT 30)
 endif()
 
 add_test(NAME Multiplayer.DedicatedArenaNavigation COMMAND TestMultiplayerUnit --dedicated-arena-nav)

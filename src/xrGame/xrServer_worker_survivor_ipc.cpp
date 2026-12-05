@@ -1,4 +1,5 @@
 #include "StdAfx.h"
+#include "Actor.h"
 #include "xrServer.h"
 #include "Level.h"
 #include "ai_space.h"
@@ -8,6 +9,7 @@
 #include "../xrPhysics/phvalide.h"
 
 #include <algorithm>
+#include <limits>
 
 Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 {
@@ -86,7 +88,7 @@ bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& 
 	});
 
 	const auto Life = Server.WorkerCombatantAt(Id, u64(-1));
-	if (!Life || !Server.ReconcileWorkerObjects() || !Server.RestoreWorkerSurvivor(*Life, Payload))
+	if (!Life || Life->Birth > std::numeric_limits<u32>::max() || !Server.ReconcileWorkerObjects() || !Server.RestoreWorkerSurvivor(*Life, Payload))
 	{
 		return false;
 	}
@@ -130,4 +132,42 @@ std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> xrServer::WorkerSurvivors
 	}
 	Residents.erase(Resident);
 	return Bytes;
+}
+
+std::optional<Multiplayer::EntityRef> xrServer::WorkerSurvivors::BodyFor(const Multiplayer::Coop::WorkerCommand& Command) noexcept
+{
+	const auto Resident = std::ranges::find(Residents, Command.Subject, &Resident::Subject);
+	if (Resident == Residents.end() || Resident->Lease != Command.Lease)
+	{
+		return {};
+	}
+	return Multiplayer::EntityRef{Resident->Body.Id, static_cast<u32>(Resident->Body.Birth), Resident->Subject.Life};
+}
+
+bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
+	Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept
+{
+	using namespace Multiplayer::Coop::Ipc;
+	const auto& Address = Request.Address;
+	const auto Resident = std::ranges::find(Residents, Address.Subject, &Resident::Subject);
+	if (Resident == Residents.end() || Resident->Lease != Address.Lease ||
+		Resident->Body.Id != Address.Body.ObjectId || Resident->Body.Birth != Address.Body.Generation)
+	{
+		return false;
+	}
+	CSE_ALifeCreatureActor* Record = nullptr;
+	auto* Actor = Server.FindWorkerSurvivor(Resident->Body, Record);
+	if (!Actor)
+	{
+		return false;
+	}
+	switch (Address.Operation)
+	{
+	case GameplayOperation::BindInput: return Actor->BindWorkerInput(Address.ConnectionEpoch);
+	case GameplayOperation::SubmitInput: return Actor->StageWorkerInput(Address.ConnectionEpoch, Request.Input);
+	case GameplayOperation::ReadActor:
+		Reply.Snapshot = Actor->SampleWorkerActor(Tick);
+		return true;
+	}
+	return false;
 }

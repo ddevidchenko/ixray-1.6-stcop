@@ -1,21 +1,8 @@
 #include "PlayerInput.h"
 #include "WirePayload.h"
 
-#include <algorithm>
-#include <cmath>
-
 namespace Multiplayer
 {
-constexpr s8 MaxMoveAxis = 127;
-
-MoveInput UserCommand::GetMove() const noexcept
-{
-	const auto ForwardAxis = static_cast<f32>(Forward);
-	const auto RightAxis = static_cast<f32>(Right);
-	const auto Scale = std::max(static_cast<f32>(MaxMoveAxis), std::hypot(ForwardAxis, RightAxis));
-	return {ForwardAxis / Scale, RightAxis / Scale};
-}
-
 namespace Wire
 {
 constexpr std::size_t InputHeaderSize = sizeof(u16) + 2 * sizeof(u32) + 2 * sizeof(u8);
@@ -27,13 +14,6 @@ static_assert(MaxInputPayload <= MaxPayloadSize);
 static bool HasValidCounts(std::size_t CommandCount, std::size_t ActionCount) noexcept
 {
 	return CommandCount <= MaxInputCommands && ActionCount <= MaxInputActions && (CommandCount != 0 || ActionCount != 0);
-}
-
-static bool IsValidCommand(const UserCommand& Command) noexcept
-{
-	constexpr s16 MaxPitch = 16384;
-	return Command.Forward >= -MaxMoveAxis && Command.Right >= -MaxMoveAxis &&
-		   Command.Pitch >= -MaxPitch && Command.Pitch <= MaxPitch && (Command.HeldButtons & ~PlayerHeldButtonMask) == 0;
 }
 
 static bool IsValidAction(const InputAction& Action) noexcept
@@ -87,7 +67,7 @@ std::expected<PlayerInput, BoundMessageError> PlayerInput::Decode(xr_span<const 
 			*Reader.ReadInteger<s16>(),
 			*Reader.ReadInteger<u16>(),
 		};
-		if (!IsValidCommand(Command))
+		if (!Command.IsValid())
 		{
 			return std::unexpected(InvalidPayload);
 		}
@@ -123,7 +103,7 @@ std::expected<std::size_t, BoundMessageError> EncodePlayerInput(PlayerInputHeade
 	}
 	for (const auto& Command : Commands)
 	{
-		if (!IsValidCommand(Command) || !Writer.WriteInteger(Command.Sequence) || !Writer.WriteInteger(Command.ClientTick) ||
+		if (!Command.IsValid() || !Writer.WriteInteger(Command.Sequence) || !Writer.WriteInteger(Command.ClientTick) ||
 			!Writer.WriteInteger(Command.Forward) || !Writer.WriteInteger(Command.Right) || !Writer.WriteInteger(Command.Yaw) ||
 			!Writer.WriteInteger(Command.Pitch) || !Writer.WriteInteger(Command.HeldButtons))
 		{

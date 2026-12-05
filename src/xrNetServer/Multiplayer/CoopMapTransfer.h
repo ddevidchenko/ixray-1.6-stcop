@@ -56,6 +56,7 @@ struct WorkerReply
 	WorkerCommand Command;
 	bool Accepted = false;
 	u64 FrozenSnapshot = 0;
+	std::optional<EntityRef> Body{};
 };
 
 struct WorkerApplication

@@ -1,6 +1,8 @@
 #pragma once
 
-#include "CoopWorkerIpc.h"
+#include "CoopWorkerGameplay.h"
+
+#include <variant>
 
 struct SDL_Process;
 struct SDL_IOStream;
@@ -13,6 +15,12 @@ struct WorkerExchangeProgress
 {
 	WorkerExchangeStatus Status;
 	std::optional<WorkerExchange> Result;
+};
+
+struct GameplayExchangeProgress
+{
+	WorkerExchangeStatus Status;
+	std::optional<GameplayReply> Result;
 };
 
 // An owned child and its anonymous stdin/stdout pipes. Call on the serialized coordinator lane.
@@ -33,22 +41,28 @@ public:
 		xr_span<const u8> Payload = {}) noexcept;
 	[[nodiscard]] bool BeginExchange(const WorkerCommand& Command, u32 TimeoutMs, xr_span<const u8> Payload = {}) noexcept;
 	[[nodiscard]] WorkerExchangeProgress PollExchange() noexcept;
+	[[nodiscard]] bool BeginGameplay(const GameplayRequest&, u32 TimeoutMs) noexcept;
+	[[nodiscard]] GameplayExchangeProgress PollGameplay() noexcept;
 	[[nodiscard]] std::optional<int> PollExit() noexcept { return WaitForExit(0); }
 	[[nodiscard]] std::optional<int> ForceStop(u32 TimeoutMs) noexcept;
 
 private:
+	using PendingRequest = std::variant<WorkerCommand, GameplayAddress>;
+
 	struct PendingExchange
 	{
-		WorkerCommand Command;
+		PendingRequest Request;
 		u64 Deadline;
 		SnapshotPayload Outbound;
 		std::size_t Sent = 0;
 		Frame ReplyHeader{};
 		std::size_t Received = 0;
-		std::optional<WorkerExchange> Reply{};
+		std::optional<SnapshotPayload> ReplyPayload{};
 	};
 
-	[[nodiscard]] WorkerExchangeProgress FailExchange() noexcept;
+	[[nodiscard]] bool BeginPacket(PendingRequest Request, u32 TimeoutMs, const Frame& Header, xr_span<const u8> Payload) noexcept;
+	[[nodiscard]] WorkerExchangeStatus PollPacket() noexcept;
+	[[nodiscard]] WorkerExchangeStatus FailExchange() noexcept;
 	[[nodiscard]] std::optional<int> WaitForExit(u32 TimeoutMs) noexcept;
 
 	MapWorker Worker;

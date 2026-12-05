@@ -1558,7 +1558,8 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 		character_physics_support()->movement()->GetPosition(Pos);
 
 		// Позиция после расчёта физики
-		character_physics_support()->movement()->Calculate(accel, cameras[cam_active]->vDirection, 0, jump, dt, false);
+		const Fvector& Facing = IsWorkerOwned() ? XFORM().k : cameras[cam_active]->vDirection;
+		character_physics_support()->movement()->Calculate(accel, Facing, 0, jump, dt, false);
 		character_physics_support()->movement()->GetPosition(PosTo);
 
 		if (!IsWorkerOwned() && !IsGameTypeSingle())

@@ -152,6 +152,22 @@ foreach ($Invalid in @(
     Assert-Result ((Get-CoopAdmissionEvidence $AdmissionLog ($ListenerWorkers + "`n" + $Invalid) $NativeMaps).status -ceq 'failed') 'Duplicate, mismatched and wrong-worker restores fail the checkpoint.'
 }
 
+$GameplayLog = @'
+COOP-003 native gameplay phase=verified actor=0 body=4 generation=11 tick=62 pid=50
+COOP-003 native gameplay phase=verified actor=1 body=5 generation=12 tick=75 pid=50
+'@
+$GameplayWorkerLog = 'COOP-003 map worker ready: map=mp_coop_source clients=0'
+$GameplayEvidence = Get-CoopGameplayEvidence $GameplayLog $GameplayWorkerLog $NativeMaps[0]
+Assert-Result ($GameplayEvidence.status -ceq 'ready' -and $GameplayEvidence.actors.Count -eq 2) 'The gameplay checkpoint proves two different live bodies answered on one clientless worker.'
+foreach ($Bad in @(
+    $GameplayLog.Replace('body=5', 'body=4'),
+    $GameplayLog.Replace('tick=75', 'tick=62'),
+    $GameplayLog.Replace('tick=75 pid=50', 'tick=75 pid=51')
+)) {
+    Assert-Result ((Get-CoopGameplayEvidence $Bad $GameplayWorkerLog $NativeMaps[0]).status -ceq 'failed') 'Duplicate actor, tick or mismatched process evidence cannot pass.'
+}
+Assert-Result ((Get-CoopGameplayEvidence $GameplayLog ($GameplayWorkerLog.Replace('clients=0', 'clients=1')) $NativeMaps[0]).status -ceq 'failed') 'The worker log must prove clientless startup.'
+
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))
@@ -210,6 +226,25 @@ try {
     }
     $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Admission
     Assert-Result ($Result -ceq 'coop_coordinator_admission_passed' -and $Report.nativeTwoMap.evidence.actors.Count -eq 2) 'The runner records the two verified native survivor bodies.'
+
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-worker-gameplay' -and $Program -ceq 'CoopWorkerProbe.exe' -and
+            $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            ($Steps -join '|') -ceq '--native-gameplay|isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'Gameplay uses a separately bounded native actor probe.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-worker-gameplay.stdout.log') -Value $GameplayLog
+        $WorkerLogs = Join-Path $Bundle 'coop-native-gameplay-0-1/logs'
+        $null = [IO.Directory]::CreateDirectory($WorkerLogs)
+        Set-Content -LiteralPath (Join-Path $WorkerLogs 'worker.log') -Value $GameplayWorkerLog
+        if ($FailedGameplayProcess) { throw 'Synthetic gameplay process failure.' }
+    }
+    $FailedGameplayProcess = $false
+    $Result = Invoke-CoopNativeGameplayProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
+    Assert-Result ($Result -ceq 'coop_worker_gameplay_passed' -and $Report.nativeTwoMap.evidence.actors.Count -eq 2) 'The runner publishes native gameplay and actor evidence.'
+    $FailedGameplayProcess = $true
+    $Rejected = $false
+    try { $null = Invoke-CoopNativeGameplayProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 }
+    catch { $Rejected = $true }
+    Assert-Result ($Rejected -and $Report.nativeTwoMap.evidence.status -ceq 'failed') 'A failed gameplay process takes precedence over emitted success evidence.'
 
     $Stages = [Collections.Generic.List[string]]::new()
     function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {

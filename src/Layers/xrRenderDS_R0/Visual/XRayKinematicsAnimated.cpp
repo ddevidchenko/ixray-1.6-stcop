@@ -539,20 +539,7 @@ void	CDS0_KinematicsAnimated::LL_UpdateFxTracks(float dt)
 }
 void CDS0_KinematicsAnimated::UpdateTracks()
 {
-	;
-	if (Update_LastTime == Device.dwTimeGlobal) return;
-	u32 DT = Device.dwTimeGlobal - Update_LastTime;
-	if (DT > 66) DT = 66;
-	float dt = float(DT) / 1000.f;
-
-	if (GetUpdateTracksCalback())
-	{
-		if ((*GetUpdateTracksCalback())(float(Device.dwTimeGlobal - Update_LastTime) / 1000.f, *this))
-			Update_LastTime = Device.dwTimeGlobal;
-		return;
-	}
-	Update_LastTime = Device.dwTimeGlobal;
-	LL_UpdateTracks(dt, false, false);
+	UpdateFrameTracks(Device.dwTimeGlobal);
 }
 
 void CDS0_KinematicsAnimated::LoadOmf(const char* path, const char* name)
@@ -649,8 +636,7 @@ CDS0_KinematicsAnimated::CDS0_KinematicsAnimated() : ::CDS0_Kinematics(),
                                                    blend_instances(NULL),
                                                    m_Partition(NULL),
                                                    m_blend_destroy_callback(0),
-                                                   m_update_tracks_callback(0),
-                                                   Update_LastTime(0)
+                                                   m_update_tracks_callback(0)
 {
 
 }
@@ -688,6 +674,7 @@ void CDS0_KinematicsAnimated::Copy(CDS0_RenderVisual* P)
 void CDS0_KinematicsAnimated::Spawn()
 {
 	inherited::Spawn();
+	SetFixedTrackPlayback(false, Device.dwTimeGlobal);
 
 	IBlend_Startup();
 
@@ -756,7 +743,7 @@ void CDS0_KinematicsAnimated::Load(const char* N, IReader* data, u32 dwFlags)
 	// Globals
 	blend_instances = NULL;
 	m_Partition = NULL;
-	Update_LastTime = 0;
+	ResetTrackPlayback();
 
 	// Load animation
 	if (data->find_chunk(OGF_S_MOTION_REFS))

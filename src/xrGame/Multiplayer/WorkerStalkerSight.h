@@ -14,9 +14,9 @@ struct WorkerStalkerSightStep
 class WorkerStalkerSight
 {
 public:
-	template <class Roster, class Sync, class History, class Aim, class Capture>
+	template <class Roster, class Sync, class History, class Animate, class Aim, class Capture>
 	[[nodiscard]] bool Run(const AuthoritativeMap& Authority, u64 Tick, const Roster& Lives, Sync SyncPosition,
-		History CaptureTargetPositions, Aim AdvanceAim, Capture CaptureMuzzle) noexcept
+		History CaptureTargetPositions, Animate AdvanceAnimation, Aim AdvanceAim, Capture CaptureMuzzle) noexcept
 	{
 		const auto Phase = Authority.ActiveTickPhase();
 		if (!Phase || Phase->Phase != TickPhase::PoseHistory || Phase->Tick != Tick || Tick <= LastTick)
@@ -34,7 +34,7 @@ public:
 		CaptureTargetPositions();
 		for (const auto& Life : Lives)
 		{
-			if (AdvanceAim(Life, Step))
+			if (AdvanceAnimation(Life, Step) && AdvanceAim(Life, Step))
 			{
 				CaptureMuzzle(Life);
 			}

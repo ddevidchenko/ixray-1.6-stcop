@@ -30,6 +30,7 @@
 #include "../../Level.h"
 #include "../../../xrEngine/xr_level_controller.h"
 #include "../../../Include/xrRender/Kinematics.h"
+#include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../../xrServerEntities/character_info.h"
 #include "../../Actor.h"
 #include "../xrEngine/CameraBase.h"
@@ -493,6 +494,7 @@ void CAI_Stalker::TraceW1GameplayEvent(LPCSTR Event)
 
 void CAI_Stalker::Die				(CObject* who)
 {
+	SetWorkerAnimationTrackPlayback(false);
 	SpatialComponent->type &= ~ESPATIAL_TYPE::STALKER_WOUNDED;
 	SpatialComponent->type &= ~ESPATIAL_TYPE::STALKER_ALIVE;
 	SpatialComponent->type |= ESPATIAL_TYPE::STALKER_DEAD;
@@ -669,8 +671,14 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 	m_group_behaviour				= !!tpHuman->m_flags.test(CSE_ALifeObject::flGroupBehaviour);
 
+	SetWorkerAnimationTrackPlayback(Level().IsStandaloneMapWorker() && OnServer() && tpHuman->g_Alive() &&
+		tpHuman->s_flags.test(M_SPAWN_OBJECT_LOCAL));
 	if (!CObjectHandler::net_Spawn(DC) || !inherited::net_Spawn(DC))
-		return						(false);
+	{
+		SetWorkerAnimationTrackPlayback(false);
+		return false;
+	}
+	SetWorkerAnimationTrackPlayback(UsesWorkerStalkerSteering() && g_Alive());
 	
 	set_money						(tpHuman->m_dwMoney, false);
 
@@ -816,6 +824,7 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 void CAI_Stalker::net_Destroy()
 {
+	SetWorkerAnimationTrackPlayback(false);
 	BotFireReaction.Reset(Multiplayer::LocalBotMatch::Difficulty::Legacy);
 	{
 		const xrSRWLockGuard Guard(ArenaPoseLock);
@@ -920,20 +929,70 @@ void CAI_Stalker::SyncWorkerSteeringPose()
 	}
 }
 
-void CAI_Stalker::UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step)
+void CAI_Stalker::SetWorkerAnimationTrackPlayback(bool Enabled)
 {
+	if (!Enabled && !WorkerOwnsAnimationTracks)
+	{
+		return;
+	}
+
+	WorkerOwnsAnimationTracks = Enabled;
+	if (auto* Tracks = Visual() ? Visual()->dcast_PKinematicsAnimated() : nullptr)
+	{
+		Tracks->SetFixedTrackPlayback(Enabled, Device.dwTimeGlobal);
+	}
+}
+
+bool CAI_Stalker::AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step)
+{
+	auto* Model = Visual();
+	auto* Tracks = Model ? Model->dcast_PKinematicsAnimated() : nullptr;
+	if (!Tracks || !Tracks->AdvanceFixedTracks(Step.Tick, Step.Seconds) || Visual() != Model || !CanRunWorkerTick())
+	{
+		return false;
+	}
+
+	UpdateMovementAnimation();
+	if (Visual() != Model || !CanRunWorkerTick())
+	{
+		return false;
+	}
+
+	const Fvector Before = Position();
+	update_animation_movement_controller();
+	if (!Position().similar(Before, EPS_S))
+	{
+		spatial_move();
+	}
+	return Visual() == Model;
+}
+
+bool CAI_Stalker::UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step)
+{
+	auto* Model = Visual();
 	eye_pp_s0();
 	sight().AdvanceWorkerSight(Step);
+	if (Visual() != Model || !CanRunWorkerTick())
+	{
+		return false;
+	}
+
 	if (weapon_shot_effector().IsActive())
 	{
 		weapon_shot_effector().Update(Step.Seconds);
 	}
 
 	// Catch-up ticks can share a render frame while changing the aim bone transforms.
-	auto* Bones = PKinematics(Visual());
+	auto* Bones = PKinematics(Model);
 	Bones->CalculateBones_Invalidate();
 	Bones->CalculateBones(true);
+	if (Visual() != Model || !CanRunWorkerTick())
+	{
+		return false;
+	}
+
 	eye_pp_s0();
+	return true;
 }
 
 void CAI_Stalker::update_object_handler	()

@@ -373,9 +373,13 @@ void CCreature::UpdateCL	()
 
 	update_sound_player			();
 
+	const bool WorkerOwnsMovement = UsesWorkerStalkerSteering();
 	if (NET.empty())
 	{
-		update_animation_movement_controller();
+		if (!WorkerOwnsMovement || !g_Alive())
+		{
+			update_animation_movement_controller();
+		}
 		return;
 	}
 
@@ -430,17 +434,9 @@ void CCreature::UpdateCL	()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-	const bool WorkerOwnsMovement = UsesWorkerStalkerSteering();
-	if (Local() && g_Alive())
+	if (!WorkerOwnsMovement && Local() && g_Alive())
 	{
-		if (WorkerOwnsMovement)
-		{
-			UpdateMovementAnimation();
-		}
-		else
-		{
-			UpdatePositionAnimation();
-		}
+		UpdatePositionAnimation();
 	}
 
 	// Use interpolated/last state
@@ -469,7 +465,10 @@ void CCreature::UpdateCL	()
 		UpdateCamera				();
 #endif // DEBUG
 
-	update_animation_movement_controller	();
+	if (!WorkerOwnsMovement || !g_Alive())
+	{
+		update_animation_movement_controller();
+	}
 
 #ifdef DEBUG
 	if( animation_movement() )

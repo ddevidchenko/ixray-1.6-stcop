@@ -4,6 +4,9 @@
 
 #include "../../xrEngine/SkeletonMotions.h"
 #include "animation_blend.h"
+#include "AnimationTrackClock.h"
+
+#include <algorithm>
 #include "../../Layers/xrRender/KinematicAnimatedDefs.h"
 
 class	 IKinematics;
@@ -80,6 +83,19 @@ public:
 //	virtual CBlendInstance&				LL_GetBlendInstance	(u16 bone_id) = 0;
 
 	// Main functionality
+	void SetFixedTrackPlayback(bool Enabled, u32 FrameTime) noexcept
+	{
+		TrackClock.SetFixedPlayback(Enabled, FrameTime);
+	}
+
+	[[nodiscard]] bool AdvanceFixedTracks(u64 Tick, float Seconds)
+	{
+		// A physics-controlled animation drives its own tracks through the native callback.
+		return !GetUpdateTracksCalback() && TrackClock.AdvanceTick(Tick, [this, Seconds] {
+			LL_UpdateTracks(Seconds, true, false);
+		});
+	}
+
 	virtual void						UpdateTracks	()												= 0;								// Update motions
 	virtual void						LL_UpdateTracks	( float dt, bool b_force, bool leave_blends )	= 0;								// Update motions
 	//void						DestroyCycle	(CBlend &B);
@@ -109,6 +125,26 @@ public:
 //#ifdef DEBUG
 //	virtual	const BlendSVec			&blend_cycle	(const u32 &bone_part_id) const = 0;
 //#endif //	DEBUG
+
+protected:
+	void UpdateFrameTracks(u32 FrameTime)
+	{
+		(void)TrackClock.AdvanceFrame(FrameTime, [this](u32 Milliseconds) {
+			if (auto* Callback = GetUpdateTracksCalback())
+			{
+				return (*Callback)(static_cast<float>(Milliseconds) / 1000.f, *this);
+			}
+
+			constexpr u32 MaxFrameMilliseconds = 66;
+			LL_UpdateTracks(static_cast<float>(std::min(Milliseconds, MaxFrameMilliseconds)) / 1000.f, false, false);
+			return true;
+		});
+	}
+
+	void ResetTrackPlayback() noexcept { TrackClock = {}; }
+
+private:
+	AnimationTrackClock TrackClock;
 };
 
 #endif	//	KinematicsAnimated_included

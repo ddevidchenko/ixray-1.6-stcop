@@ -131,6 +131,22 @@ Assert-Result ((Get-W0WorkerCombatOutcome $CombatTrace 'mp_other') -ceq 'invalid
 Assert-Result ((Get-W0WorkerCombatOutcome ($CombatTrace.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Every phase must have zero admitted clients.'
 Assert-Result ((Get-W0WorkerCombatOutcome "$CombatTrace`n$CombatStable" 'mp_atp') -ceq 'invalid') 'Duplicate success evidence cannot pass.'
 
+$StalkerPrefix = 'COOP-003 worker stalkers: map=mp_atp'
+$StalkerArmed = "$StalkerPrefix phase=armed tick=40 clients=0"
+$StalkerHit = "$StalkerPrefix phase=hit tick=450 clients=0"
+$StalkerDeath = "$StalkerPrefix phase=death tick=600 clients=0"
+$StalkerCombat = "$StalkerArmed`r`n$StalkerHit`r`n$StalkerDeath"
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerHit" 'mp_atp') -ceq 'pending') 'Damage alone does not prove a scored death.'
+Assert-Result ((Get-W0WorkerStalkerOutcome $StalkerCombat 'mp_atp') -ceq 'ready') 'Real combat may span many ticks between arming, weapon damage and a scored death.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerPrefix phase=missing tick=550 clients=0" 'mp_atp') -ceq 'missing') 'A stuck weapon transition is evidence only after a hostile armed pair is alive.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerPrefix phase=missing tick=550 clients=0" 'mp_atp') -ceq 'invalid') 'An unarmed or missing fixture cannot reproduce a lost weapon transition.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerCombat`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No client connection may participate in stalker combat.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerDeath`n$StalkerHit" 'mp_atp') -ceq 'invalid') 'A death must follow weapon damage.'
+Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('tick=600', 'tick=450')) 'mp_atp') -ceq 'invalid') 'Death confirmation follows the damage observation on a later tick.'
+Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Each observation requires zero admitted clients.'
+Assert-Result ((Get-W0WorkerStalkerOutcome $StalkerCombat 'mp_other') -ceq 'invalid') 'Evidence must come from the requested map.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerCombat`nCOOP-003 native worker: map=mp_atp phase=failed" 'mp_atp') -ceq 'failed') 'A worker failure cannot be hidden behind completed evidence.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

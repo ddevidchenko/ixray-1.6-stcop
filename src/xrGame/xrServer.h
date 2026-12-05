@@ -109,8 +109,11 @@ private:
 	bool PrepareWorkerProbeTick();
 	bool TickWorkerProbe();
 	bool TickWorkerEventProbe();
-	bool SeedWorkerCombatProbe();
+	bool SeedWorkerCombatProbe(bool Autonomous);
 	bool TickWorkerCombatProbe();
+	bool TickWorkerStalkerProbe();
+	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
+	void TraceWorkerStalkerProbe(const char* Phase);
 	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
 	struct
 	{
@@ -121,6 +124,20 @@ private:
 		float StartingHealth = 0;
 		u64 DeathTime = 0;
 	} WorkerCombatProbe;
+
+	enum class StalkerProbePhase { Inactive, WaitingForWeapons, Armed, Hit, Complete };
+	struct StalkerProbeObservation
+	{
+		bool TookShot = false;
+		u32 PendingSince = 0;
+		u16 PendingWeapon = u16(-1);
+		u8 PendingState = 0;
+	};
+	struct
+	{
+		StalkerProbePhase Phase = StalkerProbePhase::Inactive;
+		StalkerProbeObservation Stalkers[2];
+	} WorkerStalkerProbe;
 
 	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, EventSpawn, EventDrop, EventTake, EventDestroy, Complete };
 	struct

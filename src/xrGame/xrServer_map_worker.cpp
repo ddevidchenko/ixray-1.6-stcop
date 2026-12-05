@@ -81,9 +81,13 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (strstr(Core.Params, "-coop_map_worker_stalker_probe"))
+	{
+		return SeedWorkerCombatProbe(true);
+	}
 	if (strstr(Core.Params, "-coop_map_worker_combat_probe"))
 	{
-		return SeedWorkerCombatProbe();
+		return SeedWorkerCombatProbe(false);
 	}
 	WorkerProbe.LocalEvents = strstr(Core.Params, "-coop_map_worker_event_probe") != nullptr;
 	if (!WorkerProbe.LocalEvents && !strstr(Core.Params, "-coop_map_worker_probe"))
@@ -158,6 +162,10 @@ bool xrServer::PrepareWorkerProbeTick()
 
 bool xrServer::TickWorkerProbe()
 {
+	if (WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
+	{
+		return TickWorkerStalkerProbe();
+	}
 	if (WorkerCombatProbe.Phase != CombatProbePhase::Inactive)
 	{
 		return TickWorkerCombatProbe();

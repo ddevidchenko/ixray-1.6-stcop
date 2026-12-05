@@ -127,6 +127,43 @@ bool CheckTickSnapshots()
 	return Passed;
 }
 
+bool CheckWeaponState()
+{
+	constexpr u16 Weapon = 42;
+	const std::array<u8, 1> FirstState{1};
+	const std::array<u8, 1> SecondState{2};
+	const std::array<u8, 2> TrailingByte{1, 0};
+	const auto First = Event(GE_WPN_STATE_CHANGE, Weapon, FirstState);
+	const auto Second = Event(GE_WPN_STATE_CHANGE, Weapon, SecondState);
+
+	bool Passed = Expect("a weapon state event must contain exactly one state byte and a target",
+		DecodeWorkerLocalEvent(Event(GE_WPN_STATE_CHANGE, Weapon)) == std::unexpected(WorkerLocalError::Malformed) &&
+		DecodeWorkerLocalEvent(Event(GE_WPN_STATE_CHANGE, Weapon, TrailingByte)) == std::unexpected(WorkerLocalError::Malformed) &&
+		DecodeWorkerLocalEvent(Event(GE_WPN_STATE_CHANGE, u16(-1), FirstState)) == std::unexpected(WorkerLocalError::Malformed));
+
+	WorkerLocalEvents Queue;
+	Queue.Register(Weapon);
+	const auto QueuedFirst = Queue.Push(First);
+	const auto QueuedSecond = Queue.Push(Second);
+	const auto Batch = Queue.TakeBatch();
+	if (!Expect("dispatch weapon state requests in order on the authoritative tick",
+		QueuedFirst && QueuedSecond && Batch && Batch->size() == 2 &&
+		Batch->front().Command.Target == Weapon && Batch->front().Command.Value == FirstState.front() &&
+		Batch->back().Command.Target == Weapon && Batch->back().Command.Value == SecondState.front() &&
+		Batch->front().Command.Action != WorkerLocalAction::ZoneState &&
+		Batch->front().Command.Action == Batch->back().Command.Action))
+	{
+		return false;
+	}
+
+	Queue.Retire(Weapon);
+	Queue.Register(Weapon);
+	Passed &= Expect("a weapon state request cannot affect a weapon reusing the target ID",
+		!Queue.IsCurrent(Weapon, Batch->front().RegistryWatermark) &&
+		!Queue.IsCurrent(Weapon, Batch->back().RegistryWatermark));
+	return Passed;
+}
+
 bool CheckQueueLimits()
 {
 	WorkerLocalEvents Count(1, 1024);
@@ -156,6 +193,7 @@ bool Run()
 {
 	bool Passed = CheckDecoding();
 	Passed &= CheckTickSnapshots();
+	Passed &= CheckWeaponState();
 	Passed &= CheckQueueLimits();
 	if (Passed)
 	{

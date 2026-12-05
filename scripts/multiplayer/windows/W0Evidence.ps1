@@ -94,13 +94,18 @@ function Get-W0WorkerCombatOutcome {
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker combat: ' @('queued', 'hit', 'death', 'stable')
 }
 
+function Get-W0WorkerStalkerOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker stalkers: ' @('armed', 'hit', 'death') -AllowGaps
+}
+
 function Get-W0WorkerLocalEventsOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 local events: ' @('queued', 'spawned', 'dropped', 'taken', 'destroyed')
 }
 
 function Get-W0WorkerPhasesOutcome {
-    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases)
+    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases, [switch] $AllowGaps)
 
     $Pattern = '^' + [regex]::Escape("${Prefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0$'
     $Next = 0
@@ -115,7 +120,8 @@ function Get-W0WorkerPhasesOutcome {
         if (!$Line.StartsWith($Prefix, [StringComparison]::Ordinal)) { continue }
         if ($Missing -or $Next -ge $Phases.Count -or $Line -cnotmatch $Pattern) { return 'invalid' }
         $Tick = [uint32] 0
-        if (![uint32]::TryParse($Matches[2], [ref] $Tick) -or !$Tick -or ($Next -and $Tick -ne ($PreviousTick + 1))) {
+        if (![uint32]::TryParse($Matches[2], [ref] $Tick) -or $Tick -le $PreviousTick -or
+            ($Next -and !$AllowGaps -and $Tick -ne ($PreviousTick + 1))) {
             return 'invalid'
         }
         if ($Next -eq 1 -and $Matches[1] -ceq 'missing') { $Missing = $true }

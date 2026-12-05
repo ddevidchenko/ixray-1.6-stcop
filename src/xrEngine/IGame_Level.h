@@ -4,6 +4,7 @@
 #include "xr_object_list.h"
 #include "../xrCore/Collision/xr_area.h"
 #include "IGame_Patrol.h"
+#include "SoundEventDispatch.h"
 
 // refs
 class ENGINE_API CCameraManager;
@@ -142,8 +143,9 @@ public:
 	CObject*					CurrentControlEntity	( void ) const		{ return pCurrentControlEntity; }
 	void						SetControlEntity		( CObject* O  )		{ pCurrentControlEntity=O; }
 
+	virtual bool UsesFixedTickSoundDispatch() const noexcept { return false; }
 	void						SoundEvent_Register		( ref_sound_data_ptr S, float range );
-	void						SoundEvent_Dispatch		( );
+	void SoundEvent_Dispatch(SoundEventDispatchPass Pass);
 	void                        SoundEvent_OnDestDestroy (Feel::Sound*);
 	void                        SoundEvent_net_Relcase	(CObject* obj);
 	// Loader interface

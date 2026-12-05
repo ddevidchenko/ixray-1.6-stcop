@@ -492,8 +492,13 @@ void	IGame_Level::SoundEvent_Register	( ref_sound_data_ptr S, float range )
 		}
 	}
 
-void	IGame_Level::SoundEvent_Dispatch	( )
+void IGame_Level::SoundEvent_Dispatch(SoundEventDispatchPass Pass)
 {
+	if (!CanDispatchSoundEvents(bReady, UsesFixedTickSoundDispatch(), Pass))
+	{
+		return;
+	}
+
 	PROF_EVENT("IGame_Level::SoundEvent_Dispatch");
 	for(_esound_delegate& D : snd_Events)
 	{

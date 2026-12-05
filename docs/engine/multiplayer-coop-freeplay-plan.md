@@ -202,6 +202,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker sound players wired to fixed ticks.** After pose updates, the worker starts due voices, updates their world positions and retires them using simulation time. A delayed or short clip keeps its full configured duration and stop delay from the tick that starts it. Registered corpses remain eligible while they have sound queued or playing. [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Native player](../../src/xrGame/sound_player.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerSoundPlaybackTests.cpp)
 
+**COOP-004 worker sound notifications wired to fixed ticks.** The worker dispatches queued sound notifications at the start of `Decisions`. The scheduler and stalker weapon planner can use the updated hearing state on that tick. Frames without a due tick leave dispatch pending, including paused frames. Ordinary levels dispatch their notifications from the frame loop. [Worker Decisions](../../src/xrGame/Level.cpp) [Native queue](../../src/xrEngine/IGame_Level.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

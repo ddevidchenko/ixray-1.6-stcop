@@ -47,8 +47,10 @@ void XRay::Engine::GameThread()
 
 	{
 		PROF_EVENT("SoundEvent_Dispatch");
-		if (g_pGameLevel && g_pGameLevel->bReady)
-			g_pGameLevel->SoundEvent_Dispatch();
+		if (g_pGameLevel)
+		{
+			g_pGameLevel->SoundEvent_Dispatch(SoundEventDispatchPass::Frame);
+		}
 	}
 
 	{

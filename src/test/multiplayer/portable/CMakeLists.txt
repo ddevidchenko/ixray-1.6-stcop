@@ -42,6 +42,11 @@ set_target_properties(TestCompiledMapProbeOptions PROPERTIES CXX_STANDARD 23 CXX
 add_test(NAME Multiplayer.CompiledMapProbeOptions COMMAND TestCompiledMapProbeOptions)
 set_tests_properties(Multiplayer.CompiledMapProbeOptions PROPERTIES LABELS "multiplayer")
 
+add_executable(TestWorkerAnomalyBootstrap WorkerAnomalyBootstrapTests.cpp)
+set_target_properties(TestWorkerAnomalyBootstrap PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerAnomalyBootstrap COMMAND TestWorkerAnomalyBootstrap)
+set_tests_properties(Multiplayer.WorkerAnomalyBootstrap PROPERTIES LABELS multiplayer)
+
 add_executable(TestWorkerAnomalyState WorkerAnomalyStateTests.cpp)
 set_target_properties(TestWorkerAnomalyState PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 add_test(NAME Multiplayer.WorkerAnomalyState COMMAND TestWorkerAnomalyState)

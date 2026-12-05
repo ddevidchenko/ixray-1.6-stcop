@@ -1,5 +1,7 @@
 #include "StdAfx.h"
 #include "LevelGameDef.h"
+#include "Multiplayer/WorkerPatrolFile.h"
+#include "patrol_path_storage.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "game_sv_mp.h"
@@ -85,6 +87,38 @@ bool CLevel::PrepareDedicatedArena(const GameDescriptionData& Description)
 	return true;
 }
 
+namespace
+{
+void LoadWorkerPatrolPaths(const char* Map)
+{
+	using namespace Multiplayer::WorkerPatrolFile;
+	static_assert(RegistryChunk == (WAY_PATROLPATH_CHUNK) && Version == WAYOBJECT_VERSION &&
+		VersionChunk == WAYOBJECT_CHUNK_VERSION && PointsChunk == WAYOBJECT_CHUNK_POINTS &&
+		LinksChunk == WAYOBJECT_CHUNK_LINKS && NameChunk == WAYOBJECT_CHUNK_NAME && Detail::CompressionMark == CFS_CompressMark);
+
+	if (!ai().patrol_paths().patrol_paths().empty())
+	{
+		return;
+	}
+	auto Stream = FS.rg_open("$level$", "level.game");
+	if (!Stream || Stream->length() <= 0)
+	{
+		return;
+	}
+	const xr_span<const u8> Bytes(static_cast<const u8*>(Stream->pointer()), static_cast<std::size_t>(Stream->length()));
+	const auto Result = Validate<xr_hash_set<xr_string_view>, xr_hash_set<u32>>(Bytes);
+	if (Result == Status::Ready)
+	{
+		ai().patrol_path_storage_raw(*Stream);
+		Msg("Map worker patrols: map=%s paths=%u", Map, unsigned(ai().patrol_paths().patrol_paths().size()));
+	}
+	else if (Result != Status::Absent)
+	{
+		Msg("! Map worker patrols: map=%s level.game has %s patrol data", Map, Result == Status::Compressed ? "compressed" : "invalid");
+	}
+}
+}
+
 bool CLevel::PrepareMapWorkerLevel()
 {
 	const int LevelId = pApp->Level_ID(map_data.m_name.c_str(), map_data.m_map_version.c_str(), true);
@@ -97,6 +131,7 @@ bool CLevel::PrepareMapWorkerLevel()
 	{
 		return false;
 	}
+	LoadWorkerPatrolPaths(map_data.m_name.c_str());
 	if (!g_pGamePersistent->Environment().BeginWorkerWeather(GetEnvironmentGameTime(), GetEnvironmentTimeFactor()))
 	{
 		Msg("! Failed to initialize map worker weather");

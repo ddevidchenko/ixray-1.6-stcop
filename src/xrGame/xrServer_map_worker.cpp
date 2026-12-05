@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "xrServer.h"
 #include "Level.h"
+#include "GameObject.h"
 #include "InventoryBox.h"
 #include "CharacterPhysicsSupport.h"
 #include "Inventory.h"
@@ -8,6 +9,7 @@
 #include "sound_player.h"
 #include "WeaponMagazined.h"
 #include "Multiplayer/WorkerObjectPlan.h"
+#include "Multiplayer/WorkerAnomalyRegistration.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "ai/stalker/ai_stalker.h"
 #include "agent_manager.h"
@@ -20,6 +22,22 @@
 
 #include <algorithm>
 #include <limits>
+
+namespace
+{
+CGameObject* LiveWorkerGameObject(CObject* Object)
+{
+	auto* GameObject = Object ? Object->cast_game_object() : nullptr;
+	return GameObject && GameObject->Local() && GameObject->Ready() && !GameObject->getDestroy() && !GameObject->object_removed() ?
+		GameObject : nullptr;
+}
+
+const CInifile* WorkerAnomalyIni(CGameObject& Object)
+{
+	const auto* Ini = Object.spawn_ini();
+	return Ini && Ini->section_exist("anomal_zone") ? Ini : nullptr;
+}
+}
 
 bool xrServer::ReconcileWorkerObjects(bool Unloading)
 {
@@ -63,6 +81,7 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 		Msg("! Invalid parent hierarchy in the standalone map worker");
 		return false;
 	}
+	bool AnomalyObjectsSpawned = false;
 	for (const auto& Change : *Plan)
 	{
 		bool Applied = false;
@@ -79,6 +98,11 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 			if (auto* Entity = ID_to_entity(Change.Id))
 			{
 				Applied = Map.SpawnAuthoritativeObject(*Entity, WorkerRole(*Entity) == WorkerObjectRole::Survivor);
+				if (Applied && !AnomalyObjectsSpawned)
+				{
+					auto* Object = LiveWorkerGameObject(Objects.net_Find(Change.Id));
+					AnomalyObjectsSpawned = Object && (Object->cast_anomaly_zone() || WorkerAnomalyIni(*Object));
+				}
 			}
 			break;
 		case WorkerObjectAction::Attach:
@@ -92,7 +116,62 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 			return false;
 		}
 	}
+	if (AnomalyObjectsSpawned)
+	{
+		RegisterWorkerAnomalyZones();
+	}
 	return true;
+}
+
+void xrServer::RegisterWorkerAnomalyZones()
+{
+	xr_vector<Multiplayer::WorkerObjectLifetime> Zones;
+	xr_vector<shared_str> Fields;
+	auto& Map = Level();
+	for (u32 Index = 0; Index < Map.Objects.o_count(); ++Index)
+	{
+		auto* Object = LiveWorkerGameObject(Map.Objects.o_get_by_iterator(Index));
+		if (!Object || Map.Objects.net_Find(Object->ID()) != Object)
+		{
+			continue;
+		}
+		const auto Life = WorkerCombatantAt(Object->ID(), u64(-1));
+		if (!Life)
+		{
+			continue;
+		}
+		if (Object->cast_anomaly_zone())
+		{
+			Fields.push_back(Object->cName());
+		}
+		if (WorkerAnomalyIni(*Object))
+		{
+			Zones.push_back(*Life);
+		}
+	}
+	std::ranges::sort(Zones, {}, &Multiplayer::WorkerObjectLifetime::Id);
+	const auto Registered = Multiplayer::RegisterWorkerAnomalyZones(WorkerAnomalies, Zones,
+		[this](auto Life) { return WorkerCombatantAt(Life.Id, u64(-1)) == Life; },
+		[&](auto Life) -> std::optional<Multiplayer::WorkerAnomalyDefinition> {
+			auto* Object = LiveWorkerGameObject(Map.Objects.net_Find(Life.Id));
+			const auto* Ini = Object ? WorkerAnomalyIni(*Object) : nullptr;
+			if (!Ini)
+			{
+				return std::nullopt;
+			}
+			auto Definition = Multiplayer::ReadWorkerAnomalyDefinition(*Ini, *pSettings, ai().patrol_paths(), Fields);
+			if (!Definition)
+			{
+				Msg("! Map worker anomaly '%s': definition rejected (code=%u layer=%u)", Object->cName().c_str(),
+					unsigned(Definition.error().Code), unsigned(Definition.error().Layer));
+				return std::nullopt;
+			}
+			return std::move(*Definition);
+		});
+	if (Registered)
+	{
+		Msg("Map worker registered %u authored anomaly zones", unsigned(Registered));
+	}
 }
 
 CAI_Stalker* xrServer::FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept

@@ -49,7 +49,7 @@ void CPatrolPoint::verify_vertex_id							(const ILevelGraph *level_graph, const
 
 IC	void CPatrolPoint::correct_position						(const ILevelGraph *level_graph, const IGameLevelCrossTable *cross, const IGameGraph *game_graph)
 {
-	if (!level_graph || !level_graph->valid_vertex_position(position()) || !level_graph->valid_vertex_id(m_level_vertex_id))
+	if (!cross || !level_graph || !level_graph->valid_vertex_position(position()) || !level_graph->valid_vertex_id(m_level_vertex_id))
 		return;
 
 	if (!level_graph->inside(level_vertex_id(level_graph,cross,game_graph),position()))
@@ -118,6 +118,10 @@ void CPatrolPoint::save										(IWriter &stream)
 #ifdef XRGAME_EXPORTS
 const u32 &CPatrolPoint::level_vertex_id					() const
 {
+	if (!ai().get_game_graph() || !ai().get_level_graph() || !ai().get_cross_table())
+	{
+		return m_level_vertex_id;
+	}
 	if (ai().game_graph().vertex(m_game_vertex_id)->level_id() == ai().level_graph().level_id())
 		return			(level_vertex_id(&ai().level_graph(),&ai().cross_table(),&ai().game_graph()));
 
@@ -126,6 +130,10 @@ const u32 &CPatrolPoint::level_vertex_id					() const
 
 const GameGraph::_GRAPH_ID &CPatrolPoint::game_vertex_id	() const
 {
+	if (!ai().get_game_graph() || !ai().get_level_graph() || !ai().get_cross_table())
+	{
+		return m_game_vertex_id;
+	}
 	IGameGraph::CVertex const*	vertex = ai().game_graph().vertex(m_game_vertex_id);
 	VERIFY2				(
 		vertex,

@@ -146,6 +146,7 @@ private:
 	CSE_Abstract* ProcessSpawnPacket(NET_Packet& Packet, xrClientData* Client, bool AttachToPlayer,
 		CSE_Abstract* Existing, const Multiplayer::WorkerLocalEvent* LocalEvent = nullptr);
 	bool ReconcileWorkerObjects(bool Unloading = false);
+	void RegisterWorkerAnomalyZones();
 	bool SeedWorkerProbe();
 	bool PrepareWorkerProbeTick();
 	std::optional<u64> LastWorkerProbeTick;

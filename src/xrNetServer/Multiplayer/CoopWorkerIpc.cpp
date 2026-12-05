@@ -106,6 +106,10 @@ Frame EncodeReply(const WorkerReply& Reply) noexcept
 	return Encode(Reply.Command, ReplyKind, Reply.Accepted, Reply.FrozenSnapshot);
 }
 
+Frame EncodeCommand(const WorkerCommand& Command, u16) noexcept { return EncodeCommand(Command); }
+Frame EncodeReply(const WorkerReply& Reply, u16) noexcept { return EncodeReply(Reply); }
+u16 SnapshotSize(const Frame&) noexcept { return 0; }
+
 std::optional<WorkerCommand> DecodeCommand(xr_span<const u8> Bytes) noexcept
 {
 	const auto Packet = Decode(Bytes, CommandKind);

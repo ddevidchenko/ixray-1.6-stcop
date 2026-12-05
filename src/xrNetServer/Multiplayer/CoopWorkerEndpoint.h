@@ -14,10 +14,24 @@ struct PipeRead
 
 enum class WorkerPoll { Waiting, Replied, Closed, Failed };
 
+class IWorkerSurvivors
+{
+public:
+	virtual ~IWorkerSurvivors() = default;
+	virtual bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept = 0;
+	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
+};
+
 class WorkerEndpoint
 {
 public:
 	explicit WorkerEndpoint(MapWorker Identity) noexcept : Identity(Identity) {}
+
+	template <class ReadSome, class WriteFrame>
+	[[nodiscard]] WorkerPoll Poll(u32 ArrivalNodes, ReadSome Read, WriteFrame Write, IWorkerSurvivors&) noexcept
+	{
+		return Poll(ArrivalNodes, Read, [&](const Frame& Reply) { return Write(Reply, xr_span<const u8>{}); });
+	}
 
 	// Poll once on the map authority lane. Partial frames are retained across polls.
 	template <class ReadSome, class WriteFrame>

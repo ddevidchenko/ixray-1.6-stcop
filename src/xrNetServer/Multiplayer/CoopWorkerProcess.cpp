@@ -93,6 +93,13 @@ std::optional<Frame> WorkerProcess::Exchange(const WorkerCommand& Command, u32 T
 	return Reply;
 }
 
+std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Command, u32 TimeoutMs, xr_span<const u8>) noexcept
+{
+	const auto Frame = Exchange(Command, TimeoutMs);
+	const auto Reply = Frame ? DecodeReply(*Frame) : std::nullopt;
+	return Reply ? std::optional(WorkerExchange{*Reply, {}}) : std::nullopt;
+}
+
 std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept
 {
 	Failed = true;

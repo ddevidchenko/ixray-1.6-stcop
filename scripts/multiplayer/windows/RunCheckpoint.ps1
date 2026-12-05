@@ -24,6 +24,7 @@ param(
     [switch] $WanIsolated,
     [string] $AnomalyRoot,
     [ValidateCount(0, 2)][ValidatePattern('^[a-z0-9_-]{1,63}$')][string[]] $NativeMaps = @(),
+    [switch] $NativeSnapshots,
     [string] $WorkspaceRoot
 )
 
@@ -40,6 +41,7 @@ $NativeTwoMap = $Mode -eq 'CoopTwoMap' -and $NativeMaps.Count -eq 2
 if (($NativeMaps.Count -and !$NativeTwoMap) -or ($NativeTwoMap -and (!$GameDataRoot -or $NativeMaps[0] -ieq $NativeMaps[1]))) {
     throw '-NativeMaps needs CoopTwoMap, two distinct W1 maps and -GameDataRoot.'
 }
+if ($NativeSnapshots -and !$NativeTwoMap) { throw '-NativeSnapshots requires the native two-map checkpoint.' }
 $NativeMaps = @($NativeMaps | ForEach-Object { $_.ToLowerInvariant() })
 $ImportMode = !$NativeTwoMap -and $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
 if ($ImportMode -ne [bool] $AnomalyRoot) {
@@ -269,14 +271,14 @@ try {
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
         . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
         . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime
+        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime -Snapshots:$NativeSnapshots
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         $null = Invoke-CheckpointStep 'configure-native-coop' $CMake $Configure $Source $Config.configureTimeoutSeconds
         $null = Invoke-CheckpointStep 'build-native-coop' $CMake @('--build', $Build, '--config', $Config.configuration,
             '--parallel', '--target', 'xrServerCLI') $Source $Config.buildTimeoutSeconds
         $Engine = Join-Path $Build "bin/$($Config.configuration)/xrServerCLI.exe"
         $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config
-        $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds
+        $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds -Snapshots:$NativeSnapshots
     }
     elseif ($ImportMode) {
         if (!$IsWindows) { throw 'The Anomaly import checkpoints require Windows.' }

@@ -2,6 +2,7 @@
 #include "CoopWorkerEndpoint.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
+#include "../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.h"
 #include "../../../utils/ArenaNavPack/CFormReader.h"
 #include "../../../utils/ArenaNavPack/WalkGrid.h"
 
@@ -12,11 +13,13 @@
 #include <bit>
 #include <charconv>
 #include <cstdio>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -114,7 +117,51 @@ std::vector<u8> FixtureCollision()
 	return Bytes;
 }
 
-int WorkerMain(MapWorker Identity, xr_string_view Directory)
+SurvivorSnapshot ProbeSnapshot(bool Native, bool Played)
+{
+	SurvivorSnapshot Snapshot{.Health = Played ? .625f : .875f, .Money = Played ? 19023u : 11603u,
+		.Items = {{.Section = "ammo_9x18_fmj", .Condition = .75f, .State = SurvivorAmmoBox{Played ? u16(7) : u16(3)}},
+			{.Section = "ammo_9x18_fmj", .Condition = .5f, .State = SurvivorAmmoBox{Played ? u16(13) : u16(5)}},
+			{.Section = "medkit", .Condition = .875f, .State = SurvivorConsumable{1}}}};
+	if (!Native)
+	{
+		// Larger than an anonymous pipe buffer, while still a valid v1 inventory.
+		Snapshot.Items.resize(300, SurvivorItem{.Section = std::string(48, 'x')});
+	}
+	return Snapshot;
+}
+
+class FixtureSurvivors final : public IWorkerSurvivors
+{
+public:
+	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
+	{
+		auto Snapshot = DecodeSurvivorSnapshot(Payload);
+		if (!Snapshot)
+		{
+			return false;
+		}
+		if (!Command.Transfer)
+		{
+			*Snapshot = ProbeSnapshot(false, true);
+		}
+		auto& Body = Bodies[Index(Command.Subject)];
+		Body = EncodeSurvivorSnapshot(*Snapshot);
+		return Body.has_value();
+	}
+
+	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept override
+	{
+		auto& Body = Bodies[Index(Command.Subject)];
+		return std::exchange(Body, std::nullopt);
+	}
+
+private:
+	static std::size_t Index(TransferSubject Subject) { return Subject == Traveller ? 0 : 1; }
+	xr_array<std::optional<SnapshotPayload>, 2> Bodies;
+};
+
+int WorkerMain(MapWorker Identity, xr_string_view Directory, bool Snapshots)
 {
 	Require(CoopWorkerStdio::UseBinaryStreams(), "could not switch worker pipes to binary mode");
 	const bool Fixture = Directory == Synthetic;
@@ -127,18 +174,26 @@ int WorkerMain(MapWorker Identity, xr_string_view Directory)
 		static_cast<unsigned long long>(Identity.Incarnation), Grid->GetNodes().size(), Faces->size());
 
 	WorkerEndpoint Endpoint(Identity);
+	FixtureSurvivors Survivors;
+	const auto Read = [](xr_span<u8> Buffer) {
+		const auto Count = std::fread(Buffer.data(), 1, Buffer.size(), stdin);
+		if (std::ferror(stdin))
+		{
+			return PipeRead{PipeStatus::Error};
+		}
+		return PipeRead{Count ? PipeStatus::Data : PipeStatus::Closed, Count};
+	};
+	const auto Write = [](xr_span<const u8> Bytes) {
+		return Bytes.empty() || std::fwrite(Bytes.data(), 1, Bytes.size(), stdout) == Bytes.size();
+	};
 	for (;;)
 	{
-		const auto Result = Endpoint.Poll(static_cast<u32>(Grid->GetNodes().size()), [](xr_span<u8> Buffer) {
-			const auto Count = std::fread(Buffer.data(), 1, Buffer.size(), stdin);
-			if (std::ferror(stdin))
-			{
-				return PipeRead{PipeStatus::Error};
-			}
-			return PipeRead{Count ? PipeStatus::Data : PipeStatus::Closed, Count};
-		}, [](const Frame& Reply) {
-			return std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() && std::fflush(stdout) == 0;
-		});
+		const auto Nodes = static_cast<u32>(Grid->GetNodes().size());
+		const auto Result = Snapshots
+			? Endpoint.Poll(Nodes, Read, [&](const Frame& Reply, xr_span<const u8> Payload) {
+				return Write(Reply) && Write(Payload) && std::fflush(stdout) == 0;
+			}, Survivors)
+			: Endpoint.Poll(Nodes, Read, [&](const Frame& Reply) { return Write(Reply) && std::fflush(stdout) == 0; });
 		if (Result == WorkerPoll::Closed)
 		{
 			return 0;
@@ -223,13 +278,14 @@ struct Journal
 class Scenario
 {
 public:
-	Scenario(std::string Executable, xr_array<MapInput, 2> Maps, bool Native)
-		: Executable(std::move(Executable)), Maps(std::move(Maps)), Native(Native)
+	Scenario(std::string Executable, xr_array<MapInput, 2> Maps, bool Native, bool Snapshots)
+		: Executable(std::move(Executable)), Maps(std::move(Maps)), Native(Native), Snapshots(Snapshots)
 	{
 	}
 
 	void RunSplit()
 	{
+		SeedSnapshots();
 		auto Source = Start({0, 1}, "split");
 		auto Target = Start({1, 1}, "split");
 		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
@@ -242,16 +298,16 @@ public:
 			"invalid arrival affected the source worker");
 		Journal Store;
 		Cross(Moving, Source, Target, Store, 2);
-		const auto StillThere = Exchange(Source, *StayGrant);
+		const auto StillThere = Exchange(Source, *StayGrant).Reply;
 		Require(StillThere.Accepted && StillThere.Command == *StayGrant && Staying.CanPublish(Companion, StayGrant->Lease) &&
 			Store.Last && Moving.CanPublish(Traveller, Store.Last->Destination), "split workers did not retain both leases");
 		std::printf("COOP-003 split source_pid=%llu target_pid=%llu\n", Pid(Source), Pid(Target));
-		if (Native)
+		if (Native && !Snapshots)
 		{
 			const auto TravellerGrant = WorkerCommand{Traveller, Store.Last->Transfer, WorkerOperation::Activate,
 				Store.Last->Destination, Store.Last->Arrival, Store.Last->Snapshot};
 			WaitForCombat(Source, Target);
-			Require(Exchange(Source, *StayGrant).Accepted && Exchange(Target, TravellerGrant).Accepted,
+			Require(Exchange(Source, *StayGrant).Reply.Accepted && Exchange(Target, TravellerGrant).Reply.Accepted,
 				"both split leases must stay active through autonomous combat");
 			for (const auto* Worker : {&Source, &Target})
 			{
@@ -259,12 +315,17 @@ public:
 			}
 		}
 		Cross(Moving, Target, Source, Store, 3);
-		Require(Moving.CommittedMap() == Source.Identity().Map && Exchange(Source, *StayGrant).Accepted, "survivors did not reunite");
+		if (Snapshots)
+		{
+			TraceSnapshot("round-trip", Source, Target);
+		}
+		Require(Moving.CommittedMap() == Source.Identity().Map && Exchange(Source, *StayGrant).Reply.Accepted, "survivors did not reunite");
 		std::puts("COOP-003 reunion passed");
 	}
 
 	void RunFailure(bool AfterCommit)
 	{
+		SeedSnapshots();
 		const char* Stage = AfterCommit ? "after" : "before";
 		auto Source = Start({0, 1}, Stage);
 		auto Target = Start({1, 1}, Stage);
@@ -272,36 +333,45 @@ public:
 		Journal Store;
 		(void)Send(Moving, Source, WorkerOperation::Activate);
 		PrepareAndFence(Moving, Source, Target, 1);
-		std::optional<Frame> OldReply;
+		std::optional<WorkerReply> OldReply;
 		if (AfterCommit)
 		{
 			Require(Moving.Commit(Journal::Store, &Store), "could not commit transfer before fault injection");
 			const auto Grant = Moving.NextCommand();
 			Require(Grant && Grant->Operation == WorkerOperation::Activate, "committed transfer did not issue destination grant");
-			OldReply = Target.Exchange(*Grant, ExchangeDeadlineMs);
-			const auto Reply = OldReply ? DecodeReply(*OldReply) : std::nullopt;
-			Require(Reply && Reply->Command == *Grant && Reply->Accepted, "destination did not activate before acknowledgement loss");
+			OldReply = Exchange(Target, *Grant).Reply;
+			Require(OldReply->Accepted, "destination did not activate before acknowledgement loss");
 		}
 		const auto ExitCode = Target.ForceStop(StopDeadlineMs);
 		Require(ExitCode && *ExitCode != 0 && Moving.WorkerStopped(Target.Identity()), "could not confirm the stopped destination process");
 		if (AfterCommit)
 		{
 			auto Replacement = Start({1, 2}, Stage);
-			Require(Store.Last && Moving.RestoreOn(Replacement.Identity()) && !ReceiveReply(Moving, Target.Identity(), *OldReply),
+			Require(Store.Last && Moving.RestoreOn(Replacement.Identity()) && !ReceiveReply(Moving, Target.Identity(), EncodeReply(*OldReply)),
 				"delayed activation reply changed the replacement lease");
 			const auto Restored = Send(Moving, Replacement, WorkerOperation::Activate);
 			Require(Moving.CommittedMap() == 1 && Restored.Command.Snapshot == Store.Last->Snapshot &&
 				Restored.Command.Arrival == Maps[1].Arrival && Moving.CanPublish(Traveller, Restored.Command.Lease),
 				"committed destination was not recovered");
+			if (Snapshots)
+			{
+				CheckRecovered(Replacement, Restored.Command);
+				TraceSnapshot("after-commit", Target, Replacement);
+			}
 			std::printf("COOP-003 fault after-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=1\n",
 				Pid(Target), *ExitCode, Pid(Replacement));
 		}
 		else
 		{
 			const auto Restored = Send(Moving, Source, WorkerOperation::Activate);
-			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == InitialSnapshot &&
+			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == (Snapshots ? Retained[0].Reference : InitialSnapshot) &&
 				Restored.Command.Arrival == 0 && Restored.Command.Lease.Generation > 1 && Moving.CanPublish(Traveller, Restored.Command.Lease),
 				"uncommitted source was not recovered");
+			if (Snapshots)
+			{
+				CheckRecovered(Source, Restored.Command);
+				TraceSnapshot("before-commit", Target, Source);
+			}
 			std::printf("COOP-003 fault before-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=0\n",
 				Pid(Target), *ExitCode, Pid(Source));
 		}
@@ -321,10 +391,11 @@ private:
 			Require(fs::create_directory(Overlay), "could not create isolated native worker overlay");
 			const auto Server = "server(" + Input.Directory + "/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)";
 			const char* Args[]{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
-				"-overlaypath", Overlay.c_str(), "-coop_map_worker_stalker_probe", "-start", Server.c_str(), nullptr};
+				"-overlaypath", Overlay.c_str(), Snapshots ? "-coop_map_worker_transfer_probe" : "-coop_map_worker_stalker_probe",
+				"-start", Server.c_str(), nullptr};
 			return WorkerProcess(Identity, Args, 5000);
 		}
-		const char* Args[]{Executable.c_str(), "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
+		const char* Args[]{Executable.c_str(), Snapshots ? "--snapshot-worker" : "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
 		return WorkerProcess(Identity, Args);
 	}
 
@@ -343,29 +414,84 @@ private:
 		Require(false, "expected autonomous firearm damage and a scored death on each native map worker");
 	}
 
-	static WorkerReply Exchange(WorkerProcess& Process, const WorkerCommand& Command)
+	void SeedSnapshots()
 	{
-		Require(Process.Pid() != 0, "could not start owned map worker");
-		const auto Bytes = Process.Exchange(Command, ExchangeDeadlineMs);
-		const auto Reply = Bytes ? DecodeReply(*Bytes) : std::nullopt;
-		Require(Reply && Reply->Command == Command, "worker reply was missing or did not match its command");
-		return *Reply;
+		if (Snapshots)
+		{
+			const auto Bytes = EncodeSurvivorSnapshot(ProbeSnapshot(Native, false));
+			Require(Bytes.has_value(), "could not encode fixture survivor");
+			for (auto& Snapshot : Retained)
+			{
+				Snapshot = {InitialSnapshot, *Bytes};
+			}
+		}
 	}
 
-	static WorkerReply Send(MapTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation)
+	void VerifyCapture(const WorkerExchange& Result) const
+	{
+		if (Result.Payload.empty() && Native)
+		{
+			std::puts("COOP-003 native snapshot phase=missing");
+		}
+		auto State = DecodeSurvivorSnapshot(Result.Payload);
+		auto Expected = ProbeSnapshot(Native, true);
+		Require(State && std::abs(State->Health - Expected.Health) < .02f,
+			"fence did not return the live survivor health");
+		State->Health = Expected.Health;
+		Require(*State == Expected, "fence did not return the live survivor money and inventory");
+	}
+
+	void CheckRecovered(WorkerProcess& Process, const WorkerCommand& Grant) const
+	{
+		const WorkerCommand Fence{Grant.Subject, Grant.Transfer + 1, WorkerOperation::Fence, Grant.Lease, 0, 0};
+		VerifyCapture(Exchange(Process, Fence));
+	}
+
+	void TraceSnapshot(const char* Phase, const WorkerProcess& Source, const WorkerProcess& Target) const
+	{
+		std::printf("COOP-003 %s snapshot phase=%s source_pid=%llu target_pid=%llu money=19023 items=%u\n",
+			Native ? "native" : "fixture", Phase, Pid(Source), Pid(Target), Native ? 3u : 300u);
+	}
+
+	WorkerExchange Exchange(WorkerProcess& Process, const WorkerCommand& Command) const
+	{
+		Require(Process.Pid() != 0, "could not start owned map worker");
+		xr_span<const u8> Payload;
+		if (Snapshots && Command.Operation == WorkerOperation::Activate)
+		{
+			const auto& Snapshot = Retained[Command.Subject == Traveller ? 0 : 1];
+			Require(Snapshot.Reference == Command.Snapshot, "no retained bytes for the requested survivor snapshot");
+			Payload = Snapshot.Payload;
+		}
+		const auto Result = Process.Exchange(Command, ExchangeDeadlineMs, Payload);
+		Require(Result && Result->Reply.Command == Command, "worker reply was missing or did not match its command");
+		return *Result;
+	}
+
+	WorkerReply Send(MapTransfer& Transfer, WorkerProcess& Process, WorkerOperation Operation)
 	{
 		const auto Command = Transfer.NextCommand();
 		Require(Command && Command->Operation == Operation, "unexpected coordinator phase");
 		const auto Before = SDL_GetTicks();
-		const auto Reply = Exchange(Process, *Command);
-		Require(Transfer.AcceptReply(Reply), "coordinator rejected the bound worker reply");
+		auto Result = Exchange(Process, *Command);
+		if (Snapshots && Operation == WorkerOperation::Fence)
+		{
+			VerifyCapture(Result);
+			auto& Slot = Retained[Command->Subject == Traveller ? 0 : 1];
+			Require(Result.Reply.FrozenSnapshot > Slot.Reference, "a live capture must have a new snapshot reference");
+			const auto Replay = Exchange(Process, *Command);
+			Require(Replay.Reply.FrozenSnapshot == Result.Reply.FrozenSnapshot && Replay.Payload == Result.Payload,
+				"repeated fence changed the captured snapshot");
+			Slot = {Result.Reply.FrozenSnapshot, std::move(Result.Payload)};
+		}
+		Require(Transfer.AcceptReply(Result.Reply), "coordinator rejected the bound worker reply");
 		std::printf("COOP-003 exchange pid=%llu map=%u incarnation=%llu operation=%u elapsed_ms=%llu\n", Pid(Process),
 			Process.Identity().Map, static_cast<unsigned long long>(Process.Identity().Incarnation), static_cast<unsigned>(Operation),
 			static_cast<unsigned long long>(SDL_GetTicks() - Before));
-		return Reply;
+		return Result.Reply;
 	}
 
-	void PrepareAndFence(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id) const
+	void PrepareAndFence(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, u64 Id)
 	{
 		Require(Source.Pid() && Target.Pid() && Source.Pid() != Target.Pid(), "maps must run in two distinct worker processes");
 		Require(Transfer.Begin(Id, Target.Identity(), Maps[Target.Identity().Map].Arrival) &&
@@ -375,7 +501,7 @@ private:
 			"source did not fence before ownership commit");
 	}
 
-	void Cross(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, Journal& Store, u64 Id) const
+	void Cross(MapTransfer& Transfer, WorkerProcess& Source, WorkerProcess& Target, Journal& Store, u64 Id)
 	{
 		PrepareAndFence(Transfer, Source, Target, Id);
 		Require(Transfer.Commit(Journal::Store, &Store), "could not commit transfer");
@@ -385,6 +511,13 @@ private:
 	std::string Executable;
 	xr_array<MapInput, 2> Maps;
 	bool Native;
+	bool Snapshots;
+	struct RetainedSnapshot
+	{
+		u64 Reference = 0;
+		SnapshotPayload Payload;
+	};
+	xr_array<RetainedSnapshot, 2> Retained;
 };
 }
 
@@ -393,14 +526,16 @@ int main(int Count, char** Args)
 	try
 	{
 		CoopWorkerStdio::IgnoreBrokenPipe();
-		if (Count == 5 && xr_string_view(Args[1]) == "--worker")
+		const auto Mode = Count >= 2 ? xr_string_view(Args[1]) : xr_string_view{};
+		if (Count == 5 && (Mode == "--worker" || Mode == "--snapshot-worker"))
 		{
 			const MapWorker Worker{Number<u32>(Args[2]), Number<u64>(Args[3])};
 			Require(Worker.Map < 2 && Worker.Incarnation, "invalid worker identity");
-			return WorkerMain(Worker, Args[4]);
+			return WorkerMain(Worker, Args[4], Mode == "--snapshot-worker");
 		}
-		const bool Fixture = Count == 2 && xr_string_view(Args[1]) == Synthetic;
-		const bool Native = Count == 5 && xr_string_view(Args[1]) == "--native";
+		const bool Fixture = Count == 2 && (Mode == Synthetic || Mode == "--synthetic-snapshots");
+		const bool Native = Count == 5 && (Mode == "--native" || Mode == "--native-snapshots");
+		const bool Snapshots = Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
 		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
 			"usage: CoopWorkerProbe --native <server> <source-map> <target-map> or --maps <source-dir> <arrival> <target-dir> <arrival>");
 		Require(SDL_Init(0), "unable to initialize the process runtime");
@@ -416,7 +551,7 @@ int main(int Count, char** Args)
 				MapInput{Fixture ? std::string(Synthetic) : Args[2], Fixture ? 1u : Node(3)},
 				MapInput{Fixture ? std::string(Synthetic) : Args[4], Fixture ? 2u : Node(5)}};
 		const auto Program = fs::absolute(Utf8Path(Args[Native ? 2 : 0])).u8string();
-		Scenario Check(std::string(Program.begin(), Program.end()), std::move(Maps), Native);
+		Scenario Check(std::string(Program.begin(), Program.end()), std::move(Maps), Native, Snapshots);
 		Check.RunSplit();
 		Check.RunFailure(false);
 		Check.RunFailure(true);

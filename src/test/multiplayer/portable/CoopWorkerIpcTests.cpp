@@ -215,6 +215,109 @@ bool CheckEndpoint()
 		}, [](const Frame&) { return false; }) == WorkerPoll::Failed);
 	return Passed;
 }
+
+class SnapshotBackend final : public IWorkerSurvivors
+{
+public:
+	bool Restore(const WorkerCommand&, xr_span<const u8> Payload) noexcept override
+	{
+		++Restores;
+		Body.assign(Payload.begin(), Payload.end());
+		return true;
+	}
+
+	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override
+	{
+		++Captures;
+		if (Body.empty())
+		{
+			return {};
+		}
+		SnapshotPayload Frozen;
+		Frozen.swap(Body);
+		return Frozen;
+	}
+
+	SnapshotPayload Body;
+	int Restores = 0;
+	int Captures = 0;
+};
+
+bool CheckSnapshotPayloads()
+{
+	constexpr WorkerCommand Grant{Survivor, 0, WorkerOperation::Activate, Lease, 0, 91};
+	constexpr WorkerCommand Fence{Survivor, 17, WorkerOperation::Fence, Lease, 0, 0};
+	const SnapshotPayload Seed(8193, 42);
+	auto Frozen = Seed;
+	Frozen.back() = 19;
+	WorkerEndpoint Endpoint(Swamps);
+	SnapshotBackend Backend;
+	std::optional<WorkerExchange> Exchange;
+	const auto Write = [&](const Frame& Reply, xr_span<const u8> Payload) {
+		const auto Parsed = DecodeReply(Reply);
+		if (!Parsed || SnapshotSize(Reply) != Payload.size())
+		{
+			return false;
+		}
+		Exchange = WorkerExchange{*Parsed, SnapshotPayload(Payload.begin(), Payload.end())};
+		return true;
+	};
+	const auto Send = [&](WorkerEndpoint& Receiver, const WorkerCommand& Command, xr_span<const u8> Payload, bool Truncate = false) {
+		Exchange.reset();
+		const auto Header = EncodeCommand(Command, static_cast<u16>(Payload.size()));
+		SnapshotPayload Wire(Header.begin(), Header.end());
+		Wire.insert(Wire.end(), Payload.begin(), Payload.end());
+		if (Truncate)
+		{
+			Wire.pop_back();
+		}
+		std::size_t Offset = 0;
+		for (std::size_t Poll = 0; Poll <= Wire.size() + 1; ++Poll)
+		{
+			const auto Result = Receiver.Poll(83, [&](xr_span<u8> Output) {
+				const auto Count = std::min({Output.size(), Wire.size() - Offset, std::size_t{13}});
+				std::ranges::copy(xr_span(Wire).subspan(Offset, Count), Output.begin());
+				Offset += Count;
+				return PipeRead{Count ? PipeStatus::Data : PipeStatus::Closed, Count};
+			}, Write, Backend);
+			if (Result != WorkerPoll::Waiting)
+			{
+				return Result;
+			}
+		}
+		return WorkerPoll::Failed;
+	};
+
+	const auto Header = EncodeCommand(Grant, static_cast<u16>(Seed.size()));
+	bool Passed = Expect("activation headers delimit a bounded snapshot payload",
+		DecodeCommand(Header) == Grant && SnapshotSize(Header) == Seed.size() &&
+		!DecodeCommand(EncodeCommand(Grant, MaxSnapshotPayload + 1)));
+	Passed &= Expect("snapshots are valid only on activation commands and accepted fence replies",
+		!DecodeCommand(EncodeCommand(Prepare, 1)) && !DecodeCommand(EncodeCommand(Fence, 1)) &&
+		!DecodeReply(EncodeReply({Grant, true, 0}, 1)));
+	Passed &= Expect("the complete fragmented snapshot restores exactly once",
+		Send(Endpoint, Grant, Seed) == WorkerPoll::Replied && Backend.Body == Seed && Backend.Restores == 1 &&
+		Send(Endpoint, Grant, Seed) == WorkerPoll::Replied && Backend.Restores == 1);
+	Backend.Body = Frozen;
+	Passed &= Expect("fence removes the live actor and retry returns the same newly captured bytes",
+		Send(Endpoint, Fence, {}) == WorkerPoll::Replied && Backend.Body.empty() && Backend.Captures == 1 &&
+		Exchange && Exchange->Reply.FrozenSnapshot != Grant.Snapshot && Exchange->Payload == Frozen &&
+		Send(Endpoint, Fence, {}) == WorkerPoll::Replied && Backend.Captures == 1 && Exchange && Exchange->Payload == Frozen);
+	auto Replacement = Grant;
+	Replacement.Lease.Generation++;
+	Replacement.Snapshot++;
+	Passed &= Expect("a new lease restores the frozen state, including the final byte",
+		Send(Endpoint, Replacement, Frozen) == WorkerPoll::Replied && Backend.Body == Frozen && Backend.Restores == 2);
+	Passed &= Expect("different bytes cannot be replayed as the same activation",
+		Send(Endpoint, Replacement, Seed) == WorkerPoll::Failed && Backend.Restores == 2);
+	WorkerEndpoint Truncated(Swamps);
+	Passed &= Expect("EOF in a payload cannot activate a survivor",
+		Send(Truncated, Grant, Seed, true) == WorkerPoll::Failed && Backend.Restores == 2);
+	WorkerEndpoint Missing(Swamps);
+	Passed &= Expect("a real survivor cannot activate from a reference alone",
+		Send(Missing, Grant, {}) == WorkerPoll::Failed && Backend.Restores == 2);
+	return Passed;
+}
 }
 
 bool Run()
@@ -223,6 +326,7 @@ bool Run()
 	Passed &= CheckInvalidFrames();
 	Passed &= CheckPipeAndRouting();
 	Passed &= CheckEndpoint();
+	Passed &= CheckSnapshotPayloads();
 	if (Passed)
 	{
 		std::puts("Co-op worker IPC checks passed");

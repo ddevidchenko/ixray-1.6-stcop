@@ -19,6 +19,8 @@ public:
 	[[nodiscard]] u64 Pid() const noexcept;
 	[[nodiscard]] MapWorker Identity() const noexcept { return Worker; }
 	[[nodiscard]] std::optional<Frame> Exchange(const WorkerCommand& Command, u32 TimeoutMs) noexcept;
+	[[nodiscard]] std::optional<WorkerExchange> Exchange(const WorkerCommand& Command, u32 TimeoutMs,
+		xr_span<const u8> Payload) noexcept;
 	[[nodiscard]] std::optional<int> ForceStop(u32 TimeoutMs) noexcept;
 
 private:

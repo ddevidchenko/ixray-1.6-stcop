@@ -70,6 +70,24 @@ Assert-Result $Rejected 'A probe cannot run against a preflight that omitted one
 $EarlyPass = "COOP-003 two-map IPC checks passed`n" + ($Log -replace '(?m)^COOP-003 two-map IPC checks passed$', '')
 Assert-Result ((Get-CoopTwoMapEvidence $EarlyPass $Workers $Import).status -ceq 'failed') 'The verdict only follows completed recovery evidence.'
 
+$RoundTrip = 'COOP-003 native snapshot phase=round-trip source_pid=10 target_pid=11 money=19023 items=3'
+$BeforeSnapshot = 'COOP-003 native snapshot phase=before-commit source_pid=21 target_pid=20 money=19023 items=3'
+$AfterSnapshot = 'COOP-003 native snapshot phase=after-commit source_pid=31 target_pid=32 money=19023 items=3'
+$SnapshotLog = $Log.Replace('COOP-003 reunion passed', "$RoundTrip`nCOOP-003 reunion passed").
+    Replace('COOP-003 fault before-commit', "$BeforeSnapshot`nCOOP-003 fault before-commit").
+    Replace('COOP-003 fault after-commit', "$AfterSnapshot`nCOOP-003 fault after-commit")
+$SnapshotEvidence = Get-CoopTwoMapEvidence $SnapshotLog '' -NativeMaps $NativeMaps -Snapshots
+Assert-Result ($SnapshotEvidence.status -ceq 'passed' -and @($SnapshotEvidence.snapshots).Count -eq 3) 'Snapshot evidence includes transfer, source recovery, and destination recovery.'
+foreach ($InvalidSnapshot in @(
+    $SnapshotLog.Replace($RoundTrip, ''),
+    $SnapshotLog.Replace($BeforeSnapshot, $BeforeSnapshot.Replace('target_pid=20', 'target_pid=21')),
+    $SnapshotLog.Replace($AfterSnapshot, $AfterSnapshot.Replace('items=3', 'items=2')),
+    $SnapshotLog.Replace($RoundTrip, 'COOP-003 native snapshot phase=missing'),
+    $SnapshotLog.Replace($AfterSnapshot, '') + "`n$AfterSnapshot"
+)) {
+    Assert-Result ((Get-CoopTwoMapEvidence $InvalidSnapshot '' -NativeMaps $NativeMaps -Snapshots).status -ceq 'failed') 'The snapshot checkpoint rejects absent, incorrect or out-of-order state evidence.'
+}
+
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))

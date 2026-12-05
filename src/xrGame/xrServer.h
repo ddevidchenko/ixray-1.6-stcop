@@ -132,13 +132,15 @@ private:
 	public:
 		explicit WorkerSurvivors(xrServer& Server) : Server(Server) {}
 		bool Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept override;
+		bool CanFence(const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
 		std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> CaptureAndRemove(
 			const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
 		std::optional<Multiplayer::EntityRef> BodyFor(const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
 		bool ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
-		void AdvanceTick() noexcept { ++Tick; }
+		std::optional<Multiplayer::Coop::PortalName> TakePortalEntry(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
+		void AdvanceTick() noexcept;
 
 	private:
 		struct Resident
@@ -146,6 +148,7 @@ private:
 			Multiplayer::Coop::TransferSubject Subject;
 			Multiplayer::Coop::MapLease Lease;
 			Multiplayer::WorkerCombatant Body;
+			Multiplayer::Coop::PortalEntryTracker PortalEntry;
 		};
 		xrServer& Server;
 		xr_vector<Resident> Residents;

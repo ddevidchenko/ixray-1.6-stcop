@@ -290,14 +290,29 @@ std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexce
 	return LanReply{Entry.Peer, LanGrant{Lease->Subject, Lease->Owner, static_cast<u32>(Entry.Peer.Generation), Entry.Sequence}};
 }
 
-bool LanAdmissions::BeginTransfer(TransferSubject Survivor, MapLease Source, EntityRef Body, u64 TransferId,
+std::optional<TransportPeer> LanAdmissions::PeerFor(TransferSubject Survivor, MapLease Source) const noexcept
+{
+	for (const auto& Entry : Residents)
+	{
+		if (Entry && !Entry->Quarantined && Entry->Peer.Handle && Entry->Transfer.State().CanPublish(Survivor, Source))
+		{
+			return Entry->Peer;
+		}
+	}
+	return {};
+}
+
+bool LanAdmissions::BeginTransfer(TransferSubject Survivor, MapLease Source, EntityRef Body,
 	MapWorker Destination, u32 Arrival) noexcept
 {
 	for (auto& Entry : Residents)
 	{
-		if (Entry && !Entry->Quarantined && Entry->Body == Body && Entry->Transfer.State().CanPublish(Survivor, Source))
+		if (Entry && !Entry->Quarantined && Entry->Peer.Handle && Entry->Body == Body && Entry->Transfer.State().CanPublish(Survivor, Source))
 		{
-			return !JournalDirectory.empty() && Entry->Transfer.State().Begin(TransferId, Destination, Arrival);
+			auto& State = Entry->Transfer.State();
+			const auto Recovery = State.RecoveryState();
+			return !JournalDirectory.empty() && Recovery && Recovery->Transfer != u64(-1) &&
+				State.Begin(Recovery->Transfer + 1, Destination, Arrival);
 		}
 	}
 	return false;
@@ -403,7 +418,7 @@ std::expected<std::optional<LanReply>, LanTransferError> LanAdmissions::Complete
 			Entry->Body = Reply.Body;
 			return Grant(*Entry);
 		}
-		if (Reply.Command.Operation == WorkerOperation::Fence)
+		if (Reply.Command.Operation == WorkerOperation::Fence && Reply.Accepted)
 		{
 			Entry->Body.reset();
 		}

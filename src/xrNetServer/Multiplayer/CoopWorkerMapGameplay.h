@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoopWorkerGameplay.h"
+#include "CoopPortalEntry.h"
 
 namespace Multiplayer::Coop::Ipc
 {
@@ -43,6 +44,7 @@ struct MapActorSample
 {
 	MapActor Actor;
 	ActorSnapshot State;
+	std::optional<PortalName> Portal;
 
 	bool operator==(const MapActorSample&) const = default;
 };
@@ -67,7 +69,8 @@ struct MapGameplayReply
 inline constexpr u16 MapGameplayInputSize = 46;
 inline constexpr u16 MapActorSampleSize = 63;
 inline constexpr u16 MaxMapGameplayInputBytes = MaxWorkerSurvivors * MapGameplayInputSize;
-inline constexpr u16 MaxMapGameplayReplyBytes = MaxWorkerSurvivors * MapActorSampleSize;
+inline constexpr u16 MapPortalSampleSize = 1 + PortalName::Capacity;
+inline constexpr u16 MaxMapGameplayReplyBytes = MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize);
 
 struct MapGameplayPacket
 {

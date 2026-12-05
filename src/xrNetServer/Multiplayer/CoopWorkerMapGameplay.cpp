@@ -14,6 +14,7 @@ constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 1};
 constexpr u8 MapRequestKind = 1;
 constexpr u8 MapReplyKind = 2;
 constexpr std::size_t MapActorSize = 26;
+constexpr std::size_t PortalCountOffset = 42;
 
 static_assert(MapGameplayInputSize == MapActorSize + sizeof(u32) + Detail::GameplayInputSize);
 static_assert(MapActorSampleSize == MapActorSize + sizeof(u8) + ActorSnapshotSize);
@@ -46,7 +47,7 @@ std::optional<MapGameplayKey> DecodeKey(const Frame& Packet, u8 Kind) noexcept
 {
 	const auto Bytes = xr_span(Packet);
 	if (!std::ranges::equal(Bytes.first<4>(), MapSignature) || Bytes[4] != Kind || Bytes[5] ||
-		Bytes[7] > MaxWorkerSurvivors || !Zero(Bytes.subspan<42>()))
+		Bytes[7] > MaxWorkerSurvivors || (Kind == MapRequestKind && Bytes[PortalCountOffset]) || !Zero(Bytes.subspan<PortalCountOffset + 1>()))
 	{
 		return {};
 	}
@@ -182,7 +183,8 @@ std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& 
 	for (std::size_t Index = 0; Index < Roster.size(); ++Index)
 	{
 		const auto& Sample = Roster[Index];
-		if (Sample.State.Tick != Capture.Tick || !ValidSample(Sample.Actor, Roster.first(Index)))
+		if (Sample.State.Tick != Capture.Tick || !ValidSample(Sample.Actor, Roster.first(Index)) ||
+			(Sample.Portal && (!Sample.State.Alive || Sample.Portal->View().empty())))
 		{
 			return {};
 		}
@@ -193,7 +195,18 @@ std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& 
 		std::ranges::copy(State, Record.last<ActorSnapshotSize>().begin());
 		Bytes = Bytes.subspan(MapActorSampleSize);
 	}
-	Packet.Size = static_cast<u16>(Roster.size() * MapActorSampleSize);
+	// Each portal record follows the poses with a roster index and a zero-padded name.
+	for (u8 Index = 0; Index < Capture.Count; ++Index)
+	{
+		if (const auto& Portal = Roster[Index].Portal)
+		{
+			Bytes[0] = Index;
+			std::ranges::copy(Portal->View(), Bytes.begin() + 1);
+			Bytes = Bytes.subspan(MapPortalSampleSize);
+			++Packet.Header[PortalCountOffset];
+		}
+	}
+	Packet.Size = static_cast<u16>(Packet.Bytes.size() - Bytes.size());
 	return Packet;
 }
 
@@ -206,13 +219,13 @@ std::optional<u16> MapGameplayReplySize(const Frame& Packet, const MapGameplayRe
 	const auto Header = xr_span(Packet);
 	if (!Packet[6])
 	{
-		return !Packet[7] && Zero(Header.subspan<36, 6>()) ? std::optional<u16>(0) : std::nullopt;
+		return !Packet[7] && Zero(Header.subspan<36, 7>()) ? std::optional<u16>(0) : std::nullopt;
 	}
-	if (static_cast<u32>(ReadLittleEndian<u16>(Header.subspan<40, 2>())) >> Request.InputCount)
+	if (Packet[PortalCountOffset] > Packet[7] || (static_cast<u32>(ReadLittleEndian<u16>(Header.subspan<40, 2>())) >> Request.InputCount))
 	{
 		return {};
 	}
-	return static_cast<u16>(Packet[7] * MapActorSampleSize);
+	return static_cast<u16>(Packet[7] * MapActorSampleSize + Packet[PortalCountOffset] * MapPortalSampleSize);
 }
 
 std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, const MapGameplayRequest& Request,
@@ -244,6 +257,20 @@ std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, cons
 		}
 		Capture.Roster[Index] = {Actor, *State};
 		Payload = Payload.subspan(MapActorSampleSize);
+	}
+	for (u8 Index = 0; Index < Packet[PortalCountOffset]; ++Index)
+	{
+		const u8 Actor = Payload[0];
+		const auto Name = Payload.subspan<1, PortalName::Capacity>();
+		const auto End = std::ranges::find(Name, u8(0));
+		const auto Portal = PortalName::Parse({reinterpret_cast<const char*>(Name.data()), static_cast<std::size_t>(End - Name.begin())});
+		if (Actor >= Capture.Count || !Capture.Roster[Actor].State.Alive || Capture.Roster[Actor].Portal ||
+			!Portal || !Zero(Name.subspan(static_cast<std::size_t>(End - Name.begin()))))
+		{
+			return {};
+		}
+		Capture.Roster[Actor].Portal = Portal;
+		Payload = Payload.subspan(MapPortalSampleSize);
 	}
 	return Reply;
 }

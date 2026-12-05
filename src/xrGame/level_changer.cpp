@@ -20,6 +20,8 @@
 #include "UIGameSP.h"
 #include "../xrEngine/xr_collide_form.h"
 
+#include <algorithm>
+
 xr_vector<CLevelChanger*>	g_lchangers;
 
 CLevelChanger::~CLevelChanger	()
@@ -64,7 +66,7 @@ bool CLevelChanger::net_Spawn	(CSE_Abstract* DC)
 	m_angles					= l_tpALifeLevelChanger->m_tAngles;
 
 	m_bSilentMode				= !!l_tpALifeLevelChanger->m_bSilentMode;
-	if (ai().get_level_graph()) {
+	if (!Level().IsStandaloneMapWorker() && ai().get_level_graph()) {
 		//. this information should be computed in xrAI
 		ai_location().level_vertex	(ai().level_graph().vertex(u32(-1),Position()));
 		ai_location().game_vertex	(ai().cross_table().vertex(ai_location().level_vertex_id()).game_vertex_id());
@@ -103,6 +105,10 @@ bool CLevelChanger::net_Spawn	(CSE_Abstract* DC)
 void CLevelChanger::shedule_Update(u32 dt)
 {
 	inherited::shedule_Update	(dt);
+	if (Level().IsStandaloneMapWorker())
+	{
+		return; // Contact is sampled with the authoritative survivors after the map tick.
+	}
 
 	const Fsphere				&s = CFORM()->getSphere();
 	Fvector						P;
@@ -110,6 +116,37 @@ void CLevelChanger::shedule_Update(u32 dt)
 	feel_touch_update			(P,s.R);
 
 	update_actor_invitation		();
+}
+
+Multiplayer::Coop::PortalContact CLevelChanger::WorkerContact(CActor& Actor) noexcept
+{
+	using namespace Multiplayer::Coop;
+	CLevelChanger* Contact = nullptr;
+	for (auto* Changer : g_lchangers)
+	{
+		auto* Shape = !Changer->getDestroy() && Changer->CFORM() ? Changer->CFORM()->cast_shape() : nullptr;
+		if (Shape && Shape->Contact(&Actor))
+		{
+			if (Contact)
+			{
+				return {true}; // Overlapping authored exits need an unambiguous entry.
+			}
+			Contact = Changer;
+		}
+	}
+	if (!Contact)
+	{
+		return {};
+	}
+	if (!Contact->m_b_enabled || (Contact->m_ini_file && Contact->m_ini_file->section_exist("cond")))
+	{
+		return {true};
+	}
+	const auto Name = PortalName::Parse(Contact->cName().c_str());
+	const bool Unique = Name && std::ranges::count_if(g_lchangers, [&](const CLevelChanger* Changer) {
+		return !Changer->getDestroy() && Changer->cName() == Contact->cName();
+	}) == 1;
+	return {true, Unique ? Name : std::nullopt};
 }
 
 #include "patrol_path.h"

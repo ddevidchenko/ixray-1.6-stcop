@@ -11,6 +11,9 @@
 #include "GameObject.h"
 #include "../xrEngine/Feel_Touch.h"
 #include "game_graph_space.h"
+#include "../xrNetServer/Multiplayer/CoopPortalEntry.h"
+
+class CActor;
 
 class CLevelChanger : public CGameObject, public Feel::Touch {
 private:
@@ -39,6 +42,7 @@ public:
 	virtual void		shedule_Update		(u32 dt);
 	virtual void		feel_touch_new		(CObject* O);
 	virtual bool		feel_touch_contact	(CObject* O);
+	static Multiplayer::Coop::PortalContact WorkerContact(CActor& Actor) noexcept;
 	GameGraph::_GRAPH_ID NextVertexId() const { return m_game_vertex_id; }
 	virtual bool		IsVisibleForZones() { return false;}
 	void				EnableLevelChanger	(bool b)				{m_b_enabled=b;}

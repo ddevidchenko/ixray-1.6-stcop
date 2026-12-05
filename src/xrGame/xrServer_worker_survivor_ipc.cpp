@@ -4,6 +4,7 @@
 #include "Level.h"
 #include "ai_space.h"
 #include "level_graph.h"
+#include "level_changer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
 #include "../xrPhysics/phvalide.h"
@@ -104,6 +105,36 @@ bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& 
 		Command.Lease.Worker.Map, static_cast<unsigned long long>(Command.Subject.Profile), Command.Subject.Life,
 		static_cast<unsigned long long>(Command.Lease.Generation), static_cast<unsigned>(Id), Server.GetClientsCount());
 	return true;
+}
+
+void xrServer::WorkerSurvivors::AdvanceTick() noexcept
+{
+	++Tick;
+	for (auto& Entry : Residents)
+	{
+		CSE_ALifeCreatureActor* Record = nullptr;
+		auto* Actor = Server.FindLiveWorkerSurvivor(Entry.Body, Record);
+		Entry.PortalEntry.Observe(Actor != nullptr, Actor ? CLevelChanger::WorkerContact(*Actor) : Multiplayer::Coop::PortalContact{});
+	}
+}
+
+std::optional<Multiplayer::Coop::PortalName> xrServer::WorkerSurvivors::TakePortalEntry(
+	const Multiplayer::Coop::Ipc::GameplayAddress& Address) noexcept
+{
+	const auto Entry = std::ranges::find(Residents, Address.Subject, &Resident::Subject);
+	if (Entry == Residents.end() || Entry->Lease != Address.Lease ||
+		Entry->Body.Id != Address.Body.ObjectId || Entry->Body.Birth != Address.Body.Generation)
+	{
+		return {};
+	}
+	return Entry->PortalEntry.Take();
+}
+
+bool xrServer::WorkerSurvivors::CanFence(const Multiplayer::Coop::WorkerCommand& Command) noexcept
+{
+	const auto Entry = std::ranges::find(Residents, Command.Subject, &Resident::Subject);
+	CSE_ALifeCreatureActor* Record = nullptr;
+	return Entry != Residents.end() && Entry->Lease == Command.Lease && Server.FindLiveWorkerSurvivor(Entry->Body, Record);
 }
 
 std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> xrServer::WorkerSurvivors::CaptureAndRemove(

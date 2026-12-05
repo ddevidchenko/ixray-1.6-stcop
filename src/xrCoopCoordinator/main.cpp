@@ -1,6 +1,7 @@
 #include "CoopLanListener.h"
 #include "CoopLanAdmission.h"
 #include "CoopMapReplication.h"
+#include "CoopPortalRoutes.h"
 #include "CoopNativeWorkerLaunch.h"
 #include "CoopWorkerIpcPump.h"
 #include "LoopbackListener.h"
@@ -34,6 +35,7 @@ struct Options
 	const char* Engine = nullptr;
 	xr_string_view MapVersion;
 	std::vector<std::string> Maps;
+	PortalRoutes Routes;
 };
 
 volatile std::sig_atomic_t g_StopRequested = 0;
@@ -79,6 +81,20 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		Settings.MapVersion = Args[Index + 1];
 		Index += 2;
 	}
+	std::vector<xr_string_view> PortalSpecifications;
+	while (Index < Count && xr_string_view(Args[Index]) == "--portal")
+	{
+		if (Index + 3 >= Count || Settings.MapVersion.empty())
+		{
+			return {};
+		}
+		PortalSpecifications.emplace_back(Args[Index + 1]);
+		Index += 2;
+	}
+	if (Index >= Count)
+	{
+		return {};
+	}
 	Settings.Engine = Args[Index++];
 	for (; Index < Count; ++Index)
 	{
@@ -89,6 +105,14 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 			return {};
 		}
 		Settings.Maps.emplace_back(Map);
+	}
+	for (const auto Specification : PortalSpecifications)
+	{
+		if (!Settings.Routes.Add(Specification, Settings.Maps))
+		{
+			std::fprintf(stderr, "Invalid or duplicate co-op portal route %.*s\n", static_cast<int>(Specification.size()), Specification.data());
+			return {};
+		}
 	}
 	return Settings.Maps.empty() ? std::nullopt : std::optional(std::move(Settings));
 }
@@ -106,6 +130,7 @@ struct CoordinatorMap
 
 	WorkerIpcPump Pipe;
 	std::optional<MapReplicationSession> Replication;
+	std::optional<MapGameplayReply> PortalCapture;
 	u64 NextCapture = 0;
 	u32 LastRequest = 0;
 	bool Failed = false;
@@ -393,10 +418,13 @@ private:
 		}
 	}
 
-	bool ApplyUpdate(CoordinatorMap& Map, const WorkerIpcUpdate& Update, u64 Now)
+	bool ApplyUpdate(CoordinatorMap& Map, WorkerIpcUpdate& Update, u64 Now)
 	{
 		if (const auto* Exchange = std::get_if<WorkerExchange>(&Update))
 		{
+			const auto& ReplyCommand = Exchange->Reply.Command;
+			const auto Traveller = ReplyCommand.Operation == WorkerOperation::Fence && Exchange->Reply.Accepted
+				? Admissions->PeerFor(ReplyCommand.Subject, ReplyCommand.Lease) : std::nullopt;
 			const auto Response = Admissions->CompleteWorkerCommand(Map.Pipe.Identity(), *Exchange);
 			if (!Response)
 			{
@@ -405,6 +433,15 @@ private:
 			if (Exchange->Reply.Command.Operation == WorkerOperation::Activate && Exchange->Reply.Accepted)
 			{
 				Map.CanReplace = true;
+			}
+			if (Traveller)
+			{
+				// The current LAN assignment is single-map. Rejoin picks up the recovered or committed lease.
+				if (Map.Replication)
+				{
+					Map.Replication->Disconnect(*Traveller);
+				}
+				ClosePeer(*Traveller);
 			}
 			Reply(*Response);
 			return true;
@@ -418,9 +455,17 @@ private:
 			Map.Replication->CompleteInputBind(*Bind);
 			return true;
 		}
-		const auto* Capture = std::get_if<MapGameplayReply>(&Update);
+		auto* Capture = std::get_if<MapGameplayReply>(&Update);
 		Map.NextCapture = Now + 16;
-		return Capture && Map.Replication->Publish(*Capture, Now);
+		if (!Capture || !Map.Replication->Publish(*Capture, Now))
+		{
+			return false;
+		}
+		if (std::ranges::any_of(Capture->Capture->Actors(), [](const auto& Sample) { return Sample.Portal.has_value(); }))
+		{
+			Map.PortalCapture = std::move(*Capture);
+		}
+		return true;
 	}
 
 	bool BeginWorkerRequest(CoordinatorMap& Map, u64 Now)
@@ -458,7 +503,7 @@ private:
 			PollQuarantinedWorker(Map, Now);
 			return;
 		}
-		if (const auto Update = Map.Pipe.Poll())
+		if (auto Update = Map.Pipe.Poll())
 		{
 			if (const auto* Failure = std::get_if<WorkerIpcFailure>(&*Update))
 			{
@@ -512,6 +557,14 @@ private:
 					Available.push_back(Worker->Pipe.Identity());
 				}
 			}
+			for (auto& Worker : Workers)
+			{
+				if (Worker->PortalCapture)
+				{
+					(void)Settings.Routes.Dispatch(*Worker->PortalCapture, Available, *Admissions);
+					Worker->PortalCapture.reset();
+				}
+			}
 			Admissions->CommitReadyTransfers(Available);
 			bool CanProgress = false;
 			for (auto& Worker : Workers)
@@ -544,7 +597,7 @@ int main(int Count, char** Args)
 	const auto Settings = ParseOptions(Count, Args);
 	if (!Settings)
 	{
-		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] <xrServerCLI> <map> [map...]\n", stderr);
+		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
 		return 1;
 	}
 	if (!SDL_Init(0))

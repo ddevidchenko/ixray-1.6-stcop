@@ -1,4 +1,5 @@
 #include "CoopLanAdmission.h"
+#include "CoopPortalRoutes.h"
 #include "CoopWorkerEndpoint.h"
 #include "CoopWorkerIpcPump.h"
 #include "WorkerSurvivorSnapshot.h"
@@ -27,6 +28,7 @@ constexpr u32 Arrival = 2;
 constexpr u32 Timeout = 3000;
 constexpr int WithheldExit = 7;
 constexpr int BeforeCommitExit = 8;
+constexpr xr_string_view ExitName = "exit_to_swamps";
 
 SurvivorSnapshot FrozenSurvivor()
 {
@@ -41,7 +43,7 @@ SurvivorSnapshot FrozenSurvivor()
 class Actors final : public IWorkerSurvivors
 {
 public:
-	explicit Actors(MapWorker Identity) : Identity(Identity) {}
+	explicit Actors(MapWorker Identity, bool RequireInput) : Identity(Identity), RequireInput(RequireInput) {}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
@@ -80,14 +82,39 @@ public:
 		return Index < Bodies.size() ? Bodies[Index] : std::nullopt;
 	}
 
-	bool ApplyGameplay(const GameplayRequest&, GameplayReply& Reply) noexcept override
+	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
-		Reply.Snapshot = ActorSnapshot{.Tick = 1, .Alive = true};
-		return true;
+		switch (Request.Address.Operation)
+		{
+		case GameplayOperation::BindInput: return true;
+		case GameplayOperation::SubmitInput:
+			Entered |= Request.Address.Subject.Profile == 1 && Request.Input.Forward > 0;
+			return true;
+		case GameplayOperation::ReadActor:
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Alive = true};
+			return true;
+		}
+		return false;
 	}
+
+	std::optional<PortalName> TakePortalEntry(const GameplayAddress& Address) noexcept override
+	{
+		if (Identity == Source && Address.Subject.Profile == 1 && (!RequireInput || Entered) && !std::exchange(PortalReported, true))
+		{
+			return PortalName::Parse(ExitName);
+		}
+		return {};
+	}
+
+	std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
+	void Advance() noexcept { ++Tick; }
 
 private:
 	MapWorker Identity;
+	u32 Tick = 1;
+	bool PortalReported = false;
+	bool RequireInput;
+	bool Entered = false;
 	xr_array<std::optional<EntityRef>, 2> Bodies;
 };
 
@@ -189,19 +216,46 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	const auto Subject = Moving->Reply.Command.Subject;
 	const auto Original = Moving->Reply.Command.Lease;
 	const auto File = JournalDirectory / "1-1.ctj";
-	auto WrongBody = *Moving->Reply.Body;
-	++WrongBody.Generation;
-	if (!Expect("a durable transfer binds the admitted life, exact source lease and live body",
-		ReadTransferJournal(File, Subject).has_value() &&
-		!Host.BeginTransfer(Subject, Original, WrongBody, 1, Target, Arrival) &&
-		Host.BeginTransfer(Subject, Original, *Moving->Reply.Body, 1, Target, Arrival) &&
-		!Host.BeginTransfer(Subject, Original, *Moving->Reply.Body, 2, Target, Arrival)))
+	const std::vector<std::string> Maps{"mp_cordon", "mp_swamps"};
+	PortalRoutes Routes;
+	if (!Expect("only unique configured source exits can target another installed map and a nonzero arrival",
+		!Routes.Add("mp_cordon:exit_to_swamps:missing:2", Maps) && !Routes.Add("mp_cordon:exit_to_swamps:mp_cordon:2", Maps) &&
+		!Routes.Add("mp_cordon:exit_to_swamps:mp_swamps:0", Maps) && !Routes.Add("mp_cordon:../exit:mp_swamps:2", Maps) &&
+		Routes.Add("mp_cordon:exit_to_swamps:mp_swamps:2", Maps) && !Routes.Add("mp_cordon:exit_to_swamps:mp_swamps:3", Maps)))
 	{
 		return false;
 	}
-	Host.Disconnect(Traveller);
+	const xr_array Available{Source, Target};
+	if (!SourcePipe.BeginMapGameplay({World, Source, 1}, {}, Timeout))
+	{
+		return false;
+	}
+	const auto Report = Await([&] { return SourcePipe.Poll(); });
+	const auto* Capture = Report ? std::get_if<MapGameplayReply>(&*Report) : nullptr;
+	if (!Expect("the source IPC lane reports the authored exit only for the traveller",
+		Capture && Capture->Capture && Capture->Capture->Count == 2 &&
+		Capture->Capture->Roster[0].Portal == PortalName::Parse(ExitName) && !Capture->Capture->Roster[1].Portal))
+	{
+		return false;
+	}
+	auto Stale = *Capture;
+	++Stale.Capture->Roster[0].Actor.Body.Generation;
+	auto Dead = *Capture;
+	Dead.Capture->Roster[0].State.Alive = false;
+	auto Unknown = *Capture;
+	Unknown.Capture->Roster[0].Portal = PortalName::Parse("unconfigured");
+	const xr_array OnlySource{Source};
+	if (!Expect("the coordinator routes only a current living survivor, using an available configured destination",
+		ReadTransferJournal(File, Subject).has_value() && Routes.Dispatch(Stale, Available, Host) == 0 &&
+		Routes.Dispatch(Dead, Available, Host) == 0 && Routes.Dispatch(Unknown, Available, Host) == 0 &&
+		Routes.Dispatch(*Capture, OnlySource, Host) == 0 && Routes.Dispatch(*Capture, Available, Host) == 1 &&
+		Routes.Dispatch(*Capture, Available, Host) == 0))
+	{
+		return false;
+	}
 	const auto Prepare = Exchange(Host, TargetPipe, WorkerOperation::Prepare);
-	if (!Prepare || !Host.CompleteWorkerCommand(Target, *Prepare))
+	if (!Prepare || Prepare->Reply.Command.Subject != Subject || Prepare->Reply.Command.Arrival != Arrival ||
+		!Host.CompleteWorkerCommand(Target, *Prepare))
 	{
 		return false;
 	}
@@ -213,6 +267,7 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	{
 		return false;
 	}
+	Host.Disconnect(Traveller);
 	const auto Frozen = ReadTransferJournal(File, Subject);
 	if (!Expect("the source fence reaches disk before the destination can activate",
 		Frozen && !Frozen->Commit && Frozen->Recovery.Owner == Original && Frozen->Payload == Fence->Payload &&
@@ -294,10 +349,12 @@ int Child(const char* Mode)
 	{
 		return 1;
 	}
-	const MapWorker Identity = std::strcmp(Mode, "source") == 0 ? Source : std::strcmp(Mode, "replacement") == 0 ? Replacement : Target;
+	const bool SourceLan = std::strcmp(Mode, "source_lan") == 0;
+	const MapWorker Identity = SourceLan || std::strcmp(Mode, "source") == 0 ? Source :
+		std::strcmp(Mode, "replacement") == 0 ? Replacement : Target;
 	const bool ExitAfterActivation = std::strcmp(Mode, "withhold") == 0;
 	bool Withheld = false;
-	Actors Backend(Identity);
+	Actors Backend(Identity, SourceLan);
 	WorkerEndpoint Endpoint(Identity);
 	for (;;)
 	{
@@ -310,6 +367,7 @@ int Child(const char* Mode)
 			return !Withheld && std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() &&
 				(Payload.empty() || std::fwrite(Payload.data(), 1, Payload.size(), stdout) == Payload.size()) && std::fflush(stdout) == 0;
 		}, Backend);
+		Backend.Advance();
 		if (Status == WorkerPoll::Failed)
 		{
 			return Withheld ? WithheldExit : 1;

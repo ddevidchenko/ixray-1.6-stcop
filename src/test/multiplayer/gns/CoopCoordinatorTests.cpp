@@ -476,6 +476,7 @@ public:
 	u32 Baselines = 0;
 	u32 Binds = 0;
 	u32 Spawns = 0;
+	u32 LastPoseTick = 0;
 	ActorAssignment Target{};
 	xr_array<Wire::PublicCombatantState, 2> Actors{};
 
@@ -527,8 +528,9 @@ private:
 		return true;
 	}
 
-	bool ApplyPose(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	bool ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
 	{
+		LastPoseTick = Header.ServerTick;
 		return WritePose(Snapshot.State);
 	}
 
@@ -896,13 +898,54 @@ bool CheckWorkerIpcIsolation(const char* Executable)
 		Active.IsOpen() && Capture(3, *Second).has_value() && Active.Stop() == 0 && Paused.Stop() == 0);
 }
 
+bool CheckPortalTravel(LanRuntime& Runtime, Client& A, const Client& B, const SteamNetworkingIPAddr& Address,
+	xr_string_view SourceMap, xr_string_view TargetMap)
+{
+	RenderedPeer Traveller(A), Staying(B);
+	Traveller.ExpectedMap = Staying.ExpectedMap = SourceMap;
+	if (!Expect("both survivors bind on the source before the portal contact",
+		Traveller.Start({1}) && Until(3000, [&] { return Traveller.Pump() && Traveller.Ready(); }) &&
+		Staying.Start({2}) && Until(3000, [&] { return Traveller.Pump() && Staying.Pump() && Staying.Ready(); }) &&
+		Staying.Actors[0].Body == Traveller.Target.Body))
+	{
+		return false;
+	}
+	const auto OriginalTraveller = Traveller.Target;
+	const auto OriginalStayer = Staying.Target;
+	const auto Tick = Staying.LastPoseTick;
+	if (!Expect("a worker contact fences only the traveller while the original source peer keeps receiving updates",
+		Traveller.Move(127) && Until(3000, [&] {
+			return Staying.Pump() && !Connected(A) && !Staying.Actors[0].Body.IsAssigned() && Staying.LastPoseTick > Tick;
+		}) && Staying.Ready() && Staying.Opens == 1 && Staying.Target == OriginalStayer))
+	{
+		return false;
+	}
+	A.Close();
+	Client Rejoin;
+	if (!Connect(Runtime, Rejoin, Address) || !Until(3000, [&] { return Connected(Rejoin); }))
+	{
+		return false;
+	}
+	RenderedPeer Arrived(Rejoin);
+	Arrived.ExpectedMap = TargetMap;
+	return Expect("the traveller rejoins on the committed destination with the same life and a new lease",
+		Arrived.Start({1}) && Until(3000, [&] { return Arrived.Pump() && Staying.Pump() && Arrived.Ready(); }) &&
+		Arrived.Target.Body.LifeId == OriginalTraveller.Body.LifeId && Arrived.Target.Lease.Worker.Map == 1 &&
+		Arrived.Target.Lease.Generation > OriginalTraveller.Lease.Generation && Staying.Target == OriginalStayer);
+}
+
 bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime,
-	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {})
+	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr)
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
 	{
-		Args.insert(Args.end(), {"--map-version", "1.0", Worker, SourceMap});
+		Args.insert(Args.end(), {"--map-version", "1.0"});
+		if (Portal)
+		{
+			Args.insert(Args.end(), {"--portal", Portal});
+		}
+		Args.insert(Args.end(), {Worker, SourceMap});
 		if (TargetMap)
 		{
 			Args.push_back(TargetMap);
@@ -998,7 +1041,8 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
-	if (RenderedProtocol ? !CheckRenderedSessions(A, B) :
+	if (Portal ? !CheckPortalTravel(Runtime, A, B, Address, SourceMap, TargetMap) :
+		RenderedProtocol ? !CheckRenderedSessions(A, B) :
 		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout) :
 		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
 	{
@@ -1051,6 +1095,14 @@ int main(int Count, char** Args)
 		}
 		const xr_string_view Map = Args[8];
 		const xr_string_view Index = Args[2];
+		if (Index == "0" && Map == "server(portal_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			return CoopDurableTransferTests::Child("source_lan");
+		}
+		if (Index == "1" && Map == "server(portal_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			return CoopDurableTransferTests::Child("destination_lan");
+		}
 		if (Index == "1" && Map == "server(isolation_failure/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
 		{
 			return 7;
@@ -1092,6 +1144,11 @@ int main(int Count, char** Args)
 	if (Count == 2 && std::strcmp(Args[1], "--fixture-rendered-replacement") == 0)
 	{
 		return CheckRenderedReplacementGns() ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-portal-travel") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "portal_source", "portal_target", "8000", 3000, true, true, {},
+			"portal_source:exit_to_swamps:portal_target:2") ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-failed-worker") == 0)
 	{

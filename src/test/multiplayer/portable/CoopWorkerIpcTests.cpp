@@ -38,6 +38,9 @@ bool CheckEncoding()
 	const auto Reply = DecodeReply(EncodeReply({Fence, true, 0x123456789abc}));
 	Passed &= Expect("frozen snapshot and echoed command survive encoding", Reply && Reply->Command == Fence && Reply->Accepted &&
 		Reply->FrozenSnapshot == 0x123456789abc);
+	const auto UnchangedSource = DecodeReply(EncodeReply({Fence, false, 0}));
+	Passed &= Expect("a fence declined before mutation is a recoverable reply without a snapshot",
+		UnchangedSource && UnchangedSource->Command == Fence && !UnchangedSource->Accepted && !UnchangedSource->FrozenSnapshot);
 	const auto Rejected = DecodeReply(EncodeReply({Prepare, false, 0}));
 	Passed &= Expect("a preparation rejection remains a valid reply", Rejected && !Rejected->Accepted && Rejected->Command == Prepare);
 	const WorkerCommand Activate{Survivor, 0, WorkerOperation::Activate, {Cordon, 11}, 0, 143};
@@ -228,6 +231,8 @@ public:
 		return true;
 	}
 
+	bool CanFence(const WorkerCommand&) noexcept override { return AllowFence; }
+
 	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override
 	{
 		++Captures;
@@ -243,6 +248,7 @@ public:
 	SnapshotPayload Body;
 	int Restores = 0;
 	int Captures = 0;
+	bool AllowFence = true;
 };
 
 bool CheckSnapshotPayloads()
@@ -301,6 +307,15 @@ bool CheckSnapshotPayloads()
 		Send(Endpoint, Grant, Seed) == WorkerPoll::Replied && Backend.Body == Seed && Backend.Restores == 1 &&
 		Send(Endpoint, Grant, Seed) == WorkerPoll::Replied && Backend.Restores == 1);
 	Backend.Body = Frozen;
+	Backend.AllowFence = false;
+	MapTransfer DeclinedSource(Survivor, Lease, Grant.Snapshot);
+	Passed &= Expect("a dead or otherwise ineligible source can decline the fence before taking its inventory",
+		DeclinedSource.AcceptReply({Grant, true, 0}) && DeclinedSource.Begin(Fence.Transfer, Cordon, 1) &&
+		DeclinedSource.AcceptReply({*DeclinedSource.NextCommand(), true, 0}) &&
+		Send(Endpoint, Fence, {}) == WorkerPoll::Replied && Exchange && !Exchange->Reply.Accepted &&
+		Exchange->Payload.empty() && Backend.Captures == 0 && Backend.Body == Frozen &&
+		DeclinedSource.AcceptReply(Exchange->Reply) && DeclinedSource.Phase() == TransferPhase::Active && DeclinedSource.CanPublish(Survivor, Lease));
+	Backend.AllowFence = true;
 	Passed &= Expect("fence removes the live actor and retry returns the same newly captured bytes",
 		Send(Endpoint, Fence, {}) == WorkerPoll::Replied && Backend.Body.empty() && Backend.Captures == 1 &&
 		Exchange && Exchange->Reply.FrozenSnapshot != Grant.Snapshot && Exchange->Payload == Frozen &&
@@ -559,6 +574,75 @@ bool CheckGameplayRouting()
 	return Passed;
 }
 
+bool CheckPortalContacts()
+{
+	const auto Exit = PortalName::Parse("to_swamps_1");
+	if (!Exit)
+	{
+		return false;
+	}
+	const PortalContact Inside{true, Exit};
+	PortalEntryTracker First, Second;
+	First.Observe(true, Inside);
+	Second.Observe(true, {});
+	Second.Observe(true, Inside);
+	bool Passed = Expect("only a survivor already observed outside can enter a portal",
+		!First.Take() && Second.Take() == Exit && !Second.Take());
+	Second.Observe(true, Inside);
+	Passed &= Expect("remaining inside cannot request another trip", !Second.Take());
+	First.Observe(true, {});
+	First.Observe(true, {true});
+	First.Observe(true, Inside);
+	Passed &= Expect("ambiguous or blocked overlap cannot rearm a portal", !First.Take());
+	First.Observe(true, {});
+	First.Observe(true, Inside);
+	First.Observe(false, {});
+	First.Observe(true, Inside);
+	Passed &= Expect("death clears a queued entry and spawn inside stays blocked", !First.Take());
+	First.Observe(true, {});
+	First.Observe(true, Inside);
+	First.Observe(true, {});
+	Passed &= Expect("leaving before a capture discards the obsolete entry", !First.Take());
+	First.Observe(true, Inside);
+	return Passed && Expect("a fresh entry after leaving reports once", First.Take() == Exit);
+}
+
+bool CheckPortalWire()
+{
+	const MapGameplayKey Key{Survivor.World, Swamps, 42};
+	const MapGameplayRequest Request{Key, 0};
+	MapGameplayCapture Capture{7, 0, 2};
+	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true}, PortalName::Parse("exit_A")};
+	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true}};
+	const auto Frame = EncodeMapGameplayReply({Key, Capture});
+	const auto Decoded = Frame ? DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload()) : std::nullopt;
+	if (!Expect("a portal report belongs to one exact actor on the map capture",
+		Capture.Roster[0].Portal && Decoded && Decoded->Capture && std::ranges::equal(Decoded->Capture->Actors(), Capture.Actors())))
+	{
+		return false;
+	}
+	auto Broken = *Frame;
+	Broken.Bytes[2 * MapActorSampleSize] = 2;
+	bool Passed = Expect("portal sidecars reject a foreign roster index and a truncated name",
+		!DecodeMapGameplayReply(Broken.Header, Request, Broken.Payload()) &&
+		!DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload().first(Frame->Size - 1)));
+	Broken = *Frame;
+	Broken.Bytes[2 * MapActorSampleSize + 1] = '/';
+	Passed &= Expect("portal sidecars reject noncanonical names", !DecodeMapGameplayReply(Broken.Header, Request, Broken.Payload()));
+	Capture.Roster[1].Portal = Capture.Roster[0].Portal;
+	const auto Two = EncodeMapGameplayReply({Key, Capture});
+	if (!Two)
+	{
+		return false;
+	}
+	Broken = *Two;
+	Broken.Bytes[2 * MapActorSampleSize + MapPortalSampleSize] = 0;
+	Passed &= Expect("one roster slot cannot report two portal entries in one capture",
+		!DecodeMapGameplayReply(Broken.Header, Request, Broken.Payload()));
+	Capture.Roster[0].State.Alive = false;
+	return Passed && Expect("a dead body cannot carry a portal report", !EncodeMapGameplayReply({Key, Capture}));
+}
+
 bool CheckMapGameplayWire()
 {
 	using namespace Multiplayer;
@@ -575,7 +659,7 @@ bool CheckMapGameplayWire()
 	const auto Request = EncodeMapGameplayRequest(Key, Commands);
 	const auto Response = EncodeMapGameplayReply({Key, Capture});
 	bool Passed = Expect("all 16 input commands and poses fit in one bounded request and reply",
-		Request && Request->Size == MaxMapGameplayInputBytes && Response && Response->Size == MaxMapGameplayReplyBytes);
+		Request && Request->Size == MaxMapGameplayInputBytes && Response && Response->Size == MaxWorkerSurvivors * MapActorSampleSize);
 	if (!Request || !Response)
 	{
 		return false;
@@ -820,6 +904,8 @@ bool Run()
 	Passed &= CheckGameplayWire();
 	Passed &= CheckWorkerInput();
 	Passed &= CheckGameplayRouting();
+	Passed &= CheckPortalContacts();
+	Passed &= CheckPortalWire();
 	Passed &= CheckMapGameplayWire();
 	Passed &= CheckMapGameplayRouting();
 	if (Passed)

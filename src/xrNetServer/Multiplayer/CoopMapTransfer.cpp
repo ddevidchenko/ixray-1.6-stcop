@@ -173,6 +173,12 @@ bool MapTransfer::AcceptReply(const WorkerReply& Reply) noexcept
 {
 	if (State == TransferPhase::Fencing)
 	{
+		if (NextCommand() == Reply.Command && !Reply.Accepted && !Reply.FrozenSnapshot)
+		{
+			Candidate.reset();
+			State = TransferPhase::Active;
+			return true;
+		}
 		const auto Frozen = FenceRecovery(Reply);
 		if (!Frozen)
 		{

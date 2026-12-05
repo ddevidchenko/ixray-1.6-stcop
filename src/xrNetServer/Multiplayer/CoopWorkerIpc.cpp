@@ -159,7 +159,9 @@ std::optional<WorkerReply> DecodeReply(xr_span<const u8> Bytes) noexcept
 	}
 	if (Packet->Command.Operation == WorkerOperation::Fence)
 	{
-		return Packet->Accepted && Packet->FrozenSnapshot ? Packet : std::nullopt;
+		const bool Framed = Packet->Accepted ? Packet->FrozenSnapshot != 0 :
+			!Packet->FrozenSnapshot && !ReadLittleEndian<u16>(Bytes.subspan<80, 2>());
+		return Framed ? Packet : std::nullopt;
 	}
 	if (Packet->FrozenSnapshot || (!Packet->Accepted && Packet->Command.Operation != WorkerOperation::Prepare))
 	{
@@ -256,6 +258,10 @@ std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerComman
 	}
 	if (Backend && Command.Operation == WorkerOperation::Fence && Planned->LeaseChanged)
 	{
+		if (!Backend->CanFence(Command))
+		{
+			return Response{{Command, false, 0}, {}};
+		}
 		auto Bytes = Backend->CaptureAndRemove(Command);
 		if (!Bytes || Bytes->empty() || Bytes->size() > MaxSnapshotPayload)
 		{
@@ -343,7 +349,8 @@ std::optional<MapGameplayReply> WorkerEndpoint::CaptureMap(const PendingMapCaptu
 		{
 			return {};
 		}
-		Reply.Capture->Roster[Reply.Capture->Count++] = {{Slot->Subject.Profile, Lease->Generation, *Slot->Body}, *Sample.Snapshot};
+		const auto Portal = Sample.Snapshot->Alive ? Backend.TakePortalEntry(Address) : std::nullopt;
+		Reply.Capture->Roster[Reply.Capture->Count++] = {{Slot->Subject.Profile, Lease->Generation, *Slot->Body}, *Sample.Snapshot, Portal};
 	}
 	return Reply;
 }

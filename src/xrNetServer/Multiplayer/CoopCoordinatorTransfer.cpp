@@ -34,7 +34,7 @@ bool CoordinatorTransfer::Accept(MapWorker Worker, const Ipc::WorkerExchange& Ex
 	{
 		return false;
 	}
-	if (Reply.Command.Operation != WorkerOperation::Fence)
+	if (Reply.Command.Operation != WorkerOperation::Fence || !Reply.Accepted)
 	{
 		return Exchange.Payload.empty() && Transfer.AcceptReply(Reply);
 	}

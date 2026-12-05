@@ -69,10 +69,13 @@ public:
 	virtual ~IWorkerSurvivors() = default;
 	// Complete both operations on the map authority lane before the endpoint sends the reply.
 	virtual bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept = 0;
+	// A declined fence must leave the actor and its inventory untouched.
+	virtual bool CanFence(const WorkerCommand&) noexcept { return true; }
 	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
 	virtual std::optional<EntityRef> BodyFor(const WorkerCommand&) noexcept { return {}; }
 	virtual std::optional<u32> CompletedGameplayTick() const noexcept { return {}; }
 	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
+	virtual std::optional<PortalName> TakePortalEntry(const GameplayAddress&) noexcept { return {}; }
 };
 
 class WorkerEndpoint

@@ -66,8 +66,9 @@ public:
 	void WorkerReplaced(MapWorker Worker) noexcept;
 	[[nodiscard]] std::optional<EntityRef> BodyFor(TransportPeer Peer) const noexcept;
 	[[nodiscard]] std::optional<MapWorker> WorkerFor(TransportPeer Peer) const noexcept;
+	[[nodiscard]] std::optional<TransportPeer> PeerFor(TransferSubject, MapLease Source) const noexcept;
 	// The caller resolves the destination from the live worker roster and an authored route.
-	[[nodiscard]] bool BeginTransfer(TransferSubject, MapLease Source, EntityRef Body, u64 TransferId,
+	[[nodiscard]] bool BeginTransfer(TransferSubject, MapLease Source, EntityRef Body,
 		MapWorker Destination, u32 Arrival) noexcept;
 	void CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept;
 	[[nodiscard]] std::optional<LanWorkerCommand> BeginWorkerCommand(MapWorker Worker) noexcept;

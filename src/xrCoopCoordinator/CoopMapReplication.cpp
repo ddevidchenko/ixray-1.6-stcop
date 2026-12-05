@@ -28,7 +28,8 @@ PeerJoin::Clock::time_point At(u64 Now) noexcept
 
 std::optional<Wire::HumanCombatantSnapshot> ToPublic(const Ipc::MapActorSample& Sample) noexcept
 {
-	const auto& [Actor, Pose] = Sample;
+	const auto& Actor = Sample.Actor;
+	const auto& Pose = Sample.State;
 	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
 	if (!Actor.Profile || Actor.Profile > std::numeric_limits<u32>::max() || !Actor.LeaseGeneration ||
 		!Actor.Body.IsAssigned() || !Finite(Pose.Yaw) || !Finite(Pose.Pitch) ||

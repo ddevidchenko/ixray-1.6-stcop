@@ -80,6 +80,8 @@ namespace file_transfer
 	class server_site;
 };//namespace file_transfer
 
+namespace Multiplayer::Coop { struct WorkerFirearmBinding; }
+
 class clientdata_proxy;
 class server_info_uploader;
 
@@ -141,6 +143,7 @@ private:
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 		std::optional<Multiplayer::Coop::PortalName> TakePortalEntry(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
 		void PublishTick(u64 Completed) noexcept;
+		[[nodiscard]] bool HasBody(Multiplayer::EntityRef Body) const noexcept;
 
 	private:
 		struct Resident
@@ -401,6 +404,7 @@ public:
 	[[nodiscard]] bool TickAuthoritativeMap();
 	[[nodiscard]] bool PrepareWorkerFrame();
 	void PublishWorkerTick(u64 Completed) noexcept;
+	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);

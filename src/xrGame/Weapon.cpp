@@ -2420,7 +2420,8 @@ bool CWeapon::CheckForMisfire_validate_NoMisfire()
 	{
 		float problems_lvl = m_fMisfireAfterProblemsLevel;
 
-		if (problems_lvl > 0.0f && Level().GetElectronicsProblemsManager()->CurrentElectronicsProblemsCnt() >= problems_lvl)
+		auto* Problems = Level().GetElectronicsProblemsManager();
+		if (problems_lvl > 0.0f && Problems && Problems->CurrentElectronicsProblemsCnt() >= problems_lvl)
 		{
 			return OnWeaponJam();
 		}

@@ -39,6 +39,7 @@ CUIXml* pWpnScopeXml = nullptr;
 
 void CWeaponMagazined::net_Destroy()
 {
+	ReleaseWorkerFirearm();
 	inherited::net_Destroy();
 }
 
@@ -549,6 +550,11 @@ void CWeaponMagazined::LoadSounds(const char* section)
 
 void CWeaponMagazined::FireStart()
 {
+	if (HasWorkerFirearm())
+	{
+		return;
+	}
+
 	u8 CurrentState = GetState();
 	bool IsActor = ParentIsActor();
 	CObject* parent = H_Parent();
@@ -680,6 +686,11 @@ void CWeaponMagazined::FireStart()
 
 void CWeaponMagazined::FireEnd() 
 {
+	if (HasWorkerFirearm())
+	{
+		return;
+	}
+
 	inherited::FireEnd();
 
 	const static bool isAutoreload = EngineExternal()[EEngineExternalGame::EnableAutoreload];
@@ -1244,7 +1255,7 @@ void CWeaponMagazined::UpdateCL			()
 
 	//когда происходит апдейт состояния оружия
 	//ничего другого не делать
-	if(GetNextState() == GetState())
+	if (!HasWorkerFirearm() && GetNextState() == GetState())
 	{
 		switch (GetState())
 		{
@@ -4024,6 +4035,23 @@ void CWeaponMagazined::FireBullet(	const Fvector& pos,
 									u16 weapon_id,
 									bool send_hit)
 {
+	if (WorkerBulletTick)
+	{
+		const float Speed = GetBulletSpeed();
+		if (m_iBaseDispersionedBulletsCount > 0 && m_iShotNum <= m_iBaseDispersionedBulletsCount)
+		{
+			SetBulletSpeed(m_fBaseDispersionedBulletsSpeed);
+		}
+		constexpr auto TickMilliseconds = Multiplayer::FixedStepClock::Period / std::chrono::milliseconds(1);
+		const bool AimBullet = m_bUseAimBullet && ParentMayHaveAimBullet() &&
+			(!PreviousWorkerBulletTick ||
+				static_cast<f64>(*WorkerBulletTick - *PreviousWorkerBulletTick) * TickMilliseconds >= m_fTimeToAim);
+		PreviousWorkerBulletTick = WorkerBulletTick;
+		EmitBullet(pos, shot_dir, fire_disp, cartridge, parent_id, weapon_id, send_hit, AimBullet);
+		SetBulletSpeed(Speed);
+		return;
+	}
+
 	if(m_iBaseDispersionedBulletsCount)
 	{
 		if(m_iShotNum <= 1)

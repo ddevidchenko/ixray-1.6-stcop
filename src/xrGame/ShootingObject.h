@@ -51,6 +51,8 @@ protected:
 												u16 parent_id,
 												u16 weapon_id,
 												bool send_hit);
+	void EmitBullet(const Fvector& Position, const Fvector& Direction, float Dispersion, const CCartridge& Cartridge,
+		u16 ShooterId, u16 WeaponId, bool SendHit, bool AimBullet);
 	void					SetBulletSpeed(float new_speed) {m_fStartBulletSpeed = new_speed;}
 	float					GetBulletSpeed()				{return m_fStartBulletSpeed;}
 

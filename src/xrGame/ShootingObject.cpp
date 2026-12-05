@@ -523,9 +523,6 @@ void CShootingObject::FireBullet(const Fvector& pos,
 								 u16 weapon_id,
 								 bool send_hit)
 {
-	Fvector dir;
-	WeaponSpread::ApplyLegacy(dir, shot_dir, fire_disp);
-	
 	bool aim_bullet;
 	if (m_bUseAimBullet)
 	{
@@ -557,6 +554,15 @@ void CShootingObject::FireBullet(const Fvector& pos,
 		aim_bullet=false;
 	}
 	m_fPredBulletTime = Device.fTimeGlobal;
+
+	EmitBullet(pos, shot_dir, fire_disp, cartridge, parent_id, weapon_id, send_hit, aim_bullet);
+}
+
+void CShootingObject::EmitBullet(const Fvector& pos, const Fvector& shot_dir, float fire_disp, const CCartridge& cartridge,
+	u16 parent_id, u16 weapon_id, bool send_hit, bool aim_bullet)
+{
+	Fvector dir;
+	WeaponSpread::ApplyLegacy(dir, shot_dir, fire_disp);
 
 	float l_fHitPower = 0.0f;
 	if (ParentIsActor())//если из оружия стреляет актёр(игрок)

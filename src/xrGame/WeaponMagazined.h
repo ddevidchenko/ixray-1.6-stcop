@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Weapon.h"
+#include "Multiplayer/WorkerMagazineFirearm.h"
 #include "../xrSound/ai_sounds.h"
 
 class ENGINE_API CMotionDef;
@@ -15,10 +16,20 @@ class CWeaponBM16;
 class CWeaponRPG7;
 class CWeaponRG6;
 
-class CWeaponMagazined : public CWeapon
+class CWeaponMagazined : public CWeapon, public Multiplayer::Coop::IWorkerFirearmExecutor
 {
 	using inherited = CWeapon;
+	std::optional<Multiplayer::Coop::WorkerMagazineFirearm> WorkerFirearm;
+	std::optional<u64> WorkerBulletTick;
+	std::optional<u64> PreviousWorkerBulletTick;
+
+	[[nodiscard]] bool IsWorkerFirearmCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	[[nodiscard]] bool SupportsWorkerCartridge() noexcept;
+	[[nodiscard]] Multiplayer::Coop::ActionDecision EmitWorkerCartridge(const Multiplayer::Coop::WorkerFirearmPose&,
+		Multiplayer::Coop::WorkerCartridgeSource, u32 Round) noexcept;
+
 protected:
+	[[nodiscard]] bool HasWorkerFirearm() const noexcept { return WorkerFirearm.has_value(); }
 	//звук текущего выстрела
 	xr_string		m_sSndShotCurrent = "sndShot";
 	ESoundTypes		m_eSoundShow = ESoundTypes(SOUND_TYPE_ITEM_TAKING);
@@ -107,6 +118,11 @@ public:
 	CWeaponMagazined() = default;
 	virtual ~CWeaponMagazined() = default;
 
+	// Acquire at a worker boundary and execute through WorkerFirearmExecution.
+	[[nodiscard]] bool BindWorkerFirearm(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	void ReleaseWorkerFirearm() noexcept;
+	[[nodiscard]] Multiplayer::Coop::ActionDecision Advance(const Multiplayer::Coop::WorkerFirearmStep&) noexcept override;
+
 	virtual void	Load(const char* section);
 	virtual void	LoadSounds(const char* section);
 			void	LoadSilencerKoeffs();
@@ -126,6 +142,7 @@ public:
 
 	virtual	void	UpdateCL		();
 	virtual void	net_Destroy		();
+	void OnH_B_Independent(bool JustBeforeDestroy) override;
 	virtual void	net_Export		(NET_Packet& P);
 	virtual void	net_Import		(NET_Packet& P);
 	virtual void	OnEvent			(NET_Packet& P, u16 type);

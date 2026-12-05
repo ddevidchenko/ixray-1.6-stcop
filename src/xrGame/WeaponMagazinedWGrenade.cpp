@@ -518,6 +518,11 @@ bool CWeaponMagazinedWGrenade::Action(u16 cmd, u32 flags)
 
 void CWeaponMagazinedWGrenade::FireStart()
 {
+	if (HasWorkerFirearm())
+	{
+		return;
+	}
+
 	if (!m_bGrenadeMode)
 	{
 		inherited::FireStart();
@@ -565,6 +570,11 @@ void CWeaponMagazinedWGrenade::FireStart()
 
 void CWeaponMagazinedWGrenade::FireEnd()
 {
+	if (HasWorkerFirearm())
+	{
+		return;
+	}
+
 	if (m_bGrenadeMode)
 		CWeapon::FireEnd();
 	else

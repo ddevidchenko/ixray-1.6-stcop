@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "Actor.h"
 #include "xrServer.h"
+#include "Multiplayer/WorkerFirearmExecution.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "level_graph.h"
@@ -24,6 +25,30 @@ Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 	// The autonomous combat checkpoint also exercises the reference-only fixture leases.
 	auto* Survivors = WorkerStalkerProbe.Phase == StalkerProbePhase::Inactive ? &WorkerIpcSurvivors : nullptr;
 	return PollNativeWorkerTransport(Grid->header().vertex_count(), Survivors);
+}
+
+bool xrServer::IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding& Binding) noexcept
+{
+	if (!StandaloneMapWorker || !Binding.IsBound())
+	{
+		return false;
+	}
+	const auto* Weapon = ID_to_entity(Binding.WeaponId);
+	if (!Weapon || Weapon->ID_Parent != Binding.Shooter.ObjectId ||
+		(WorkerActorIds.contains(Binding.Shooter.ObjectId) && !WorkerIpcSurvivors.HasBody(Binding.Shooter)))
+	{
+		return false;
+	}
+	xrCriticalSectionGuard Guard(WorkerEventLock);
+	return WorkerEvents.Birth(Binding.Shooter.ObjectId, u64(-1)) == Binding.Shooter.Generation &&
+		WorkerEvents.Birth(Binding.WeaponId, u64(-1)) == Binding.WeaponBirth;
+}
+
+bool xrServer::WorkerSurvivors::HasBody(Multiplayer::EntityRef Body) const noexcept
+{
+	return std::ranges::any_of(Residents, [&](const Resident& Entry) {
+		return Entry.Body.Id == Body.ObjectId && Entry.Body.Birth == Body.Generation && Entry.Subject.Life == Body.LifeId;
+	});
 }
 
 bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept

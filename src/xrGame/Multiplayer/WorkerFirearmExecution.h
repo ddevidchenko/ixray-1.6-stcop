@@ -12,6 +12,18 @@
 
 namespace Multiplayer::Coop
 {
+namespace Detail
+{
+inline bool IsFiniteFirearmValue(f32 Value) noexcept
+{
+	// Read integer bits so finite-only floating-point optimization cannot fold this check.
+	static_assert(std::numeric_limits<f32>::is_iec559);
+	constexpr u32 ExponentMask = 0x7f800000u;
+	const volatile u32 Bits = std::bit_cast<u32>(Value);
+	return (Bits & ExponentMask) != ExponentMask;
+}
+}
+
 struct WorkerFirearmBinding
 {
 	EntityRef Shooter;
@@ -84,14 +96,8 @@ public:
 		{
 			return false;
 		}
-		const auto Finite = [](f32 Component) {
-			// Read integer bits so finite-only floating-point optimization cannot fold this check.
-			static_assert(std::numeric_limits<f32>::is_iec559);
-			constexpr u32 ExponentMask = 0x7f800000u;
-			const volatile u32 Bits = std::bit_cast<u32>(Component);
-			return (Bits & ExponentMask) != ExponentMask;
-		};
-		if (!std::ranges::all_of(Sample.Origin, Finite) || !std::ranges::all_of(Sample.Direction, Finite))
+		if (!std::ranges::all_of(Sample.Origin, Detail::IsFiniteFirearmValue) ||
+			!std::ranges::all_of(Sample.Direction, Detail::IsFiniteFirearmValue))
 		{
 			return false;
 		}

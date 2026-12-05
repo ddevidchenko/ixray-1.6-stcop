@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace LiveObjectLifecycleTests
+{
+bool Run();
+}
+
 namespace AuthoritativeMapTests
 {
 bool Run();
@@ -299,6 +304,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--live-object-lifecycle") == 0)
+	{
+		return LiveObjectLifecycleTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--authoritative-map") == 0)
 	{
 		return AuthoritativeMapTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;

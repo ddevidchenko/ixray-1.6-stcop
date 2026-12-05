@@ -84,100 +84,65 @@ void CLevel::g_cl_Spawn		(const char* name, u8 rp, u16 flags, Fvector pos)
 #	include "ai_debug.h"
 #endif // DEBUG
 
-void CLevel::g_sv_Spawn		(CSE_Abstract* E)
+void CLevel::g_sv_Spawn(CSE_Abstract* Record)
 {
-	if (!StalkerNavigation::CanSpawn(*E))
+	if (!StalkerNavigation::CanSpawn(*Record))
 	{
 		return;
 	}
 
-	//-----------------------------------------------------------------
-//	CTimer		T(false);
-
-#ifdef DEBUG
-//	Msg					("* CLIENT: Spawn: %s, ID=%d", *E->s_name, E->ID);
-#endif
-
-	// Optimization for single-player only	- minimize traffic between client and server
-	if	(GameID()	== eGameIDSingle)		psNET_Flags.set	(NETFLAG_MINIMIZEUPDATES,true);
-	else								psNET_Flags.set	(NETFLAG_MINIMIZEUPDATES,false);
-
-	// Client spawn
-//	T.Start		();
-	CObject*	O		= Objects.Create	(*E->s_name);
-
-	if (0==O || (!O->net_Spawn	(E))) 
+	// Minimize local update traffic in single-player.
+	psNET_Flags.set(NETFLAG_MINIMIZEUPDATES, GameID() == eGameIDSingle);
+	auto* Object = CreateLiveObject(*Record);
+	if (!Object)
 	{
-		O->net_Destroy			( );
-		if(!g_dedicated_server)
-			client_spawn_manager().clear(O->ID());
-		Objects.Destroy			(O);
-		Msg						("! Failed to spawn entity '%s'",*E->s_name);
-	} else {
-		if(!g_dedicated_server)
-			client_spawn_manager().callback(O);
-		//Msg			("--spawn--SPAWN: %f ms",1000.f*T.GetAsync());
-		
-		if ((E->s_flags.is(M_SPAWN_OBJECT_LOCAL)) && 
-			(E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)) )	
+		if (!g_dedicated_server)
 		{
-			if (IsDemoPlayStarted())
+			client_spawn_manager().clear(Record->ID);
+		}
+		return;
+	}
+
+	if (!g_dedicated_server)
+	{
+		client_spawn_manager().callback(Object);
+	}
+
+	if (Record->s_flags.is(M_SPAWN_OBJECT_LOCAL) && Record->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+	{
+		if (IsDemoPlayStarted())
+		{
+			if (Record->s_flags.is(M_SPAWN_OBJECT_PHANTOM))
 			{
-				if (E->s_flags.is(M_SPAWN_OBJECT_PHANTOM))
-				{
-					SetControlEntity	(O);
-					SetEntity			(O);	//do not switch !!!
-					SetDemoSpectator	(O);
-				}
-			} else
-			{
-				if (CurrentEntity() != nullptr) 
-				{
-					CGameObject* pGO = CurrentEntity()->cast_game_object();
-					if (pGO)
-					{
-						pGO->On_B_NotCurrentEntity();
-					}
-				}
-				SetControlEntity	(O);
-				SetEntity			(O);	//do not switch !!!
+				SetControlEntity(Object);
+				SetEntity(Object);
+				SetDemoSpectator(Object);
 			}
 		}
-
-		if (0xffff != E->ID_Parent)	
+		else
 		{
-			/*
-			// Generate ownership-event
-			NET_Packet			GEN;
-			GEN.w_begin			(M_EVENT);
-			GEN.w_u32			(E->m_dwSpawnTime);//-NET_Latency);
-			GEN.w_u16			(GE_OWNERSHIP_TAKE);
-			GEN.w_u16			(E->ID_Parent);
-			GEN.w_u16			(u16(O->ID()));
-			game_events->insert	(GEN);
-			/*/
-			NET_Packet	GEN;
-			GEN.write_start();
-			GEN.read_start();
-			GEN.w_u16			(u16(O->ID()));
-			cl_Process_Event(E->ID_Parent, GE_OWNERSHIP_TAKE, GEN);
-			//*/
+			if (CurrentEntity())
+			{
+				if (auto* Previous = CurrentEntity()->cast_game_object())
+				{
+					Previous->On_B_NotCurrentEntity();
+				}
+			}
+			SetControlEntity(Object);
+			SetEntity(Object);
 		}
 	}
 
-	/*if (E->s_flags.is(M_SPAWN_UPDATE)) {
-		NET_Packet				temp;
-		temp.B.count			= 0;
-		E->UPDATE_Write			(temp);
-		if (temp.B.count > 0)
-		{
-			temp.r_seek				(0);
-			O->net_Import			(temp);
-		}
-		}*/ //:(
+	if (Record->ID_Parent != u16(-1))
+	{
+		NET_Packet Packet;
+		Packet.write_start();
+		Packet.w_u16(Object->ID());
+		Packet.read_start();
+		cl_Process_Event(Record->ID_Parent, GE_OWNERSHIP_TAKE, Packet);
+	}
 
-	//---------------------------------------------------------
-	Game().OnSpawn(O);
+	Game().OnSpawn(Object);
 }
 
 CSE_Abstract *CLevel::spawn_item		(const char* section, const Fvector &position, u32 level_vertex_id, u16 parent_id, bool return_item)

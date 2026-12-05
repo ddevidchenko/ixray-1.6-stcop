@@ -2,6 +2,124 @@
 #include "Level.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "../xrEngine/CustomHUD.h"
+#include "InventoryBox.h"
+#include "Multiplayer/LiveObjectLifecycle.h"
+#include "Multiplayer/StalkerNavigation.h"
+
+namespace
+{
+class LevelObjectStore
+{
+public:
+	explicit LevelObjectStore(CObjectList& List) : Objects(List) {}
+
+	CObject* Find(u16 Id) const { return Objects.net_Find(Id); }
+	static CObject* ParentOf(CObject& Object) { return Object.H_Parent(); }
+	static bool IsDestroying(const CObject& Object) { return Object.getDestroy(); }
+
+	CObject* Spawn(CSE_Abstract& Record)
+	{
+		auto* Object = Objects.Create(Record.s_name.c_str());
+		if (Object && Object->net_Spawn(&Record))
+		{
+			return Object;
+		}
+		if (Object)
+		{
+			Objects.DiscardFailedSpawn(*Object);
+		}
+		Msg("! Failed to spawn entity '%s'", Record.s_name.c_str());
+		return nullptr;
+	}
+
+	bool HasChildren(const CObject& Parent) const
+	{
+		for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+		{
+			if (Objects.o_get_by_iterator(Index)->H_Parent() == &Parent)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool Attach(CObject& Parent, CObject& Child) const
+	{
+		if ((Parent.cast_inventory_box() || Parent.cast_inventory_owner()) && !Child.cast_inventory_item())
+		{
+			return false;
+		}
+		ApplyOwnership(Parent, Child, GE_OWNERSHIP_TAKE);
+		return Child.H_Parent() == &Parent;
+	}
+
+	bool DetachForRemoval(CObject& Parent, CObject& Child) const
+	{
+		ApplyOwnership(Parent, Child, GE_OWNERSHIP_REJECT);
+		return Child.H_Parent() == nullptr;
+	}
+
+	static void ScheduleRemoval(CObject& Object) { Object.setDestroy(true); }
+
+private:
+	static void ApplyOwnership(CObject& Parent, const CObject& Child, u16 Event)
+	{
+		if (auto* GameParent = Parent.cast_game_object())
+		{
+			NET_Packet Packet;
+			Packet.write_start();
+			Packet.w_u16(Child.ID());
+			if (Event == GE_OWNERSHIP_REJECT)
+			{
+				Packet.w_u8(1); // The child is being removed. Do not create a dropped physics shell.
+			}
+			Packet.read_start();
+			GameParent->OnEvent(Packet, Event);
+		}
+	}
+
+	CObjectList& Objects;
+};
+}
+
+bool CLevel::CanManageAuthoritativeObjects()
+{
+	return IsServer() && !game && MapPhysicsCommander;
+}
+
+CObject* CLevel::CreateLiveObject(CSE_Abstract& Record)
+{
+	return LevelObjectStore(Objects).Spawn(Record);
+}
+
+bool CLevel::SpawnAuthoritativeObject(CSE_Abstract& Record)
+{
+	if (!CanManageAuthoritativeObjects() || Record.s_flags.is(M_SPAWN_OBJECT_ASPLAYER) ||
+		!StalkerNavigation::CanSpawn(Record))
+	{
+		return false;
+	}
+
+	const auto Flags = Record.s_flags;
+	const xr_scope_exit RestoreFlags([&] { Record.s_flags = Flags; });
+	Record.s_flags.set(M_SPAWN_OBJECT_LOCAL, true);
+	LevelObjectStore Store(Objects);
+	return Multiplayer::LiveObjects::Spawn(Store, Record, Record.ID, Record.ID_Parent,
+		Flags.is(M_SPAWN_OBJECT_PHANTOM));
+}
+
+bool CLevel::AttachAuthoritativeObject(u16 ChildId, u16 ParentId)
+{
+	LevelObjectStore Store(Objects);
+	return CanManageAuthoritativeObjects() && Multiplayer::LiveObjects::Attach(Store, ChildId, ParentId);
+}
+
+bool CLevel::RemoveAuthoritativeObject(u16 Id)
+{
+	LevelObjectStore Store(Objects);
+	return CanManageAuthoritativeObjects() && Multiplayer::LiveObjects::Remove(Store, Id);
+}
 
 const char* CLevel::ProbeLiveObjects()
 {
@@ -35,6 +153,24 @@ const char* CLevel::ProbeLiveObjects()
 	ItemRecord->ID = ItemId;
 	ObjectSpace.GetBoundingVolume().getcenter(BoxRecord->o_Position);
 	ItemRecord->o_Position = BoxRecord->o_Position;
-	return Objects.net_Find(BoxId) || Objects.net_Find(ItemId) ? "failed" : "missing";
+	const bool Spawned = SpawnAuthoritativeObject(*BoxRecord) && SpawnAuthoritativeObject(*ItemRecord);
+	auto* BoxObject = Objects.net_Find(BoxId);
+	auto* Box = BoxObject ? BoxObject->cast_inventory_box() : nullptr;
+	auto* Item = Objects.net_Find(ItemId);
+	const bool Attached = Spawned && Box && Item && BoxObject->Local() && Item->Local() &&
+		AttachAuthoritativeObject(ItemId, BoxId) && Item->H_Parent() == BoxObject && !Box->IsEmpty();
+	const bool ParentProtected = Attached && !RemoveAuthoritativeObject(BoxId);
+
+	const bool RemovedItem = RemoveAuthoritativeObject(ItemId);
+	Objects.FlushDestroyedObjects();
+	auto* RemainingBoxObject = Objects.net_Find(BoxId);
+	auto* RemainingBox = RemainingBoxObject ? RemainingBoxObject->cast_inventory_box() : nullptr;
+	const bool ItemGone = RemovedItem && !Objects.net_Find(ItemId) && RemainingBox && RemainingBox->IsEmpty();
+	const bool RemovedBox = RemoveAuthoritativeObject(BoxId);
+	Objects.FlushDestroyedObjects();
+
+	CHECK_OR_EXIT(Objects.o_count() == 0, "COOP-003 live object probe failed to clean up its fixture");
+	return Attached && ParentProtected && ItemGone && RemovedBox && !Objects.net_Find(BoxId) && !game && !g_hud
+		? "ready" : "failed";
 }
 

@@ -262,7 +262,11 @@ void CObjectList::Update		(bool bForce)
 		}
 	}
 
-	// Destroy
+	FlushDestroyedObjects();
+}
+
+void CObjectList::FlushDestroyedObjects()
+{
 	if (!destroy_queue.empty()) 
 	{
 		// Info
@@ -298,7 +302,10 @@ void CObjectList::Update		(bool bForce)
 			{
 				CObject* obj = *dIt;
 				(*It).m_Callback(obj);
-				g_hud->net_Relcase(obj);
+				if (g_hud)
+				{
+					g_hud->net_Relcase(obj);
+				}
 				g_pGameLevel->SoundEvent_net_Relcase(obj);
 			}
 		}
@@ -492,8 +499,22 @@ CObject*	CObjectList::Create				( const char*	name	)
 {
 	CObject*	O				= g_pGamePersistent->ObjectPool.create(name);
 //	Msg("CObjectList::Create [%x]%s", O, name);
-	objects_sleeping.push_back	(O);
-	return						O;
+	if (O)
+	{
+		objects_sleeping.push_back(O);
+	}
+	return O;
+}
+
+void CObjectList::DiscardFailedSpawn(CObject& Object)
+{
+	if (Object.getReady())
+	{
+		Object.setDestroy(true);
+		std::erase(destroy_queue, &Object);
+		Object.net_Destroy();
+	}
+	Destroy(&Object);
 }
 
 void		CObjectList::Destroy			( CObject*	O		)

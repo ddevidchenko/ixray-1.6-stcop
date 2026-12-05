@@ -52,6 +52,8 @@ public:
 	void						Destroy				( CObject*		O		);
 
 	void						SingleUpdate		( CObject*		O		);
+	void DiscardFailedSpawn(CObject& Object);
+	void FlushDestroyedObjects();
 	void						Update				( bool bForce );
 
 	void						net_Register		( CObject*		O		);

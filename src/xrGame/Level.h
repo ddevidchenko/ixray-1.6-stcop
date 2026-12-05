@@ -283,6 +283,8 @@ protected:
 	bool				net_start2				();
 	bool OpenServerAdmission();
 	const char* ProbeLiveObjects();
+	bool CanManageAuthoritativeObjects();
+	CObject* CreateLiveObject(CSE_Abstract& Record);
 	void FailServerStartup();
 	[[nodiscard]] bool StartMapPhysics();
 	void StopMapPhysics();
@@ -372,6 +374,12 @@ public:
 	void						g_cl_Spawn				(const char* name, u8 rp, u16 flags, Fvector pos);	// only ask server
 	void						g_sv_Spawn				(CSE_Abstract* E);					// server reply/command spawning
 	
+	// Worker operations run on the simulation lane. Drain scheduled removals
+	// before releasing physics and navigation or reusing an object's ID.
+	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record);
+	[[nodiscard]] bool AttachAuthoritativeObject(u16 ChildId, u16 ParentId);
+	[[nodiscard]] bool RemoveAuthoritativeObject(u16 Id);
+
 	// Save/Load/State
 	void						SLS_Load				(const char* name);		// Game Load
 	void						SLS_Default				();					// Default/Editor Load

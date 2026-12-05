@@ -180,7 +180,9 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 queued worker world events wired to fixed ticks.** Each `Boundary` applies one FIFO batch of queued spawns, ownership changes, destruction, and state updates for anomalies and weapons. Reconciliation makes the batch’s changes visible before scheduling and physics. A frame without a due tick leaves the queue pending. Follow-up world events wait for the next boundary, including during catch-up. Queue overflow or failed reconciliation stops the worker before advancing or publishing that tick. [Worker event routing](../../src/xrGame/xrServer_worker_events.cpp) [Portable boundary tests](../../src/test/multiplayer/portable/WorkerLocalEventTests.cpp)
 
-Map rules and autonomous NPC weapon decisions still run through the frame path. The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
+**COOP-004 native worker map rules wired to fixed ticks.** After the queued world batch reconciles in `Boundary`, each due tick runs delayed game events, game-rule updates, and due respawns. Direct rule changes reconcile before scheduling and physics. World events enqueued by the rules wait for the next boundary. Rule deadlines use the existing engine clocks. The portable tests cover catch-up, pauses, rule output ordering, and failures before publication. [Worker boundary](../../src/xrGame/xrServer_worker_events.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerLocalEventTests.cpp)
+
+Autonomous NPC weapon decisions still run through the frame path. The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization
 

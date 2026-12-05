@@ -320,5 +320,16 @@ template <class Access, class Apply>
 	ApplyBatch(xr_span<const WorkerLocalEvent>(*Batch));
 	return AccessQueue([](const WorkerLocalEvents& Queue) { return Queue.Status(); });
 }
+
+template <class World, class Rules, class Reconcile, class Validate>
+[[nodiscard]] bool RunWorkerMapBoundary(World ApplyWorldEvents, Rules AdvanceRules, Reconcile ReconcileRules, Validate ValidateQueue)
+{
+	if (!ApplyWorldEvents())
+	{
+		return false;
+	}
+	AdvanceRules();
+	return ReconcileRules() && ValidateQueue();
+}
 }
 

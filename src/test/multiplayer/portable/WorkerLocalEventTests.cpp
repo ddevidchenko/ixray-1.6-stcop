@@ -217,23 +217,28 @@ public:
 		return Driver.Advance(Now, Paused, [this](u64 Tick) {
 			Boundaries.push_back(Tick);
 			OutsideActivePhase &= !Driver.Authority().ActivePhasedTick();
-			bool Reconciled = true;
-			const auto Result = DrainWorkerLocalBatch(WorkerLocalEventLane::World, [this](auto Access) { return Access(Queue); },
-				[&](xr_span<const WorkerLocalEvent> Batch) {
-					for (const auto& Entry : Batch)
-					{
-						Apply(Entry);
-					}
-					if (!Batch.empty())
-					{
-						Reconciled = Reconcile();
-					}
-				});
-			if (!Result)
-			{
-				Error = Result.error();
-			}
-			return Result.has_value() && Reconciled;
+			return RunWorkerMapBoundary([this] { return ApplyWorld(); }, [this, Tick] {
+				ApplyRules(Tick);
+			}, [this] {
+				++RuleReconciliations;
+				if (FailRuleReconciliation)
+				{
+					return false;
+				}
+				Live = Registry;
+				if (OverflowAfterRules)
+				{
+					EmitZoneEvents();
+				}
+				return true;
+			}, [this] {
+				const auto Status = Queue.Status();
+				if (!Status)
+				{
+					Error = Status.error();
+				}
+				return Status.has_value();
+			});
 		}, [this](u64 Tick) {
 			Live.Tick = Tick;
 			Scheduled.push_back(Live);
@@ -271,17 +276,66 @@ public:
 	std::vector<u64> Boundaries;
 	std::vector<u64> CombatTicks;
 	std::vector<WorkerLocalAction> CombatActions;
+	std::vector<WorldView> RuleViews;
 	std::vector<WorldView> Scheduled;
 	std::vector<WorldView> Physics;
 	std::vector<WorldView> Published;
 	std::optional<WorkerLocalError> Error;
 	int Reconciliations = 0;
+	int RuleReconciliations = 0;
 	bool OutsideActivePhase = true;
 	bool QueueFollowUps = false;
 	bool FailReconciliation = false;
 	bool OverflowDuringReconciliation = false;
+	bool QueueFromRules = false;
+	bool FailRuleReconciliation = false;
+	bool OverflowDuringRules = false;
+	bool OverflowAfterRules = false;
 
 private:
+	void EmitZoneEvents()
+	{
+		(void)Queue.Push(Event(GE_ZONE_STATE_CHANGE, ZoneId, ZoneState));
+		(void)Queue.Push(Event(GE_ZONE_STATE_CHANGE, ZoneId, ZoneState));
+	}
+
+	bool ApplyWorld()
+	{
+		bool Reconciled = true;
+		const auto Result = DrainWorkerLocalBatch(WorkerLocalEventLane::World, [this](auto Access) { return Access(Queue); },
+			[&](xr_span<const WorkerLocalEvent> Batch) {
+				for (const auto& Entry : Batch)
+				{
+					Apply(Entry);
+				}
+				if (!Batch.empty())
+				{
+					Reconciled = Reconcile();
+				}
+			});
+		if (!Result)
+		{
+			Error = Result.error();
+		}
+		return Result.has_value() && Reconciled;
+	}
+
+	void ApplyRules(u64 Tick)
+	{
+		RuleViews.push_back({Tick, Live.WeaponPresent, Live.Weapon, Live.Zone});
+		if (QueueFromRules && Tick == 1)
+		{
+			Registry.Zone = 8;
+			(void)Queue.Push(Event(GE_ZONE_STATE_CHANGE, ZoneId, ZoneState));
+			constexpr std::array<u8, 6> DeathBody{u8(ZoneId), 0, 0, 0, 0, 0};
+			(void)Queue.Push(Event(GE_DIE, ZoneId, DeathBody));
+		}
+		if (OverflowDuringRules)
+		{
+			EmitZoneEvents();
+		}
+	}
+
 	void Apply(const WorkerLocalEvent& Entry)
 	{
 		const auto& Command = Entry.Command;
@@ -348,12 +402,13 @@ bool CheckFixedTickBoundary()
 
 	bool Passed = Expect("sub-tick frames and pauses leave pending world events untouched",
 		Queued && Host.Advance(Start + 19ms).has_value() && Host.Advance(Start + 1s, true).has_value() &&
-		Host.Advance(Start + 2s).has_value() && Host.Boundaries.empty() && Host.Reconciliations == 0 && Host.Published.empty());
+		Host.Advance(Start + 2s).has_value() && Host.Boundaries.empty() && Host.RuleViews.empty() &&
+		Host.Reconciliations == 0 && Host.Published.empty());
 	const std::vector<WorldView> Expected{{1, true, 0, 0}, {2, true, 7, 4}, {3, false, 0, 4}, {4, false, 0, 4}};
 	Passed &= Expect("catch-up applies each boundary FIFO and reconciles before scheduling and physics",
 		Host.Advance(Start + 2080ms) == FixedStepClock::Update{4, 4} && Host.Boundaries == std::vector<u64>{1, 2, 3, 4} &&
-		Host.OutsideActivePhase && Host.Reconciliations == 3 && Host.Scheduled == Expected &&
-		Host.Physics == Expected && Host.Published == Expected);
+		Host.OutsideActivePhase && Host.Reconciliations == 3 && Host.RuleReconciliations == 4 &&
+		Host.RuleViews == Expected && Host.Scheduled == Expected && Host.Physics == Expected && Host.Published == Expected);
 	Passed &= Expect("a death remains queued for the combat phase",
 		Host.CombatTicks == std::vector<u64>{1} && Host.CombatActions == std::vector{WorkerLocalAction::Death});
 	return Passed;
@@ -368,19 +423,68 @@ bool CheckBoundaryFailures()
 		!Rejected.Advance(Start + 80ms) && !Rejected.Driver.IsReady() && !Rejected.Advance(Start + 100ms) &&
 		Rejected.Boundaries == std::vector<u64>{1, 2} && Rejected.Reconciliations == 1 &&
 		Rejected.Scheduled == std::vector<WorldView>{{1, false, 0, 0}} && Rejected.Published == Rejected.Scheduled &&
-		Rejected.Driver.CompletedTick() == 1);
+		Rejected.Driver.CompletedTick() == 1 && Rejected.RuleViews == Rejected.Published);
 
 	BoundaryFixture Overflow(1);
 	Overflow.OverflowDuringReconciliation = true;
 	Passed &= Expect("overflow during reconciliation aborts the boundary before later phases",
 		Overflow.Queue.Push(Spawn()) && !Overflow.Advance(Start + 20ms) && Overflow.Error == WorkerLocalError::Overflow &&
-		!Overflow.Driver.IsReady() && Overflow.Reconciliations == 1 && Overflow.Scheduled.empty() && Overflow.Published.empty());
+		!Overflow.Driver.IsReady() && Overflow.Reconciliations == 1 && Overflow.RuleViews.empty() &&
+		Overflow.Scheduled.empty() && Overflow.Published.empty());
 
 	BoundaryFixture Full(1);
 	Passed &= Expect("an overflowed queue stops before applying the first world event",
 		Full.Queue.Push(Spawn()) && Full.Queue.Push(Spawn()) == std::unexpected(WorkerLocalError::Overflow) &&
 		!Full.Advance(Start + 20ms) && Full.Error == WorkerLocalError::Overflow &&
-		!Full.Driver.IsReady() && Full.Reconciliations == 0 && Full.Scheduled.empty() && Full.Published.empty());
+		!Full.Driver.IsReady() && Full.Reconciliations == 0 && Full.RuleViews.empty() &&
+		Full.Scheduled.empty() && Full.Published.empty());
+	return Passed;
+}
+bool CheckRulesOrdering()
+{
+	const auto Seed = [](BoundaryFixture& Host) {
+		Host.QueueFromRules = true;
+		constexpr std::array<u8, 1> InitialZoneState{2};
+		return Host.Queue.Push(Spawn()) && Host.Queue.Push(Event(GE_ZONE_STATE_CHANGE, ZoneId, InitialZoneState));
+	};
+	BoundaryFixture Combined;
+	BoundaryFixture Partitioned;
+	const bool Updates = Seed(Combined) && Seed(Partitioned) && Combined.Advance(Start + 60ms).has_value() &&
+		Partitioned.Advance(Start + 20ms).has_value() && Partitioned.Advance(Start + 40ms).has_value() &&
+		Partitioned.Advance(Start + 60ms).has_value();
+
+	const std::vector<WorldView> RulesSaw{{1, true, 0, 2}, {2, true, 0, 4}, {3, true, 0, 4}};
+	const std::vector<WorldView> Simulated{{1, true, 0, 8}, {2, true, 0, 4}, {3, true, 0, 4}};
+	bool Passed = Expect("rules see the reconciled world batch once per due tick across frame partitions",
+		Updates && Combined.RuleViews == RulesSaw && Partitioned.RuleViews == RulesSaw);
+	Passed &= Expect("direct rule changes reach physics immediately while queued rule events wait for the next boundary",
+		Combined.Scheduled == Simulated && Combined.Physics == Simulated && Combined.Published == Simulated &&
+		Partitioned.Published == Simulated);
+	Passed &= Expect("combat events queued by the rules can resolve in the same tick",
+		Combined.CombatTicks == std::vector<u64>{1} && Combined.CombatActions == std::vector{WorkerLocalAction::Death});
+	return Passed;
+}
+
+bool CheckRulesFailure()
+{
+	BoundaryFixture Rejected;
+	Rejected.FailRuleReconciliation = true;
+	bool Passed = Expect("rule reconciliation failure stops the tick before scheduling or publication",
+		!Rejected.Advance(Start + 20ms) && Rejected.RuleViews.size() == 1 && Rejected.RuleReconciliations == 1 &&
+		Rejected.Scheduled.empty() && Rejected.Published.empty() && !Rejected.Driver.IsReady() &&
+		!Rejected.Advance(Start + 40ms) && Rejected.RuleViews.size() == 1);
+
+	BoundaryFixture Overflow(1);
+	Overflow.OverflowDuringRules = true;
+	Passed &= Expect("rule emissions respect the shared queue budget before later phases run",
+		!Overflow.Advance(Start + 20ms) && Overflow.Error == WorkerLocalError::Overflow &&
+		!Overflow.Driver.IsReady() && Overflow.RuleViews.size() == 1 && Overflow.Scheduled.empty() && Overflow.Published.empty());
+
+	BoundaryFixture ReconcileOverflow(1);
+	ReconcileOverflow.OverflowAfterRules = true;
+	Passed &= Expect("queue validation includes events emitted while reconciling rule changes",
+		!ReconcileOverflow.Advance(Start + 20ms) && ReconcileOverflow.Error == WorkerLocalError::Overflow &&
+		ReconcileOverflow.RuleReconciliations == 1 && ReconcileOverflow.Scheduled.empty() && ReconcileOverflow.Published.empty());
 	return Passed;
 }
 }
@@ -393,6 +497,8 @@ bool Run()
 	Passed &= CheckQueueLimits();
 	Passed &= CheckFixedTickBoundary();
 	Passed &= CheckBoundaryFailures();
+	Passed &= CheckRulesOrdering();
+	Passed &= CheckRulesFailure();
 	if (Passed)
 	{
 		std::puts("Worker local event checks passed");

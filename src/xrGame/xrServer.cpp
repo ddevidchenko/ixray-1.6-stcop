@@ -268,10 +268,8 @@ bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 	{
 		return false;
 	}
-	AdvanceMapRules();
-	VERIFY(verify_entities());
-	// Reconcile direct map-rule changes before the frame updates live objects.
-	if (!PrepareWorkerProbeTick() || !ReconcileWorkerObjects())
+	// Frame callbacks such as worker probes can retire registry entries directly.
+	if (!RetiredWorkerIds.empty() && !ReconcileWorkerObjects())
 	{
 		return false;
 	}

@@ -56,7 +56,24 @@ bool xrServer::ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane)
 
 bool xrServer::ApplyWorkerBoundary()
 {
-	return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::World);
+	return Multiplayer::RunWorkerMapBoundary([this] {
+		return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::World);
+	}, [this] {
+		AdvanceMapRules();
+	}, [this] {
+		VERIFY(verify_entities());
+		return PrepareWorkerProbeTick() && ReconcileWorkerObjects();
+	}, [this] {
+		const auto Status = [&] {
+			xrCriticalSectionGuard Guard(WorkerEventLock);
+			return WorkerEvents.Status();
+		}();
+		if (!Status)
+		{
+			Msg("! Could not complete the standalone map worker boundary (reason=%u)", unsigned(Status.error()));
+		}
+		return Status.has_value();
+	});
 }
 
 bool xrServer::ResolveWorkerCombat()

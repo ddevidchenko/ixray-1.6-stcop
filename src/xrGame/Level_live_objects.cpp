@@ -126,7 +126,7 @@ bool CLevel::RemoveAuthoritativeObject(u16 Id)
 	return CanManageAuthoritativeObjects() && Multiplayer::LiveObjects::Remove(Store, Id);
 }
 
-bool CLevel::DetachAuthoritativeObject(u16 Id)
+bool CLevel::DetachAuthoritativeObject(u16 Id, bool Removing)
 {
 	auto* Child = Objects.net_Find(Id);
 	if (!CanManageAuthoritativeObjects() || !Child || Child->getDestroy())
@@ -134,7 +134,7 @@ bool CLevel::DetachAuthoritativeObject(u16 Id)
 		return false;
 	}
 	auto* Parent = Child->H_Parent();
-	return !Parent || LevelObjectStore::Detach(*Parent, *Child, false);
+	return !Parent || LevelObjectStore::Detach(*Parent, *Child, Removing);
 }
 
 const char* CLevel::ProbeLiveObjects()

@@ -253,11 +253,11 @@ void xrServer::Update()
 bool xrServer::TickAuthoritativeMap()
 {
 	return MapLifecycle.Tick([this] {
-		if (StandaloneMapWorker && GetClientsCount() != 0)
+		VERIFY(verify_entities());
+		if (StandaloneMapWorker && (GetClientsCount() != 0 || !DrainWorkerLocalEvents()))
 		{
 			return false;
 		}
-		VERIFY(verify_entities());
 		AdvanceMapRules();
 		VERIFY(verify_entities());
 		if (StandaloneMapWorker)
@@ -1121,6 +1121,8 @@ void xrServer::entity_Destroy(CSE_Abstract*& P)
 	if (StandaloneMapWorker)
 	{
 		RetiredWorkerIds.push_back(P->ID);
+		xrCriticalSectionGuard Guard(WorkerEventLock);
+		WorkerEvents.Retire(P->ID);
 	}
 	entities.erase(P->ID);
 	m_tID_Generator.vfFreeID(P->ID, Device.TimerAsync());
@@ -1797,6 +1799,10 @@ void xrServer::Perform_destroy(CSE_Abstract* object, u32 mode)
 	while (!object->children.empty())
 	{
 		CSE_Abstract* child = game->get_entity_from_eid(object->children.back());
+		if (StandaloneMapWorker)
+		{
+			CHECK_OR_EXIT(child, "Missing child in the standalone map registry");
+		}
 		// Если дочерний объект не найден, то мы уже фиг получим инфу о нём, но хотя бы есть инфа о родителе 
 		if (I_ASSERT_M(child, "Attempt to destroy non-existant child with ID [%d] in object [%s] (ID [%d])", object->children.back(), object->name(), object->ID))
 		{
@@ -1806,6 +1812,12 @@ void xrServer::Perform_destroy(CSE_Abstract* object, u32 mode)
 	}
 
 	u16 object_id = object->ID;
+	if (StandaloneMapWorker)
+	{
+		game->OnDestroyObject(object_id);
+		entity_Destroy(object);
+		return;
+	}
 	entity_Destroy(object);
 
 	NET_Packet P;
@@ -2523,6 +2535,10 @@ void xrServer::Disconnect()
 	MapLifecycle.Stop();
 	if (StandaloneMapWorker)
 	{
+		{
+			xrCriticalSectionGuard Guard(WorkerEventLock);
+			WorkerEvents.Close();
+		}
 		CHECK_OR_EXIT(ReconcileWorkerObjects(true), "Could not drain the standalone map worker's live objects");
 	}
 	if (m_file_transfers)
@@ -2721,6 +2737,11 @@ void xrServer::Perform_reject(CSE_Abstract* what, CSE_Abstract* from, int delta)
 {
 	R_ASSERT(what && from);
 	R_ASSERT(what->ID_Parent == from->ID);
+	if (StandaloneMapWorker)
+	{
+		CHECK_OR_EXIT(UnlinkWorkerChild(*from, *what), "Invalid child in the standalone map registry");
+		return;
+	}
 
 	NET_Packet P;
 	u32 time = Device.dwTimeGlobal - delta;
@@ -3478,18 +3499,36 @@ bool xrServer::Process_event_reject(NET_Packet& P, const ClientID sender, const 
 
 CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpawnWithClientsMainEntityAsParent, CSE_Abstract* tpExistedEntity)
 {
-	// create server entity
-	xrClientData* CL = ID_to_client(sender);
+	return ProcessSpawnPacket(P, ID_to_client(sender), bSpawnWithClientsMainEntityAsParent, tpExistedEntity);
+}
+
+CSE_Abstract* xrServer::ProcessSpawnPacket(NET_Packet& P, xrClientData* CL, bool bSpawnWithClientsMainEntityAsParent,
+	CSE_Abstract* tpExistedEntity, const Multiplayer::WorkerLocalEvent* LocalEvent)
+{
 	CSE_Abstract* E = tpExistedEntity;
 	if (!E)
 	{
 		// read spawn information
 		string64 s_name;
 		P.r_stringZ(s_name);
+		if (LocalEvent && !pSettings->line_exist(s_name, "class"))
+		{
+			return nullptr;
+		}
 		// create entity
 		E = entity_Create(s_name);
+		if (LocalEvent && !E)
+		{
+			return nullptr;
+		}
 		R_ASSERT3(E, "Can't create entity.", s_name);
-		E->Spawn_Read(P);
+		const bool Loaded = E->Spawn_Read(P);
+		if (LocalEvent && (!Loaded || E->ID_Parent != LocalEvent->Command.Target ||
+			E->ID != u16(-1) || E->s_flags.test(M_SPAWN_OBJECT_ASPLAYER | M_SPAWN_OBJECT_PHANTOM)))
+		{
+			F_entity_Destroy(E);
+			return nullptr;
+		}
 		if (
 			!E->m_gameType.MatchType((u16)game->Type()) ||
 			!E->match_configuration() ||
@@ -3519,7 +3558,7 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpaw
 	}
 
 	// check if we can assign entity to some client
-	if (0 == CL)
+	if (!CL && !LocalEvent)
 	{
 		CL = (xrClientData*)SV_Client;
 	}
@@ -3534,15 +3573,14 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpaw
 		Phantom->ID = PerformIDgen(0xffff);
 		Phantom->ID_Phantom = Phantom->ID; // Self-linked to avoid phantom-breeding
 		Phantom->owner = nullptr;
-		entities.insert(std::make_pair(Phantom->ID, Phantom));
-
 		Phantom->s_flags.set(M_SPAWN_OBJECT_PHANTOM, true);
+		RegisterServerEntity(Phantom);
 
 		// Spawn entity
 		E->ID = PerformIDgen(E->ID);
 		E->ID_Phantom = Phantom->ID;
 		E->owner = CL;
-		entities.insert(std::make_pair(E->ID, E));
+		RegisterServerEntity(E);
 	}
 	else
 	{
@@ -3552,7 +3590,7 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpaw
 			E->ID = PerformIDgen(0xffff);
 			E->owner = CL; //		= SelectBestClientToMigrateTo	(E);
 			E->s_flags.set(M_SPAWN_OBJECT_PHANTOM, false);
-			entities.insert(std::make_pair(E->ID, E));
+			RegisterServerEntity(E);
 		}
 		else
 		{
@@ -3566,7 +3604,7 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpaw
 			}
 			E->ID = PerformIDgen(E->ID);
 			E->owner = CL;
-			entities.insert(std::make_pair(E->ID, E));
+			RegisterServerEntity(E);
 		}
 	}
 
@@ -3596,6 +3634,15 @@ CSE_Abstract* xrServer::Process_spawn(NET_Packet& P, ClientID sender, bool bSpaw
 	if (const auto* Stalker = smart_cast<const CSE_ALifeHumanStalker*>(E); Stalker && Stalker->PublishesArenaPose())
 	{
 		E->s_flags.set(M_SPAWN_UPDATE, true);
+	}
+
+	if (StandaloneMapWorker)
+	{
+		if (!tpExistedEntity)
+		{
+			game->OnPostCreate(E->ID);
+		}
+		return E;
 	}
 
 	// create packet and broadcast packet to everybody

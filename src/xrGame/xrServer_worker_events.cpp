@@ -1,0 +1,169 @@
+#include "StdAfx.h"
+#include "xrServer.h"
+#include "Level.h"
+#include "AnomalyZone.h"
+#include "xrServer_Objects_ALife_All.h"
+
+bool xrServer::QueueWorkerLocalEvent(const NET_Packet& Packet)
+{
+	if (!StandaloneMapWorker)
+	{
+		return false;
+	}
+
+	static_assert(NET_PacketSizeLimit == Multiplayer::WorkerLocalPacketLimit);
+	if (Packet.B.count >= NET_PacketSizeLimit)
+	{
+		Msg("! Invalid local gameplay packet size for the standalone map worker");
+		return true;
+	}
+
+	const auto Queued = [&] {
+		xrCriticalSectionGuard Guard(WorkerEventLock);
+		return WorkerEvents.Push({Packet.B.data, Packet.B.count});
+	}();
+	if (!Queued && Queued.error() == Multiplayer::WorkerLocalError::Malformed)
+	{
+		Msg("! Invalid local gameplay packet for the standalone map worker");
+	}
+	return true;
+}
+
+bool xrServer::DrainWorkerLocalEvents()
+{
+	auto Batch = [&] {
+		xrCriticalSectionGuard Guard(WorkerEventLock);
+		return WorkerEvents.TakeBatch();
+	}();
+	if (!Batch)
+	{
+		Msg("! Could not drain local gameplay events on the standalone map worker (reason=%u)", unsigned(Batch.error()));
+		return false;
+	}
+
+	for (const auto& Event : *Batch)
+	{
+		ApplyWorkerLocalEvent(Event);
+	}
+	return true;
+}
+
+void xrServer::RegisterServerEntity(CSE_Abstract* Entity)
+{
+	const bool Inserted = entities.emplace(Entity->ID, Entity).second;
+	if (Inserted && StandaloneMapWorker && !Entity->s_flags.is(M_SPAWN_OBJECT_PHANTOM) &&
+		!Entity->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+	{
+		xrCriticalSectionGuard Guard(WorkerEventLock);
+		WorkerEvents.Register(Entity->ID);
+	}
+}
+
+CSE_Abstract* xrServer::WorkerEventEntity(u16 Id, u64 Watermark)
+{
+	xrCriticalSectionGuard Guard(WorkerEventLock);
+	return WorkerEvents.IsCurrent(Id, Watermark) ? ID_to_entity(Id) : nullptr;
+}
+
+bool xrServer::UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child)
+{
+	if (Child.ID_Parent != Parent.ID ||
+		std::ranges::find(Parent.children, Child.ID) == Parent.children.end())
+	{
+		return false;
+	}
+
+	game->OnDetach(Parent.ID, Child.ID);
+	Child.ID_Parent = u16(-1);
+	std::erase(Parent.children, Child.ID);
+	return true;
+}
+
+void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
+{
+	using enum Multiplayer::WorkerLocalAction;
+	const auto& Command = Event.Command;
+	auto* Target = WorkerEventEntity(Command.Target, Event.RegistryWatermark);
+	if (!Target && (Command.Action != Spawn || Command.Target != u16(-1)))
+	{
+		return;
+	}
+
+	auto& Map = Level();
+	switch (Command.Action)
+	{
+	case Spawn:
+	{
+		NET_Packet Packet;
+		Packet.construct(Event.SpawnPacket.data(), static_cast<unsigned>(Event.SpawnPacket.size()));
+		u16 Message;
+		Packet.r_begin(Message);
+		if (!ProcessSpawnPacket(Packet, nullptr, false, nullptr, &Event))
+		{
+			Msg("! Standalone map worker rejected a local spawn request");
+		}
+		break;
+	}
+	case Take:
+	case ForcedTake:
+	{
+		auto* Item = WorkerEventEntity(Command.Item, Event.RegistryWatermark);
+		if (!Item || Item->ID_Parent != u16(-1) ||
+			std::ranges::find(Target->children, Item->ID) != Target->children.end())
+		{
+			break;
+		}
+
+		// Native holders enforce their inventory rules. The arena's OnTouch
+		// governs player pickups, and requires a participant for some items.
+		Target->children.push_back(Item->ID);
+		Item->ID_Parent = Target->ID;
+		if (!Map.AttachAuthoritativeObject(Item->ID, Target->ID))
+		{
+			Item->ID_Parent = u16(-1);
+			std::erase(Target->children, Item->ID);
+		}
+		break;
+	}
+	case Drop:
+	{
+		auto* Item = WorkerEventEntity(Command.Item, Event.RegistryWatermark);
+		auto* LiveItem = Item ? Map.Objects.net_Find(Item->ID) : nullptr;
+		auto* LiveParent = Map.Objects.net_Find(Target->ID);
+		if (Item && Item->ID_Parent == Target->ID && LiveItem && LiveParent && LiveItem->H_Parent() == LiveParent &&
+			std::ranges::find(Target->children, Item->ID) != Target->children.end() &&
+			Map.DetachAuthoritativeObject(Item->ID, Command.Value != 0))
+		{
+			UnlinkWorkerChild(*Target, *Item);
+		}
+		break;
+	}
+	case Destroy:
+		if (Target->ID_Parent != u16(-1))
+		{
+			auto* Parent = ID_to_entity(Target->ID_Parent);
+			if (!Parent || !UnlinkWorkerChild(*Parent, *Target))
+			{
+				break;
+			}
+		}
+		Perform_destroy(Target, net_flags(true, true));
+		break;
+	case ZoneState:
+	{
+		auto* Object = Map.Objects.net_Find(Target->ID);
+		auto* GameObject = Object ? Object->cast_game_object() : nullptr;
+		auto* Zone = GameObject ? GameObject->cast_anomaly_zone() : nullptr;
+		if (Zone && Command.Value < CAnomalyZone::eZoneStateMax)
+		{
+			NET_Packet Packet;
+			Packet.write_start();
+			Packet.w_u8(Command.Value);
+			Packet.read_start();
+			Zone->OnEvent(Packet, GE_ZONE_STATE_CHANGE);
+		}
+		break;
+	}
+	}
+}
+

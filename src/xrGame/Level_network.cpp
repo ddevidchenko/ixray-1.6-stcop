@@ -330,6 +330,14 @@ extern bool g_SV_Disable_Auth_Check;
 void CLevel::Send(NET_Packet& P, u32 dwFlags, u32 dwTimeout)
 {
 	if (IsDemoPlayStarted() || IsDemoPlayFinished()) return;
+	if (MapWorkerStartup)
+	{
+		if (Server)
+		{
+			Server->QueueWorkerLocalEvent(P);
+		}
+		return;
+	}
 	// optimize the case when server located in our memory
 
 	if (psNET_direct_connect)

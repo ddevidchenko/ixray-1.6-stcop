@@ -382,7 +382,7 @@ public:
 	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record);
 	[[nodiscard]] bool AttachAuthoritativeObject(u16 ChildId, u16 ParentId);
 	[[nodiscard]] bool RemoveAuthoritativeObject(u16 Id);
-	[[nodiscard]] bool DetachAuthoritativeObject(u16 Id);
+	[[nodiscard]] bool DetachAuthoritativeObject(u16 Id, bool Removing = false);
 
 	// Save/Load/State
 	void						SLS_Load				(const char* name);		// Game Load

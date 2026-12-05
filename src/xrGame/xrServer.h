@@ -7,6 +7,7 @@
 #include "secure_messaging.h"
 #include "xrServer_updates_compressor.h"
 #include "Multiplayer/AuthoritativeMap.h"
+#include "Multiplayer/WorkerLocalEvents.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -87,6 +88,15 @@ private:
 	void PublishClientUpdates();
 	bool StandaloneMapWorker = false;
 	xr_vector<u16> RetiredWorkerIds;
+	xrCriticalSection WorkerEventLock;
+	Multiplayer::WorkerLocalEvents WorkerEvents;
+	bool DrainWorkerLocalEvents();
+	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
+	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);
+	bool UnlinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
+	void RegisterServerEntity(CSE_Abstract* Entity);
+	CSE_Abstract* ProcessSpawnPacket(NET_Packet& Packet, xrClientData* Client, bool AttachToPlayer,
+		CSE_Abstract* Existing, const Multiplayer::WorkerLocalEvent* LocalEvent = nullptr);
 	bool ReconcileWorkerObjects(bool Unloading = false);
 	bool SeedWorkerProbe();
 	bool PrepareWorkerProbeTick();
@@ -290,6 +300,7 @@ public:
 	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
+	bool QueueWorkerLocalEvent(const NET_Packet& Packet);
 	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Disconnect			();
 	virtual void			Update				();

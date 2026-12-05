@@ -630,7 +630,7 @@ void						CSoundRender_Core::refresh_sources()
 	for (u32 sit=0; sit<s_sources.size(); sit++){
     	CSoundRender_Source* s = s_sources[sit];
     	s->unload		();
-		s->load			(*s->fname);
+		s->load			(*s->fname, bPresent);
     }
 }
 void CSoundRender_Core::set_environment_size	(CSound_environment* src_env, CSound_environment** dst_env)

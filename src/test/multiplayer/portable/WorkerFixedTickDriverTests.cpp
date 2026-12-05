@@ -1,5 +1,6 @@
 #include "../../../xrEngine/SchedulerUpdateClock.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
+#include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 
 #include <cstdio>
 #include <vector>
@@ -166,6 +167,95 @@ bool CheckExclusiveExecution()
 	return Passed;
 }
 
+bool CheckWeaponDecisionOwnership()
+{
+	using enum StalkerWeaponPlannerPass;
+	bool Passed = Expect("the worker owns both initial and already running NPC weapon plans in fixed ticks",
+		ResolveStalkerWeaponPlannerPass(true, false) == FixedTick &&
+		ResolveStalkerWeaponPlannerPass(true, true) == FixedTick);
+	Passed &= Expect("legacy initialization and running plans keep their distinct owners",
+		ResolveStalkerWeaponPlannerPass(false, false) == Scheduler &&
+		ResolveStalkerWeaponPlannerPass(false, true) == Frame);
+	Passed &= Expect("only a ready, living authority that is still in the world can plan worker weapon actions",
+		CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, true, false) &&
+		!CanDecideWorkerStalkerWeapons(StalkerRole::Replica, true, true, false) &&
+		!CanDecideWorkerStalkerWeapons(StalkerRole::Inactive, true, true, false) &&
+		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, false, true, false) &&
+		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, false, false) &&
+		!CanDecideWorkerStalkerWeapons(StalkerRole::Authority, true, true, true));
+	return Passed;
+}
+
+class WorkerDecisionsFixture
+{
+public:
+	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused = false)
+	{
+		return Driver.Advance(Now, Paused, [this](u64 Tick) {
+			Visits.push_back({Tick, 0});
+			return true;
+		}, [this](u64 Tick) {
+			return RunWorkerStalkerDecisions([&] {
+				Visits.push_back({Tick, 1});
+				ScheduledGoal = Tick;
+				return Tick != FailSchedulerAt;
+			}, [&] {
+				const auto Phase = Driver.Authority().ActiveTickPhase();
+				Ordered &= Phase == TickPhaseContext{TickPhase::Decisions, Tick} && ScheduledGoal == Tick;
+				Visits.push_back({Tick, 2});
+				WeaponGoal = ScheduledGoal;
+			});
+		}, [this](u64 Tick) {
+			PreparedGoals.push_back(WeaponGoal);
+			Visits.push_back({Tick, 3});
+			return true;
+		}, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [this](u64 Tick) {
+			Ordered &= Driver.CompletedTick() == Tick;
+			Visits.push_back({Tick, 4});
+		});
+	}
+
+	WorkerFixedTickDriver Driver{Start};
+	std::vector<TickVisit> Visits;
+	std::vector<u64> PreparedGoals;
+	u64 FailSchedulerAt = 0;
+	bool Ordered = true;
+
+private:
+	u64 ScheduledGoal = 0;
+	u64 WeaponGoal = 0;
+};
+
+bool CheckWorkerWeaponDecisions()
+{
+	WorkerDecisionsFixture Combined;
+	WorkerDecisionsFixture Partitioned;
+	const bool Idle = Combined.Advance(Start + 19ms).has_value() && Combined.Advance(Start + 1s, true).has_value() &&
+		Combined.Advance(Start + 2s).has_value() && Combined.Visits.empty();
+	const auto CatchUp = Combined.Advance(Start + 2060ms);
+	bool Stepped = true;
+	for (u64 Tick = 1; Tick <= 3; ++Tick)
+	{
+		Stepped &= Partitioned.Advance(Start + 20ms * Tick).has_value();
+	}
+	const std::vector<TickVisit> Expected{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4},
+		{2, 0}, {2, 1}, {2, 2}, {2, 3}, {2, 4}, {3, 0}, {3, 1}, {3, 2}, {3, 3}, {3, 4}};
+	return Expect("NPC weapon decisions run once after scheduling and before preparation, only on due ticks",
+		Idle && Stepped && CatchUp == FixedStepClock::Update{3, 3} && Combined.Ordered && Partitioned.Ordered &&
+		Combined.Visits == Expected && Partitioned.Visits == Expected && Combined.PreparedGoals == std::vector<u64>{1, 2, 3} &&
+		Partitioned.PreparedGoals == Combined.PreparedGoals);
+}
+
+bool CheckWeaponDecisionsAfterSchedulerFailure()
+{
+	WorkerDecisionsFixture Host;
+	Host.FailSchedulerAt = 2;
+	return Expect("scheduler failure prevents NPC decisions and publication for that tick",
+		!Host.Advance(Start + 60ms) && !Host.Driver.IsReady() && Host.Driver.CompletedTick() == 1 &&
+		!Host.Advance(Start + 80ms) &&
+		Host.Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {2, 0}, {2, 1}} &&
+		Host.PreparedGoals == std::vector<u64>{1});
+}
 }
 
 bool Run()
@@ -173,7 +263,10 @@ bool Run()
 	const bool Handoff = CheckSchedulerHandoff();
 	const bool Cadence = CheckWorkerCadence();
 	const bool Paused = CheckPauseAndFailure();
-	return CheckExclusiveExecution() && Paused && Handoff && Cadence;
+	const bool Ownership = CheckWeaponDecisionOwnership();
+	const bool Decisions = CheckWorkerWeaponDecisions();
+	const bool SchedulerFailure = CheckWeaponDecisionsAfterSchedulerFailure();
+	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && Decisions && SchedulerFailure;
 }
 }
 

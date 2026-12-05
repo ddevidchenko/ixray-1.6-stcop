@@ -826,6 +826,25 @@ void CAI_Stalker::net_Destroy()
 	xr_delete(m_boneHitProtection);
 }
 
+bool CAI_Stalker::WeaponPlannerInitialized() const
+{
+#if USE_OLD_OBJECT_PLANNER
+	return CObjectHandler::planner().initialized();
+#else
+	return m_planner->GoapPlanner.GetCurrentAction() != nullptr;
+#endif
+}
+
+void CAI_Stalker::DecideWorkerWeapons()
+{
+	if (Level().IsStandaloneMapWorker() &&
+		Multiplayer::CanDecideWorkerStalkerWeapons(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
+			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed()))
+	{
+		update_object_handler();
+	}
+}
+
 void CAI_Stalker::update_object_handler	()
 {
 	if (!g_Alive())
@@ -921,14 +940,11 @@ void CAI_Stalker::UpdateCL()
 			}
 		}
 
-		if (UpdateAuthoritativeState)
+		if (UpdateAuthoritativeState &&
+			Multiplayer::ResolveStalkerWeaponPlannerPass(Level().IsStandaloneMapWorker(), WeaponPlannerInitialized()) ==
+				Multiplayer::StalkerWeaponPlannerPass::Frame)
 		{
-#if USE_OLD_OBJECT_PLANNER
-			if (CObjectHandler::planner().initialized())
-#else
-			if (m_planner->GoapPlanner.GetCurrentAction())
-#endif
-				update_object_handler();
+			update_object_handler();
 		}
 
 
@@ -1028,10 +1044,13 @@ void CAI_Stalker::shedule_Update(u32 DT)
 	const bool Server = OnServer();
 	const bool HasAuthority = SinglePlayer ? Local() : Multiplayer::ResolveStalkerRole(Server, Local()) == Multiplayer::StalkerRole::Authority;
 #if USE_OLD_OBJECT_PLANNER
-	if ((SinglePlayer || HasAuthority) && !CObjectHandler::planner().initialized())
+	const bool CanInitializePlanner = SinglePlayer || HasAuthority;
 #else
-	if ((SinglePlayer ? Server : HasAuthority) && !m_planner->GoapPlanner.GetCurrentAction())
+	const bool CanInitializePlanner = SinglePlayer ? Server : HasAuthority;
 #endif
+	if (CanInitializePlanner &&
+		Multiplayer::ResolveStalkerWeaponPlannerPass(Level().IsStandaloneMapWorker(), WeaponPlannerInitialized()) ==
+			Multiplayer::StalkerWeaponPlannerPass::Scheduler)
 	{
 		update_object_handler();
 	}

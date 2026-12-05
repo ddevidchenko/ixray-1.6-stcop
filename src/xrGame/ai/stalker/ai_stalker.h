@@ -254,6 +254,7 @@ public:
 
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
+	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);
 	virtual void						Die									(CObject* who);
@@ -503,6 +504,7 @@ private:
 	virtual bool						natural_detector				() const {return false;}
 	virtual bool						use_center_to_aim				() const;
 			void						process_enemies					();
+	[[nodiscard]] bool WeaponPlannerInitialized() const;
 
 private:
 	bool								m_group_behaviour;

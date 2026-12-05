@@ -12,6 +12,7 @@
 #endif
 #include "HUDManager.h"
 #include "xrServer.h"
+#include "Multiplayer/StalkerAuthority.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
 #include "NET_Queue.h"
 #include "game_cl_base.h"
@@ -640,7 +641,11 @@ bool CLevel::AdvanceWorkerFrame()
 	}
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
 		[this](u64) { return Server->ApplyWorkerBoundary(); },
-		[](u64) { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
+		[this](u64) {
+			return Multiplayer::RunWorkerStalkerDecisions(
+				[] { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
+				[this] { Server->DecideWorkerStalkerWeapons(); });
+		},
 		[this](u64) { Server->PrepareWorkerMovement(); return true; },
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },
 		[this](u64 Tick) { Server->CaptureWorkerPoses(Tick); return true; },

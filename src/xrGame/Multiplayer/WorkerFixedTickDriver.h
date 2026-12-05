@@ -28,9 +28,9 @@ public:
 	[[nodiscard]] u64 CompletedTick() const noexcept { return Map.CompletedFixedTick(); }
 	[[nodiscard]] const AuthoritativeMap& Authority() const noexcept { return Map; }
 
-	template <class Boundary, class Schedule, class Prepare, class Physics, class Capture, class Weapons, class Resolve, class Publish>
+	template <class Boundary, class Decisions, class Prepare, class Physics, class Capture, class Weapons, class Resolve, class Publish>
 	[[nodiscard]] std::optional<FixedStepClock::Update> Advance(TimePoint Now, bool Paused, Boundary ApplyBoundary,
-		Schedule ScheduleTick, Prepare PrepareMovement, Physics PhysicsStep, Capture CapturePoses, Weapons RunWeapons,
+		Decisions RunDecisions, Prepare PrepareMovement, Physics PhysicsStep, Capture CapturePoses, Weapons RunWeapons,
 		Resolve ResolveTick, Publish PublishTick) noexcept
 	{
 		if (Now < LastUpdate || !IsReady())
@@ -60,7 +60,7 @@ public:
 				// A worker boundary may already have applied part of a world batch.
 				Map.Stop();
 				return false;
-			case TickPhase::Decisions: return ScheduleTick(Phase.Tick);
+			case TickPhase::Decisions: return RunDecisions(Phase.Tick);
 			case TickPhase::Prepare: return PrepareMovement(Phase.Tick);
 			case TickPhase::Physics: return PhysicsStep(Phase.Tick, Phase.PhysicsSubstep);
 			case TickPhase::PoseHistory: return CapturePoses(Phase.Tick);

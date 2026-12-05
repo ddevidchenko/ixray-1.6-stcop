@@ -17,4 +17,32 @@ enum class StalkerRole
 	}
 	return Server ? StalkerRole::Authority : StalkerRole::Replica;
 }
+
+enum class StalkerWeaponPlannerPass { Frame, Scheduler, FixedTick };
+
+[[nodiscard]] constexpr StalkerWeaponPlannerPass ResolveStalkerWeaponPlannerPass(bool StandaloneWorker, bool HasAction) noexcept
+{
+	if (StandaloneWorker)
+	{
+		return StalkerWeaponPlannerPass::FixedTick;
+	}
+	return HasAction ? StalkerWeaponPlannerPass::Frame : StalkerWeaponPlannerPass::Scheduler;
 }
+
+[[nodiscard]] constexpr bool CanDecideWorkerStalkerWeapons(StalkerRole Role, bool Ready, bool Alive, bool Retiring) noexcept
+{
+	return Role == StalkerRole::Authority && Ready && Alive && !Retiring;
+}
+
+template <class Schedule, class Decide>
+[[nodiscard]] bool RunWorkerStalkerDecisions(Schedule RunScheduler, Decide DecideWeapons)
+{
+	if (!RunScheduler())
+	{
+		return false;
+	}
+	DecideWeapons();
+	return true;
+}
+}
+

@@ -442,6 +442,7 @@ public:
 	[[nodiscard]] bool TickAuthoritativeMap();
 	[[nodiscard]] bool PrepareWorkerFrame(u64 CompletedTick);
 	[[nodiscard]] bool ApplyWorkerBoundary();
+	void DecideWorkerStalkerWeapons();
 	void PrepareWorkerMovement() noexcept;
 	void CaptureWorkerPoses(u64 Tick) noexcept;
 	void RunWorkerWeapons() noexcept;

@@ -4,6 +4,9 @@
 #include "InventoryBox.h"
 #include "Multiplayer/WorkerObjectPlan.h"
 #include "xrServer_Objects_ALife_All.h"
+#include "ai/stalker/ai_stalker.h"
+
+#include <algorithm>
 
 bool xrServer::ReconcileWorkerObjects(bool Unloading)
 {
@@ -77,6 +80,37 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 		}
 	}
 	return true;
+}
+
+void xrServer::DecideWorkerStalkerWeapons()
+{
+	auto& Objects = Level().Objects;
+	xr_vector<Multiplayer::WorkerCombatant> Stalkers;
+	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+	{
+		auto* Stalker = Objects.o_get_by_iterator(Index)->cast_stalker();
+		if (Stalker && Stalker->g_Alive())
+		{
+			if (const auto Life = WorkerCombatantAt(Stalker->ID(), u64(-1)))
+			{
+				Stalkers.push_back(*Life);
+			}
+		}
+	}
+
+	// A planner action can change the object list. Resolve each candidate again before use.
+	std::ranges::sort(Stalkers, {}, &Multiplayer::WorkerCombatant::Id);
+	for (const auto& Life : Stalkers)
+	{
+		if (WorkerCombatantAt(Life.Id, u64(-1)) == Life)
+		{
+			auto* Object = Objects.net_Find(Life.Id);
+			if (auto* Stalker = Object ? Object->cast_stalker() : nullptr)
+			{
+				Stalker->DecideWorkerWeapons();
+			}
+		}
+	}
 }
 
 bool xrServer::SeedWorkerProbe()

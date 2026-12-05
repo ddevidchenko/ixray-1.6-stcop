@@ -182,7 +182,9 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 native worker map rules wired to fixed ticks.** After the queued world batch reconciles in `Boundary`, each due tick runs delayed game events, game-rule updates, and due respawns. Direct rule changes reconcile before scheduling and physics. World events enqueued by the rules wait for the next boundary. Rule deadlines use the existing engine clocks. The portable tests cover catch-up, pauses, rule output ordering, and failures before publication. [Worker boundary](../../src/xrGame/xrServer_worker_events.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerLocalEventTests.cpp)
 
-Autonomous NPC weapon decisions still run through the frame path. The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
+**COOP-004 autonomous worker stalker weapon decisions wired to fixed ticks.** In `Decisions`, each due tick runs the scheduler before the stalker weapon planner. The worker starts and advances plans for eligible local stalkers from their current goals, in object ID order. The planner uses the existing inventory commands and game clock. NPC cartridge execution still advances through the weapon’s frame update. [Decisions hookup](../../src/xrGame/Level.cpp) [Stalker planner](../../src/xrGame/ai/stalker/ai_stalker.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
+The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization
 

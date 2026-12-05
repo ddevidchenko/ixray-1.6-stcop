@@ -5,6 +5,7 @@
 #include "level_graph.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
+#include "../xrPhysics/phvalide.h"
 
 #include <algorithm>
 
@@ -24,13 +25,37 @@ Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 
 bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept
 {
-	const auto* Grid = ai().get_level_graph();
-	const u32 Node = Command.Arrival ? Command.Arrival - 1 : 0;
-	if (!Grid || !Grid->valid_vertex_id(Node) || !Multiplayer::DecodeSurvivorSnapshot(Payload) ||
+	const auto Snapshot = Multiplayer::DecodeSurvivorSnapshot(Payload);
+	if (!Snapshot ||
 		std::ranges::find(Residents, Command.Subject, &Resident::Subject) != Residents.end() ||
 		!pSettings->line_exist("mp_actor", "class"))
 	{
 		return false;
+	}
+
+	Fvector Position;
+	SRotation Orientation;
+	// A committed destination uses its arrival even if the snapshot came from another map.
+	if (!Command.Arrival && Snapshot->Pose)
+	{
+		const auto& Pose = *Snapshot->Pose;
+		Position.set(Pose.X, Pose.Y, Pose.Z);
+		Orientation = SRotation(Pose.Yaw, Pose.Pitch, Pose.Roll);
+		if (!_valid(Position) || !valid_pos(Position))
+		{
+			return false;
+		}
+	}
+	else
+	{
+		const auto* Grid = ai().get_level_graph();
+		const u32 Node = Command.Arrival ? Command.Arrival - 1 : 0;
+		if (!Grid || !Grid->valid_vertex_id(Node))
+		{
+			return false;
+		}
+		Position = Grid->vertex_position(Node);
+		Position.y += .25f;
 	}
 
 	auto* Record = Server.entity_Create("mp_actor");
@@ -45,8 +70,9 @@ bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& 
 	}
 
 	Actor->m_gameType.m_GameType.assign(static_cast<u16>(Server.game->Type()));
-	Actor->o_Position = Grid->vertex_position(Node);
-	Actor->o_Position.y += .25f;
+	Actor->o_Position = Position;
+	Actor->o_Angle.set(0.f, Orientation.yaw, 0.f);
+	Actor->o_torso = Orientation;
 	Actor->set_health(1.f);
 	if (!Server.RegisterWorkerActor(*Actor))
 	{

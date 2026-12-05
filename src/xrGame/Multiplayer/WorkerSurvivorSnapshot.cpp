@@ -12,7 +12,10 @@ namespace
 {
 constexpr std::array<u8, 4> Signature{'C', 'S', 'S', 'N'};
 constexpr u8 MaxSectionLength = 63;
-constexpr std::size_t HeaderSize = 17;
+constexpr u16 LegacyVersion = 1;
+constexpr std::size_t LegacyHeaderSize = 17;
+constexpr std::size_t HeaderSize = LegacyHeaderSize + 1;
+constexpr std::size_t PoseSize = 6 * sizeof(u32);
 constexpr std::size_t MaxItemSize = 1 + MaxSectionLength + 4 + 3 + 10;
 
 enum class ItemTag : u8 { Plain, AmmoBox, Consumable, Weapon };
@@ -46,6 +49,17 @@ public:
 		return true;
 	}
 
+	bool Read(float& Number)
+	{
+		u32 Bits;
+		if (!Read(Bits))
+		{
+			return false;
+		}
+		Number = std::bit_cast<float>(Bits);
+		return true;
+	}
+
 	bool Empty() const { return Remaining.empty(); }
 
 private:
@@ -60,10 +74,21 @@ void Write(SurvivorSnapshotBytes& Bytes, Value Number)
 	Wire::Detail::WriteLittleEndian<Value>(xr_span(Bytes).last<sizeof(Value)>(), Number);
 }
 
+void Write(SurvivorSnapshotBytes& Bytes, float Number)
+{
+	Write(Bytes, std::bit_cast<u32>(Number));
+}
+
 bool ValidSnapshot(const SurvivorSnapshot& Snapshot)
 {
 	if (!std::isfinite(Snapshot.Health) || Snapshot.Health <= 0.f ||
 		Snapshot.Items.size() > SurvivorSnapshotMaxItems || Snapshot.ActiveSlot > SurvivorSnapshotMaxSlot)
+	{
+		return false;
+	}
+	if (const auto& Pose = Snapshot.Pose; Pose &&
+		(!std::isfinite(Pose->X) || !std::isfinite(Pose->Y) || !std::isfinite(Pose->Z) ||
+			!std::isfinite(Pose->Yaw) || !std::isfinite(Pose->Pitch) || !std::isfinite(Pose->Roll)))
 	{
 		return false;
 	}
@@ -172,18 +197,28 @@ std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapsh
 	}
 
 	SurvivorSnapshotBytes Bytes;
-	Bytes.reserve(HeaderSize + Snapshot.Items.size() * MaxItemSize);
+	Bytes.reserve(HeaderSize + (Snapshot.Pose ? PoseSize : 0) + Snapshot.Items.size() * MaxItemSize);
 	Bytes.insert(Bytes.end(), Signature.begin(), Signature.end());
 	Write(Bytes, SurvivorSnapshotVersion);
 	Write(Bytes, static_cast<u16>(Snapshot.Items.size()));
-	Write(Bytes, std::bit_cast<u32>(Snapshot.Health));
+	Write(Bytes, Snapshot.Health);
 	Write(Bytes, Snapshot.Money);
 	Write(Bytes, Snapshot.ActiveSlot);
+	Write(Bytes, static_cast<u8>(Snapshot.Pose.has_value()));
+	if (const auto& Pose = Snapshot.Pose)
+	{
+		Write(Bytes, Pose->X);
+		Write(Bytes, Pose->Y);
+		Write(Bytes, Pose->Z);
+		Write(Bytes, Pose->Yaw);
+		Write(Bytes, Pose->Pitch);
+		Write(Bytes, Pose->Roll);
+	}
 	for (const auto& Item : Snapshot.Items)
 	{
 		Write(Bytes, static_cast<u8>(Item.Section.size()));
 		Bytes.insert(Bytes.end(), Item.Section.begin(), Item.Section.end());
-		Write(Bytes, std::bit_cast<u32>(Item.Condition));
+		Write(Bytes, Item.Condition);
 		Write(Bytes, static_cast<u8>(Item.Place));
 		Write(Bytes, Item.Slot);
 		WriteItemState(Bytes, Item.State);
@@ -193,7 +228,7 @@ std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapsh
 
 std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes)
 {
-	if (Bytes.size() < HeaderSize || Bytes.size() > HeaderSize + SurvivorSnapshotMaxItems * MaxItemSize ||
+	if (Bytes.size() < LegacyHeaderSize || Bytes.size() > HeaderSize + PoseSize + SurvivorSnapshotMaxItems * MaxItemSize ||
 		!std::ranges::equal(Bytes.first(Signature.size()), Signature))
 	{
 		return std::nullopt;
@@ -203,25 +238,38 @@ std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes)
 	SurvivorSnapshot Snapshot;
 	u16 Version;
 	u16 Count;
-	u32 Health;
-	if (!Reader.Read(Version) || Version != SurvivorSnapshotVersion ||
+	if (!Reader.Read(Version) || (Version != LegacyVersion && Version != SurvivorSnapshotVersion) ||
 		!Reader.Read(Count) || Count > SurvivorSnapshotMaxItems ||
-		!Reader.Read(Health) || !Reader.Read(Snapshot.Money) || !Reader.Read(Snapshot.ActiveSlot))
+		!Reader.Read(Snapshot.Health) || !Reader.Read(Snapshot.Money) || !Reader.Read(Snapshot.ActiveSlot))
 	{
 		return std::nullopt;
 	}
-	Snapshot.Health = std::bit_cast<float>(Health);
+	if (Version == SurvivorSnapshotVersion)
+	{
+		u8 Present;
+		if (!Reader.Read(Present) || Present > 1)
+		{
+			return std::nullopt;
+		}
+		if (Present)
+		{
+			auto& Pose = Snapshot.Pose.emplace();
+			if (!Reader.Read(Pose.X) || !Reader.Read(Pose.Y) || !Reader.Read(Pose.Z) ||
+				!Reader.Read(Pose.Yaw) || !Reader.Read(Pose.Pitch) || !Reader.Read(Pose.Roll))
+			{
+				return std::nullopt;
+			}
+		}
+	}
 	Snapshot.Items.resize(Count);
 	for (auto& Item : Snapshot.Items)
 	{
-		u32 Condition;
 		u8 Place;
-		if (!Reader.ReadSection(Item.Section) || !Reader.Read(Condition) || !Reader.Read(Place) ||
+		if (!Reader.ReadSection(Item.Section) || !Reader.Read(Item.Condition) || !Reader.Read(Place) ||
 			!Reader.Read(Item.Slot) || !ReadItemState(Reader, Item.State))
 		{
 			return std::nullopt;
 		}
-		Item.Condition = std::bit_cast<float>(Condition);
 		Item.Place = static_cast<SurvivorItemPlace>(Place);
 	}
 	if (!Reader.Empty() || !ValidSnapshot(Snapshot))

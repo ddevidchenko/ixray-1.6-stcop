@@ -613,15 +613,21 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	r_model_yaw				= E->o_torso.yaw;
 	r_torso.yaw				= E->o_torso.yaw;
 	r_torso.pitch			= E->o_torso.pitch;
-	r_torso.roll			= 0.0f;//E->o_Angle.z;
+	const bool WorkerOwned = IsWorkerOwned();
+	r_torso.roll				= WorkerOwned ? E->o_torso.roll : 0.f;
+	if (WorkerOwned)
+	{
+		r_model_yaw_dest = r_model_yaw;
+		r_torso_tgt_roll = r_torso.roll;
+	}
 
 	unaffected_r_torso.yaw	= r_torso.yaw;
 	unaffected_r_torso.pitch= r_torso.pitch;
 	unaffected_r_torso.roll	= r_torso.roll;
 
 	cam_Active()->Set(-E->o_torso.yaw,
-		(cam_active != eacFirstEye) ? E->o_torso.pitch : cameras[eacFirstEye]->pitch,
-		0); // E->o_Angle.z);
+		(WorkerOwned || cam_active != eacFirstEye) ? E->o_torso.pitch : cameras[eacFirstEye]->pitch,
+		r_torso.roll);
 
 	// *** movement state - respawn
 	//mstate_wishful			= 0;

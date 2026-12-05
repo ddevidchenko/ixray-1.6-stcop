@@ -291,7 +291,8 @@ bool CheckAbortAfterFenceRequested()
 		}
 		const auto Resume = Run.Host.NextCommand();
 		Passed &= Expect("abort after fencing grants a fresh generation to the source with the frozen snapshot", Resume &&
-			Resume->Lease.Worker == Cordon && Resume->Lease.Generation > InitialLease.Generation && Resume->Snapshot == RetainedSnapshot &&
+			Resume->Lease.Worker == Cordon && Resume->Lease.Generation > InitialLease.Generation &&
+			Resume->Snapshot == RetainedSnapshot && Resume->Arrival == 0 &&
 			Run.Send(WorkerOperation::Activate, Run.Source) && Run.Source.CanSimulate(Resume->Lease) && !Run.Source.CanSimulate(InitialLease));
 	}
 	return Passed;

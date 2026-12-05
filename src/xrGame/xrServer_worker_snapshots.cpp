@@ -263,8 +263,11 @@ std::optional<Multiplayer::SurvivorSnapshotBytes> xrServer::CaptureWorkerSurvivo
 		return std::nullopt;
 	}
 
+	const auto& Position = Body->Position();
+	const auto Orientation = Body->Orientation();
 	SurvivorSnapshot Snapshot{.Health = Body->GetfHealth(), .Money = Body->get_money(),
-		.ActiveSlot = static_cast<u8>(Inventory.GetActiveSlot())};
+		.ActiveSlot = static_cast<u8>(Inventory.GetActiveSlot()),
+		.Pose = SurvivorPose{Position.x, Position.y, Position.z, Orientation.yaw, Orientation.pitch, Orientation.roll}};
 	Snapshot.Items.reserve(Inventory.m_all.size());
 	for (auto* Item : Inventory.m_all)
 	{

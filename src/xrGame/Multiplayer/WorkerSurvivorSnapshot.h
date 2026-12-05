@@ -10,7 +10,7 @@
 
 namespace Multiplayer
 {
-inline constexpr u16 SurvivorSnapshotVersion = 1;
+inline constexpr u16 SurvivorSnapshotVersion = 2;
 inline constexpr u16 SurvivorSnapshotMaxItems = 512;
 inline constexpr u8 SurvivorSnapshotMaxSlot = 63;
 
@@ -74,7 +74,8 @@ struct SurvivorSnapshot
 };
 
 using SurvivorSnapshotBytes = std::vector<u8>;
-// CSSN v1 uses fixed little-endian fields and a length-prefixed item list.
+// CSSN v2 adds an optional map-local position and rotation in radians.
+// V1 snapshots decode with no saved pose.
 [[nodiscard]] std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapshot& Snapshot);
 [[nodiscard]] std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes);
 }

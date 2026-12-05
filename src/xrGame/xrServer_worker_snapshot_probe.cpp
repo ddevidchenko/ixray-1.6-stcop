@@ -118,6 +118,8 @@ bool xrServer::TickWorkerSnapshotProbe()
 		}
 		// The condition scheduler can advance health between these two captures.
 		Actual->Health = Expected->Health;
+		// This probe restores into an actor at its own position.
+		Actual->Pose = Expected->Pose;
 		if (*Actual != *Expected)
 		{
 			return false;
@@ -145,9 +147,15 @@ bool xrServer::TickWorkerSnapshotProbe()
 		}
 
 		auto Invalid = Probe.Bytes;
-		Invalid[4] = 2; // An unsupported snapshot version.
+		Invalid[4] = static_cast<u8>(SurvivorSnapshotVersion + 1);
 		const float Health = Target->GetfHealth();
 		const u32 Money = Target->get_money();
+		const auto BeforeBytes = CaptureWorkerSurvivor(*TargetLife);
+		const auto Before = BeforeBytes ? DecodeSurvivorSnapshot(*BeforeBytes) : std::nullopt;
+		if (!Before || !Before->Pose)
+		{
+			return false;
+		}
 		const u32 RegistryCount = GetEntitiesNum();
 		const u32 LiveCount = Map.Objects.o_count();
 		const auto RejectedWithoutMutation = [&](xr_span<const u8> Payload) {
@@ -181,8 +189,19 @@ bool xrServer::TickWorkerSnapshotProbe()
 		auto* TargetRecord = smart_cast<CSE_ALifeCreatureActor*>(ID_to_entity(TargetLife->Id));
 		if (!TargetRecord || !RestoreWorkerSurvivor(*TargetLife, Probe.Bytes) ||
 			TargetRecord->get_health() != Target->GetfHealth() || TargetRecord->m_dwMoney != Target->get_money() ||
-			CaptureWorkerSurvivor(*TargetLife) != Probe.Bytes ||
 			RestoreWorkerSurvivor(*TargetLife, Probe.Bytes))
+		{
+			return false;
+		}
+		const auto Current = CaptureWorkerSurvivor(*TargetLife);
+		auto Expected = DecodeSurvivorSnapshot(Probe.Bytes);
+		const auto Actual = Current ? DecodeSurvivorSnapshot(*Current) : std::nullopt;
+		if (!Expected || !Actual)
+		{
+			return false;
+		}
+		Expected->Pose = Before->Pose;
+		if (*Expected != *Actual)
 		{
 			return false;
 		}

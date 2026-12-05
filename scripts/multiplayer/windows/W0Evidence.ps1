@@ -99,6 +99,12 @@ function Get-W0WorkerStalkerOutcome {
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker stalkers: ' @('armed', 'hit', 'death') -AllowGaps
 }
 
+function Get-W0WorkerActorOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker actors: ' @(
+        'registered', 'spawned', 'ticked', 'firsthit', 'secondhit', 'removed', 'continued', 'cleared') -AllowGaps
+}
+
 function Get-W0WorkerLocalEventsOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 local events: ' @('queued', 'spawned', 'dropped', 'taken', 'destroyed')

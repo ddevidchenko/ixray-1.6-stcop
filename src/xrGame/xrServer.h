@@ -13,6 +13,7 @@
 #include "FreeMP/ScriptEvents.h"
 
 class CSE_Abstract;
+class CSE_ALifeCreatureActor;
 const u32 NET_Latency = 50; // time in (ms)
 
 // t-defs
@@ -112,6 +113,8 @@ private:
 	bool SeedWorkerCombatProbe(bool Autonomous);
 	bool TickWorkerCombatProbe();
 	bool TickWorkerStalkerProbe();
+	bool SeedWorkerActorProbe();
+	bool TickWorkerActorProbe();
 	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
 	void TraceWorkerStalkerProbe(const char* Phase);
 	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
@@ -140,6 +143,16 @@ private:
 		u32 Tick = 0;
 		StalkerProbeObservation Stalkers[2];
 	} WorkerStalkerProbe;
+
+	enum class ActorProbePhase { Inactive, Registered, Spawned, Ticked, FirstHit, SecondHit, Removed, Surviving, Continued, Complete };
+	struct
+	{
+		ActorProbePhase Phase = ActorProbePhase::Inactive;
+		u16 Bodies[2]{u16(-1), u16(-1)};
+		Multiplayer::WorkerCombatant Lives[2]{};
+		float Health[2]{};
+		u32 Tick = 0;
+	} WorkerActorProbe;
 
 	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, EventSpawn, EventDrop, EventTake, EventDestroy, Complete };
 	struct
@@ -338,6 +351,9 @@ public:
 	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
+	// On success the worker registry takes ownership of the supplied actor record.
+	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);
+	[[nodiscard]] bool RemoveWorkerActor(Multiplayer::WorkerCombatant Actor);
 	bool QueueWorkerLocalEvent(const NET_Packet& Packet);
 	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Disconnect			();

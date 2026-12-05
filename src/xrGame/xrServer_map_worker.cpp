@@ -81,6 +81,10 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (strstr(Core.Params, "-coop_map_worker_actor_probe"))
+	{
+		return SeedWorkerActorProbe();
+	}
 	if (strstr(Core.Params, "-coop_map_worker_stalker_probe"))
 	{
 		return SeedWorkerCombatProbe(true);
@@ -162,6 +166,10 @@ bool xrServer::PrepareWorkerProbeTick()
 
 bool xrServer::TickWorkerProbe()
 {
+	if (WorkerActorProbe.Phase != ActorProbePhase::Inactive)
+	{
+		return TickWorkerActorProbe();
+	}
 	if (WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
 	{
 		return TickWorkerStalkerProbe();

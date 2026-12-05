@@ -1,4 +1,5 @@
 #include "../../../xrGame/Multiplayer/WorkerObjectPlan.h"
+#include "../../../xrGame/Multiplayer/WorkerObjectRole.h"
 
 #include <array>
 #include <cstdio>
@@ -66,12 +67,30 @@ bool CheckReuseAndValidation()
 	}
 	return Passed;
 }
+
+bool CheckActorRoles()
+{
+	using enum WorkerObjectRole;
+	bool Passed = Expect("only the worker's explicit registration can project an actor",
+		ResolveWorkerObjectRole({.Player = true, .Actor = true, .WorkerOwned = true}) == Survivor &&
+		ResolveWorkerObjectRole({.Actor = true, .WorkerOwned = true}) == Survivor &&
+		ResolveWorkerObjectRole({.Player = true, .Actor = true}) == Ignored &&
+		ResolveWorkerObjectRole({.Actor = true}) == Ignored);
+	Passed &= Expect("phantoms and inconsistent ownership cannot create a survivor",
+		ResolveWorkerObjectRole({.Phantom = true, .Player = true, .Actor = true, .WorkerOwned = true}) == Ignored &&
+		ResolveWorkerObjectRole({.WorkerOwned = true}) == Ignored);
+	Passed &= Expect("ordinary worker objects and client-owned records retain their projection rules",
+		ResolveWorkerObjectRole({}) == Object && ResolveWorkerObjectRole({.Player = true}) == Ignored &&
+		ResolveWorkerObjectRole({.Phantom = true}) == Ignored);
+	return Passed;
+}
 }
 
 bool Run()
 {
 	const bool Ordering = CheckOrdering();
-	if (CheckReuseAndValidation() && Ordering)
+	const bool Roles = CheckActorRoles();
+	if (CheckReuseAndValidation() && Ordering && Roles)
 	{
 		std::puts("Worker object registry checks passed");
 		return true;

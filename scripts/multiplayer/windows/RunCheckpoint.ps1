@@ -13,7 +13,7 @@ param(
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
     [string] $RuntimeCase = 'Join',
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',
@@ -48,7 +48,7 @@ if ($ImportMode -ne [bool] $AnomalyRoot) {
 if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
     throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
 }
-if ($RuntimeCase -in @('StalkerGameplay', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat') -and $Mode -ne 'BaselineRuntime') {
+if ($RuntimeCase -in @('StalkerGameplay', 'MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors') -and $Mode -ne 'BaselineRuntime') {
     throw "-RuntimeCase $RuntimeCase requires -Mode BaselineRuntime."
 }
 if (($NavigationFault -ne 'None' -or $Shipping) -and ($Mode -ne 'BaselineRuntime' -or $RuntimeCase -ne 'StalkerNavigation')) {

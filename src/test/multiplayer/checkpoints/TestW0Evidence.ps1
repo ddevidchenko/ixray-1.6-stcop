@@ -147,6 +147,23 @@ Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('clients=0', 
 Assert-Result ((Get-W0WorkerStalkerOutcome $StalkerCombat 'mp_other') -ceq 'invalid') 'Evidence must come from the requested map.'
 Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerCombat`nCOOP-003 native worker: map=mp_atp phase=failed" 'mp_atp') -ceq 'failed') 'A worker failure cannot be hidden behind completed evidence.'
 
+$ActorPrefix = 'COOP-003 worker actors: map=mp_atp'
+$ActorRegistered = "$ActorPrefix phase=registered tick=1 clients=0"
+$Actors = @($ActorRegistered, "$ActorPrefix phase=spawned tick=2 clients=0", "$ActorPrefix phase=ticked tick=50 clients=0",
+    "$ActorPrefix phase=firsthit tick=51 clients=0", "$ActorPrefix phase=secondhit tick=52 clients=0",
+    "$ActorPrefix phase=removed tick=53 clients=0", "$ActorPrefix phase=continued tick=100 clients=0",
+    "$ActorPrefix phase=cleared tick=101 clients=0")
+$ActorLog = $Actors -join "`r`n"
+Assert-Result ((Get-W0WorkerActorOutcome $ActorLog 'mp_atp') -ceq 'ready') 'Both actors must spawn, tick, receive isolated hits and be removed.'
+Assert-Result ((Get-W0WorkerActorOutcome ($Actors[0..6] -join "`n") 'mp_atp') -ceq 'pending') 'Removing one actor does not complete the checkpoint.'
+Assert-Result ((Get-W0WorkerActorOutcome "$ActorRegistered`n$ActorPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'missing') 'Registered records that never spawn reproduce the actor regression.'
+Assert-Result ((Get-W0WorkerActorOutcome "$ActorPrefix phase=missing tick=2 clients=0" 'mp_atp') -ceq 'invalid') 'Missing projection requires proven registration.'
+Assert-Result ((Get-W0WorkerActorOutcome ($ActorLog.Replace('phase=ticked', 'phase=firsthit')) 'mp_atp') -ceq 'invalid') 'Both actors must tick before their hits.'
+Assert-Result ((Get-W0WorkerActorOutcome ($ActorLog.Replace('tick=101', 'tick=100')) 'mp_atp') -ceq 'invalid') 'Final removal is observed on a later tick.'
+Assert-Result ((Get-W0WorkerActorOutcome ($ActorLog.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'A tick with admitted clients cannot prove server-owned actors.'
+Assert-Result ((Get-W0WorkerActorOutcome "$ActorLog`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No internal client may participate in this checkpoint.'
+Assert-Result ((Get-W0WorkerActorOutcome $ActorLog 'mp_other') -ceq 'invalid') 'The requested map must own both actors.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

@@ -30,7 +30,7 @@ bool CheckEncoding()
 {
 	const Frame Bytes = EncodeCommand(Prepare);
 	bool Passed = Expect("command has a version, kind, operation and little-endian world identity", Bytes[0] == 'C' && Bytes[1] == 'M' &&
-		Bytes[2] == 'W' && Bytes[3] == 1 && Bytes[4] == 1 && Bytes[5] == 1 && Bytes[8] == 8 && Bytes[15] == 1);
+		Bytes[2] == 'W' && Bytes[3] == 2 && Bytes[4] == 1 && Bytes[5] == 1 && Bytes[8] == 8 && Bytes[15] == 1);
 	Passed &= Expect("all command identities and the arrival survive encoding", DecodeCommand(Bytes) == Prepare && !DecodeReply(Bytes));
 	const WorkerCommand Fence{Survivor, 17, WorkerOperation::Fence, {Cordon, 11}, 0, 0};
 	const auto Reply = DecodeReply(EncodeReply({Fence, true, 0x123456789abc}));
@@ -316,6 +316,25 @@ bool CheckSnapshotPayloads()
 	WorkerEndpoint Missing(Swamps);
 	Passed &= Expect("a real survivor cannot activate from a reference alone",
 		Send(Missing, Grant, {}) == WorkerPoll::Failed && Backend.Restores == 2);
+	SnapshotBackend Empty;
+	WorkerEndpoint WrongLease(Swamps);
+	const auto WrongFence = [&](WorkerCommand Command) {
+		const auto Packet = EncodeCommand(Command);
+		return WrongLease.Poll(83, [&](xr_span<u8> Output) {
+			std::ranges::copy(Packet, Output.begin());
+			return PipeRead{PipeStatus::Data, Packet.size()};
+		}, Write, Empty);
+	};
+	Passed &= Expect("a fence without a matching active lease never reaches live capture",
+		WrongFence(Fence) == WorkerPoll::Failed && Empty.Captures == 0);
+
+	MapTransfer Host(Survivor, Lease, Grant.Snapshot);
+	const auto Active = Host.NextCommand();
+	bool Ready = Active && Host.AcceptReply({*Active, true, 0}) && Host.Begin(Fence.Transfer, Cordon, 1);
+	const auto PrepareDestination = Host.NextCommand();
+	Ready = Ready && PrepareDestination && Host.AcceptReply({*PrepareDestination, true, 0});
+	Passed &= Expect("the coordinator cannot accept a fence header on its own while snapshot bytes are in flight",
+		Ready && !ReceiveReply(Host, Swamps, EncodeReply({Fence, true, 92}, 1)) && Host.NextCommand() == Fence);
 	return Passed;
 }
 }

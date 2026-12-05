@@ -18,6 +18,7 @@ class IWorkerSurvivors
 {
 public:
 	virtual ~IWorkerSurvivors() = default;
+	// Complete both operations on the map authority lane before the endpoint sends the reply.
 	virtual bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept = 0;
 	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
 };
@@ -28,22 +29,47 @@ public:
 	explicit WorkerEndpoint(MapWorker Identity) noexcept : Identity(Identity) {}
 
 	template <class ReadSome, class WriteFrame>
-	[[nodiscard]] WorkerPoll Poll(u32 ArrivalNodes, ReadSome Read, WriteFrame Write, IWorkerSurvivors&) noexcept
+	[[nodiscard]] WorkerPoll Poll(u32 ArrivalNodes, ReadSome Read, WriteFrame Write, IWorkerSurvivors& Backend) noexcept
 	{
-		return Poll(ArrivalNodes, Read, [&](const Frame& Reply) { return Write(Reply, xr_span<const u8>{}); });
+		return PollImpl(ArrivalNodes, Read, Write, &Backend);
 	}
 
-	// Poll once on the map authority lane. Partial frames are retained across polls.
 	template <class ReadSome, class WriteFrame>
 	[[nodiscard]] WorkerPoll Poll(u32 ArrivalNodes, ReadSome Read, WriteFrame Write) noexcept
+	{
+		return PollImpl(ArrivalNodes, Read, [&](const Frame& Reply, xr_span<const u8>) { return Write(Reply); }, nullptr);
+	}
+
+private:
+	struct Resident
+	{
+		Resident(TransferSubject Subject, MapWorker Identity) noexcept : Subject(Subject), Authority(Subject, Identity) {}
+
+		TransferSubject Subject;
+		WorkerAuthority Authority;
+		u64 Checkpoint = 0;
+		SnapshotPayload Activation;
+		SnapshotPayload Frozen;
+	};
+
+	struct Response
+	{
+		WorkerReply Reply;
+		xr_span<const u8> Payload;
+	};
+
+	// Partial headers and payloads stay private until the complete message is ready.
+	template <class ReadSome, class WriteFrame>
+	[[nodiscard]] WorkerPoll PollImpl(u32 ArrivalNodes, ReadSome Read, WriteFrame Write, IWorkerSurvivors* Backend) noexcept
 	{
 		if (Terminal)
 		{
 			return *Terminal;
 		}
-		auto Pending = xr_span(Input).subspan(Received);
+		const auto Destination = PendingCommand ? xr_span<u8>(Payload) : xr_span<u8>(Input);
+		auto Pending = Destination.subspan(Received);
 		const auto Result = Read(Pending);
-		if (Result.Status == PipeStatus::Closed && !Result.Count && !Received)
+		if (Result.Status == PipeStatus::Closed && !Result.Count && !Received && !PendingCommand)
 		{
 			return Terminal.emplace(WorkerPoll::Closed);
 		}
@@ -56,38 +82,51 @@ public:
 			return Terminal.emplace(WorkerPoll::Failed);
 		}
 		Received += Result.Count;
-		if (Received < Input.size())
+		if (Received < Destination.size())
 		{
 			return WorkerPoll::Waiting;
 		}
 
 		Received = 0;
-		const auto Command = DecodeCommand(Input);
-		const auto Reply = Command ? Apply(*Command, ArrivalNodes) : std::nullopt;
-		if (!Reply || !Write(EncodeReply(*Reply)))
+		if (!PendingCommand)
+		{
+			PendingCommand = DecodeCommand(Input);
+			if (!PendingCommand)
+			{
+				return Terminal.emplace(WorkerPoll::Failed);
+			}
+			const u16 Size = SnapshotSize(Input);
+			if (Size)
+			{
+				if (!Backend)
+				{
+					return Terminal.emplace(WorkerPoll::Failed);
+				}
+				Payload.resize(Size);
+				return WorkerPoll::Waiting;
+			}
+		}
+
+		const auto ResultMessage = Apply(*PendingCommand, ArrivalNodes, Payload, Backend);
+		PendingCommand.reset();
+		Payload.clear();
+		if (!ResultMessage || !Write(EncodeReply(ResultMessage->Reply, static_cast<u16>(ResultMessage->Payload.size())), ResultMessage->Payload))
 		{
 			return Terminal.emplace(WorkerPoll::Failed);
 		}
 		return WorkerPoll::Replied;
 	}
 
-private:
-	struct Resident
-	{
-		Resident(TransferSubject Subject, MapWorker Identity) noexcept : Subject(Subject), Authority(Subject, Identity) {}
-
-		TransferSubject Subject;
-		WorkerAuthority Authority;
-		u64 Checkpoint = 0;
-	};
-
-	[[nodiscard]] std::optional<WorkerReply> Apply(const WorkerCommand& Command, u32 ArrivalNodes) noexcept;
+	[[nodiscard]] std::optional<Response> Apply(const WorkerCommand& Command, u32 ArrivalNodes,
+		xr_span<const u8> Payload, IWorkerSurvivors* Backend) noexcept;
 
 	MapWorker Identity;
 	std::optional<WorldIdentity> World;
 	xr_array<std::optional<Resident>, 16> Residents;
 	std::optional<WorkerPoll> Terminal;
 	Frame Input{};
+	std::optional<WorkerCommand> PendingCommand;
+	SnapshotPayload Payload;
 	std::size_t Received = 0;
 };
 }

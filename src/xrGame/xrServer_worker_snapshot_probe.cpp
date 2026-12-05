@@ -8,6 +8,48 @@
 #include "eatable_item.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
+bool xrServer::MutateWorkerTransferProbe(Multiplayer::WorkerCombatant Actor)
+{
+	CSE_ALifeCreatureActor* Record = nullptr;
+	auto* Body = FindLiveWorkerSurvivor(Actor, Record);
+	if (!Body || Body->GetfHealth() != .875f || Body->get_money() != 11603 || Body->inventory().m_all.size() != 3)
+	{
+		return false;
+	}
+
+	u32 Boxes = 0;
+	for (auto* Item : Body->inventory().m_all)
+	{
+		auto* Ammo = Item->cast_weapon_ammo();
+		if (!Ammo)
+		{
+			continue;
+		}
+		if (Ammo->m_boxCurr == 3)
+		{
+			Ammo->m_boxCurr = 7;
+		}
+		else if (Ammo->m_boxCurr == 5)
+		{
+			Ammo->m_boxCurr = 13;
+		}
+		else
+		{
+			return false;
+		}
+		++Boxes;
+	}
+	if (Boxes != 2)
+	{
+		return false;
+	}
+	Body->SetfHealth(.625f);
+	Record->set_health(Body->GetfHealth());
+	Body->set_money(19023, false);
+	Record->m_dwMoney = Body->get_money();
+	return true;
+}
+
 bool xrServer::TickWorkerSnapshotProbe()
 {
 	using namespace Multiplayer;

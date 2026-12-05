@@ -18,7 +18,7 @@ WorkerAuthority::WorkerAuthority(TransferSubject Subject, MapWorker Worker) noex
 {
 }
 
-std::optional<WorkerApplication> WorkerAuthority::Apply(const WorkerCommand& Command, u64 FrozenSnapshot) noexcept
+std::optional<WorkerApplication> WorkerAuthority::Preview(const WorkerCommand& Command, u64 FrozenSnapshot) const noexcept
 {
 	if (!Subject.IsBound() || Subject != Command.Subject || !Worker.Incarnation || Worker != Command.Lease.Worker || !Command.Lease.Generation)
 	{
@@ -34,7 +34,6 @@ std::optional<WorkerApplication> WorkerAuthority::Apply(const WorkerCommand& Com
 		{
 			return {};
 		}
-		Prepared = Command;
 		return WorkerApplication{{Command, true, 0}, false};
 	case WorkerOperation::Fence:
 		if (!Command.Transfer || Command.Arrival || Command.Snapshot)
@@ -49,9 +48,7 @@ std::optional<WorkerApplication> WorkerAuthority::Apply(const WorkerCommand& Com
 		{
 			return {};
 		}
-		Active.reset();
-		LastFence = WorkerReply{Command, true, FrozenSnapshot};
-		return WorkerApplication{*LastFence, true};
+		return WorkerApplication{{Command, true, FrozenSnapshot}, true};
 	case WorkerOperation::Activate:
 		if (!Command.Snapshot || FrozenSnapshot || (!Command.Transfer && Command.Arrival))
 		{
@@ -66,12 +63,40 @@ std::optional<WorkerApplication> WorkerAuthority::Apply(const WorkerCommand& Com
 		{
 			return {};
 		}
-		Prepared.reset();
-		Active = Command;
-		LastGrantedGeneration = Generation;
 		return WorkerApplication{{Command, true, 0}, true};
 	}
 	return {};
+}
+
+std::optional<WorkerApplication> WorkerAuthority::Apply(const WorkerCommand& Command, u64 FrozenSnapshot) noexcept
+{
+	const auto Result = Preview(Command, FrozenSnapshot);
+	if (!Result)
+	{
+		return {};
+	}
+	switch (Command.Operation)
+	{
+	case WorkerOperation::Prepare:
+		Prepared = Command;
+		break;
+	case WorkerOperation::Fence:
+		if (Result->LeaseChanged)
+		{
+			Active.reset();
+			LastFence = Result->Reply;
+		}
+		break;
+	case WorkerOperation::Activate:
+		if (Result->LeaseChanged)
+		{
+			Prepared.reset();
+			Active = Command;
+			LastGrantedGeneration = Command.Lease.Generation;
+		}
+		break;
+	}
+	return Result;
 }
 
 bool WorkerAuthority::CanSimulate(const MapLease& Lease) const noexcept

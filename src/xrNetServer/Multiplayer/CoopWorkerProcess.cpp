@@ -48,31 +48,37 @@ u64 WorkerProcess::Pid() const noexcept
 	return Value > 0 ? static_cast<u64>(Value) : 0;
 }
 
-std::optional<Frame> WorkerProcess::Exchange(const WorkerCommand& Command, u32 TimeoutMs) noexcept
+std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Command, u32 TimeoutMs,
+	xr_span<const u8> Payload) noexcept
 {
-	if (Failed || Command.Lease.Worker != Worker || TimeoutMs == 0)
+	if (Failed || Command.Lease.Worker != Worker || TimeoutMs == 0 || Payload.size() > MaxSnapshotPayload)
+	{
+		return {};
+	}
+	const auto Packet = EncodeCommand(Command, static_cast<u16>(Payload.size()));
+	if (!DecodeCommand(Packet))
 	{
 		return {};
 	}
 	const u64 Deadline = SDL_GetTicks() + TimeoutMs;
-	const auto Packet = EncodeCommand(Command);
-	auto Remaining = xr_span<const u8>(Packet);
-	while (!Remaining.empty())
-	{
-		const auto Count = SDL_WriteIO(Input, Remaining.data(), Remaining.size());
-		Remaining = Remaining.subspan(Count);
-		if (Remaining.empty())
+	const auto Send = [&](xr_span<const u8> Remaining) {
+		while (!Remaining.empty())
 		{
-			break;
+			const auto Count = SDL_WriteIO(Input, Remaining.data(), Remaining.size());
+			Remaining = Remaining.subspan(Count);
+			if (Remaining.empty())
+			{
+				break;
+			}
+			if (SDL_GetIOStatus(Input) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() >= Deadline)
+			{
+				return false;
+			}
+			SDL_Delay(1);
 		}
-		if (SDL_GetIOStatus(Input) != SDL_IO_STATUS_NOT_READY || SDL_GetTicks() >= Deadline)
-		{
-			Failed = true;
-			return {};
-		}
-		SDL_Delay(1);
-	}
-	const auto Reply = ReadFrame([&](xr_span<u8> Buffer) -> std::size_t {
+		return true;
+	};
+	const auto Read = [&](xr_span<u8> Buffer) -> std::size_t {
 		while (SDL_GetTicks() < Deadline)
 		{
 			const auto Count = SDL_ReadIO(Output, Buffer.data(), Buffer.size());
@@ -83,21 +89,21 @@ std::optional<Frame> WorkerProcess::Exchange(const WorkerCommand& Command, u32 T
 			SDL_Delay(1);
 		}
 		return 0;
-	});
-	const auto Decoded = Reply ? DecodeReply(*Reply) : std::nullopt;
-	if (!Decoded || Decoded->Command != Command)
+	};
+	const auto Header = Send(Packet) && Send(Payload) ? ReadFrame(Read) : std::nullopt;
+	const auto Reply = Header ? DecodeReply(*Header) : std::nullopt;
+	if (!Reply || Reply->Command != Command)
 	{
 		Failed = true;
 		return {};
 	}
-	return Reply;
-}
-
-std::optional<WorkerExchange> WorkerProcess::Exchange(const WorkerCommand& Command, u32 TimeoutMs, xr_span<const u8>) noexcept
-{
-	const auto Frame = Exchange(Command, TimeoutMs);
-	const auto Reply = Frame ? DecodeReply(*Frame) : std::nullopt;
-	return Reply ? std::optional(WorkerExchange{*Reply, {}}) : std::nullopt;
+	WorkerExchange Result{*Reply, SnapshotPayload(SnapshotSize(*Header))};
+	if (!ReadExact(Result.Payload, Read))
+	{
+		Failed = true;
+		return {};
+	}
+	return Result;
 }
 
 std::optional<int> WorkerProcess::ForceStop(u32 TimeoutMs) noexcept

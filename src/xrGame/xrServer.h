@@ -11,6 +11,7 @@
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerObjectRole.h"
 #include "Multiplayer/WorkerSurvivorSnapshot.h"
+#include "../xrNetServer/Multiplayer/CoopWorkerEndpoint.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -124,6 +125,25 @@ private:
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
+	bool MutateWorkerTransferProbe(Multiplayer::WorkerCombatant Actor);
+	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors
+	{
+	public:
+		explicit WorkerSurvivors(xrServer& Server) : Server(Server) {}
+		bool Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept override;
+		std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> CaptureAndRemove(
+			const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
+
+	private:
+		struct Resident
+		{
+			Multiplayer::Coop::TransferSubject Subject;
+			Multiplayer::Coop::MapLease Lease;
+			Multiplayer::WorkerCombatant Body;
+		};
+		xrServer& Server;
+		xr_vector<Resident> Residents;
+	} WorkerIpcSurvivors{*this};
 	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
 	void TraceWorkerStalkerProbe(const char* Phase);
 	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
@@ -369,6 +389,7 @@ public:
 	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
+	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);
 	[[nodiscard]] bool RemoveWorkerActor(Multiplayer::WorkerCombatant Actor);

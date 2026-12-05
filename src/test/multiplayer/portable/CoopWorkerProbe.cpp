@@ -537,7 +537,8 @@ int main(int Count, char** Args)
 		const bool Native = Count == 5 && (Mode == "--native" || Mode == "--native-snapshots");
 		const bool Snapshots = Mode == "--native-snapshots" || Mode == "--synthetic-snapshots";
 		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
-			"usage: CoopWorkerProbe --native <server> <source-map> <target-map> or --maps <source-dir> <arrival> <target-dir> <arrival>");
+			"usage: CoopWorkerProbe --native or --native-snapshots <server> <source-map> <target-map>; "
+			"--maps <source-dir> <arrival> <target-dir> <arrival>");
 		Require(SDL_Init(0), "unable to initialize the process runtime");
 		const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;
 		const auto Node = [&](int Arg) {

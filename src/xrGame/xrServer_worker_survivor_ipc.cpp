@@ -1,0 +1,104 @@
+#include "StdAfx.h"
+#include "xrServer.h"
+#include "Level.h"
+#include "ai_space.h"
+#include "level_graph.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "../xrNetServer/CoopWorkerTransport.h"
+
+#include <algorithm>
+
+Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
+{
+	using namespace Multiplayer::Coop::Ipc;
+	const auto* Grid = ai().get_level_graph();
+	if (!StandaloneMapWorker || !Grid || GetClientsCount())
+	{
+		return WorkerPoll::Failed;
+	}
+
+	// The autonomous combat checkpoint also exercises the reference-only fixture leases.
+	auto* Survivors = WorkerStalkerProbe.Phase == StalkerProbePhase::Inactive ? &WorkerIpcSurvivors : nullptr;
+	return PollNativeWorkerTransport(Grid->header().vertex_count(), Survivors);
+}
+
+bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& Command, xr_span<const u8> Payload) noexcept
+{
+	const auto* Grid = ai().get_level_graph();
+	const u32 Node = Command.Arrival ? Command.Arrival - 1 : 0;
+	if (!Grid || !Grid->valid_vertex_id(Node) || !Multiplayer::DecodeSurvivorSnapshot(Payload) ||
+		std::ranges::find(Residents, Command.Subject, &Resident::Subject) != Residents.end() ||
+		!pSettings->line_exist("mp_actor", "class"))
+	{
+		return false;
+	}
+
+	auto* Record = Server.entity_Create("mp_actor");
+	auto* Actor = Record ? smart_cast<CSE_ALifeCreatureActor*>(Record) : nullptr;
+	if (!Actor)
+	{
+		if (Record)
+		{
+			F_entity_Destroy(Record);
+		}
+		return false;
+	}
+
+	Actor->m_gameType.m_GameType.assign(static_cast<u16>(Server.game->Type()));
+	Actor->o_Position = Grid->vertex_position(Node);
+	Actor->o_Position.y += .25f;
+	Actor->set_health(1.f);
+	if (!Server.RegisterWorkerActor(*Actor))
+	{
+		F_entity_Destroy(Record);
+		return false;
+	}
+	const u16 Id = Actor->ID;
+	xr_scope_exit RemoveFailedActor([&] {
+		Server.Perform_destroy(Record, net_flags(true, true));
+		CHECK_OR_EXIT(Server.ReconcileWorkerObjects(), "Failed to clean up a rejected IPC survivor");
+	});
+
+	const auto Life = Server.WorkerCombatantAt(Id, u64(-1));
+	if (!Life || !Server.ReconcileWorkerObjects() || !Server.RestoreWorkerSurvivor(*Life, Payload))
+	{
+		return false;
+	}
+	if (!Command.Transfer && strstr(Core.Params, "-coop_map_worker_transfer_probe") &&
+		!Server.MutateWorkerTransferProbe(*Life))
+	{
+		return false;
+	}
+
+	Residents.push_back({Command.Subject, Command.Lease, *Life});
+	RemoveFailedActor.release();
+	return true;
+}
+
+std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> xrServer::WorkerSurvivors::CaptureAndRemove(
+	const Multiplayer::Coop::WorkerCommand& Command) noexcept
+{
+	const auto Resident = std::ranges::find(Residents, Command.Subject, &Resident::Subject);
+	if (Resident == Residents.end() || Resident->Lease != Command.Lease)
+	{
+		return {};
+	}
+	auto Bytes = Server.CaptureWorkerSurvivor(Resident->Body);
+	const auto* Record = Server.ID_to_entity(Resident->Body.Id);
+	if (!Record || !Bytes || Bytes->size() > Multiplayer::Coop::Ipc::MaxSnapshotPayload)
+	{
+		return {};
+	}
+	const auto InventoryIds = Record->children;
+	if (!Server.RemoveWorkerActor(Resident->Body) || !Server.ReconcileWorkerObjects())
+	{
+		return {};
+	}
+	const auto Exists = [&](u16 Id) { return Server.ID_to_entity(Id) || Level().Objects.net_Find(Id); };
+	if (Exists(Resident->Body.Id) || std::ranges::any_of(InventoryIds, Exists))
+	{
+		return {};
+	}
+	Residents.erase(Resident);
+	return Bytes;
+}

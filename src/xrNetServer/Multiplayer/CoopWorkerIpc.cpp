@@ -2,6 +2,9 @@
 #include "CoopWorkerEndpoint.h"
 #include "WireEndian.h"
 
+#include <algorithm>
+#include <limits>
+
 namespace Multiplayer::Coop::Ipc
 {
 namespace
@@ -9,7 +12,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> Signature{'C', 'M', 'W', 1};
+constexpr xr_array<u8, 4> Signature{'C', 'M', 'W', 2};
 constexpr u8 CommandKind = 1;
 constexpr u8 ReplyKind = 2;
 
@@ -50,7 +53,7 @@ bool ValidCommand(const WorkerCommand& Command) noexcept
 	return false;
 }
 
-Frame Encode(const WorkerCommand& Command, u8 Kind, bool Accepted, u64 FrozenSnapshot) noexcept
+Frame Encode(const WorkerCommand& Command, u8 Kind, bool Accepted, u64 FrozenSnapshot, u16 PayloadSize) noexcept
 {
 	Frame Bytes{Signature[0], Signature[1], Signature[2], Signature[3], Kind, OperationCode(Command.Operation), u8(Accepted)};
 	const auto Packet = xr_span(Bytes);
@@ -65,6 +68,7 @@ Frame Encode(const WorkerCommand& Command, u8 Kind, bool Accepted, u64 FrozenSna
 	WriteLittleEndian(Packet.subspan<60, 4>(), Command.Arrival);
 	WriteLittleEndian(Packet.subspan<64, 8>(), Command.Snapshot);
 	WriteLittleEndian(Packet.subspan<72, 8>(), FrozenSnapshot);
+	WriteLittleEndian(Packet.subspan<80, 2>(), PayloadSize);
 	return Bytes;
 }
 
@@ -88,7 +92,9 @@ std::optional<WorkerReply> Decode(xr_span<const u8> Bytes, u8 Kind) noexcept
 			ReadLittleEndian<u64>(Bytes.subspan<52, 8>())},
 		ReadLittleEndian<u32>(Bytes.subspan<60, 4>()), ReadLittleEndian<u64>(Bytes.subspan<64, 8>())
 	};
-	if (!ValidCommand(Command))
+	const auto Size = ReadLittleEndian<u16>(Bytes.subspan<80, 2>());
+	const auto PayloadOperation = Kind == CommandKind ? WorkerOperation::Activate : WorkerOperation::Fence;
+	if (!ValidCommand(Command) || Size > MaxSnapshotPayload || (Size && *Operation != PayloadOperation))
 	{
 		return {};
 	}
@@ -96,19 +102,20 @@ std::optional<WorkerReply> Decode(xr_span<const u8> Bytes, u8 Kind) noexcept
 }
 }
 
-Frame EncodeCommand(const WorkerCommand& Command) noexcept
+Frame EncodeCommand(const WorkerCommand& Command, u16 PayloadSize) noexcept
 {
-	return Encode(Command, CommandKind, false, 0);
+	return Encode(Command, CommandKind, false, 0, PayloadSize);
 }
 
-Frame EncodeReply(const WorkerReply& Reply) noexcept
+Frame EncodeReply(const WorkerReply& Reply, u16 PayloadSize) noexcept
 {
-	return Encode(Reply.Command, ReplyKind, Reply.Accepted, Reply.FrozenSnapshot);
+	return Encode(Reply.Command, ReplyKind, Reply.Accepted, Reply.FrozenSnapshot, PayloadSize);
 }
 
-Frame EncodeCommand(const WorkerCommand& Command, u16) noexcept { return EncodeCommand(Command); }
-Frame EncodeReply(const WorkerReply& Reply, u16) noexcept { return EncodeReply(Reply); }
-u16 SnapshotSize(const Frame&) noexcept { return 0; }
+u16 SnapshotSize(const Frame& Packet) noexcept
+{
+	return ReadLittleEndian<u16>(xr_span(Packet).subspan<80, 2>());
+}
 
 std::optional<WorkerCommand> DecodeCommand(xr_span<const u8> Bytes) noexcept
 {
@@ -141,20 +148,24 @@ std::optional<WorkerReply> DecodeReply(xr_span<const u8> Bytes) noexcept
 bool ReceiveReply(MapTransfer& Transfer, MapWorker Worker, xr_span<const u8> Bytes) noexcept
 {
 	const auto Reply = DecodeReply(Bytes);
-	return Reply && Reply->Command.Lease.Worker == Worker && Transfer.AcceptReply(*Reply);
+	// A header-only receipt cannot acknowledge a fence that still has bytes in flight.
+	return Reply && ReadLittleEndian<u16>(Bytes.subspan<80, 2>()) == 0 &&
+		Reply->Command.Lease.Worker == Worker && Transfer.AcceptReply(*Reply);
 }
 
-std::optional<WorkerReply> WorkerEndpoint::Apply(const WorkerCommand& Command, u32 ArrivalNodes) noexcept
+std::optional<WorkerEndpoint::Response> WorkerEndpoint::Apply(const WorkerCommand& Command, u32 ArrivalNodes,
+	xr_span<const u8> Payload, IWorkerSurvivors* Backend) noexcept
 {
-	if (Command.Lease.Worker != Identity || (World && *World != Command.Subject.World))
+	const bool NeedsPayload = Backend && Command.Operation == WorkerOperation::Activate;
+	if (Command.Lease.Worker != Identity || (World && *World != Command.Subject.World) || NeedsPayload != !Payload.empty())
 	{
 		return {};
 	}
 
-	const auto Reject = [&]() -> std::optional<WorkerReply> {
+	const auto Reject = [&]() -> std::optional<Response> {
 		if (Command.Operation == WorkerOperation::Prepare)
 		{
-			return WorkerReply{Command, false, 0};
+			return Response{{Command, false, 0}, {}};
 		}
 		return {};
 	};
@@ -187,11 +198,15 @@ std::optional<WorkerReply> WorkerEndpoint::Apply(const WorkerCommand& Command, u
 		Current = &Free->emplace(Command.Subject, Identity);
 	}
 
-	// These leases carry an immutable fixture checkpoint supplied by the coordinator.
-	// The production survivor adapter will replace it with a captured world record.
-	const auto Frozen = Command.Operation == WorkerOperation::Fence ? Current->Checkpoint : 0;
-	const auto Applied = Current->Authority.Apply(Command, Frozen);
-	if (!Applied)
+	u64 Frozen = 0;
+	if (Command.Operation == WorkerOperation::Fence)
+	{
+		Frozen = Backend
+			? (Current->Checkpoint < std::numeric_limits<u64>::max() ? Current->Checkpoint + 1 : 0)
+			: Current->Checkpoint;
+	}
+	const auto Planned = Current->Authority.Preview(Command, Frozen);
+	if (!Planned)
 	{
 		if (New)
 		{
@@ -199,12 +214,44 @@ std::optional<WorkerReply> WorkerEndpoint::Apply(const WorkerCommand& Command, u
 		}
 		return Reject();
 	}
+
+	if (Backend && Command.Operation == WorkerOperation::Activate)
+	{
+		if (Planned->LeaseChanged)
+		{
+			if (!Backend->Restore(Command, Payload))
+			{
+				return {};
+			}
+			Current->Activation.assign(Payload.begin(), Payload.end());
+		}
+		else if (!std::ranges::equal(Current->Activation, Payload))
+		{
+			return {};
+		}
+	}
+	if (Backend && Command.Operation == WorkerOperation::Fence && Planned->LeaseChanged)
+	{
+		auto Bytes = Backend->CaptureAndRemove(Command);
+		if (!Bytes || Bytes->empty() || Bytes->size() > MaxSnapshotPayload)
+		{
+			return {};
+		}
+		Current->Frozen = std::move(*Bytes);
+		Current->Activation.clear();
+	}
+
+	const auto Applied = Current->Authority.Apply(Command, Frozen);
+	if (!Applied)
+	{
+		return {};
+	}
 	World = Command.Subject.World;
 	if (Applied->LeaseChanged && Command.Operation == WorkerOperation::Activate)
 	{
 		Current->Checkpoint = Command.Snapshot;
 	}
-	return Applied->Reply;
+	return Response{Applied->Reply, Command.Operation == WorkerOperation::Fence ? xr_span<const u8>(Current->Frozen) : xr_span<const u8>{}};
 }
 }
 

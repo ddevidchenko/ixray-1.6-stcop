@@ -45,13 +45,20 @@ public:
 			SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stdout))));
 	}
 
-	WorkerPoll Poll(u32 ArrivalNodes) noexcept
+	WorkerPoll Poll(u32 ArrivalNodes, IWorkerSurvivors* Survivors) noexcept
 	{
-		return Endpoint.Poll(ArrivalNodes, [this](xr_span<u8> Buffer) { return Read(Buffer); }, [this](const Frame& Reply) {
-			// The coordinator waits for this frame before sending another command.
+		const auto ReadSome = [this](xr_span<u8> Buffer) { return Read(Buffer); };
+		const auto Write = [this](xr_span<const u8> Bytes) {
 			DWORD Written = 0;
-			return WriteFile(Output, Reply.data(), static_cast<DWORD>(Reply.size()), &Written, nullptr) && Written == Reply.size();
-		});
+			return Bytes.empty() || (WriteFile(Output, Bytes.data(), static_cast<DWORD>(Bytes.size()), &Written, nullptr) && Written == Bytes.size());
+		};
+		if (Survivors)
+		{
+			return Endpoint.Poll(ArrivalNodes, ReadSome, [&](const Frame& Reply, xr_span<const u8> Payload) {
+				return Write(Reply) && Write(Payload);
+			}, *Survivors);
+		}
+		return Endpoint.Poll(ArrivalNodes, ReadSome, [&](const Frame& Reply) { return Write(Reply); });
 	}
 
 private:
@@ -114,12 +121,12 @@ bool NativeWorkerTransportOpen() noexcept
 #endif
 }
 
-WorkerPoll PollNativeWorkerTransport(u32 ArrivalNodes) noexcept
+WorkerPoll PollNativeWorkerTransport(u32 ArrivalNodes, IWorkerSurvivors* Survivors) noexcept
 {
 #if defined(IXR_WINDOWS) && defined(XR_MP_BUILD)
 	if (g_NativeWorkerTransport)
 	{
-		return g_NativeWorkerTransport->Poll(ArrivalNodes);
+		return g_NativeWorkerTransport->Poll(ArrivalNodes, Survivors);
 	}
 #endif
 	return WorkerPoll::Failed;

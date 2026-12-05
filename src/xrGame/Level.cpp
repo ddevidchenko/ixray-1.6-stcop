@@ -629,8 +629,7 @@ void CLevel::OnFrame()
 		}
 		if (Owned)
 		{
-			const auto* Grid = ai().get_level_graph();
-			const auto Result = Grid ? PollNativeWorkerTransport(Grid->header().vertex_count()) : WorkerPoll::Failed;
+			const auto Result = Server->PollWorkerIpc();
 			if (Result == WorkerPoll::Closed || Result == WorkerPoll::Failed)
 			{
 				if (Result == WorkerPoll::Failed)

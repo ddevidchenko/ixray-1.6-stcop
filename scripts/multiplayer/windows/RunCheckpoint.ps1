@@ -271,14 +271,15 @@ try {
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
         . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
         . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime -Snapshots:$NativeSnapshots
+        $NativeOptions = if ($NativeSnapshots) { @{ Snapshots = $true } } else { @{} }
+        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime @NativeOptions
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         $null = Invoke-CheckpointStep 'configure-native-coop' $CMake $Configure $Source $Config.configureTimeoutSeconds
         $null = Invoke-CheckpointStep 'build-native-coop' $CMake @('--build', $Build, '--config', $Config.configuration,
             '--parallel', '--target', 'xrServerCLI') $Source $Config.buildTimeoutSeconds
         $Engine = Join-Path $Build "bin/$($Config.configuration)/xrServerCLI.exe"
         $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config
-        $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds -Snapshots:$NativeSnapshots
+        $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds @NativeOptions
     }
     elseif ($ImportMode) {
         if (!$IsWindows) { throw 'The Anomaly import checkpoints require Windows.' }

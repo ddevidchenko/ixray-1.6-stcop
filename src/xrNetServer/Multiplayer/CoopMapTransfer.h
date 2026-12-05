@@ -74,6 +74,7 @@ public:
 
 	// The adapter checks destination readiness before accepting Prepare and retains the
 	// immutable source snapshot before applying Fence. Send the reply after applying the result.
+	[[nodiscard]] std::optional<WorkerApplication> Preview(const WorkerCommand& Command, u64 FrozenSnapshot = 0) const noexcept;
 	[[nodiscard]] std::optional<WorkerApplication> Apply(const WorkerCommand& Command, u64 FrozenSnapshot = 0) noexcept;
 	[[nodiscard]] bool CanSimulate(const MapLease& Lease) const noexcept;
 

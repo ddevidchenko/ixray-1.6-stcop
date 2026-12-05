@@ -117,6 +117,13 @@ try {
     }
     $Result = Invoke-CoopNativeTwoMapProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
     Assert-Result ($Result -ceq 'coop_two_map_native_combat_passed' -and $Report.nativeTwoMap.evidence.combat.Count -eq 2) 'The wrapper distinguishes native gameplay from the donor-data result.'
+
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result (($Steps -join '|') -ceq '--native-snapshots|isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'Snapshot validation selects the walk-only native probe.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-two-map-native.stdout.log') -Value $SnapshotLog
+    }
+    $Result = Invoke-CoopNativeTwoMapProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Snapshots
+    Assert-Result ($Result -ceq 'coop_two_map_native_snapshots_passed' -and $Report.nativeTwoMap.evidence.snapshotOutcome -ceq 'ready') 'The wrapper reports native snapshot evidence separately.'
 }
 finally { Remove-Item -LiteralPath $Bundle -Recurse -Force }
 

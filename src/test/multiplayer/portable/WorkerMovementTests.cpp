@@ -55,7 +55,7 @@ public:
 			Consumed.push_back(Lane.AppliedThisTick());
 			BeforeCommit.push_back(Lane.LastApplied());
 			return true;
-		}, [&](u64) {
+		}, [](u64) { return true; }, [&](u64) {
 			Published.push_back(Lane.LastApplied());
 			NoAppliedOutsideTick &= !Lane.AppliedThisTick();
 		});

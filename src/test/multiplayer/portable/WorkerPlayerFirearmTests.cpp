@@ -78,7 +78,7 @@ public:
 			Player.RunWeapons(Current, Movement.AppliedThisTick());
 			HiddenUntilCommit &= Player.PeekSubmission(Epoch) == Head;
 			return true;
-		}, [&](u64) { Published = Player.PeekSubmission(Epoch); });
+		}, [](u64) { return true; }, [&](u64) { Published = Player.PeekSubmission(Epoch); });
 	}
 
 	WorkerFixedTickDriver Driver{Start};

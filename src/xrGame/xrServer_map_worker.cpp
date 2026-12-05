@@ -169,23 +169,26 @@ bool xrServer::PrepareWorkerProbeTick()
 	return true;
 }
 
-bool xrServer::TickWorkerProbe()
+bool xrServer::TickWorkerProbe(u64 CompletedTick)
 {
 	if (WorkerSnapshotProbe.Phase != SnapshotProbePhase::Inactive)
 	{
 		return TickWorkerSnapshotProbe();
 	}
-	if (WorkerActorProbe.Phase != ActorProbePhase::Inactive)
-	{
-		return TickWorkerActorProbe();
-	}
-	if (WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
+	const bool ProbeActors = WorkerActorProbe.Phase != ActorProbePhase::Inactive;
+	if (!ProbeActors && WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
 	{
 		return TickWorkerStalkerProbe();
 	}
-	if (WorkerCombatProbe.Phase != CombatProbePhase::Inactive)
+	if (ProbeActors || WorkerCombatProbe.Phase != CombatProbePhase::Inactive)
 	{
-		return TickWorkerCombatProbe();
+		// These probes send damage and inspect it on their next pass.
+		if (CompletedTick == LastCombatProbeTick)
+		{
+			return true;
+		}
+		LastCombatProbeTick = CompletedTick;
+		return ProbeActors ? TickWorkerActorProbe() : TickWorkerCombatProbe();
 	}
 	if (WorkerProbe.Phase == WorkerProbePhase::Inactive || WorkerProbe.Phase == WorkerProbePhase::Complete)
 	{

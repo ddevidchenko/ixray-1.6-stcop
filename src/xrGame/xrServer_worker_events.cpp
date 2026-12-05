@@ -30,23 +30,25 @@ bool xrServer::QueueWorkerLocalEvent(const NET_Packet& Packet)
 	return true;
 }
 
-bool xrServer::DrainWorkerLocalEvents()
+bool xrServer::DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane Lane)
 {
-	auto Batch = [&] {
+	const auto Result = Multiplayer::DrainWorkerLocalBatch(Lane, [this](auto AccessQueue) {
 		xrCriticalSectionGuard Guard(WorkerEventLock);
-		return WorkerEvents.TakeBatch();
-	}();
-	if (!Batch)
+		return AccessQueue(WorkerEvents);
+	}, [this](const Multiplayer::WorkerLocalEvent& Event) {
+		ApplyWorkerLocalEvent(Event);
+	});
+	if (!Result)
 	{
-		Msg("! Could not drain local gameplay events on the standalone map worker (reason=%u)", unsigned(Batch.error()));
+		Msg("! Could not drain local gameplay events on the standalone map worker (reason=%u)", unsigned(Result.error()));
 		return false;
 	}
-
-	for (const auto& Event : *Batch)
-	{
-		ApplyWorkerLocalEvent(Event);
-	}
 	return true;
+}
+
+bool xrServer::ResolveWorkerCombat()
+{
+	return DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane::Combat);
 }
 
 void xrServer::RegisterServerEntity(CSE_Abstract* Entity)

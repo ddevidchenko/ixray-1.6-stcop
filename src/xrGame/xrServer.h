@@ -107,7 +107,7 @@ private:
 	void ApplyWorkerDeath(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
 	void FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::WorkerCombatant Victim,
 		std::optional<Multiplayer::WorkerCombatant> Attacker);
-	bool DrainWorkerLocalEvents();
+	bool DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane Lane);
 	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
 	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);
 	bool LinkWorkerChild(CSE_Abstract& Parent, CSE_Abstract& Child);
@@ -121,7 +121,8 @@ private:
 	bool ReconcileWorkerObjects(bool Unloading = false);
 	bool SeedWorkerProbe();
 	bool PrepareWorkerProbeTick();
-	bool TickWorkerProbe();
+	u64 LastCombatProbeTick = 0;
+	bool TickWorkerProbe(u64 CompletedTick);
 	bool TickWorkerEventProbe();
 	bool SeedWorkerCombatProbe(bool Autonomous);
 	bool TickWorkerCombatProbe();
@@ -439,10 +440,11 @@ public:
 	[[nodiscard]] EConnect InitializeMap(shared_str& Options);
 	[[nodiscard]] EConnect OpenClientAdmission();
 	[[nodiscard]] bool TickAuthoritativeMap();
-	[[nodiscard]] bool PrepareWorkerFrame();
+	[[nodiscard]] bool PrepareWorkerFrame(u64 CompletedTick);
 	void PrepareWorkerMovement() noexcept;
 	void CaptureWorkerPoses(u64 Tick) noexcept;
 	void RunWorkerWeapons() noexcept;
+	[[nodiscard]] bool ResolveWorkerCombat();
 	void PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;

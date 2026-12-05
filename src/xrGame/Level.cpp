@@ -633,7 +633,8 @@ bool CLevel::AdvanceWorkerFrame()
 {
 	using Multiplayer::WorkerFixedTickDriver;
 	const bool Paused = Device.Paused();
-	if (!WorkerTicks || !WorkerTicks->IsReady() || !Server || (!Paused && !Server->PrepareWorkerFrame()))
+	if (!WorkerTicks || !WorkerTicks->IsReady() || !Server ||
+		(!Paused && !Server->PrepareWorkerFrame(WorkerTicks->CompletedTick())))
 	{
 		return false;
 	}
@@ -646,6 +647,7 @@ bool CLevel::AdvanceWorkerFrame()
 			Server->RunWorkerWeapons();
 			return BulletManager().AdvanceWorkerTick(WorkerTicks->Authority());
 		},
+		[this](u64) { return Server->ResolveWorkerCombat(); },
 		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
 }
 

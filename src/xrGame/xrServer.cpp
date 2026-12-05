@@ -261,10 +261,10 @@ bool xrServer::TickAuthoritativeMap()
 	});
 }
 
-bool xrServer::PrepareWorkerFrame()
+bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 {
 	VERIFY(verify_entities());
-	if (!StandaloneMapWorker || GetClientsCount() != 0 || !DrainWorkerLocalEvents())
+	if (!StandaloneMapWorker || GetClientsCount() != 0 || !DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane::World))
 	{
 		return false;
 	}
@@ -275,7 +275,7 @@ bool xrServer::PrepareWorkerFrame()
 		return false;
 	}
 	Level().UpdateLiveObjects();
-	return TickWorkerProbe();
+	return TickWorkerProbe(CompletedTick);
 }
 
 void xrServer::PublishWorkerTick(u64 Completed) noexcept

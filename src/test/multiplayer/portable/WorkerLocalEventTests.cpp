@@ -102,7 +102,7 @@ bool CheckTickSnapshots()
 	const auto First = Queue.Push(Bytes);
 	const auto Second = Queue.Push(Event(GE_DESTROY, 10));
 	Bytes[2] = 0;
-	const auto Tick = Queue.TakeBatch();
+	const auto Tick = Queue.TakeBatch(WorkerLocalEventLane::World);
 	if (!Expect("one FIFO snapshot owns the submitted bytes until the next authoritative tick",
 		First && Second && Tick && Tick->size() == 2 && (*Tick)[0].PacketBytes == Original &&
 		(*Tick)[1].Command.Action == WorkerLocalAction::Destroy))
@@ -120,7 +120,7 @@ bool CheckTickSnapshots()
 	Passed &= Expect("an event cannot address a recycled ID or an entity registered after enqueue",
 		!Queue.IsCurrent(10, Watermark) && !Queue.IsCurrent(12, Watermark) && Queue.IsCurrent(11, Watermark));
 	const auto FollowUp = Queue.Push(Event(GE_DESTROY, 10));
-	const auto Next = Queue.TakeBatch();
+	const auto Next = Queue.TakeBatch(WorkerLocalEventLane::World);
 	Passed &= Expect("new emissions wait for the next snapshot and can use the new entity generation",
 		FollowUp && Tick->size() == 2 && Next && Next->size() == 1 &&
 		Queue.IsCurrent(10, Next->front().RegistryWatermark));
@@ -145,7 +145,7 @@ bool CheckWeaponState()
 	Queue.Register(Weapon);
 	const auto QueuedFirst = Queue.Push(First);
 	const auto QueuedSecond = Queue.Push(Second);
-	const auto Batch = Queue.TakeBatch();
+	const auto Batch = Queue.TakeBatch(WorkerLocalEventLane::World);
 	if (!Expect("dispatch weapon state requests in order on the authoritative tick",
 		QueuedFirst && QueuedSecond && Batch && Batch->size() == 2 &&
 		Batch->front().Command.Target == Weapon && Batch->front().Command.Value == FirstState.front() &&
@@ -170,7 +170,7 @@ bool CheckQueueLimits()
 	const auto Destroy = Event(GE_DESTROY, 1);
 	bool Passed = Expect("overflow reports a terminal error before partial tick execution",
 		Count.Push(Destroy) && Count.Push(Destroy) == std::unexpected(WorkerLocalError::Overflow) &&
-		Count.TakeBatch() == std::unexpected(WorkerLocalError::Overflow));
+		Count.TakeBatch(WorkerLocalEventLane::World) == std::unexpected(WorkerLocalError::Overflow));
 
 	WorkerLocalEvents Bytes(4, Spawn().size());
 	Passed &= Expect("the byte budget accounts for copied spawn payloads", Bytes.Push(Spawn()) &&
@@ -178,13 +178,13 @@ bool CheckQueueLimits()
 	WorkerLocalEvents Retry(1, 0);
 	Passed &= Expect("rejecting an invalid event leaves room for a valid event on the tick",
 		Retry.Push(Event(GE_OWNERSHIP_TAKE, 1)) == std::unexpected(WorkerLocalError::Malformed) &&
-		Retry.Push(Destroy) && Retry.TakeBatch().value().size() == 1 && Retry.Push(Destroy));
+		Retry.Push(Destroy) && Retry.TakeBatch(WorkerLocalEventLane::World).value().size() == 1 && Retry.Push(Destroy));
 	WorkerLocalEvents Closed;
 	const auto Accepted = Closed.Push(Destroy);
 	Closed.Close();
 	Passed &= Expect("shutdown discards pending emissions and rejects new ones", Accepted &&
 		Closed.Push(Destroy) == std::unexpected(WorkerLocalError::Closed) &&
-		Closed.TakeBatch() == std::unexpected(WorkerLocalError::Closed));
+		Closed.TakeBatch(WorkerLocalEventLane::World) == std::unexpected(WorkerLocalError::Closed));
 	return Passed;
 }
 }

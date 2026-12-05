@@ -15,6 +15,7 @@
 namespace Multiplayer
 {
 enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death, WeaponState };
+enum class WorkerLocalEventLane { World, Combat };
 enum class WorkerLocalError { Unsupported, Malformed, Overflow, Closed };
 struct WorkerLocalCommand
 {
@@ -230,11 +231,20 @@ public:
 
 	bool IsCurrent(u16 Id, u64 Watermark) const { return Birth(Id, Watermark) != 0; }
 
-	std::expected<void, WorkerLocalError> Push(xr_span<const u8> Packet)
+	[[nodiscard]] std::expected<void, WorkerLocalError> Status() const noexcept
 	{
 		if (Closed || Overflowed)
 		{
 			return std::unexpected(Closed ? WorkerLocalError::Closed : WorkerLocalError::Overflow);
+		}
+		return {};
+	}
+
+	std::expected<void, WorkerLocalError> Push(xr_span<const u8> Packet)
+	{
+		if (const auto State = Status(); !State)
+		{
+			return State;
 		}
 		auto Command = DecodeWorkerLocalEvent(Packet);
 		if (!Command)
@@ -244,7 +254,8 @@ public:
 
 		const bool KeepPacket = Command->Action == WorkerLocalAction::Spawn || Command->Action == WorkerLocalAction::Hit;
 		const auto PacketBytes = KeepPacket ? Packet.size() : 0;
-		if (Pending.size() == MaxEvents || PacketBytes > MaxPacketBytes - PendingPacketBytes)
+		if (World.Events.size() + Combat.Events.size() == MaxEvents ||
+			PacketBytes > MaxPacketBytes - World.PacketBytes - Combat.PacketBytes)
 		{
 			Overflowed = true;
 			return std::unexpected(WorkerLocalError::Overflow);
@@ -255,37 +266,62 @@ public:
 		{
 			Event.PacketBytes.assign(Packet.begin(), Packet.end());
 		}
-		Pending.push_back(std::move(Event));
-		PendingPacketBytes += PacketBytes;
+		auto& Pending = (Command->Action == WorkerLocalAction::Hit || Command->Action == WorkerLocalAction::Death) ? Combat : World;
+		Pending.Events.push_back(std::move(Event));
+		Pending.PacketBytes += PacketBytes;
 		return {};
 	}
 
-	std::expected<std::vector<WorkerLocalEvent>, WorkerLocalError> TakeBatch()
+	[[nodiscard]] std::expected<std::vector<WorkerLocalEvent>, WorkerLocalError> TakeBatch(WorkerLocalEventLane Lane)
 	{
-		if (Closed || Overflowed)
+		if (const auto State = Status(); !State)
 		{
-			return std::unexpected(Closed ? WorkerLocalError::Closed : WorkerLocalError::Overflow);
+			return std::unexpected(State.error());
 		}
-		PendingPacketBytes = 0;
-		return std::exchange(Pending, {});
+		auto& Pending = Lane == WorkerLocalEventLane::Combat ? Combat : World;
+		Pending.PacketBytes = 0;
+		return std::exchange(Pending.Events, {});
 	}
 
 	void Close()
 	{
 		Closed = true;
-		Pending.clear();
-		PendingPacketBytes = 0;
+		World = {};
+		Combat = {};
 		Births.clear();
 	}
 
 private:
+	struct PendingBatch
+	{
+		std::vector<WorkerLocalEvent> Events;
+		std::size_t PacketBytes = 0;
+	};
 	std::unordered_map<u16, u64> Births;
-	std::vector<WorkerLocalEvent> Pending;
+	PendingBatch World;
+	PendingBatch Combat;
 	u64 LastBirth = 0;
-	std::size_t PendingPacketBytes = 0;
 	std::size_t MaxEvents;
 	std::size_t MaxPacketBytes;
 	bool Overflowed = false;
 	bool Closed = false;
 };
+
+// AccessQueue serializes queue access. Applying a batch runs outside that
+// access, so callbacks may enqueue work for a later batch.
+template <class Access, class Apply>
+[[nodiscard]] std::expected<void, WorkerLocalError> DrainWorkerLocalBatch(WorkerLocalEventLane Lane, Access AccessQueue, Apply ApplyEvent)
+{
+	const auto Batch = AccessQueue([Lane](WorkerLocalEvents& Queue) { return Queue.TakeBatch(Lane); });
+	if (!Batch)
+	{
+		return std::unexpected(Batch.error());
+	}
+	for (const auto& Event : *Batch)
+	{
+		ApplyEvent(Event);
+	}
+	return AccessQueue([](const WorkerLocalEvents& Queue) { return Queue.Status(); });
 }
+}
+

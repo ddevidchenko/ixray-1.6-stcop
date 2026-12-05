@@ -91,7 +91,7 @@ public:
 				Active.insert(Active.end(), Pending.begin(), Pending.end());
 				Pending.clear();
 			});
-		}, [this](u64 Tick) {
+		}, NoOpPhase, [this](u64 Tick) {
 			PhaseOrder &= !Advanced.empty() && Advanced.back() == Tick && Pending.empty() &&
 				!PendingImpact && Driver.CompletedTick() == Tick;
 			Published.push_back(Tick);

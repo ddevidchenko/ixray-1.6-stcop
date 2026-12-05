@@ -84,7 +84,7 @@ public:
 			}, [&](u64) {
 				Firearm->RunWeapons(Weapon, Movement->AppliedThisTick());
 				return true;
-			}, [](u64) {});
+			}, [](u64) { return true; }, [](u64) {});
 	}
 
 	bool CanApplyMovement = true;

@@ -293,6 +293,8 @@ public:
 	virtual void					set_geometry_occ		( CDB::MODEL* M )																		= 0;
 	virtual void set_handler(sound_event* Handler, SoundEventDispatchPass Pass = SoundEventDispatchPass::Frame) = 0;
 	virtual void RegisterPendingSoundEvents(SoundEventDispatchPass Pass) = 0;
+	virtual void EnableWorkerSoundAssets() = 0;
+	virtual void SetWorkerSoundTime(u64 Now) = 0;
 
 	virtual CDB::COLLIDER* get_geometry_db() = 0;
 	virtual CDB::MODEL* get_geometry_env() = 0;

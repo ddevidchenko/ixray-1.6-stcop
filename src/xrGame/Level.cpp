@@ -640,7 +640,10 @@ bool CLevel::AdvanceWorkerFrame()
 		return false;
 	}
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
-		[this](u64) { return Server->ApplyWorkerBoundary(); },
+		[this](u64 Tick) {
+			::Sound->SetWorkerSoundTime(Tick * WorkerFixedTickDriver::TickMilliseconds);
+			return Server->ApplyWorkerBoundary();
+		},
 		[this](u64) {
 			return Multiplayer::RunWorkerStalkerDecisions(
 				[] { ::Sound->RegisterPendingSoundEvents(SoundEventDispatchPass::FixedTick); },

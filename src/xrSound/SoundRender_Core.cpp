@@ -52,10 +52,6 @@ CSoundRender_Core::CSoundRender_Core	()
 	fTimer_Value				= Timer.GetElapsed_sec();
 	fTimer_Delta				= 0.0f;
 	m_iPauseCounter				= 1;
-
-#ifdef IXR_WINDOWS
-	pSysNotification = new CNotificationClient;
-#endif
 }
 
 CSoundRender_Core::~CSoundRender_Core()
@@ -80,6 +76,10 @@ void CSoundRender_Core::_initialize(int stage)
 	// Cache
 	cache_bytes_per_line		= (sdef_target_block/8)*276400/1000;
     cache.initialize			(psSoundCacheSizeMB*1024,cache_bytes_per_line);
+
+#ifdef IXR_WINDOWS
+	pSysNotification = new CNotificationClient;
+#endif
 
     bReady						= true;
 }
@@ -110,6 +110,8 @@ void CSoundRender_Core::stop_emitters()
 {
 	for (u32 eit=0; eit<s_emitters.size(); eit++)
 		s_emitters[eit]->stop	(false);
+
+	WorkerVoices.clear();
 }
 
 int CSoundRender_Core::pause_emitters(bool val)
@@ -150,6 +152,11 @@ void CSoundRender_Core::env_unload	()
 
 void CSoundRender_Core::_restart		()
 {
+	if (!bReady)
+	{
+		return;
+	}
+
 	cache.destroy				();
 	cache.initialize			(psSoundCacheSizeMB*1024,cache_bytes_per_line);
 	env_apply					();
@@ -177,17 +184,37 @@ CDB::MODEL* CSoundRender_Core::get_geometry_occ()
 
 void CSoundRender_Core::set_handler(sound_event* NewHandler, SoundEventDispatchPass Pass)
 {
+	if (WorkerPlayback() || Pass == SoundEventDispatchPass::FixedTick)
+	{
+		stop_emitters();
+		WorkerSoundTime = 0;
+	}
 	SoundPulses.Reset(Pass);
 	RegisteredSoundEventCount = 0;
 	Handler = NewHandler;
 }
 
-void CSoundRender_Core::QueueSoundEvent(const ref_sound_data_ptr& Source, float Range)
+void CSoundRender_Core::QueueSoundEvent(const ref_sound_data_ptr& Source, const CSound_params& Params)
 {
-	if (Handler)
+	if (!Handler || !Source || !Source->g_type || !Source->g_object)
+	{
+		return;
+	}
+
+	VERIFY(_valid(Params.volume));
+	const float Range = std::min(Params.max_ai_distance, Params.max_ai_distance * Params.volume);
+	if (Range >= 0.1f)
 	{
 		SoundPulses.Push({Source, Range});
 	}
+}
+
+void CSoundRender_Core::AdvanceWorkerVoices()
+{
+	std::erase_if(WorkerVoices, [](const auto& Voice) {
+		Voice->Advance();
+		return !Voice->Active();
+	});
 }
 
 void CSoundRender_Core::CancelSoundEvents(const ref_sound_data_ptr& Source)
@@ -292,13 +319,18 @@ void CSoundRender_Core::set_geometry_env(IReader* I)
 
 void	CSoundRender_Core::create				( ref_sound& S, const char* fName, esound_type sound_type, int game_type )
 {
-	if (!bPresent)		return;
-    S._p				= new ref_sound_data(fName,sound_type,game_type);
+	if (bPresent || WorkerSoundAssets)
+	{
+		S._p = new ref_sound_data(fName, sound_type, game_type);
+	}
 }
 
 void	CSoundRender_Core::attach_tail				( ref_sound& S, const char* fName)
 {
-	if (!bPresent)		return;
+	if (!S.handle())
+	{
+		return;
+	}
 	string_path			fn;
 	xr_strcpy			(fn,fName);
     if (strext(fn))		*strext(fn)	= 0;
@@ -317,15 +349,20 @@ void	CSoundRender_Core::attach_tail				( ref_sound& S, const char* fName)
 	CSoundRender_Source* s			= SoundRender->i_create_source(fn);
 	S._p->dwBytesTotal				+= s->bytes_total();
 	S._p->fTimeTotal				+= s->length_sec();
-    if(S._feedback())
-    	((CSoundRender_Emitter*)S._feedback())->fTimeToStop		+= s->length_sec();
+	if (S._feedback() && !WorkerPlayback())
+	{
+		static_cast<CSoundRender_Emitter*>(S._feedback())->fTimeToStop += s->length_sec();
+	}
 
 	SoundRender->i_destroy_source	(s);
 }
 
 void	CSoundRender_Core::clone				( ref_sound& S, const ref_sound& from, esound_type sound_type, int	game_type )
 {
-	if (!bPresent)		return;
+	if (!from.handle())
+	{
+		return;
+	}
 	S._p				= new ref_sound_data();
 	S._p->handle		= from._p->handle;
 	S._p->dwBytesTotal	= from._p->dwBytesTotal;
@@ -337,82 +374,103 @@ void	CSoundRender_Core::clone				( ref_sound& S, const ref_sound& from, esound_t
 }
 
 
-void	CSoundRender_Core::play					( ref_sound& S, CObject* O, u32 flags, float delay)
+CSound_emitter* CSoundRender_Core::StartSound(ref_sound& Sound, CObject* Object, u32 Flags, float Delay)
 {
-	if (!bPresent || (0==S._handle()))return;
-	S._p->g_object		= O;
-	if (S._feedback())	((CSoundRender_Emitter*)S._feedback())->rewind ();
-	else				i_play					(&S,flags&sm_Looped,delay);
-
-	if (flags & sm_2D)
-		S._feedback()->switch_to_2D();
-
-	if (flags & sm_Intro)
+	if (!Sound.handle() || (!bPresent && !WorkerPlayback()))
 	{
-		S._feedback()->switch_to_Intro();
+		return nullptr;
+	}
+
+	Sound._p->g_object = Object;
+	CSound_emitter* Emitter = Sound._feedback();
+	const bool Looped = (Flags & sm_Looped) != 0;
+	if (WorkerPlayback())
+	{
+		if (Emitter)
+		{
+			static_cast<CWorkerSoundEmitter*>(Emitter)->Restart(Looped, Delay);
+		}
+		else
+		{
+			WorkerVoices.push_back(xr_make_unique<CWorkerSoundEmitter>(*this, Sound._p, WorkerSoundTime, Looped, Delay));
+			Emitter = WorkerVoices.back().get();
+			Sound._p->feedback = Emitter;
+		}
+	}
+	else if (Emitter)
+	{
+		static_cast<CSoundRender_Emitter*>(Emitter)->rewind();
+	}
+	else
+	{
+		Emitter = i_play(&Sound, Looped, Delay);
+	}
+
+	if (Flags & sm_2D)
+	{
+		Emitter->switch_to_2D();
+	}
+	if (Flags & sm_Intro)
+	{
+		Emitter->switch_to_Intro();
+	}
+	return Emitter;
+}
+
+void CSoundRender_Core::play(ref_sound& Sound, CObject* Object, u32 Flags, float Delay)
+{
+	StartSound(Sound, Object, Flags, Delay);
+}
+
+void CSoundRender_Core::play_no_feedback(ref_sound& Sound, CObject* Object, u32 Flags, float Delay, Fvector* Position,
+	float* Volume, float* Frequency, Fvector2* Range, float* BaseVolumeScale)
+{
+	if (!Sound.handle() || (!bPresent && !WorkerPlayback()))
+	{
+		return;
+	}
+
+	ref_sound Instance;
+	clone(Instance, Sound, Sound._sound_type(), Sound._g_type());
+	CSound_emitter* Emitter = StartSound(Instance, Object, Flags, Delay);
+	if (Position)
+	{
+		Emitter->set_position(*Position);
+	}
+	if (Frequency)
+	{
+		Emitter->set_frequency(*Frequency);
+	}
+	if (Range)
+	{
+		Emitter->set_range((*Range)[0], (*Range)[1]);
+	}
+	if (Volume)
+	{
+		Emitter->set_volume(*Volume);
+	}
+	if (BaseVolumeScale)
+	{
+		Emitter->SetBaseVolumeScale(*BaseVolumeScale);
 	}
 }
 
-void	CSoundRender_Core::play_no_feedback		( ref_sound& S, CObject* O, u32 flags, float delay, Fvector* pos, float* vol, float* freq, Fvector2* range, float* base_vol_scale)
+void CSoundRender_Core::play_at_pos(ref_sound& Sound, CObject* Object, const Fvector& Position, u32 Flags, float Delay)
 {
-	if (!bPresent || (0 == S._handle())) return;
-	ref_sound_data_ptr	orig = S._p;
-	S._p				= new ref_sound_data();
-	S._p->handle		= orig->handle;
-	S._p->g_type		= orig->g_type;
-	S._p->g_object		= O;
-	S._p->s_type		= orig->s_type;
-	S._p->dwBytesTotal	= orig->dwBytesTotal;
-	S._p->fTimeTotal	= orig->fTimeTotal;
-	S._p->fn_attached[0]	= orig->fn_attached[0];
-	S._p->fn_attached[1]	= orig->fn_attached[1];
-
-	i_play				(&S,flags&sm_Looped,delay);
-	
-	if (flags&sm_2D)	
-		S._feedback()->switch_to_2D();
-
-	if (flags & sm_Intro)
+	if (CSound_emitter* Emitter = StartSound(Sound, Object, Flags, Delay))
 	{
-		S._feedback()->switch_to_Intro();
+		Emitter->set_position(Position);
 	}
-
-	if (pos)			S._feedback()->set_position	(*pos);
-	if (freq)			S._feedback()->set_frequency(*freq);
-	if (range)			S._feedback()->set_range   	((*range)[0],(*range)[1]);
-	if (vol)			S._feedback()->set_volume   (*vol);
-	if (base_vol_scale)
-	{
-		S._feedback()->SetBaseVolumeScale(*base_vol_scale);
-	}
-	S._p				= orig;
 }
 
-void	CSoundRender_Core::play_at_pos			( ref_sound& S, CObject* O, const Fvector &pos, u32 flags, float delay)
+void CSoundRender_Core::destroy(ref_sound& Sound)
 {
-	if (!bPresent || (0 == S._handle())) return;
-	S._p->g_object		= O;
-	if (S._feedback())	((CSoundRender_Emitter*)S._feedback())->rewind ();
-	else				i_play					(&S,flags&sm_Looped,delay);
-	
-	S._feedback()->set_position					(pos);
-	
-	if (flags & sm_2D)
-		S._feedback()->switch_to_2D();
-
-	if (flags & sm_Intro)
+	if (CSound_emitter* Emitter = Sound._feedback())
 	{
-		S._feedback()->switch_to_Intro();
+		Emitter->stop(false);
 	}
+	Sound._p = {};
 }
-void	CSoundRender_Core::destroy	(ref_sound& S )
-{
-	if (S._feedback()){                   
-		CSoundRender_Emitter* E		= (CSoundRender_Emitter*)S._feedback();
-		E->stop						(false);
-	}
-	S._p				= 0;
-}                                                    
 
 void CSoundRender_Core::_create_data( ref_sound_data& S, const char* fName, esound_type sound_type, int game_type)
 {
@@ -430,9 +488,9 @@ void CSoundRender_Core::_create_data( ref_sound_data& S, const char* fName, esou
 }
 void CSoundRender_Core::_destroy_data( ref_sound_data& S)
 {
-	if (S.feedback){                   
-		CSoundRender_Emitter* E		= (CSoundRender_Emitter*)S.feedback;
-		E->stop						(false);
+	if (S.feedback)
+	{
+		S.feedback->stop(false);
 	}
 	R_ASSERT						(0==S.feedback);
 	SoundRender->i_destroy_source	((CSoundRender_Source*)S.handle);
@@ -535,6 +593,11 @@ void CSoundRender_Core::object_relcase(CObject* Object)
 			CancelSoundEvents(Emitter->owner_data);
 			Emitter->owner_data->g_object = nullptr;
 		}
+	}
+
+	for (const auto& Voice : WorkerVoices)
+	{
+		Voice->ReleaseObject(Object);
 	}
 }
 

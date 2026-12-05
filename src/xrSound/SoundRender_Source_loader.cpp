@@ -113,7 +113,7 @@ void CSoundRender_Source::LoadWave	(const char* pName)
 	}
 }
 
-void CSoundRender_Source::load(const char* name)
+void CSoundRender_Source::load(const char* name, bool CacheAudio)
 {
 	string_path			fn,N;
 	xr_strcpy				(N,name);
@@ -131,7 +131,10 @@ void CSoundRender_Source::load(const char* name)
 	}
 
 	LoadWave			(fn);
-	SoundRender->cache.cat_create	(CAT, dwBytesTotal);
+	if (CacheAudio)
+	{
+		SoundRender->cache.cat_create(CAT, dwBytesTotal);
+	}
 }
 
 void CSoundRender_Source::unload()

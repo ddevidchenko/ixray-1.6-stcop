@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "IGame_Level.h"
+#include "MapSessionOptions.h"
 
 #include "x_ray.h"
 #include "xr_ioc_cmd.h"
@@ -411,6 +412,10 @@ public:
 		{
 			Msg("! Can't start game without client. Arguments: '%s'.",args);
 			return;
+		}
+		if (::Sound && Multiplayer::MapWorkerRequested(op_server))
+		{
+			::Sound->EnableWorkerSoundAssets();
 		}
 		if (g_pGameLevel)
 			g_pEventManager->Event.Defer("KERNEL:disconnect");

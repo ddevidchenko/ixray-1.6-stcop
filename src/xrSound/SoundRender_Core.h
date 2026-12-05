@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SoundEventQueue.h"
+#include "WorkerSoundEmitter.h"
 #include "SoundRender.h"
 #include "SoundRender_Environment.h"
 #include "SoundRender_Cache.h"
@@ -25,7 +26,7 @@ public:
 	bool								bUserEnvironment;
     bool								bReady;
 
-	bool m_is_supported; // Boolean variable to indicate presence of EFX Extension
+	bool m_is_supported = false; // Boolean variable to indicate presence of EFX Extension
 
 	CTimerFactored						Timer;
 	float								fTimer_Value;
@@ -40,6 +41,14 @@ private:
 	SoundEventQueue<xr_vector<SoundPulse>> SoundPulses;
 	sound_event* Handler = nullptr;
 	u32 RegisteredSoundEventCount = 0;
+
+	xr_vector<xr_unique_ptr<CWorkerSoundEmitter>> WorkerVoices;
+	u64 WorkerSoundTime = 0;
+	bool WorkerSoundAssets = false;
+
+	[[nodiscard]] bool WorkerPlayback() const { return SoundPulses.Owns(SoundEventDispatchPass::FixedTick); }
+	CSound_emitter* StartSound(ref_sound& Sound, CObject* Object, u32 Flags, float Delay);
+	void AdvanceWorkerVoices();
 
 protected:
 	// Collider
@@ -92,8 +101,10 @@ public:
 	virtual void						set_geometry_occ		( CDB::MODEL*	M );
 	void set_handler(sound_event* NewHandler, SoundEventDispatchPass Pass) override;
 	void RegisterPendingSoundEvents(SoundEventDispatchPass Pass) override;
+	void EnableWorkerSoundAssets() override { WorkerSoundAssets = true; }
+	void SetWorkerSoundTime(u64 Now) override { WorkerSoundTime = Now; }
 
-	void QueueSoundEvent(const ref_sound_data_ptr& Source, float Range);
+	void QueueSoundEvent(const ref_sound_data_ptr& Source, const CSound_params& Params);
 	void CancelSoundEvents(const ref_sound_data_ptr& Source);
 
 	virtual CDB::COLLIDER* get_geometry_db();

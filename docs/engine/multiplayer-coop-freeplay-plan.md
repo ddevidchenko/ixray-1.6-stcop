@@ -206,6 +206,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker sound-event registration wired to fixed ticks.** The audio backend queues emitter pulses. In `Decisions`, the worker registers those pulses against the current listeners and occlusion after `Boundary`, then dispatches the notifications before scheduling. Stopping or rewinding an emitter, releasing its source object, or replacing the level handler cancels stale pulses. Ordinary levels register pulses in the audio frame. [Audio queue](../../src/xrSound/SoundEventQueue.h) [Worker Decisions](../../src/xrGame/Level.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 device-independent worker sound playback wired to fixed ticks.** Worker startup loads clip duration and hearing metadata with audio output disabled. Existing `ref_sound` calls create logical voices. In `Decisions`, each due voice emits its first pulse and then repeats every 500 ms of simulation time while active. A short clip can reach listeners even when several ticks run in one outer frame. Stop, rewind, source release and map teardown retire the appropriate voices or pending pulses. [Logical emitter](../../src/xrSound/WorkerSoundEmitter.cpp) [Playback timing](../../src/xrSound/WorkerSoundTimeline.h) [Portable tests](../../src/test/multiplayer/portable/WorkerSoundPlaybackTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

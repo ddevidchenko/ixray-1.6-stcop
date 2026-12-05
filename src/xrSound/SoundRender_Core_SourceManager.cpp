@@ -17,7 +17,7 @@ CSoundRender_Source*	CSoundRender_Core::i_create_source		(const char* name)
 
 	// Load a _new one
 	CSoundRender_Source* S	= new CSoundRender_Source	();
-	S->load					(id);
+	S->load(id, bPresent);
 	s_sources.push_back		(S);
 	return S;
 }

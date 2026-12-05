@@ -48,6 +48,7 @@ IGame_Level::~IGame_Level() noexcept
 	CCameraManager::ResetPP();
 
 	Sound->set_geometry_occ(nullptr);
+	Sound->set_geometry_som(nullptr);
 	Sound->set_handler(nullptr);
 
 #ifdef DEBUG
@@ -249,6 +250,18 @@ IReader* IGame_Level::OpenCompiledMap(u32 LevelId)
 
 	Sound->set_geometry_occ(ObjectSpace.GetStaticModel());
 	const SoundEventDispatchPass SoundPass = UsesFixedTickSoundDispatch() ? SoundEventDispatchPass::FixedTick : SoundEventDispatchPass::Frame;
+	if (SoundPass == SoundEventDispatchPass::FixedTick)
+	{
+		string_path OcclusionPath;
+		if (FS.exist(OcclusionPath, "$level$", "level.som"))
+		{
+			const auto Occlusion = FS.rg_open(OcclusionPath);
+			if (Occlusion)
+			{
+				Sound->set_geometry_som(&*Occlusion);
+			}
+		}
+	}
 	Sound->set_handler(_sound_event, SoundPass);
 	pApp->LoadSwitch();
 	CloseOnFailure.release();
@@ -449,16 +462,25 @@ void	IGame_Level::SoundEvent_Register	( ref_sound_data_ptr S, float range )
 {
 	PROF_EVENT("IGame_Level::SoundEvent_Register");
 	if (!g_bLoaded)									return;
-	if (!S)											return;
-	if (S->g_object && S->g_object->getDestroy())	{S->g_object=nullptr; return;}
-	if (0==S->feedback)								return;
+	if (!S || !S->g_object || S->g_object->getDestroy() || !S->feedback)
+	{
+		return;
+	}
 
 	clamp					(range,0.1f,500.f);
 
 	CSound_params p	= S->feedback->get_params();
-	Fvector snd_position	= p.position;
-	if(S->feedback->is_2D()){
-		snd_position.add	(Sound->listener_position());
+	Fvector snd_position = p.position;
+	if (S->feedback->is_2D())
+	{
+		if (UsesFixedTickSoundDispatch())
+		{
+			snd_position = S->g_object->Position();
+		}
+		else
+		{
+			snd_position.add(Sound->listener_position());
+		}
 	}
 	VERIFY					(_valid(range) );
 	range = std::min(range,p.max_ai_distance);
@@ -491,7 +513,7 @@ void	IGame_Level::SoundEvent_Register	( ref_sound_data_ptr S, float range )
 			VERIFY(_valid(occ));
 			Power *= occ;
 			if (Power>EPS_S)
-				snd_Events.push_back({ L, S, Power });
+				snd_Events.push_back({L, S, Power, snd_position});
 			}
 		}
 	}
@@ -507,16 +529,14 @@ void IGame_Level::SoundEvent_Dispatch(SoundEventDispatchPass Pass)
 	for(_esound_delegate& D : snd_Events)
 	{
 		VERIFY				(D.dest && D.source);
-		if (D.source->feedback)	{
-			D.dest->feel_sound_new	(
-				D.source->g_object,
-				D.source->g_type,
-				D.source->g_userdata,
-
-				D.source->feedback->is_2D() ? Device.vCameraPosition : 
-					(D.source->feedback->get_params()).position,
-				D.power
-				);
+		if (D.source->feedback)
+		{
+			Fvector Position = D.Position;
+			if (Pass == SoundEventDispatchPass::Frame)
+			{
+				Position = D.source->feedback->is_2D() ? Device.vCameraPosition : D.source->feedback->get_params().position;
+			}
+			D.dest->feel_sound_new(D.source->g_object, D.source->g_type, D.source->g_userdata, Position, D.power);
 		}
 	}
 

@@ -48,7 +48,7 @@ public:
 							CSoundRender_Source		();
 							~CSoundRender_Source	();
 
-	void					load					(const char* name);
+	void load(const char* name, bool CacheAudio);
     void					unload					();
 	void					decompress				(u32 line, OggVorbis_File* ovf);
 	

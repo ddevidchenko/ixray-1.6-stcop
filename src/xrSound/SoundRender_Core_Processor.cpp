@@ -139,11 +139,15 @@ void CSoundRender_Core::update	( const Fvector& P, const Fvector& D, const Fvect
 
 void CSoundRender_Core::RegisterPendingSoundEvents(SoundEventDispatchPass Pass)
 {
-	if (!Handler)
+	if (!Handler || !SoundPulses.Owns(Pass))
 	{
 		return;
 	}
 
+	if (Pass == SoundEventDispatchPass::FixedTick)
+	{
+		AdvanceWorkerVoices();
+	}
 	SoundPulses.Drain(Pass, [this](const xr_vector<SoundPulse>& Batch) {
 		PROF_EVENT("Sound: Update Events");
 		RegisteredSoundEventCount = static_cast<u32>(Batch.size());

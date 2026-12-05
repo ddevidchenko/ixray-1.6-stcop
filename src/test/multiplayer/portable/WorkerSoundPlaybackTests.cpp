@@ -1,5 +1,7 @@
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
 #include "../../../xrGame/Multiplayer/WorkerSoundPlayback.h"
+#include "../../../xrSound/SoundEventQueue.h"
+#include "../../../xrSound/WorkerSoundTimeline.h"
 
 #include <cstdio>
 #include <vector>
@@ -37,6 +39,39 @@ bool CheckSoundTiming()
 	Correct &= LongRunning.StartOnWorker(LateMapTime + 8);
 	Correct &= !LongRunning.WorkerExpired(LateMapTime + 8) && LongRunning.WorkerExpired(LateMapTime + 9);
 	return Expect("a short sound starts once and retains its full lifetime from playback, including past 32-bit time", Correct);
+}
+
+bool CheckWorkerVoiceLifetime()
+{
+	using enum WorkerSoundPlaybackEvent;
+	WorkerSoundTimeline Voice;
+	constexpr u64 Request = u64{1} << 34;
+	Voice.Restart(Request, 25, false);
+	bool Passed = Expect("a delayed one-shot starts on the first due tick and keeps its full duration",
+		Voice.Advance(Request + 20, 5) == None && Voice.Advance(Request + 40, 5) == Pulse &&
+		Voice.Advance(Request + 40, 5) == None && Voice.Elapsed(Request + 44) == 4 &&
+		Voice.Advance(Request + 44, 5) == None && Voice.Advance(Request + 45, 5) == Finished &&
+		Voice.Advance(Request + 60, 5) == None);
+
+	Voice.Restart(Request, 0, true);
+	Passed &= Expect("a loop keeps a simulation-time pulse interval after its clip length",
+		Voice.Advance(Request + 20, 100) == Pulse && Voice.Advance(Request + 500, 100) == None &&
+		Voice.Advance(Request + 520, 100) == Pulse && Voice.Advance(Request + 521, 100) == None &&
+		Voice.Advance(Request + 1020, 100) == Pulse);
+	Voice.Restart(Request + 1020, 10, true);
+	Passed &= Expect("rewinding clears the previous pulse schedule and starts a new delay",
+		Voice.Advance(Request + 1020, 100) == None && Voice.Advance(Request + 1040, 100) == Pulse &&
+		Voice.Elapsed(Request + 1040) == 0);
+	Voice.Restart(Request + 1040, 5, true);
+	Voice.Stop();
+	Passed &= Expect("a stopped voice has no pulse or elapsed playback", Voice.Advance(Request + 1060, 100) == None &&
+		Voice.Elapsed(Request + 1060) == 0);
+
+	Voice.Restart(Request, 0, false);
+	Passed &= Expect("a tail attached during playback extends the simulation deadline",
+		Voice.Advance(Request + 20, 20) == Pulse && Voice.Advance(Request + 40, 40) == None &&
+		Voice.Advance(Request + 60, 40) == Finished);
+	return Passed;
 }
 
 struct SoundEvent
@@ -99,6 +134,47 @@ bool CheckCatchUp()
 		Correct && Partitioned == CatchUp && CatchUp == std::vector<SoundEvent>{{40, true}, {60, false}});
 }
 
+bool CheckWorkerVoiceRegistration()
+{
+	bool Correct = true;
+	const auto Sample = [&](const std::vector<std::pair<std::chrono::milliseconds, bool>>& Frames) {
+		Driver TickDriver(Start);
+		WorkerSoundTimeline Voice;
+		SoundEventQueue<std::vector<SoundEvent>> Pulses;
+		Pulses.Reset(SoundEventDispatchPass::FixedTick);
+		std::vector<SoundEvent> Registered;
+		for (const auto& [Time, Paused] : Frames)
+		{
+			const auto Result = TickDriver.Advance(Start + Time, Paused, NoOp, [&](u64 Tick) {
+				const u64 Now = Tick * Driver::TickMilliseconds;
+				return RunWorkerStalkerDecisions([&] {
+					if (Voice.Advance(Now, 5) == WorkerSoundPlaybackEvent::Pulse)
+					{
+						Pulses.Push({Now, true});
+					}
+					Pulses.Drain(SoundEventDispatchPass::FixedTick, [&](const std::vector<SoundEvent>& Batch) {
+						Registered.insert(Registered.end(), Batch.begin(), Batch.end());
+					});
+				}, [] {}, [] { return true; }, [] {});
+			}, NoOp, [](u64, u32) { return true; }, [&](u64 Tick) {
+				if (Tick == 1)
+				{
+					Voice.Restart(Tick * Driver::TickMilliseconds, 0, false);
+				}
+				return true;
+			}, NoOp, NoOp, NoOp);
+			Correct &= Result.has_value();
+		}
+		Correct &= TickDriver.CompletedTick() == 3;
+		return Registered;
+	};
+	const auto Partitioned = Sample({{20ms, false}, {40ms, false}, {60ms, false}});
+	const auto CatchUp = Sample({{60ms, false}});
+	const auto Paused = Sample({{20ms, false}, {5s, true}, {9s, false}, {9040ms, false}});
+	return Expect("a short voice plays once at registration with no audio updates across catch-up and pause",
+		Correct && CatchUp == std::vector<SoundEvent>{{40, true}} && Partitioned == CatchUp && Paused == CatchUp);
+}
+
 bool CheckPausedDeathSound()
 {
 	Driver TickDriver(Start);
@@ -154,11 +230,13 @@ bool CheckWorkerSoundSources()
 
 bool Run()
 {
+	const bool Voice = CheckWorkerVoiceLifetime();
+	const bool Registration = CheckWorkerVoiceRegistration();
 	bool Passed = CheckSoundTiming();
 	Passed &= CheckCatchUp();
 	Passed &= CheckPausedDeathSound();
 	Passed &= CheckWorkerSoundSources();
-	return Passed;
+	return Voice && Registration && Passed;
 }
 }
 

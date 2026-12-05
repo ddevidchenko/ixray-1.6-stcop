@@ -421,15 +421,17 @@ void CSoundRender_CoreA::_clear	()
         xr_delete				(T);
 	}
 
-    // Reset the current context to nullptr.
-    alcMakeContextCurrent		(nullptr);         
-
-    // Release the context and the device.
-	alcDestroyContext(pContext);
-	pContext = nullptr;
-
-	alcCloseDevice(pDevice);
-	pDevice = nullptr;
+	if (pContext)
+	{
+		alcMakeContextCurrent(nullptr);
+		alcDestroyContext(pContext);
+		pContext = nullptr;
+	}
+	if (pDevice)
+	{
+		alcCloseDevice(pDevice);
+		pDevice = nullptr;
+	}
 
 	xr_delete(pDeviceList);
 }

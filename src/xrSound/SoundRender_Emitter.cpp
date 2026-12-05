@@ -74,18 +74,7 @@ void CSoundRender_Emitter::Event_ReleaseOwner()
 void CSoundRender_Emitter::Event_Propagade	()
 {
 	fTimeToPropagade			+= ::Random.randF	(s_f_def_event_pulse-0.030f, s_f_def_event_pulse+0.030f);
-	if (!(owner_data))			return;
-	if (0==owner_data->g_type)	return;
-	if (0==owner_data->g_object)return;
-
-	VERIFY						(_valid(p_source.volume));
-	// Calculate range
-	float	clip				= p_source.max_ai_distance*p_source.volume;
-	float	range				= std::min(p_source.max_ai_distance,clip);
-	if (range<0.1f)				return;
-
-	// Inform objects
-	SoundRender->QueueSoundEvent(owner_data, range);
+	SoundRender->QueueSoundEvent(owner_data, p_source);
 }
 
 void CSoundRender_Emitter::switch_to_2D()

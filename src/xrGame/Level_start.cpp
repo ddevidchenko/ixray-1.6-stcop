@@ -75,6 +75,7 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 	}
 	if (MapWorkerStartup)
 	{
+		::Sound->EnableWorkerSoundAssets();
 		g_loading_events.emplace_back(this, &CLevel::net_start1);
 		g_loading_events.emplace_back(this, &CLevel::net_start2);
 		g_loading_events.emplace_back(this, &CLevel::FinishMapWorkerStartup);

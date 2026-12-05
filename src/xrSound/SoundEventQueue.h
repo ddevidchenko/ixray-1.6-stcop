@@ -28,10 +28,12 @@ public:
 		std::erase_if(Pending, [&](const Event& Pulse) { return Pulse.Source == RemovedSource; });
 	}
 
+	[[nodiscard]] bool Owns(SoundEventDispatchPass Pass) const noexcept { return Pass == RegistrationPass; }
+
 	template <class Consume>
 	void Drain(SoundEventDispatchPass Pass, Consume ConsumeBatch)
 	{
-		if (Pass == RegistrationPass)
+		if (Owns(Pass))
 		{
 			ConsumeBatch(std::as_const(Pending));
 			Pending.clear();

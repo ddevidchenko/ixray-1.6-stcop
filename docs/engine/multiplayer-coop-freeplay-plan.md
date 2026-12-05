@@ -236,6 +236,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker door transitions are owned by the map worker.** Stalker routes request a door pose in `Prepare` and wait for confirmation. The worker polls the bundled door scripts at their solved joint limits in `PoseHistory`. A confirmed pose is available to routes on the next tick. Compatible requests share the same transition. The final release restores the earlier pose. Portable tests cover catch-up, pauses, lock and request contention, replacement callbacks and registration reuse. Native verification remains pending at W3. [Transition service](../../src/xrGame/Multiplayer/WorkerDoorTransitions.h) [Native door adapter](../../src/xrGame/doors_manager.cpp)
 
+**COOP-004 worker door script timers use simulation time.** Section activation and `on_timer` for `ph_door` use the shared worker clock. The timer can switch sections on the first script update at or after its deadline. Saved doors keep their elapsed time across reloads using the existing signed offset. LuaJIT fixtures cover the three bundled NPC door variants, including paused and catch-up ticks, and switching between worker and ordinary saves. Native verification remains pending at W3. [Script clock binding](../../src/xrGame/script_game_object_inventory_owner.cpp) [LuaJIT tests](../../src/test/multiplayer/portable/WorkerDoorScriptTimingTests.lua)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

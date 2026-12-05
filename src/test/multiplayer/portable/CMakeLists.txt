@@ -6,6 +6,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_subdirectory("../../../xrNetServer/Multiplayer" xrNetServerMultiplayer)
 endif()
 
+find_program(IXRAY_LUA_TEST_EXECUTABLE NAMES luajit)
+if(IXRAY_LUA_TEST_EXECUTABLE)
+    cmake_path(SET asset_root NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
+    foreach(asset_variant IN ITEMS gamedata gamedata_cs gamedata_coc)
+        add_test(NAME Multiplayer.WorkerDoorScriptTiming.${asset_variant}
+            COMMAND "${IXRAY_LUA_TEST_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/WorkerDoorScriptTimingTests.lua"
+                "${asset_root}/${asset_variant}/scripts/xr_logic.script"
+                "${asset_variant}")
+        set_tests_properties(Multiplayer.WorkerDoorScriptTiming.${asset_variant} PROPERTIES LABELS multiplayer)
+    endforeach()
+endif()
+
 add_executable(TestCompiledMapProbeOptions CompiledMapProbeOptionsTests.cpp)
 set_target_properties(TestCompiledMapProbeOptions PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 add_test(NAME Multiplayer.CompiledMapProbeOptions COMMAND TestCompiledMapProbeOptions)

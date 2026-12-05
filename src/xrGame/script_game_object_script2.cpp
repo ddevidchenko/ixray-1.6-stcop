@@ -430,6 +430,7 @@ class_<CScriptGameObject> script_register_game_object1(class_<CScriptGameObject>
 		.def("death_sound_enabled",				(void (CScriptGameObject::*)	(bool))&CScriptGameObject::death_sound_enabled)
 		.def("death_sound_enabled",				(bool (CScriptGameObject::*)	() const)&CScriptGameObject::death_sound_enabled)
 
+		.def("worker_door_time",				&CScriptGameObject::WorkerDoorTime)
 		.def("register_door_for_npc",			&CScriptGameObject::register_door)
 		.def("unregister_door_for_npc",			&CScriptGameObject::unregister_door)
 		.def("on_door_is_open",					&CScriptGameObject::on_door_is_open)

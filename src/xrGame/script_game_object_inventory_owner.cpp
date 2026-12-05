@@ -13,6 +13,7 @@
 #include "GameTask.h"
 #include "Actor.h"
 #include "Level.h"
+#include "Multiplayer/PerceptionClock.h"
 #include "../xrEngine/date_time.h"
 #include "UIGameSP.h"
 #include "restricted_object.h"
@@ -2051,6 +2052,15 @@ bool CScriptGameObject::death_sound_enabled() const
 
 	ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CAI_Stalker : cannot access class member death_sound_enabled!");
 	return false;
+}
+
+f64 CScriptGameObject::WorkerDoorTime() const
+{
+	if (!g_pGameLevel || !m_game_object->cast_physics_object())
+	{
+		return 0.0;
+	}
+	return static_cast<f64>(Level().WorkerPerceptionClock().SimulationTime().value_or(0));
 }
 
 void CScriptGameObject::register_door()

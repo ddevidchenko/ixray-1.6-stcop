@@ -871,6 +871,7 @@ public:
 
 			void				register_door							();
 			void				unregister_door							();
+	[[nodiscard]] f64 WorkerDoorTime() const;
 			void				on_door_is_open							();
 			void				on_door_is_closed						();
 			bool				is_door_locked_for_npc					() const;

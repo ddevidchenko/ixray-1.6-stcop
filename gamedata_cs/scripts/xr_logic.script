@@ -336,6 +336,26 @@ end
 	end
 end
 
+local function set_section_activation_time(obj, st, section, offset)
+	-- The section is available during load, before the door registers its callbacks.
+	local worker_time = section and utils.get_scheme_by_section(section) == "ph_door" and obj:worker_door_time() or 0
+	st.worker_door_timer = worker_time ~= 0
+	st.activation_time = (st.worker_door_timer and worker_time or time_global()) + offset
+end
+
+local function section_timer_time(obj, st)
+	return st.worker_door_timer and obj:worker_door_time() or time_global()
+end
+
+local function section_timer_offset(obj, st)
+	local offset = (st.activation_time or 0) - section_timer_time(obj, st)
+	if st.worker_door_timer then
+		-- Keep the existing signed 32-bit save field for long-running workers.
+		return math.max(-2147483648, math.min(2147483647, offset))
+	end
+	return offset
+end
+
 -- Существует два способа вызова функции: с передаванием секции или без нее
 -- В обоих случаях передавать gulag_name ОБЯЗАТЕЛЬНО
 -- Если section не передана, то она берется из работы переданного гулага.
@@ -348,7 +368,7 @@ function activate_by_section(npc, ini, section, gulag_name, loading)
 
 	local npc_id = npc:id()
 	if not loading then
-		db.storage[npc_id].activation_time = time_global()
+		set_section_activation_time(npc, db.storage[npc_id], section, 0)
 		-- GAMETIME added by Stohe.
 		db.storage[npc_id].activation_game_time = game.get_game_time()
 	end
@@ -785,9 +805,7 @@ function try_switch_to_another_section(npc, st, actor)
 		elseif cond_name(c.name, "on_info") then
 			switched = switch_to_section(npc, st.ini, pick_section_from_condlist(actor, npc, c.condlist))
 		elseif cond_name(c.name, "on_timer") then
-			--printf("_bp: on_timer: %d >= %d", time_global(),
-			--	db.storage[npc_id].activation_time + c.v1)
-			if time_global() >= db.storage[npc_id].activation_time + c.v1 then
+			if section_timer_time(npc, db.storage[npc_id]) >= db.storage[npc_id].activation_time + c.v1 then
 				switched = switch_to_section(npc, st.ini, pick_section_from_condlist(actor, npc, c.condlist))
 			end
 
@@ -1226,13 +1244,7 @@ end
 
 function save_logic(obj, packet)
 	local npc_id = obj:id()
-	local cur_tm = time_global()
-
-	local activation_time = db.storage[npc_id].activation_time
-	if not activation_time then
-		activation_time = 0
-	end
- 	packet:w_s32(activation_time - cur_tm)
+	packet:w_s32(section_timer_offset(obj, db.storage[npc_id]))
 
 	-- GAMETIME added by Stohe.
 	utils.w_CTime(packet, db.storage[npc_id].activation_game_time)
@@ -1240,9 +1252,8 @@ end
 
 function load_logic(obj, reader)
 	local npc_id = obj:id()
-	local cur_tm = time_global()
-
-	db.storage[npc_id].activation_time = reader:r_s32() + cur_tm
+	local st = db.storage[npc_id]
+	set_section_activation_time(obj, st, st.loaded_active_section, reader:r_s32())
 
 	-- GAMETIME added by Stohe.
 	db.storage[npc_id].activation_game_time = utils.r_CTime(reader)

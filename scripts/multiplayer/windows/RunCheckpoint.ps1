@@ -23,7 +23,7 @@ param(
     [ValidateRange(1, 65535)][int] $LanPort = 5445,
     [switch] $WanIsolated,
     [string] $AnomalyRoot,
-    [ValidateCount(2, 2)][ValidatePattern('^[a-z0-9_-]{1,63}$')][string[]] $NativeMaps = @(),
+    [ValidateCount(0, 2)][ValidatePattern('^[a-z0-9_-]{1,63}$')][string[]] $NativeMaps = @(),
     [string] $WorkspaceRoot
 )
 

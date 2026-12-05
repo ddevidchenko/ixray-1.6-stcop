@@ -163,6 +163,11 @@ Assert-Result ((Get-W0WorkerActorOutcome ($ActorLog.Replace('tick=101', 'tick=10
 Assert-Result ((Get-W0WorkerActorOutcome ($ActorLog.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'A tick with admitted clients cannot prove server-owned actors.'
 Assert-Result ((Get-W0WorkerActorOutcome "$ActorLog`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No internal client may participate in this checkpoint.'
 Assert-Result ((Get-W0WorkerActorOutcome $ActorLog 'mp_other') -ceq 'invalid') 'The requested map must own both actors.'
+$ActorRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
+$InvalidActorMode = $null
+try { & $ActorRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerActors }
+catch { $InvalidActorMode = $_.Exception.Message }
+Assert-Result ($InvalidActorMode -ceq '-RuntimeCase MapWorkerActors requires -Mode BaselineRuntime.') 'Actor runtime arguments reach the mode check with the optional native map list omitted.'
 
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'

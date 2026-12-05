@@ -9,6 +9,9 @@
 
 #include "quadtree.h"
 #include "doors.h"
+#include "Multiplayer/WorkerDoorTransitions.h"
+
+#include <functional>
 
 class CPhysicObject;
 
@@ -34,9 +37,26 @@ public:
 
 public:
 	bool		actualize_doors_state	( actor& npc, float average_speed );
+	void WatchWorkerDoor(door& Door, door_state Target, std::function<bool()> Reached);
+	[[nodiscard]] bool DispatchWorkerDoors(const Multiplayer::AuthoritativeMap& Authority);
+	[[nodiscard]] bool ConfirmWorkerDoors(const Multiplayer::AuthoritativeMap& Authority);
+	[[nodiscard]] bool WorkerDoorBlocks(const door& Door, door_state Target) const;
 
 private:
 	friend class doors::actor;
+	[[nodiscard]] bool RequestWorkerDoor(const Multiplayer::AuthoritativeMap& Authority,
+		const door& Door, door_state Target, u16 Stalker);
+
+	struct WorkerDoorBinding
+	{
+		door* Native;
+		Multiplayer::WorkerDoorHandle Handle;
+		std::optional<Multiplayer::WorkerDoorMotion> Motion{};
+		std::function<bool()> Reached{};
+	};
+	[[nodiscard]] WorkerDoorBinding* FindWorkerDoor(Multiplayer::WorkerDoorHandle Handle);
+	Multiplayer::WorkerDoorTransitions WorkerTransitions;
+	xr_map<u16, WorkerDoorBinding> WorkerDoors;
 	void		open_door				( door* door );
 	void		close_door				( door* door );
 //	void		check_bug_door			( ) const;

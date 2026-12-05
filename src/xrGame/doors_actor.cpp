@@ -6,6 +6,7 @@
 
 #include "StdAfx.h"
 #include "doors_actor.h"
+#include "doors_manager.h"
 #include "doors_door.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -83,6 +84,42 @@ bool actor::need_update				( ) const
 	return						!m_open_doors.empty( ) && !m_closed_doors.empty();
 }
 
+#undef min
+#undef max
+
+namespace
+{
+std::optional<door_state> RouteDoorState(const stalker_movement_manager_smart_cover& Movement, const door& Door, float Distance)
+{
+	const Fmatrix& Matrix = Door.get_matrix();
+	const float Open = Movement.is_going_through(Matrix, Door.get_vector(doors::door_state_open), Distance);
+	const float Closed = Movement.is_going_through(Matrix, Door.get_vector(doors::door_state_closed), Distance);
+	if (Open >= 0.f)
+	{
+		return Closed >= 0.f && Open < Closed ? doors::door_state_open : doors::door_state_closed;
+	}
+	return Closed >= 0.f ? std::optional{doors::door_state_open} : std::nullopt;
+}
+
+float DoorSweepDistance(const stalker_movement_manager_smart_cover& Movement, const door& Door, float Distance)
+{
+	Fmatrix Matrix = Door.get_matrix();
+	const Fvector& Open = Door.get_vector(doors::door_state_open);
+	const Fvector& Closed = Door.get_vector(doors::door_state_closed);
+	const Fvector Diagonal = Fvector(Open).sub(Closed);
+	const auto Intersection = [&](const Fvector& Vector) {
+		const float Result = Movement.is_going_through(Matrix, Vector, Distance);
+		return Result == -1.f ? flt_max : Result;
+	};
+
+	const float Endpoints = std::min(Intersection(Open), Intersection(Closed));
+	Fvector Origin;
+	Matrix.transform_tiny(Origin, Closed);
+	Matrix.c = Origin;
+	return std::min(Intersection(Diagonal), Endpoints);
+}
+}
+
 class passed_doors_predicate {
 public:
 	inline			passed_doors_predicate	(
@@ -103,25 +140,10 @@ public:
 		if ( door->is_locked(m_state) )
 			return				false;
 
-		Fmatrix matrix			= door->get_matrix();
-		Fvector const open		= door->get_vector(doors::door_state_open);
-		Fvector const closed	= door->get_vector(doors::door_state_closed);
-		Fvector const diagonal	= Fvector(open).sub(closed);
-
-		float distance_to_open_state	= m_movement->is_going_through(matrix, open, m_danger_distance);
-		if (distance_to_open_state != -1.f )
-			return				false;
-
-		float distance_to_closed_state	= m_movement->is_going_through(matrix, closed, m_danger_distance);
-		if (distance_to_closed_state != -1.f )
-			return				false;
-
-		Fvector temp;
-		matrix.transform_tiny	( temp, closed );
-		matrix.c				= temp;
-		float distance_to_diagonal		= m_movement->is_going_through(matrix, diagonal, m_danger_distance);
-		if (distance_to_diagonal != -1.f )
-			return				false;
+		if (DoorSweepDistance(*m_movement, *door, m_danger_distance) < flt_max)
+		{
+			return false;
+		}
 
 		door->change_state		( m_actor, m_state );
 		return					true;
@@ -210,31 +232,11 @@ bool actor::add_new_door			(
 	if ( std::find( processed_doors.begin(), processed_doors.end(), door ) != processed_doors.end() )
 		return					true;
 
-	float const danger_distance	= average_speed*g_door_open_time;
-	Fvector const open			= door->get_vector(doors::door_state_open);
-	Fvector const closed		= door->get_vector(doors::door_state_closed);
-	Fvector const diagonal		= Fvector(open).sub(closed);
-
-	Fmatrix matrix				= door->get_matrix();
-	stalker_movement_manager_smart_cover const& movement = m_object.movement();
-
-	float distance_to_open_state = movement.is_going_through(matrix, open, danger_distance);
-	distance_to_open_state		= distance_to_open_state == -1.f ? flt_max : distance_to_open_state;
-
-	float distance_to_closed_state = movement.is_going_through(matrix, closed, danger_distance);
-	distance_to_closed_state	= distance_to_closed_state == -1.f ? flt_max : distance_to_closed_state;
-
-	Fvector temp;
-	matrix.transform_tiny		( temp, closed );
-	matrix.c					= temp;
-	float distance_to_diagonal	= movement.is_going_through(matrix, diagonal, danger_distance);
-	distance_to_diagonal		= distance_to_diagonal == -1.f ? flt_max : distance_to_diagonal;
-
-#undef min
-#undef max
-	float const min_distance	= std::min( distance_to_diagonal, std::min(distance_to_open_state, distance_to_closed_state) );
-	if ( min_distance > danger_distance )
-		return					true;
+	const float DangerDistance = average_speed * g_door_open_time;
+	if (DoorSweepDistance(m_object.movement(), *door, DangerDistance) > DangerDistance)
+	{
+		return true;
+	}
 
 	new_doors.push_back			( door );
 	return						true;
@@ -254,41 +256,44 @@ bool actor::update_doors			( doors_type const& detected_doors, float const avera
 
 	float const check_distance	= average_speed*g_door_open_time + g_door_length;
 
-	doors_type::const_iterator	i = detected_doors.begin();
-	doors_type::const_iterator	e = detected_doors.end();
-	for ( ; i != e; ++i ) {
-		Fmatrix const& matrix			= (*i)->get_matrix();
-		float const distance_to_open	= movement.is_going_through(matrix, (*i)->get_vector(door_state_open), check_distance);
-		float const distance_to_closed	= movement.is_going_through(matrix, (*i)->get_vector(door_state_closed), check_distance);
-		if ( distance_to_open >= 0.f ) {
-			if ( distance_to_closed >= 0.f )
-				if ( distance_to_open < distance_to_closed ) {
-					if ( !add_new_door(average_speed, *i, m_open_doors, m_closed_doors, new_doors_to_open, door_state_open) )
-						return	false;
-				}
-				else {
-					if ( !add_new_door(average_speed, *i, m_closed_doors, m_open_doors, new_doors_to_close, door_state_closed) )
-						return	false;
-				}
-			else {
-				if ( !add_new_door(average_speed, *i, m_closed_doors, m_open_doors, new_doors_to_close, door_state_closed) )
-					return		false;
-			}
-
+	for (auto* Door : detected_doors)
+	{
+		const auto Target = RouteDoorState(movement, *Door, check_distance);
+		if (!Target)
+		{
 			continue;
 		}
 
-		if ( distance_to_closed < 0.f )
-			continue;
-
-		if ( !add_new_door(average_speed, *i, m_open_doors, m_closed_doors, new_doors_to_open, door_state_open) )
-			return				false;
+		const bool Open = *Target == door_state_open;
+		if (!add_new_door(average_speed, Door, Open ? m_open_doors : m_closed_doors,
+			Open ? m_closed_doors : m_open_doors, Open ? new_doors_to_open : new_doors_to_close, *Target))
+		{
+			return false;
+		}
 	}
 
 	process_doors				( average_speed, m_open_doors,   new_doors_to_open,  door_state_open,  door_state_closed );
 	process_doors				( average_speed, m_closed_doors, new_doors_to_close, door_state_closed, door_state_open  );
 
 	return						true;
+}
+
+bool actor::PrepareWorkerDoors(manager& Doors, const Multiplayer::AuthoritativeMap& Authority,
+	const doors_type& Detected, float Speed)
+{
+	const auto& Movement = m_object.movement();
+	const float DangerDistance = Speed * g_door_open_time;
+	const float CheckDistance = DangerDistance + g_door_length;
+	bool Ready = true;
+	for (const auto* Door : Detected)
+	{
+		const auto Target = RouteDoorState(Movement, *Door, CheckDistance);
+		if (Target && DoorSweepDistance(Movement, *Door, DangerDistance) <= DangerDistance)
+		{
+			Ready &= Doors.RequestWorkerDoor(Authority, *Door, *Target, m_object.ID());
+		}
+	}
+	return Ready;
 }
 
 #ifdef DEBUG_DRAW

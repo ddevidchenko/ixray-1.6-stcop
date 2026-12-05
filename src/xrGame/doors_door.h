@@ -7,12 +7,15 @@
 #ifndef DOORS_DOOR_H_INCLUDED
 #define DOORS_DOOR_H_INCLUDED
 #include "doors.h"
+#include "Multiplayer/WorkerDoorTransitions.h"
 class CPhysicObject;
+class CScriptGameObject;
 
 namespace doors
 {
 
 class actor;
+class manager;
 
 class door {
 public:
@@ -38,6 +41,10 @@ public:
 	bool				is_blocked			( door_state state, CObject* Initiator = nullptr) const;
 
 private:
+	friend class manager;
+	void UseWorkerDoor(CScriptGameObject* Initiator);
+	std::optional<Multiplayer::WorkerDoorHandle> Worker;
+
 	void				change_state		( actor* initiator, door_state start_state, door_state stop_state );
 	void				change_state		(actor* initiator); //Alundaio: Pass the initiator
 

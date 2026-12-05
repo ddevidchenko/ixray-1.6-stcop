@@ -2056,7 +2056,10 @@ bool CScriptGameObject::death_sound_enabled() const
 void CScriptGameObject::register_door()
 {
 	VERIFY2(!m_door, make_string<const char*>("object %s has been registered as a door already", m_game_object->cName().c_str()));
-	m_door = ai().doors().register_door(*smart_cast<CPhysicObject*>(m_game_object));
+	if (!m_door)
+	{
+		m_door = ai().doors().register_door(*smart_cast<CPhysicObject*>(m_game_object));
+	}
 }
 
 void CScriptGameObject::unregister_door()

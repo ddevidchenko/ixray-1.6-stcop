@@ -17,6 +17,7 @@
 #include "PHSimpleCalls.h"
 #include "../xrPhysics/IPHWorld.h"
 #include "doors_manager.h"
+#include "../xrScripts/script_callback_ex.h"
 #include "Legacy/StalkerPlanner/stalker_planner.h"
 
 void CScriptGameObject::SetTipText(const char* tip_text)
@@ -246,6 +247,20 @@ void CScriptGameObject::set_fastcall(const luabind::functor<bool> &functor, cons
 	CPHSriptReqGObjComparer cmpr(m_game_object);
 	Level().ph_commander_scripts().remove_calls(&cmpr);
 	Level().ph_commander_scripts().add_call(c, a);
+}
+
+void CScriptGameObject::SetDoorFastcall(bool Opening, const luabind::functor<bool>& Functor, const luabind::object& Object)
+{
+	if (!Level().IsStandaloneMapWorker() || !m_door)
+	{
+		set_fastcall(Functor, Object);
+		return;
+	}
+
+	CScriptCallbackEx<bool> Reached;
+	Reached.set(Functor, Object);
+	ai().doors().WatchWorkerDoor(*m_door, Opening ? doors::door_state_open : doors::door_state_closed,
+		[Reached] { return Reached(); });
 }
 
 void CScriptGameObject::set_const_force(const Fvector &dir,float value,u32 time_interval)

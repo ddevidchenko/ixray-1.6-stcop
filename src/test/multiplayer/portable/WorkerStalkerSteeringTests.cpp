@@ -1,6 +1,7 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
 #include "../../../xrGame/Multiplayer/WorkerDynamicObstacleDecisions.h"
+#include "../../../xrGame/Multiplayer/WorkerDoorTransitions.h"
 #include "../../../xrGame/Multiplayer/ObstacleRefresh.h"
 #include "../../../xrPhysics/PHCharacterAvoidanceTiming.h"
 #include "../../../xrGame/Multiplayer/WorkerRouteRetry.h"
@@ -341,6 +342,243 @@ bool CheckLegacyBlockerLifetimes()
 		Blocker.RecentContact(Start + 250, nullptr) == BlockerTiming::InvalidObject &&
 		Blocker.AllowsPassage(Object, Start + 1224, nullptr) &&
 		!Blocker.AllowsPassage(Object, Start + 1225, nullptr));
+}
+
+bool CheckWorkerDoorTransitions()
+{
+	using Driver = WorkerFixedTickDriver;
+	using enum WorkerDoorPosition;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	bool Passed = true;
+	const auto Run = [&](bool CatchUp) {
+		Driver TickDriver(Start);
+		const auto& Authority = TickDriver.Authority();
+		WorkerDoorTransitions Doors;
+		const auto Door = Doors.Register(25);
+		if (!Door || !Doors.Watch(*Door, Closed))
+		{
+			return false;
+		}
+
+		std::vector<WorkerDoorPosition> Commands;
+		std::vector<u64> Completions;
+		std::vector<u64> Ready;
+		const auto Advance = [&](std::chrono::milliseconds Wall, bool Paused) {
+			u32 Solved = 0;
+			const auto Dispatch = [&](const WorkerDoorRequest& Request) {
+				Commands.push_back(Request.Target);
+				Passed &= Request.Door == Door;
+				Passed &= Request.Stalker == (Request.Target == Open ? std::optional<u16>{6} : std::nullopt);
+				Passed &= Doors.Watch(*Door, Request.Target).has_value();
+				return true;
+			};
+			const auto Poll = [&](const WorkerDoorMotion& Motion) {
+				Passed &= Expect("door completion reads only after all physics substeps",
+					Solved == PhysicsSubsteps);
+				const auto Tick = Authority.ActiveTickPhase()->Tick;
+				return Motion.Target == Open ? Tick >= 4 : true;
+			};
+			return TickDriver.Advance(Start + Wall, Paused, NoOp, [&](u64) {
+				Passed &= Expect("requests and dispatch belong to Prepare",
+					!Doors.Request(Authority, *Door, Open, 6) && !Doors.Dispatch(Authority, Dispatch));
+				return true;
+			}, [&](u64 Tick) {
+				Solved = 0;
+				Passed &= Expect("completion cannot publish in Prepare", !Doors.AfterPhysics(Authority, Poll, [](auto) {}));
+				if (Tick >= 2 && Tick <= 6)
+				{
+					if (Doors.Request(Authority, *Door, Open, Tick == 6 ? 7 : 6))
+					{
+						Ready.push_back(Tick);
+					}
+					if (Tick < 6)
+					{
+						Passed &= Expect("two stalkers can request the same pose",
+							Doors.Request(Authority, *Door, Open, 7) == (Tick == 5));
+					}
+					Passed &= Expect("an opposing request waits even when the door was closed",
+						!Doors.Request(Authority, *Door, Closed, 8) && Doors.Blocks(*Door, Closed));
+				}
+				Passed &= Expect("a door request is dispatched once per Prepare",
+					Doors.Dispatch(Authority, Dispatch) && !Doors.Dispatch(Authority, Dispatch));
+				return true;
+			}, [&](u64, u32) {
+				++Solved;
+				return true;
+			}, [&](u64 Tick) {
+				Passed &= Expect("one completion pass runs per PoseHistory",
+					Doors.AfterPhysics(Authority, Poll, [&](const auto&) { Completions.push_back(Tick); }) &&
+					!Doors.AfterPhysics(Authority, Poll, [](auto) {}));
+				return true;
+			}, NoOp, NoOp, [](u64) {}).has_value();
+		};
+
+		if (CatchUp)
+		{
+			Passed &= Advance(40ms, false);
+			Passed &= Advance(1040ms, true);
+			Passed &= Advance(2040ms, false);
+			Passed &= Expect("paused time does not complete an opening door", Completions == std::vector<u64>{1});
+			Passed &= Advance(2120ms, false);
+			Passed &= Advance(2160ms, false);
+		}
+		else
+		{
+			for (u64 Tick = 1; Tick <= 8; ++Tick)
+			{
+				Passed &= Advance(std::chrono::milliseconds(Tick * 20), false);
+			}
+		}
+
+		bool Valid = Expect("routes may pass starting with the Prepare after the solved open limit", Ready == std::vector<u64>{5, 6});
+		Valid &= Expect("the last stalker to leave releases the door once", Commands == std::vector{Open, Closed});
+		Valid &= Expect("the opening is confirmed once and the restored pose has its own completion",
+			Completions == std::vector<u64>{1, 4, 7});
+		return Valid;
+	};
+
+	Passed &= Run(false);
+	Passed &= Run(true);
+	return Passed;
+}
+
+bool CheckWorkerDoorCallbackLifetime()
+{
+	using Driver = WorkerFixedTickDriver;
+	using enum WorkerDoorPosition;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerDoorTransitions Doors;
+	const auto OldDoor = Doors.Register(30);
+	if (!OldDoor)
+	{
+		return false;
+	}
+
+	bool Passed = Expect("a live door ID cannot be registered twice", !Doors.Register(30));
+	auto Replaced = Doors.Watch(*OldDoor, Open);
+	auto Reversed = Doors.Watch(*OldDoor, Closed);
+	Passed &= Expect("reversing a door supersedes the earlier callback",
+		Replaced && Reversed && !Doors.Watching(*Replaced) && Doors.Watching(*Reversed));
+
+	std::optional<WorkerDoorMotion> Replacement;
+	std::vector<WorkerDoorMotion> Confirmed;
+	const auto Advance = [&](std::chrono::milliseconds Wall) {
+		return TickDriver.Advance(Start + Wall, false, NoOp, NoOp, NoOp, [](u64, u32) { return true; }, [&](u64 Tick) {
+			return Doors.AfterPhysics(Authority, [&](const WorkerDoorMotion& Motion) {
+				if (Tick == 1)
+				{
+					Passed &= Expect("only the current reversal is queried", Motion == Reversed);
+					Doors.Retire(*OldDoor);
+					const auto NewDoor = Doors.Register(OldDoor->Id);
+					Passed &= Expect("reusing a door ID creates a fresh lifetime", NewDoor && NewDoor != OldDoor);
+					if (NewDoor)
+					{
+						Replacement = Doors.Watch(*NewDoor, Open);
+					}
+				}
+				else
+				{
+					Passed &= Expect("replacement is queried on the next solved tick", Motion == Replacement);
+				}
+				return true;
+			}, [&](const auto& Motion) { Confirmed.push_back(Motion); });
+		}, NoOp, NoOp, [](u64) {}).has_value();
+	};
+	Passed &= Advance(20ms);
+	Passed &= Expect("retirement during a callback discards that completion", Confirmed.empty());
+	Passed &= Advance(40ms);
+	Passed &= Expect("only the replacement lifetime publishes", Replacement && Confirmed == std::vector{*Replacement});
+	return Passed;
+}
+
+bool CheckWorkerDoorLockedAndDeclined()
+{
+	using Driver = WorkerFixedTickDriver;
+	using enum WorkerDoorPosition;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerDoorTransitions Doors;
+	const auto Door = Doors.Register(14);
+	if (!Door || !Doors.Watch(*Door, Closed))
+	{
+		return false;
+	}
+
+	bool Passed = true;
+	std::vector<u64> Uses;
+	for (u64 Index = 1; Index <= 7; ++Index)
+	{
+		Passed &= TickDriver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOp, NoOp, [&](u64 Tick) {
+			if (Tick != 1 && Tick != 5)
+			{
+				Doors.SetLocked(*Door, Tick == 2);
+				Passed &= Expect("a lock or a declined script action leaves the route waiting",
+					Doors.Request(Authority, *Door, Open, 1) == (Tick == 7));
+			}
+			return Doors.Dispatch(Authority, [&](const WorkerDoorRequest& Request) {
+				Uses.push_back(Tick);
+				Passed &= Request.Target == Open;
+				if (Tick == 6)
+				{
+					Passed &= Doors.Watch(*Door, Open).has_value();
+				}
+				return true;
+			});
+		}, [](u64, u32) { return true; }, [&](u64) {
+			return Doors.AfterPhysics(Authority, [](auto) { return true; }, [](auto) {});
+		}, NoOp, NoOp, [](u64) {}).has_value();
+	}
+
+	Passed &= Expect("an ignored use does not toggle each tick and a new claim can try again", Uses == std::vector<u64>{3, 6});
+	return Passed;
+}
+
+bool CheckWorkerDoorDispatchRetry()
+{
+	using Driver = WorkerFixedTickDriver;
+	using enum WorkerDoorPosition;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerDoorTransitions Doors;
+	const auto Door = Doors.Register(14);
+	if (!Door || !Doors.Watch(*Door, Closed))
+	{
+		return false;
+	}
+	bool Passed = true;
+	std::vector<u16> Uses;
+	for (u64 Index = 1; Index <= 4; ++Index)
+	{
+		Passed &= TickDriver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOp, NoOp, [&](u64 Tick) {
+			if (Tick > 1)
+			{
+				const u16 Stalker = Tick == 2 ? 6 : 7;
+				Passed &= Expect("a request that reaches the door admits the surviving stalker on the next tick",
+					Doors.Request(Authority, *Door, Open, Stalker) == (Tick == 4));
+			}
+			return Doors.Dispatch(Authority, [&](const WorkerDoorRequest& Request) {
+				Uses.push_back(Request.Stalker.value_or(0));
+				if (Request.Stalker == 6)
+				{
+					return false;
+				}
+				Passed &= Doors.Watch(*Door, Open).has_value();
+				return true;
+			});
+		}, [](u64, u32) { return true; }, [&](u64) {
+			return Doors.AfterPhysics(Authority, [](auto) { return true; }, [](auto) {});
+		}, NoOp, NoOp, [](u64) {}).has_value();
+	}
+	Passed &= Expect("an undelivered request does not suppress the next stalker's dispatch", Uses == std::vector<u16>{6, 7});
+	return Passed;
 }
 
 bool CheckWorkerDynamicObstacleDecisions()
@@ -823,6 +1061,10 @@ bool CheckPartitionedFrames()
 bool Run()
 {
 	bool Passed = CheckSolvedRoute();
+	Passed &= CheckWorkerDoorTransitions();
+	Passed &= CheckWorkerDoorCallbackLifetime();
+	Passed &= CheckWorkerDoorLockedAndDeclined();
+	Passed &= CheckWorkerDoorDispatchRetry();
 	Passed &= CheckWorkerDynamicObstacleDecisions();
 	Passed &= CheckWorkerDynamicConflictOrder();
 	Passed &= CheckWorkerDynamicObstacleRefresh();

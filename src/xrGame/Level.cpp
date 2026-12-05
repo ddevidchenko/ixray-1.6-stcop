@@ -19,6 +19,7 @@
 #include "game_cl_base.h"
 #include "entity_alive.h"
 #include "ai_space.h"
+#include "doors_manager.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
 #include "ai_debug.h"
@@ -663,9 +664,20 @@ bool CLevel::AdvanceWorkerFrame()
 				[this, Tick] { Server->DistributeWorkerSquadEnemies(Tick); },
 				[this] { Server->PlanWorkerStalkerTurns(); });
 		},
-		[this](u64) { Server->PrepareWorkerMovement(); return true; },
+		[this](u64) {
+			Server->PrepareWorkerMovement();
+			auto* Doors = ai().DoorsIfLoaded();
+			return !Doors || Doors->DispatchWorkerDoors(WorkerTicks->Authority());
+		},
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },
-		[this](u64 Tick) { Server->CaptureWorkerPoses(Tick); return true; },
+		[this](u64 Tick) {
+			if (auto* Doors = ai().DoorsIfLoaded(); Doors && !Doors->ConfirmWorkerDoors(WorkerTicks->Authority()))
+			{
+				return false;
+			}
+			Server->CaptureWorkerPoses(Tick);
+			return true;
+		},
 		[this](u64) {
 			Server->RunWorkerWeapons();
 			return BulletManager().AdvanceWorkerTick(WorkerTicks->Authority());

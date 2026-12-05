@@ -461,6 +461,7 @@ public:
 			void				SetNonscriptUsable	(bool nonscript_usable);
 ///////////////////////////////////////////////////////////////////////////////////////////
 			void				set_fastcall		(const luabind::functor<bool> &functor, const luabind::object &object);
+	void SetDoorFastcall(bool Opening, const luabind::functor<bool>& Functor, const luabind::object& Object);
 			void				set_const_force		(const Fvector &dir,float value,u32  time_interval)							;
 //////////////////////////////////////////////////////////////////////////
 

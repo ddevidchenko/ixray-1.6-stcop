@@ -9,8 +9,14 @@
 class CAI_Stalker;
 class CScriptGameObject; //Alundaio: Needed for return type
 
+namespace Multiplayer
+{
+class AuthoritativeMap;
+}
+
 namespace doors
 {
+	class manager;
 	class actor
 	{
 	public:
@@ -21,6 +27,8 @@ namespace doors
 		Fvector const& get_position() const;
 		bool				need_update() const;
 		bool				update_doors(doors_type const& doors, float average_speed);
+		[[nodiscard]] bool PrepareWorkerDoors(manager& Doors, const Multiplayer::AuthoritativeMap& Authority,
+			const doors_type& Detected, float Speed);
 		void				on_door_destroy(door& door);
 		const char*				get_name() const;
 		CScriptGameObject* lua_game_object() const;	//Alundaio

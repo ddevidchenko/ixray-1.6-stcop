@@ -83,6 +83,7 @@ public:
 	IC		CScriptEngine				&script_engine			() const;
 	IC		moving_objects				&moving_objects			() const;
 	IC		doors::manager&				doors					() const;
+	[[nodiscard]] doors::manager* DoorsIfLoaded() const noexcept { return m_doors_manager; }
 	IC		CPatrolPathStorage&			patrol_paths_raw		();
 
 #ifdef DEBUG

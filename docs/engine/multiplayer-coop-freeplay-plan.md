@@ -234,6 +234,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker dynamic obstacle refresh uses simulation time.** A passing route with candidates chooses one radius for its dynamic obstacle update. A 100 m scan becomes eligible after one simulation second and starts the next interval when it runs. Intervening scans use 2 m. A wide scan that comes due while the route waits or has no candidates runs on the next eligible update. Portable tests cover catch-up, pauses and independent static and dynamic deadlines. Native verification remains pending at W3. [Refresh policy](../../src/xrGame/Multiplayer/ObstacleRefresh.h) [Query integration](../../src/xrGame/dynamic_obstacles_avoider.cpp)
 
+**COOP-004 worker door transitions are owned by the map worker.** Stalker routes request a door pose in `Prepare` and wait for confirmation. The worker polls the bundled door scripts at their solved joint limits in `PoseHistory`. A confirmed pose is available to routes on the next tick. Compatible requests share the same transition. The final release restores the earlier pose. Portable tests cover catch-up, pauses, lock and request contention, replacement callbacks and registration reuse. Native verification remains pending at W3. [Transition service](../../src/xrGame/Multiplayer/WorkerDoorTransitions.h) [Native door adapter](../../src/xrGame/doors_manager.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

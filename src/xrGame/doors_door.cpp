@@ -12,6 +12,8 @@
 #include "script_game_object.h"
 #include "doors.h"
 #include "doors_actor.h"
+#include "doors_manager.h"
+#include "ai_space.h"
 
 using doors::door;
 using doors::actor;
@@ -116,6 +118,11 @@ bool door::is_blocked(door_state const state, CObject* Initiator) const
 	VERIFY(valid(m_target_state));
 	VERIFY(valid(m_previous_state));
 
+	if (Worker)
+	{
+		return ai().doors().WorkerDoorBlocks(*this, state);
+	}
+
 	if (m_initiators.empty() || Initiator == g_pGameLevel->CurrentViewEntity())
 		return false;
 
@@ -152,6 +159,11 @@ void door::unlock				( )
 	if ( g_debug_doors)
 		Msg						( "door[%s] is unlocked", m_object.cName().c_str() );
 #endif // #ifdef DEBUG
+}
+
+void door::UseWorkerDoor(CScriptGameObject* Initiator)
+{
+	m_object.callback(GameObject::eUseObject)(m_object.lua_game_object(), Initiator);
 }
 
 //Alundaio: Modified to pass the initiator to ph_door:use_callback

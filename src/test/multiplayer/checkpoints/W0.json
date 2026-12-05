@@ -30,6 +30,11 @@
                 "step": "worker-combat"
             },
             {
+                "name": "Multiplayer.WorkerSurvivorSnapshot",
+                "successMessage": "Worker survivor snapshot checks passed",
+                "step": "worker-survivor-snapshot"
+            },
+            {
                 "name": "Multiplayer.WorkerLocalEvents",
                 "successMessage": "Worker local event checks passed",
                 "step": "worker-local-events"

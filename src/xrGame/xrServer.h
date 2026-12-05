@@ -10,6 +10,7 @@
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerObjectRole.h"
+#include "Multiplayer/WorkerSurvivorSnapshot.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -118,6 +119,7 @@ private:
 	bool TickWorkerStalkerProbe();
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
+	bool TickWorkerSnapshotProbe();
 	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
 	void TraceWorkerStalkerProbe(const char* Phase);
 	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
@@ -156,6 +158,15 @@ private:
 		float Health[2]{};
 		u32 Tick = 0;
 	} WorkerActorProbe;
+
+	enum class SnapshotProbePhase { Inactive, QueueItems, Prepare, Capture, Restore, Verify, Complete };
+	struct
+	{
+		SnapshotProbePhase Phase = SnapshotProbePhase::Inactive;
+		Multiplayer::SurvivorSnapshotBytes Bytes;
+		xr_vector<u16> OriginalItems;
+		u32 Tick = 0;
+	} WorkerSnapshotProbe;
 
 	enum class WorkerProbePhase { Inactive, Initial, Physics, Removal, Continued, EventSpawn, EventDrop, EventTake, EventDestroy, Complete };
 	struct
@@ -357,6 +368,8 @@ public:
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);
 	[[nodiscard]] bool RemoveWorkerActor(Multiplayer::WorkerCombatant Actor);
+	[[nodiscard]] std::optional<Multiplayer::SurvivorSnapshotBytes> CaptureWorkerSurvivor(Multiplayer::WorkerCombatant Actor);
+	[[nodiscard]] bool RestoreWorkerSurvivor(Multiplayer::WorkerCombatant Actor, xr_span<const u8> Bytes);
 	bool QueueWorkerLocalEvent(const NET_Packet& Packet);
 	virtual EConnect		Connect				(shared_str& session_name, GameDescriptionData & game_descr);
 	virtual void			Disconnect			();

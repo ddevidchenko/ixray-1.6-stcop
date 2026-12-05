@@ -1,0 +1,69 @@
+#pragma once
+
+#include "../../xrCore/ScalarTypes.h"
+#include "../../xrCore/_stl_extensions_nonalloc.h"
+
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace Multiplayer
+{
+inline constexpr u16 SurvivorSnapshotVersion = 1;
+inline constexpr u16 SurvivorSnapshotMaxItems = 512;
+inline constexpr u8 SurvivorSnapshotMaxSlot = 63;
+
+enum class SurvivorItemPlace : u8 { Ruck, Belt, Slot };
+
+struct SurvivorAmmoBox
+{
+	u16 Rounds{};
+	bool operator==(const SurvivorAmmoBox&) const = default;
+};
+
+struct SurvivorConsumable
+{
+	u8 Uses{};
+	bool operator==(const SurvivorConsumable&) const = default;
+};
+
+struct SurvivorWeapon
+{
+	u16 Magazine{};
+	u16 Secondary{};
+	u16 Chamber{};
+	u8 AmmoTypes{};
+	u8 ChamberType{};
+	u8 Addons{};
+	u8 Scope{};
+	u8 FireMode{};
+	bool Misfire{};
+	bool GrenadeMode{};
+	bool operator==(const SurvivorWeapon&) const = default;
+};
+
+using SurvivorItemState = std::variant<std::monostate, SurvivorAmmoBox, SurvivorConsumable, SurvivorWeapon>;
+struct SurvivorItem
+{
+	std::string Section;
+	float Condition = 1.f;
+	SurvivorItemPlace Place = SurvivorItemPlace::Ruck;
+	u8 Slot = 0;
+	SurvivorItemState State;
+	bool operator==(const SurvivorItem&) const = default;
+};
+
+struct SurvivorSnapshot
+{
+	float Health = 1.f;
+	u32 Money = 0;
+	u8 ActiveSlot = 0;
+	std::vector<SurvivorItem> Items;
+	bool operator==(const SurvivorSnapshot&) const = default;
+};
+
+using SurvivorSnapshotBytes = std::vector<u8>;
+[[nodiscard]] std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapshot& Snapshot);
+[[nodiscard]] std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes);
+}

@@ -105,6 +105,12 @@ function Get-W0WorkerActorOutcome {
         'registered', 'spawned', 'ticked', 'firsthit', 'secondhit', 'removed', 'continued', 'cleared') -AllowGaps
 }
 
+function Get-W0SurvivorSnapshotOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 survivor snapshot: ' @(
+        'ready', 'captured', 'restored', 'checked') -AllowGaps
+}
+
 function Get-W0WorkerLocalEventsOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 local events: ' @('queued', 'spawned', 'dropped', 'taken', 'destroyed')

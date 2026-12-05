@@ -14,6 +14,11 @@ namespace WorkerLocalEventTests
 bool Run();
 }
 
+namespace WorkerSurvivorSnapshotTests
+{
+bool Run();
+}
+
 namespace WorkerObjectPlanTests
 {
 bool Run();
@@ -319,6 +324,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-survivor-snapshot") == 0)
+	{
+		return WorkerSurvivorSnapshotTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-combat") == 0)
 	{
 		return WorkerCombatTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;

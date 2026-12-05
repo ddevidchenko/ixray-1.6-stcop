@@ -81,6 +81,11 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (strstr(Core.Params, "-coop_map_worker_snapshot_probe"))
+	{
+		WorkerSnapshotProbe.Phase = SnapshotProbePhase::QueueItems;
+		return SeedWorkerActorProbe();
+	}
 	if (strstr(Core.Params, "-coop_map_worker_actor_probe"))
 	{
 		return SeedWorkerActorProbe();
@@ -166,6 +171,10 @@ bool xrServer::PrepareWorkerProbeTick()
 
 bool xrServer::TickWorkerProbe()
 {
+	if (WorkerSnapshotProbe.Phase != SnapshotProbePhase::Inactive)
+	{
+		return TickWorkerSnapshotProbe();
+	}
 	if (WorkerActorProbe.Phase != ActorProbePhase::Inactive)
 	{
 		return TickWorkerActorProbe();

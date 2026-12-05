@@ -169,6 +169,20 @@ try { & $ActorRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerA
 catch { $InvalidActorMode = $_.Exception.Message }
 Assert-Result ($InvalidActorMode -ceq '-RuntimeCase MapWorkerActors requires -Mode BaselineRuntime.') 'Actor runtime arguments reach the mode check with the optional native map list omitted.'
 
+$SnapshotPrefix = 'COOP-003 survivor snapshot: map=mp_atp'
+$SnapshotReady = "$SnapshotPrefix phase=ready tick=3 clients=0"
+$SnapshotCaptured = "$SnapshotPrefix phase=captured tick=4 clients=0"
+$SnapshotRestored = "$SnapshotPrefix phase=restored tick=5 clients=0"
+$SnapshotChecked = "$SnapshotPrefix phase=checked tick=7 clients=0"
+$SnapshotLog = "$SnapshotReady`r`n$SnapshotCaptured`r`n$SnapshotRestored`r`n$SnapshotChecked"
+Assert-Result ((Get-W0SurvivorSnapshotOutcome $SnapshotLog 'mp_atp') -ceq 'ready') 'Capture and restore must be followed by verified native state.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome "$SnapshotReady`n$SnapshotCaptured`n$SnapshotRestored" 'mp_atp') -ceq 'pending') 'A restore reply does not prove that native inventory survived the tick.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome "$SnapshotReady`n$SnapshotPrefix phase=missing tick=4 clients=0" 'mp_atp') -ceq 'missing') 'An otherwise ready survivor with no capture API reproduces the regression.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome "$SnapshotPrefix phase=missing tick=4 clients=0" 'mp_atp') -ceq 'invalid') 'A missing fixture cannot establish an absent capture.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome "$SnapshotReady`n$SnapshotRestored`n$SnapshotCaptured`n$SnapshotChecked" 'mp_atp') -ceq 'invalid') 'The snapshot must be captured before restoration.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome ($SnapshotLog.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'A snapshot must complete with zero clients.'
+Assert-Result ((Get-W0SurvivorSnapshotOutcome "$SnapshotLog`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No internal client may participate in native restoration.'
+
 $NavigationReady = 'W1 navigation: status=ready map=mp_atp'
 $NavigationFailed = 'W1 navigation: status=failed map=mp_atp reason=missing level.ai'
 Assert-Result ((Get-W1NavigationOutcome '' 'mp_atp') -ceq 'pending') 'An empty log must wait for a W1 navigation record.'

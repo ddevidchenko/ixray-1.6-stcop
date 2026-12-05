@@ -42,6 +42,21 @@ bool ConfirmSubmittedResults(FixedTickPlayerActions& Actions, std::size_t Expect
 	return !Actions.PeekSubmission();
 }
 
+// Use the worker's ordinary fixed-tick service, including ticks with no new actions.
+void ServiceThrough(AuthoritativeMap& Map, FixedTickPlayerActions& Actions, u64 LastTick)
+{
+	for (u64 Tick = Map.CompletedFixedTick(); Tick < LastTick; ++Tick)
+	{
+		(void)Map.TickFixedPhases(20ms, [&](TickPhaseContext Context) {
+			if (Context.Phase == TickPhase::Weapons)
+			{
+				(void)Actions.RunNext([](u64, const InputAction&) { return ActionDecision{true, 0, {}}; });
+			}
+			return true;
+		}, [](u64) {});
+	}
+}
+
 bool CheckRetryAndPublication()
 {
 	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
@@ -78,8 +93,9 @@ bool CheckRetryAndPublication()
 	bool HooksPassed = true;
 	const auto Execute = [&](u64 Tick, const InputAction& Action) {
 		Executed.push_back(Action);
+		const auto Pending = Actions.PeekSubmission();
 		HooksPassed &= Actions.Stage({Actor, Epoch, Action}) == ActionReceipt{ActionReceiptStatus::Retry, {}} &&
-			!Actions.Result(Action.Id) && !Actions.RetireBefore(Action.Id + 1) &&
+			!Actions.Result(Action.Id) && (!Pending || Pending->Result.Id != Action.Id) &&
 			!Actions.RunNext([](u64, const InputAction&) { return ActionDecision{true, 0, {}}; });
 		return Tick == 1 ? ActionDecision{true, 0, 153} : ActionDecision{false, 9, 154};
 	};
@@ -170,7 +186,7 @@ bool CheckExpiry()
 	return Passed;
 }
 
-bool CheckScopeAndRetirement()
+bool CheckScopeAndReordering()
 {
 	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
 	if (!Map.Initialize([] { return true; }))
@@ -194,7 +210,7 @@ bool CheckScopeAndRetirement()
 	Passed &= Expect("the action window retains reorder gaps across wrap and admits exactly 64 serials",
 		Actions.Stage(Edge(0)).Status == ActionReceiptStatus::Queued && Actions.Stage(Edge(Floor)).Status == ActionReceiptStatus::Queued &&
 		Actions.Stage(Edge(61)).Status == ActionReceiptStatus::Queued && Actions.Stage(Edge(62)).Status == ActionReceiptStatus::OutsideWindow &&
-		Actions.Stage(Edge(Floor - 1)).Status == ActionReceiptStatus::OutsideWindow && !Actions.RetireBefore(0) &&
+		Actions.Stage(Edge(Floor - 1)).Status == ActionReceiptStatus::OutsideWindow &&
 		Other.Stage({OtherActor, Epoch, Edge(Floor).Action}).Status == ActionReceiptStatus::Queued);
 	std::vector<u32> Executed;
 	(void)Map.TickFixedPhases(40ms, [&](TickPhaseContext Context) {
@@ -225,12 +241,7 @@ bool CheckScopeAndRetirement()
 	Passed &= Expect("a previously missing serial can arrive behind a committed higher serial",
 		LateGap && Executed == std::vector<u32>{Floor, 0, u32(-1)} &&
 		Actions.Result(u32(-1)) == FixedTickActionResult{u32(-1), 3, ActionOutcome::Accepted, 0, {}});
-	Passed &= Expect("retirement across pending work is atomic and retired retries remain outside the advanced window",
-		!Actions.RetireBefore(0) && ConfirmSubmittedResults(Actions, 3) && !Actions.RetireBefore(62) &&
-		Actions.Result(Floor).has_value() && Actions.RetireBefore(0) &&
-		Actions.Stage(Edge(Floor)).Status == ActionReceiptStatus::OutsideWindow &&
-		Actions.Stage(Edge(62)).Status == ActionReceiptStatus::Queued && Actions.Result(0).has_value() &&
-		!Actions.RetireBefore(Floor) && !Actions.RetireBefore(0x80000000u));
+
 	return Passed;
 }
 
@@ -248,7 +259,7 @@ bool CheckFullWindow()
 		Queued &= Actions.Stage(Edge(Id)).Status == ActionReceiptStatus::Queued;
 	}
 	bool Passed = Expect("a full window keeps pending work and rejects the next serial",
-		Queued && Actions.Stage(Edge(64)).Status == ActionReceiptStatus::OutsideWindow && !Actions.RetireBefore(64));
+		Queued && Actions.Stage(Edge(64)).Status == ActionReceiptStatus::OutsideWindow);
 	std::vector<FixedTickActionResult> Published;
 	int Executed = 0;
 	const auto Update = Map.TickFixedPhases(400ms, [&](TickPhaseContext Context) {
@@ -271,10 +282,119 @@ bool CheckFullWindow()
 	Passed &= Expect("catch-up executes one fresh action and reports every expiry once at its simulated tick",
 		Update == FixedStepClock::Update{4, 4, 80ms, 240ms} && Executed == 1 && InOrder &&
 		Published.front() == FixedTickActionResult{0, 1, ActionOutcome::Accepted, 0, {}});
-	Passed &= Expect("a retired window can be reused without replaying expired or executed serials",
-		!Actions.RetireBefore(64) && ConfirmSubmittedResults(Actions, 64) &&
-		Actions.RetireBefore(64) && Actions.Stage(Edge(63)).Status == ActionReceiptStatus::OutsideWindow &&
+	Passed &= Expect("full delivery confirms each cached outcome while retries are still in grace",
+		ConfirmSubmittedResults(Actions, 64) && Actions.Result(0) && Actions.Result(63) &&
+		Actions.Stage(Edge(64)).Status == ActionReceiptStatus::OutsideWindow);
+	ServiceThrough(Map, Actions, 7);
+	Passed &= Expect("the worker reuses the full window without replaying expired or executed serials",
+		!Actions.Result(0) && !Actions.Result(63) && Actions.Stage(Edge(63)).Status == ActionReceiptStatus::OutsideWindow &&
 		Actions.Stage(Edge(64)).Status == ActionReceiptStatus::Queued);
+	return Passed;
+}
+
+bool CheckConfirmedRetirement()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	constexpr u32 Grace = 2;
+	FixedTickPlayerActions Actions(Map, Actor, Epoch, Grace);
+	if (Actions.Stage(Edge(0)).Status != ActionReceiptStatus::Queued ||
+		Actions.Stage(Edge(2)).Status != ActionReceiptStatus::Queued)
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 8);
+	const auto First = Actions.PeekSubmission();
+	if (!Expect("elapsed ticks alone leave the undelivered outcome and full serial range intact",
+		First && First->Result.Id == 0 && Actions.Result(2) &&
+		Actions.Stage(Edge(64)).Status == ActionReceiptStatus::OutsideWindow))
+	{
+		return false;
+	}
+	if (!Expect("the exact original delivery starts the retry grace", Actions.ConfirmSubmission(*First)))
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 10);
+	const auto Retry = Actions.Stage(Edge(0));
+	const auto Second = Actions.PeekSubmission();
+	if (!Expect("a retry through the grace boundary queues a resend behind the newer action",
+		Retry == ActionReceipt{ActionReceiptStatus::Retry, First->Result} && Second && Second->Result.Id == 2))
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 12);
+	if (!Actions.ConfirmSubmission(*Second))
+	{
+		return false;
+	}
+	const auto Resend = Actions.PeekSubmission();
+	ServiceThrough(Map, Actions, 14);
+	bool Passed = Expect("a pending resend blocks retirement after the original grace has elapsed",
+		Resend && Resend->Result == First->Result && Resend->DemandId != First->DemandId &&
+		Actions.PeekSubmission() == Resend && Actions.Result(0) == First->Result && Actions.Result(2) == Second->Result &&
+		!Actions.ConfirmSubmission(*First) && Actions.Stage(Edge(64)).Status == ActionReceiptStatus::OutsideWindow);
+	if (!Resend || !Actions.ConfirmSubmission(*Resend))
+	{
+		return false;
+	}
+	Passed &= Expect("a late retry cannot extend the grace of a confirmed resend",
+		Actions.Stage(Edge(0)) == Retry && !Actions.PeekSubmission());
+	ServiceThrough(Map, Actions, 15);
+	Passed &= Expect("a tick releases only the eligible prefix while the later outcome is still in grace",
+		!Actions.Result(0) && Actions.Result(2) == Second->Result &&
+		Actions.Stage(Edge(65)).Status == ActionReceiptStatus::OutsideWindow);
+	ServiceThrough(Map, Actions, 16);
+	Passed &= Expect("only the worker tick retires the eligible prefix and reopens the window",
+		!Actions.Result(0) && !Actions.Result(2) && Actions.Stage(Edge(0)).Status == ActionReceiptStatus::OutsideWindow &&
+		Actions.Stage(Edge(1)).Status == ActionReceiptStatus::OutsideWindow &&
+		Actions.Stage(Edge(66)).Status == ActionReceiptStatus::Queued &&
+		Actions.Stage(Edge(67)).Status == ActionReceiptStatus::OutsideWindow);
+	return Passed;
+}
+
+bool CheckRetirementAcrossWrap()
+{
+	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
+	if (!Map.Initialize([] { return true; }))
+	{
+		return false;
+	}
+	constexpr u32 Floor = u32(-2);
+	FixedTickPlayerActions Actions(Map, Actor, Epoch, 1, Floor);
+	if (Actions.Stage(Edge(0)).Status != ActionReceiptStatus::Queued)
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 1);
+	if (Actions.Stage(Edge(Floor)).Status != ActionReceiptStatus::Queued)
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 2);
+	const auto Higher = Actions.PeekSubmission();
+	if (!Expect("a later serial can be confirmed while a reordered lower result is pending",
+		Higher && Higher->Result.Id == 0 && Actions.ConfirmSubmission(*Higher)))
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 6);
+	const auto Lower = Actions.PeekSubmission();
+	bool Passed = Expect("a confirmed higher serial stays cached behind an older unconfirmed result",
+		Lower && Lower->Result.Id == Floor && Actions.Result(0) == Higher->Result &&
+		Actions.Stage(Edge(62)).Status == ActionReceiptStatus::OutsideWindow);
+	if (!Lower || !Actions.ConfirmSubmission(*Lower))
+	{
+		return false;
+	}
+	ServiceThrough(Map, Actions, 9);
+	Passed &= Expect("retirement crosses wrap, closes observed gaps and preserves the unobserved suffix",
+		!Actions.Result(Floor) && !Actions.Result(0) && Actions.Stage(Edge(u32(-1))).Status == ActionReceiptStatus::OutsideWindow &&
+		Actions.Stage(Edge(1)).Status == ActionReceiptStatus::Queued &&
+		Actions.Stage(Edge(64)).Status == ActionReceiptStatus::Queued && Actions.Stage(Edge(65)).Status == ActionReceiptStatus::OutsideWindow);
 	return Passed;
 }
 
@@ -289,7 +409,7 @@ bool CheckAbortedTick()
 	const bool Staged = Actions.Stage(Edge(0)).Status == ActionReceiptStatus::Queued;
 	int Executions = 0;
 	int Publications = 0;
-	bool RetiredEarly = false;
+	bool ConfirmedEarly = false;
 	const auto Result = Map.TickFixedPhases(20ms, [&](TickPhaseContext Context) {
 		if (Context.Phase == TickPhase::Weapons)
 		{
@@ -297,7 +417,7 @@ bool CheckAbortedTick()
 				++Executions;
 				return ActionDecision{true, 0, {}};
 			});
-			RetiredEarly = Actions.RetireBefore(1);
+			ConfirmedEarly = Actions.ConfirmSubmission({Actor.Body, Epoch, 0, {0, Context.Tick, ActionOutcome::Accepted}});
 		}
 		return Context.Phase != TickPhase::ResolveAndCommit;
 	}, [&](u64 Tick) {
@@ -306,7 +426,7 @@ bool CheckAbortedTick()
 	Actions.PublishResults(1, [&](FixedTickActionResult) { ++Publications; });
 	return Expect("an executed action in an aborted tick cannot publish or retire as acknowledged",
 		Staged && Result == FixedStepClock::Update{0, 0, 0ns, 0ns} && Executions == 1 &&
-		Publications == 0 && !RetiredEarly && !Actions.Result(0) && !Actions.RetireBefore(1));
+		Publications == 0 && !ConfirmedEarly && !Actions.Result(0) && !Actions.PeekSubmission());
 }
 }
 
@@ -314,9 +434,11 @@ bool Run()
 {
 	bool Passed = CheckRetryAndPublication();
 	Passed &= CheckExpiry();
-	Passed &= CheckScopeAndRetirement();
+	Passed &= CheckScopeAndReordering();
 	Passed &= CheckFullWindow();
 	Passed &= CheckAbortedTick();
+	Passed &= CheckConfirmedRetirement();
+	Passed &= CheckRetirementAcrossWrap();
 	return Passed;
 }
 }

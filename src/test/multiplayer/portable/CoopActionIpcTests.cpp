@@ -322,13 +322,78 @@ bool CheckRoundTrip()
 		Finished && Finished->Capture && !Finished->Capture->Roster[0].ActionResult);
 	return Passed;
 }
+bool CheckRetirementAfterReceipt()
+{
+	Fixture Host;
+	if (!Host.Bind())
+	{
+		return false;
+	}
+	u32 RequestId = 20;
+	const auto Exchange = [&](MapActionBatch Batch) -> std::optional<MapGameplayReply> {
+		const auto Packet = EncodeMapGameplayRequest({World, Worker, RequestId++}, {}, Batch);
+		const auto Request = Packet ? DecodeMapGameplayRequest(Packet->Header) : std::nullopt;
+		if (!Request || Host.Send(Packet->Header, Packet->Payload()) != WorkerPoll::Waiting)
+		{
+			return {};
+		}
+		return Host.Complete(*Request);
+	};
+	const auto Head = [](const std::optional<MapGameplayReply>& Reply) -> std::optional<ActionResultSubmission> {
+		return Reply && Reply->Capture && Reply->Capture->Count == 1 ? Reply->Capture->Roster[0].ActionResult : std::nullopt;
+	};
+
+	const auto First = Head(Exchange({{&Action, 1}, {}}));
+	if (!First)
+	{
+		return false;
+	}
+	auto Next = Action;
+	Next.Action.Id = InputSerialWindowSize;
+	for (u32 Tick = 0; Tick < 10; ++Tick)
+	{
+		if (!Expect("without an IPC receipt the worker keeps the head and the next serial stays outside the window",
+			Head(Exchange({{&Next, 1}, {}})) == First && Host.Backend.Executions == 1))
+		{
+			return false;
+		}
+	}
+	const MapActionReceipt FirstReceipt{Actor, Epoch, First->DemandId};
+	const auto Resend = Head(Exchange({{&Action, 1}, {&FirstReceipt, 1}}));
+	if (!Expect("a same-batch retry during grace offers a new demand without running the action again",
+		Resend && Resend->Result == First->Result && Resend->DemandId != First->DemandId && Host.Backend.Confirmed == 1))
+	{
+		return false;
+	}
+	for (u32 Tick = 0; Tick < 10; ++Tick)
+	{
+		if (!Expect("an earlier IPC receipt cannot release a pending resend",
+			Head(Exchange({{&Next, 1}, {&FirstReceipt, 1}})) == Resend && Host.Backend.Executions == 1 && Host.Backend.Confirmed == 1))
+		{
+			return false;
+		}
+	}
+	const MapActionReceipt FinalReceipt{Actor, Epoch, Resend->DemandId};
+	const auto Released = Exchange({{}, {&FinalReceipt, 1}});
+	if (!Expect("the exact resend receipt clears the pending head",
+		Released && Released->Capture && !Head(Released) && Host.Backend.Confirmed == 2))
+	{
+		return false;
+	}
+	const MapActionInput Mixed[]{Action, Next};
+	const auto NextHead = Head(Exchange({Mixed, {}}));
+	return Expect("after retirement an IPC retry stays retired and the next serial can run",
+		NextHead && NextHead->Result.Id == Next.Action.Id && Host.Backend.Executions == 2);
+}
+
 }
 
 bool Run()
 {
 	const bool Validated = CheckPayloadValidation();
 	const bool Rebound = CheckRebind();
-	return CheckRoundTrip() && Validated && Rebound;
+	const bool Retired = CheckRetirementAfterReceipt();
+	return CheckRoundTrip() && Validated && Rebound && Retired;
 }
 }
 

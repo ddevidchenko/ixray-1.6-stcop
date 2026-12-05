@@ -96,6 +96,20 @@ bool ResolveActions(AuthoritativeMap& Map, FixedTickPlayerActions& Actions)
 	return Ran && Update == FixedStepClock::Update{2, 2, 0ns, 0ns};
 }
 
+void ServiceIdleTicks(AuthoritativeMap& Map, FixedTickPlayerActions& Actions, u32 Ticks)
+{
+	for (u32 Index = 0; Index < Ticks; ++Index)
+	{
+		(void)Map.TickFixedPhases(20ms, [&](TickPhaseContext Context) {
+			if (Context.Phase == TickPhase::Weapons)
+			{
+				(void)Actions.RunNext([](u64, const InputAction&) { return ActionDecision{false}; });
+			}
+			return true;
+		}, [](u64) {});
+	}
+}
+
 bool CheckBackpressureAndRetry()
 {
 	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
@@ -124,11 +138,11 @@ bool CheckBackpressureAndRetry()
 	bool Passed = Expect("full application control traffic defers results without offering a frame, spending a sequence or releasing a result",
 		Control.Enqueue(Preceding, 10) == ReliableEnqueueResult::Queued &&
 		Delivery.SubmitNext(Actions, Control, Sequence, 10, Send) == ActionResultSendStatus::Deferred &&
-		Control.Inspect(10).Failure == ReliableSendFailure::None && Offers.empty() && Sequence == u32(-1) && !Actions.RetireBefore(1));
+		Control.Inspect(10).Failure == ReliableSendFailure::None && Offers.empty() && Sequence == u32(-1) && Actions.Result(0));
 	Passed &= Expect("control drains first and native pressure retains the exact result for a retry",
 		Control.SubmitNext(11, [](xr_span<const u8>) noexcept { return ReliableSendAttempt::Accepted; }) == ReliableSendResult::Submitted &&
 		Delivery.SubmitNext(Actions, Control, Sequence, 12, Send) == ActionResultSendStatus::Deferred &&
-		Offers.size() == 1 && Sequence == u32(-1) && !Actions.RetireBefore(1) &&
+		Offers.size() == 1 && Sequence == u32(-1) &&
 		Actions.Stage(First).Result == FixedTickActionResult{0, 1, ActionOutcome::Accepted, 0, 74});
 	const auto Pending = Actions.PeekSubmission();
 	auto Altered = Pending;
@@ -137,7 +151,7 @@ bool CheckBackpressureAndRetry()
 		++Altered->Result.Tick;
 	}
 	Passed &= Expect("only the exact pending outcome can be confirmed", Pending && Altered && !Actions.ConfirmSubmission(*Altered) &&
-		Actions.PeekSubmission() == Pending && !Actions.RetireBefore(1));
+		Actions.PeekSubmission() == Pending);
 	Refuse = false;
 	Passed &= Expect("an accepted attempt sends the same bytes and only then advances the wire sequence",
 		Delivery.SubmitNext(Actions, Control, Sequence, 13, Send) == ActionResultSendStatus::Submitted &&
@@ -147,19 +161,22 @@ bool CheckBackpressureAndRetry()
 	const auto RepeatedReplay = Actions.Stage(First);
 	Passed &= Expect("a replay rearms one retained result and stays behind the already pending result",
 		Replay == ActionReceipt{ActionReceiptStatus::Retry, FixedTickActionResult{0, 1, ActionOutcome::Accepted, 0, 74}} &&
-		RepeatedReplay == Replay && !Actions.RetireBefore(1) &&
+		RepeatedReplay == Replay &&
 		Delivery.SubmitNext(Actions, Control, Sequence, 14, Send) == ActionResultSendStatus::Submitted &&
 		Offers.size() == 3 &&
 		Wire::DecodeActionResult(Offers[2]) == Wire::PlayerActionResult{Peer, 0, Actor.Body, {1, 2, ActionOutcome::Rejected, 13, {}}});
+	const auto Rearmed = Actions.PeekSubmission();
 	Passed &= Expect("a confirmation from an earlier demand cannot release the rearmed result",
-		Pending && !Actions.ConfirmSubmission(*Pending) && !Actions.RetireBefore(1));
+		Pending && Rearmed && Rearmed->Result == Replay.Result && Rearmed->DemandId != Pending->DemandId &&
+		!Actions.ConfirmSubmission(*Pending) && Actions.PeekSubmission() == Rearmed);
 	Passed &= Expect("the rearmed result is submitted exactly once with the next message sequence",
 		Delivery.SubmitNext(Actions, Control, Sequence, 15, Send) == ActionResultSendStatus::Submitted &&
 		Delivery.SubmitNext(Actions, Control, Sequence, 16, Send) == ActionResultSendStatus::Idle && Sequence == 2 &&
 		Offers.size() == 4 && Replay.Result &&
 		Wire::DecodeActionResult(Offers[3]) == Wire::PlayerActionResult{Peer, 1, Actor.Body, *Replay.Result});
-	Passed &= Expect("the owner can release submitted results and late retries cannot reopen retired actions",
-		Actions.RetireBefore(2) && Actions.Stage(First).Status == ActionReceiptStatus::OutsideWindow);
+	ServiceIdleTicks(Map, Actions, 10);
+	Passed &= Expect("worker ticks retire submitted results and reject retired retries",
+		!Actions.Result(0) && !Actions.Result(1) && Actions.Stage(First).Status == ActionReceiptStatus::OutsideWindow);
 	return Passed;
 }
 
@@ -197,7 +214,7 @@ bool CheckExpiryAfterCommit()
 	}, [&](u64) { (void)Delivery.SubmitNext(Actions, Control, Sequence, 10, Send); });
 	return Expect("expiry is sent from the committed tick and never runs as an action",
 		Update == FixedStepClock::Update{1, 1, 0ns, 0ns} && Hidden && Published && Offers == 1 && Executions == 0 &&
-		Sequence == 2 && Actions.RetireBefore(1));
+		Sequence == 2 && !Actions.PeekSubmission());
 }
 
 bool CheckFailuresRetainResults()
@@ -220,6 +237,7 @@ bool CheckFailuresRetainResults()
 	bool Passed = Expect("a foreign result scope never offers bytes or consumes the producer head",
 		WrongBody.SubmitNext(Actions, Control, Sequence, 99, Refuse) == ActionResultSendStatus::InvalidSource &&
 		Attempts == 0 && Sequence == 41);
+	const auto Pending = Actions.PeekSubmission();
 	ActionResultSend Timed(Peer, Actor.Body, 5);
 	Passed &= Expect("duplicate requests do not renew the head deadline under native pressure",
 		Timed.SubmitNext(Actions, Control, Sequence, 100, Refuse) == ActionResultSendStatus::Deferred &&
@@ -228,19 +246,23 @@ bool CheckFailuresRetainResults()
 		Timed.SubmitNext(Actions, Control, Sequence, 105, Refuse) == ActionResultSendStatus::TimedOut);
 	Passed &= Expect("timed-out results stay retained and later calls preserve the terminal status",
 		Timed.SubmitNext(Actions, Control, Sequence, 106, Refuse) == ActionResultSendStatus::TimedOut &&
-		Attempts == 2 && Sequence == 41 && Actions.Result(0).has_value() && !Actions.RetireBefore(1));
+		Attempts == 2 && Sequence == 41 && Actions.Result(0).has_value() && Actions.PeekSubmission() == Pending);
 	ActionResultSend Failed(Peer, Actor.Body, 5);
 	const auto Fail = [](xr_span<const u8>) noexcept { return ReliableSendAttempt::Failed; };
 	Passed &= Expect("native terminal failure retains the source and disables later attempts",
 		Failed.SubmitNext(Actions, Control, Sequence, 107, Fail) == ActionResultSendStatus::TransportFailed &&
 		Failed.SubmitNext(Actions, Control, Sequence, 108, Refuse) == ActionResultSendStatus::TransportFailed &&
-		Attempts == 2 && Sequence == 41 && !Actions.RetireBefore(1));
+		Attempts == 2 && Sequence == 41 && Actions.PeekSubmission() == Pending);
 	constexpr u8 Frame[]{0xee};
 	ActionResultSend ControlFailed(Peer, Actor.Body, 5);
 	Passed &= Expect("an already failed control FIFO stops result delivery with the producer head retained",
 		Control.Enqueue(Frame, 109) == ReliableEnqueueResult::Queued && Control.Enqueue(Frame, 109) == ReliableEnqueueResult::CloseRequired &&
 		ControlFailed.SubmitNext(Actions, Control, Sequence, 109, Refuse) == ActionResultSendStatus::ControlFailed &&
-		Attempts == 2 && Sequence == 41 && !Actions.RetireBefore(1));
+		Attempts == 2 && Sequence == 41 && Actions.PeekSubmission() == Pending);
+	ServiceIdleTicks(Map, Actions, 12);
+	Passed &= Expect("worker ticks keep a failed result pending past the action lifetime",
+		Pending && Actions.PeekSubmission() == Pending && Actions.Result(0) == Pending->Result &&
+		Actions.Stage(First).Status == ActionReceiptStatus::Retry);
 	return Passed;
 }
 }

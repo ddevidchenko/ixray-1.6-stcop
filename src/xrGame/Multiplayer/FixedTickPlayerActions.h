@@ -3,9 +3,6 @@
 #include "AuthoritativeMap.h"
 #include "../../xrNetServer/Multiplayer/ActionResult.h"
 #include "../../xrNetServer/Multiplayer/CoopWorkerMapGameplay.h"
-#include "../../xrNetServer/Multiplayer/SerialSequence.h"
-
-#include <algorithm>
 
 namespace Multiplayer::Coop
 {
@@ -48,17 +45,18 @@ public:
 		{
 			return {ActionReceiptStatus::OutsideWindow, {}};
 		}
+		const u64 Completed = Authority.CompletedFixedTick();
 		auto& Slot = Slots[Index(Id)];
 		if (Slot)
 		{
 			const auto Result = CommittedResult(*Slot);
-			if (Result && !Slot->SubmissionOrder)
+			if (Result && !Slot->SubmissionOrder && !RetryGraceElapsed(*Slot, Completed))
 			{
 				Slot->SubmissionOrder = NextSubmissionOrder++;
 			}
 			return {ActionReceiptStatus::Retry, Result};
 		}
-		Slot.emplace(Entry{Input.Action, Authority.CompletedFixedTick(), {}, {}});
+		Slot.emplace(Entry{Input.Action, Completed, {}, {}, {}});
 		return {ActionReceiptStatus::Queued, {}};
 	}
 
@@ -76,7 +74,7 @@ public:
 	}
 
 	// A refused submission leaves the oldest demand at the head. A retry of an
-	// already submitted result waits behind other queued results.
+	// confirmed result during the retry grace waits behind other queued results.
 	[[nodiscard]] std::optional<ActionResultSubmission> PeekSubmission() const noexcept
 	{
 		const Entry* Next = nullptr;
@@ -95,39 +93,20 @@ public:
 		return {};
 	}
 
-	// Confirm the exact demand after the reliable transport accepts it.
+	// The first exact transport confirmation starts a grace period of LifetimeTicks.
+	// Later confirmations clear resend demand and keep the original deadline.
 	[[nodiscard]] bool ConfirmSubmission(const ActionResultSubmission& Submitted) noexcept
 	{
 		if (PeekSubmission() != Submitted)
 		{
 			return false;
 		}
-		Slots[Index(Submitted.Result.Id)]->SubmissionOrder.reset();
-		return true;
-	}
-
-	// The owner advances the floor once it can release the submitted results
-	// and abandon any never-received serials in the retired prefix.
-	[[nodiscard]] bool RetireBefore(u32 First) noexcept
-	{
-		if (!IsSequenceCurrentOrNewer(First, FirstAction))
+		auto& Slot = *Slots[Index(Submitted.Result.Id)];
+		Slot.SubmissionOrder.reset();
+		if (!Slot.FirstConfirmedAt)
 		{
-			return false;
+			Slot.FirstConfirmedAt = Authority.CompletedFixedTick();
 		}
-		const u32 Retiring = std::min(First - FirstAction, static_cast<u32>(InputSerialWindowSize));
-		for (u32 Offset = 0; Offset < Retiring; ++Offset)
-		{
-			const auto& Slot = Slots[Index(FirstAction + Offset)];
-			if (Slot && (Slot->SubmissionOrder || !CommittedResult(*Slot)))
-			{
-				return false;
-			}
-		}
-		for (u32 Offset = 0; Offset < Retiring; ++Offset)
-		{
-			Slots[Index(FirstAction + Offset)].reset();
-		}
-		FirstAction = First;
 		return true;
 	}
 
@@ -142,6 +121,7 @@ public:
 			return false;
 		}
 		ServedTick = *Tick;
+		RetireConfirmedPrefix(Authority.CompletedFixedTick());
 		Entry* Next = nullptr;
 		for (u32 Offset = 0; Offset < InputSerialWindowSize; ++Offset)
 		{
@@ -197,7 +177,36 @@ private:
 		u64 ReceivedAt;
 		std::optional<FixedTickActionResult> Resolution;
 		std::optional<u64> SubmissionOrder;
+		std::optional<u64> FirstConfirmedAt;
 	};
+
+	[[nodiscard]] bool RetryGraceElapsed(const Entry& Slot, u64 Completed) const noexcept
+	{
+		return Slot.FirstConfirmedAt && Completed - *Slot.FirstConfirmedAt > LifetimeTicks;
+	}
+
+	void RetireConfirmedPrefix(u64 Completed) noexcept
+	{
+		u32 First = FirstAction;
+		for (u32 Offset = 0; Offset < InputSerialWindowSize; ++Offset)
+		{
+			const u32 Id = FirstAction + Offset;
+			auto& Slot = Slots[Index(Id)];
+			if (!Slot)
+			{
+				continue;
+			}
+			if (Slot->SubmissionOrder || !RetryGraceElapsed(*Slot, Completed))
+			{
+				break;
+			}
+			// A later eligible outcome can close a gap. Empty suffix slots
+			// provide no evidence that the sender has used those serials.
+			Slot.reset();
+			First = Id + 1;
+		}
+		FirstAction = First;
+	}
 
 	void Resolve(Entry& Slot, FixedTickActionResult Result) noexcept
 	{

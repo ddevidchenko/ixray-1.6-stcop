@@ -168,6 +168,12 @@ bool CoopLanClient::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept
 		return false;
 	}
 	*Slot = {State.Body, State.Position};
+	if (Probe && Session.State() == Coop::RenderedCoopState::Active)
+	{
+		Msg("COOP-003 rendered LAN phase=spawn owner=%llu epoch=%u body=%u generation=%u",
+			static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(State.Body.ObjectId), State.Body.Generation);
+		xrLogger::FlushLog();
+	}
 	return true;
 }
 
@@ -180,6 +186,12 @@ bool CoopLanClient::Retire(EntityRef Body) noexcept
 	}
 	*Slot = {};
 	Level->Objects.FlushDestroyedObjects();
+	if (Probe && Session.State() == Coop::RenderedCoopState::Active)
+	{
+		Msg("COOP-003 rendered LAN phase=retire owner=%llu epoch=%u body=%u generation=%u",
+			static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(Body.ObjectId), Body.Generation);
+		xrLogger::FlushLog();
+	}
 	return true;
 }
 

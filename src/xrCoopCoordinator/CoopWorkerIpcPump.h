@@ -18,6 +18,7 @@ public:
 	WorkerIpcPump(MapWorker Identity, const char* const* Arguments, u32 GracefulStopMs = 500) noexcept;
 
 	[[nodiscard]] MapWorker Identity() const noexcept { return Process.Identity(); }
+	[[nodiscard]] u64 Pid() const noexcept { return Process.Pid(); }
 	[[nodiscard]] bool IsOpen() const noexcept { return Process.IsOpen(); }
 	[[nodiscard]] bool Busy() const noexcept { return Pending != Operation::None; }
 	[[nodiscard]] bool BeginExchange(const WorkerCommand&, u32 TimeoutMs, xr_span<const u8> Payload = {}) noexcept;

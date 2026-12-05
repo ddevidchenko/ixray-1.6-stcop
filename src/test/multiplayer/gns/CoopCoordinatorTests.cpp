@@ -907,7 +907,7 @@ bool CheckWorkerIpcIsolation(const char* Executable)
 		Active.IsOpen() && Capture(3, *Second).has_value() && Active.Stop() == 0 && Paused.Stop() == 0);
 }
 
-bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMap, xr_string_view TargetMap)
+bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMap, xr_string_view TargetMap, bool Rollback)
 {
 	RenderedPeer Traveller(A), Staying(B);
 	Traveller.ExpectedMap = Staying.ExpectedMap = SourceMap;
@@ -934,6 +934,19 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 	const auto Poll = [&] {
 		return Connected(A) && A.Get().Connection == OriginalConnection && Traveller.Pump() && Staying.Pump();
 	};
+	if (Rollback)
+	{
+		return Expect("a fenced traveller rolls back on the same connection while B keeps its source baseline",
+			Traveller.Move(127) && Until(3000, [&] {
+				return Poll() && Traveller.Ready() && Traveller.Opens == 2 && Staying.Actors[0].Body == Traveller.Target.Body;
+			}) && Traveller.Closes == 1 && Traveller.Binds == 2 && Traveller.Baselines == 2 &&
+			Traveller.Target.Lease.Worker == OriginalTraveller.Lease.Worker &&
+			Traveller.Target.Lease.Generation > OriginalTraveller.Lease.Generation &&
+			Traveller.Target.Body.LifeId == OriginalTraveller.Body.LifeId &&
+			IsSequenceNewer(Traveller.Target.Peer.ConnectionEpoch, OriginalTraveller.Peer.ConnectionEpoch) &&
+			StayerUnchanged() && Staying.Retires == SourceRetires + 1 && Staying.Spawns == SourceSpawns + 1 &&
+			Staying.Move(127) && Until(3000, [&] { return Poll() && Staying.Actors[1].Position[0] > StayerX; }));
+	}
 	Traveller.ExpectedMap = TargetMap;
 	Traveller.HoldMount = true;
 	if (!Expect("the traveller waits for the destination mount while the other peer moves on its original baseline",
@@ -996,12 +1009,16 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 }
 
 bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime,
-	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr, const char* ReturnPortal = nullptr)
+	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr, const char* ReturnPortal = nullptr, bool Rollback = false)
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
 	{
 		Args.insert(Args.end(), {"--map-version", "1.0"});
+		if (Rollback)
+		{
+			Args.push_back("--checkpoint-rollback");
+		}
 		if (Portal)
 		{
 			Args.insert(Args.end(), {"--portal", Portal});
@@ -1106,7 +1123,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
-	if (Portal ? !CheckPortalTravel(A, B, SourceMap, TargetMap) :
+	if (Portal ? !CheckPortalTravel(A, B, SourceMap, TargetMap, Rollback) :
 		RenderedProtocol ? !CheckRenderedSessions(A, B) :
 		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout) :
 		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
@@ -1121,8 +1138,12 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return SDL_WaitProcess(Process.get(), false, &Exit);
 	});
 	Read();
+	const auto Cut = Log.find("phase=checkpoint-pre-commit profile=1");
+	const auto Confirmed = Log.find("phase=worker-stop-confirmed map=1 incarnation=1");
 	return Expect("the standalone coordinator stops its workers and listener",
-		Stopped && Exit == (TargetExit ? 1 : 0) && Log.find("COOP-003 coordinator phase=stopped") != std::string::npos);
+		Stopped && Exit == (TargetExit || Rollback ? 1 : 0) &&
+		Log.find("COOP-003 coordinator phase=stopped") != std::string::npos &&
+		(!Rollback || (Confirmed != std::string::npos && Cut < Confirmed)));
 }
 }
 
@@ -1210,10 +1231,12 @@ int main(int Count, char** Args)
 	{
 		return CheckRenderedReplacementGns() ? 0 : 1;
 	}
-	if (Count == 3 && std::strcmp(Args[1], "--fixture-portal-travel") == 0)
+	if (Count == 3 && (std::strcmp(Args[1], "--fixture-portal-travel") == 0 ||
+		std::strcmp(Args[1], "--fixture-portal-rollback") == 0))
 	{
 		return CheckExternal(Args[2], Args[0], "portal_source", "portal_target", "8000", 3000, true, true, {},
-			"portal_source:exit_to_swamps:portal_target:2", "portal_target:exit_to_cordon:portal_source:2") ? 0 : 1;
+			"portal_source:exit_to_swamps:portal_target:2", "portal_target:exit_to_cordon:portal_source:2",
+			std::strcmp(Args[1], "--fixture-portal-rollback") == 0) ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-failed-worker") == 0)
 	{

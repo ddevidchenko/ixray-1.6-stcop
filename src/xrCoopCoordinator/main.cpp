@@ -36,6 +36,7 @@ struct Options
 	xr_string_view MapVersion;
 	std::vector<std::string> Maps;
 	PortalRoutes Routes;
+	bool CheckpointRollback = false;
 };
 
 volatile std::sig_atomic_t g_StopRequested = 0;
@@ -81,6 +82,11 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		Settings.MapVersion = Args[Index + 1];
 		Index += 2;
 	}
+	if (Index < Count && xr_string_view(Args[Index]) == "--checkpoint-rollback")
+	{
+		Settings.CheckpointRollback = true;
+		++Index;
+	}
 	std::vector<xr_string_view> PortalSpecifications;
 	while (Index < Count && xr_string_view(Args[Index]) == "--portal")
 	{
@@ -105,6 +111,11 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 			return {};
 		}
 		Settings.Maps.emplace_back(Map);
+	}
+	if (Settings.CheckpointRollback && (Settings.Address.GetIPv4() != LoopbackIPv4 || !Settings.RunTimeMs ||
+		Settings.MapVersion.empty() || Settings.Maps.size() != 2 || PortalSpecifications.empty()))
+	{
+		return {};
 	}
 	for (const auto Specification : PortalSpecifications)
 	{
@@ -163,6 +174,7 @@ public:
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
+			CheckpointRollback = Settings.CheckpointRollback;
 			Result = Pump(Settings);
 		}
 		if (!JournalReady)
@@ -211,6 +223,9 @@ private:
 			std::fprintf(stderr, "Could not start worker for %s. %s\n", Map.c_str(), SDL_GetError());
 			return {};
 		}
+		std::printf("COOP-003 coordinator phase=worker-started map=%u incarnation=%llu pid=%llu\n",
+			Identity.Map, static_cast<unsigned long long>(Identity.Incarnation), static_cast<unsigned long long>(Worker->Pipe.Pid()));
+		std::fflush(stdout);
 		return Worker;
 	}
 
@@ -379,7 +394,11 @@ private:
 	void ConfirmExit(CoordinatorMap& Map) noexcept
 	{
 		Map.ExitConfirmed = true;
-		Admissions->WorkerStopped(Map.Pipe.Identity());
+		const auto Identity = Map.Pipe.Identity();
+		Admissions->WorkerStopped(Identity);
+		std::printf("COOP-003 coordinator phase=worker-stop-confirmed map=%u incarnation=%llu\n",
+			Identity.Map, static_cast<unsigned long long>(Identity.Incarnation));
+		std::fflush(stdout);
 	}
 
 	void PollQuarantinedWorker(CoordinatorMap& Map, u64 Now) noexcept
@@ -394,7 +413,7 @@ private:
 			return;
 		}
 		constexpr u64 StopGraceMs = 5000;
-		if (!Map.TerminationRequested && Now - Map.FailedAt >= StopGraceMs)
+		if (!Map.TerminationRequested && Now >= Map.FailedAt && Now - Map.FailedAt >= StopGraceMs)
 		{
 			Map.TerminationRequested = true;
 			if (Map.Pipe.Terminate())
@@ -440,6 +459,27 @@ private:
 		CloseUnassignablePeers(Previous);
 	}
 
+	void InjectCheckpointRollback(const WorkerCommand& Fence)
+	{
+		const auto Destination = Admissions->PendingDestination(Fence.Subject, Fence.Lease);
+		auto* Target = Destination ? FindWorker(*Destination) : nullptr;
+		if (!Target)
+		{
+			return;
+		}
+		CheckpointRollback = false;
+		std::printf("COOP-003 coordinator phase=checkpoint-pre-commit profile=%llu life=%u source=%u incarnation=%llu lease=%llu destination=%u destination_incarnation=%llu\n",
+			static_cast<unsigned long long>(Fence.Subject.Profile), Fence.Subject.Life,
+			Fence.Lease.Worker.Map, static_cast<unsigned long long>(Fence.Lease.Worker.Incarnation),
+			static_cast<unsigned long long>(Fence.Lease.Generation), Destination->Map, static_cast<unsigned long long>(Destination->Incarnation));
+		std::fflush(stdout);
+		DisableWorker(*Target);
+		if (Target->Pipe.Terminate())
+		{
+			ConfirmExit(*Target);
+		}
+	}
+
 	bool ApplyUpdate(CoordinatorMap& Map, WorkerIpcUpdate& Update, u64 Now)
 	{
 		if (const auto* Exchange = std::get_if<WorkerExchange>(&Update))
@@ -460,6 +500,10 @@ private:
 			{
 				// Retire the source scope. The next capture publishes the departure to the remaining peers.
 				Map.Replication->Disconnect(*Traveller);
+			}
+			if (CheckpointRollback && ReplyCommand.Operation == WorkerOperation::Fence && Exchange->Reply.Accepted)
+			{
+				InjectCheckpointRollback(ReplyCommand);
 			}
 			Reply(*Response);
 			return true;
@@ -579,6 +623,9 @@ private:
 			for (const auto& Worker : Workers)
 			{
 				PollWorker(*Worker, Now);
+			}
+			for (const auto& Worker : Workers)
+			{
 				if (!Worker->Failed)
 				{
 					Available.push_back(Worker->Pipe.Identity());
@@ -617,6 +664,7 @@ private:
 	WorldIdentity World;
 	std::string RunPrefix;
 	bool HadWorkerFailure = false;
+	bool CheckpointRollback = false;
 };
 }
 
@@ -625,7 +673,7 @@ int main(int Count, char** Args)
 	const auto Settings = ParseOptions(Count, Args);
 	if (!Settings)
 	{
-		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
+		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--checkpoint-rollback] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
 		return 1;
 	}
 	if (!SDL_Init(0))

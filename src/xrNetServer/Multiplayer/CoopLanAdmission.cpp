@@ -355,6 +355,24 @@ bool LanAdmissions::BeginTransfer(TransferSubject Survivor, MapLease Source, Ent
 	return false;
 }
 
+std::optional<MapWorker> LanAdmissions::PendingDestination(TransferSubject Survivor, MapLease Source) const noexcept
+{
+	for (const auto& Entry : Residents)
+	{
+		if (!Entry || Entry->Quarantined || Entry->Transfer.State().Phase() != TransferPhase::AwaitingCommit)
+		{
+			continue;
+		}
+		const auto& State = Entry->Transfer.State();
+		const auto Recovery = State.RecoveryState();
+		if (Recovery && Recovery->Subject == Survivor && Recovery->Owner == Source)
+		{
+			return State.DestinationWorker();
+		}
+	}
+	return {};
+}
+
 void LanAdmissions::CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept
 {
 	for (auto& Entry : Residents)

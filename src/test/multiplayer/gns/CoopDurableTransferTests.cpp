@@ -48,8 +48,9 @@ public:
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
 		const auto Index = Command.Subject.Profile - 1;
-		const u32 ExpectedArrival = Identity.Map != 0 || (Lan && Command.Transfer) ? Arrival : 0u;
-		if (Index >= Bodies.size() || Bodies[Index] || Command.Arrival != ExpectedArrival)
+		const bool ValidArrival = Identity.Map != 0 ? Command.Arrival == Arrival :
+			Command.Arrival == 0 || (Lan && Command.Transfer && Command.Arrival == Arrival);
+		if (Index >= Bodies.size() || Bodies[Index] || !ValidArrival)
 		{
 			return false;
 		}

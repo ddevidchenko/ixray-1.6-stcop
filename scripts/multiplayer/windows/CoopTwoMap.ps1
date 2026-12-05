@@ -150,7 +150,7 @@ function Build-CoopTwoMapProbe {
 }
 
 function Initialize-CoopNativeTwoMapRuntime {
-    param([string] $GameDataRoot, [string[]] $Maps, [string] $Workspace, $Config, [switch] $Snapshots)
+    param([string] $GameDataRoot, [string[]] $Maps, [string] $Workspace, $Config, [switch] $Snapshots, [switch] $Portals)
 
     $Install = Get-Item -LiteralPath $GameDataRoot
     if ($Install -isnot [IO.DirectoryInfo] -or ($Install.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -163,7 +163,7 @@ function Initialize-CoopNativeTwoMapRuntime {
     }
     $Report.nativeTwoMap = [ordered] @{ stage = 'fixture preflight'; maps = $Maps; inputFiles = @(); evidence = $null }
     $Required = @('level', 'level.ltx', 'level.geom', 'level.cform', 'w1-fixture.json') + $Config.stalkerNavigation.files
-    if (!$Snapshots) { $Required += 'level.spawn' }
+    if (!$Snapshots -or $Portals) { $Required += 'level.spawn' }
     foreach ($Map in $Maps) {
         $Level = Join-Path $Install.FullName "gamedata/levels/$Map"
         if (Test-Path -LiteralPath (Join-Path $Level 'alife.spawn')) { throw "Stage $Map using the W1 arena fixture procedure." }

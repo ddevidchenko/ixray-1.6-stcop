@@ -72,6 +72,7 @@ public:
 	// The caller resolves the destination from the live worker roster and an authored route.
 	[[nodiscard]] bool BeginTransfer(TransferSubject, MapLease Source, EntityRef Body,
 		MapWorker Destination, u32 Arrival) noexcept;
+	[[nodiscard]] std::optional<MapWorker> PendingDestination(TransferSubject, MapLease Source) const noexcept;
 	void CommitReadyTransfers(xr_span<const MapWorker> Available) noexcept;
 	[[nodiscard]] std::optional<LanWorkerCommand> BeginWorkerCommand(MapWorker Worker) noexcept;
 	[[nodiscard]] std::expected<std::optional<LanReply>, LanTransferError> CompleteWorkerCommand(

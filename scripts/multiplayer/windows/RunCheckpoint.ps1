@@ -31,6 +31,10 @@ param(
     [switch] $NativeAdmission,
     [switch] $NativeReplication,
     [switch] $NativeRenderedLan,
+    [ValidateSet('Reunion', 'Rollback')]
+    [string] $NativeRenderedTravel,
+    [ValidateRange(1, 4294967295)]
+    [uint32[]] $NativePortalArrivals = @(),
     [string] $WorkspaceRoot
 )
 
@@ -59,6 +63,12 @@ if ($NativeGameplay -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart
 }
 if ($NativeRenderedLan -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or $CoordinatorProbe -or $NativeGameplay)) {
     throw '-NativeRenderedLan requires the native two-map checkpoint on its own.'
+}
+if ($NativeRenderedTravel -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or $CoordinatorProbe -or $NativeGameplay -or $NativeRenderedLan)) {
+    throw '-NativeRenderedTravel requires the native two-map checkpoint on its own.'
+}
+if (($NativeRenderedTravel -and $NativePortalArrivals.Count -ne 2) -or (!$NativeRenderedTravel -and $NativePortalArrivals.Count)) {
+    throw '-NativeRenderedTravel requires exactly two -NativePortalArrivals in destination, source order.'
 }
 $NativeMaps = @($NativeMaps | ForEach-Object { $_.ToLowerInvariant() })
 $ImportMode = !$NativeTwoMap -and $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
@@ -289,15 +299,15 @@ try {
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
         . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
         . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-        $NativeOptions = if ($NativeSnapshots -or $NativeGameplay -or $NativeRestart -or $CoordinatorProbe -or $NativeRenderedLan) { @{ Snapshots = $true } } else { @{} }
-        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime @NativeOptions
+        $NativeOptions = if ($NativeSnapshots -or $NativeGameplay -or $NativeRestart -or $CoordinatorProbe -or $NativeRenderedLan -or $NativeRenderedTravel) { @{ Snapshots = $true } } else { @{} }
+        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime @NativeOptions -Portals:([bool] $NativeRenderedTravel)
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         $Targets = @('xrServerCLI')
         if ($CoordinatorProbe) {
             $Configure += '-DIXRAY_TESTS=ON'
             $Targets += @('CoopCoordinator', 'TestCoopCoordinator')
         }
-        if ($NativeRenderedLan) {
+        if ($NativeRenderedLan -or $NativeRenderedTravel) {
             $Targets += @('CoopCoordinator', 'xrEngine', 'xrRender_R2')
         }
         $null = Invoke-CheckpointStep 'configure-native-coop' $CMake $Configure $Source $Config.configureTimeoutSeconds
@@ -307,6 +317,12 @@ try {
         if ($NativeRenderedLan) {
             . (Join-Path $RuntimeScripts 'CoopRenderedLan.ps1')
             $Report.status = Invoke-CoopRenderedLanCheckpoint $Runtime $NativeMaps[0] (Split-Path -Parent $Engine) $Definition.BaselineRuntime
+        }
+        elseif ($NativeRenderedTravel) {
+            . (Join-Path $RuntimeScripts 'CoopRenderedLan.ps1')
+            . (Join-Path $RuntimeScripts 'CoopRenderedTravel.ps1')
+            $Report.status = Invoke-CoopRenderedTravelCheckpoint $Runtime $NativeMaps $NativePortalArrivals (Split-Path -Parent $Engine) `
+                $Definition.BaselineRuntime -Rollback:($NativeRenderedTravel -eq 'Rollback')
         }
         elseif ($CoordinatorProbe) {
             $Bin = Split-Path -Parent $Engine

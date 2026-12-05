@@ -40,7 +40,7 @@ void CAgentExplosiveManager::remove_links	(CObject *object)
 		m_explosives.erase			(J);
 }
 
-void CAgentExplosiveManager::register_explosive(const CExplosive* explosive, const CGameObject* game_object)
+void CAgentExplosiveManager::register_explosive(const CExplosive* explosive, const CGameObject* game_object, const Multiplayer::PerceptionClock& Clock)
 {
 	{
 		xr_vector<CDangerExplosive>::iterator I = std::find(m_explosives.begin(), m_explosives.end(), explosive);
@@ -58,19 +58,20 @@ void CAgentExplosiveManager::register_explosive(const CExplosive* explosive, con
 		}
 	}
 
+	auto* NativeExplosive = const_cast<CExplosive*>(explosive);
+	const auto* Missile = NativeExplosive ? NativeExplosive->cast_missile() : nullptr;
+	const u32 NativeDeadline = Missile ? Missile->destroy_time() : Multiplayer::GrenadeReactionTiming::NoFuseDeadline;
 	m_explosives_to_remove.push_back(game_object->ID());
-	m_explosives.push_back(CDangerExplosive(explosive, game_object, 0, Device.dwTimeGlobal));
+	m_explosives.emplace_back(explosive, game_object, nullptr, Multiplayer::GrenadeReactionTiming(Clock, NativeDeadline));
 
-	u32	interval = AFTER_GRENADE_DESTROYED_INTERVAL;
-	CExplosive* explo = const_cast<CExplosive*>(explosive);
-	const CMissile* missile = explo != nullptr ? explo->cast_missile() : nullptr;
-
-	if (missile && (missile->destroy_time() > Device.dwTimeGlobal))
+	u32 CoverWarningInterval = AFTER_GRENADE_DESTROYED_INTERVAL;
+	const u32 FrameTime = Clock.Now().FrameTime;
+	if (Missile && NativeDeadline > FrameTime)
 	{
-		interval = missile->destroy_time() - Device.dwTimeGlobal + AFTER_GRENADE_DESTROYED_INTERVAL;
+		CoverWarningInterval = NativeDeadline - FrameTime + AFTER_GRENADE_DESTROYED_INTERVAL;
 	}
 
-	object().location().add(new CDangerObjectLocation(game_object, interval, GRENADE_RADIUS));
+	object().location().add(new CDangerObjectLocation(game_object, CoverWarningInterval, GRENADE_RADIUS));
 }
 
 bool CAgentExplosiveManager::process_explosive			(CMemberOrder &member)
@@ -126,7 +127,7 @@ void CAgentExplosiveManager::react_on_explosives	()
 			CMemberOrder::CGrenadeReaction	&reaction = object().member().member((*I).m_reactor).grenade_reaction();
 			reaction.m_grenade		= (*I).m_grenade;
 			reaction.m_game_object	= (*I).m_game_object;
-			reaction.m_time			= (*I).m_time;
+			reaction.Timing			= (*I).Timing;
 			reaction.m_processing	= true;
 		}
 

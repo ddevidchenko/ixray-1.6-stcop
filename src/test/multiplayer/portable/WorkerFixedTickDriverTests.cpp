@@ -7,6 +7,7 @@
 #include "../../../xrGame/Multiplayer/PerceptionClock.h"
 #include "../../../xrGame/Multiplayer/EnemySelectionTiming.h"
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
+#include "../../../xrGame/Multiplayer/SquadTiming.h"
 #include "../../../xrSound/SoundEventQueue.h"
 
 #include <cstdio>
@@ -49,6 +50,133 @@ bool CheckSchedulerHandoff()
 		Clock.FrameUpdateTime(12000) == 4040 && Clock.FrameUpdateTime(12015) == 4055 && !Clock.AdvanceFixedStep(20));
 	Passed &= Expect("a second worker resumes from the scheduler time after handoff",
 		Clock.BeginFixedStep(12100) && Clock.AdvanceFixedStep(20) == 4160);
+	return Passed;
+}
+
+bool CheckFrameSquadGrenadeTiming()
+{
+	SquadUpdateTiming Squad;
+	bool Passed = Expect("ordinary squad updates keep their one-second frame cadence",
+		!Squad.TryBegin(PerceptionClock(999)) && Squad.TryBegin(PerceptionClock(1000)) &&
+		!Squad.TryBegin(PerceptionClock(1000)) && !Squad.TryBegin(PerceptionClock(1999)) &&
+		Squad.TryBegin(PerceptionClock(2000)));
+
+	const GrenadeReactionTiming Reaction(PerceptionClock(1000), 1400);
+	Passed &= Expect("ordinary grenade reactions use frame time and the current native fuse",
+		Reaction.Due(PerceptionClock(1000), 0) && !Reaction.Due(PerceptionClock(1019), 20) &&
+		Reaction.Due(PerceptionClock(1020), 20) &&
+		Reaction.FriendlyAlarm(PerceptionClock(1100), 1400) == GrenadeAlarmDelay{1300, 1800} &&
+		Reaction.FriendlyAlarm(PerceptionClock(1100), 1200) == GrenadeAlarmDelay{1100, 1600} &&
+		Reaction.FriendlyAlarm(PerceptionClock(1401), 1400) == GrenadeAlarmDelay{1000, 1500});
+	return Passed;
+}
+
+bool CheckWorkerSquadGrenadeTiming()
+{
+	struct Observations
+	{
+		std::vector<u64> SquadUpdates;
+		u64 ReactionTick = 0;
+		std::optional<GrenadeAlarmDelay> Alarm;
+		bool operator==(const Observations&) const = default;
+	};
+
+	bool Valid = true;
+	const auto Sample = [&](std::chrono::milliseconds FrameSize, bool Pause) {
+		constexpr u64 DetectedTick = 49;
+		constexpr u32 ReactionDelay = 21;
+		WorkerFixedTickDriver Driver{Start};
+		SquadUpdateTiming Squad;
+		std::optional<GrenadeReactionTiming> Detected;
+		std::optional<GrenadeReactionTiming> Assigned;
+		u32 NativeDeadline = 0;
+		Observations Result;
+		std::chrono::milliseconds Wall{};
+		const auto Advance = [&](std::chrono::milliseconds Delta, bool Paused) {
+			Wall += Delta;
+			const u32 FrameTime = static_cast<u32>(Wall.count());
+			return Driver.Advance(Start + Wall, Paused, NoOpPhase, [&](u64 Tick) {
+				const auto Clock = PerceptionClock::Worker(FrameTime, &Driver.Authority());
+				if (Squad.TryBegin(Clock))
+				{
+					Result.SquadUpdates.push_back(Tick);
+					Valid &= !Squad.TryBegin(Clock);
+					if (Detected)
+					{
+						Assigned = Detected;
+						Detected.reset();
+					}
+				}
+				if (Tick == DetectedTick)
+				{
+					NativeDeadline = FrameTime + 140;
+					Detected.emplace(Clock, NativeDeadline);
+					Valid &= Detected->Due(Clock, 0);
+				}
+				if (Assigned && Assigned->Due(Clock, ReactionDelay))
+				{
+					Result.ReactionTick = Tick;
+					Result.Alarm = Assigned->FriendlyAlarm(Clock, NativeDeadline);
+					Assigned.reset();
+				}
+				return true;
+			}, NoOpPhase, [](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+		};
+
+		constexpr auto Duration = 2080ms;
+		for (auto Elapsed = 0ms; Elapsed < Duration; Elapsed += FrameSize)
+		{
+			if (Pause && Elapsed == 1000ms)
+			{
+				Valid &= Advance(3000ms, true);
+				Valid &= Advance(5000ms, false);
+				const auto Clock = PerceptionClock::Worker(static_cast<u32>(Wall.count()), &Driver.Authority());
+				Valid &= Driver.CompletedTick() == 50 && Assigned && !Assigned->Due(Clock, ReactionDelay) &&
+					Assigned->FriendlyAlarm(Clock, NativeDeadline) == GrenadeAlarmDelay{1120, 1620};
+			}
+			Valid &= Advance(std::min(FrameSize, Duration - Elapsed), false);
+		}
+		return Result;
+	};
+
+	const auto Regular = Sample(20ms, false);
+	const auto CatchUp = Sample(80ms, false);
+	const auto Paused = Sample(20ms, true);
+	const Observations Expected{{50, 100}, 51, GrenadeAlarmDelay{1100, 1600}};
+	return Expect("worker squads assign and consume grenade reactions at the same tick ages through catch-up and pause",
+		Valid && Regular == Expected && CatchUp == Expected && Paused == Expected);
+}
+
+bool CheckWorkerGrenadeAlarmEdges()
+{
+	WorkerFixedTickDriver Driver{Start};
+	const auto& Authority = Driver.Authority();
+	const auto AtDetection = PerceptionClock::Worker(1000, &Authority);
+	constexpr u32 NoFuse = GrenadeReactionTiming::NoFuseDeadline;
+	const GrenadeReactionTiming Active(AtDetection, 1040);
+	const GrenadeReactionTiming Unarmed(AtDetection, NoFuse);
+
+	bool Passed = Expect("a live worker fuse keeps its delay while frame time moves ahead of the next tick",
+		Active.FriendlyAlarm(PerceptionClock::Worker(9000, &Authority), 1040) == GrenadeAlarmDelay{1040, 1540});
+	Passed &= Expect("a missing or cancelled native fuse supplies no delayed worker alarm",
+		!Unarmed.FriendlyAlarm(AtDetection, NoFuse) && !Active.FriendlyAlarm(AtDetection, NoFuse));
+
+	const auto Advance = [&](std::chrono::milliseconds Offset) {
+		return Driver.Advance(Start + Offset, false, NoOpPhase, NoOpPhase, NoOpPhase,
+			[](u64, u32) { return true; }, NoOpPhase, NoOpPhase, NoOpPhase, [](u64) {}).has_value();
+	};
+	const bool ReachedFuse = Advance(40ms);
+	const auto AtFuse = PerceptionClock::Worker(10000, &Authority);
+	const bool PastFuse = Advance(60ms);
+	const auto AfterFuse = PerceptionClock::Worker(10000, &Authority);
+	Passed &= Expect("worker fuse estimates clamp to zero at and after the expected detonation",
+		ReachedFuse && PastFuse && Active.FriendlyAlarm(AtFuse, 1040) == GrenadeAlarmDelay{1000, 1500} &&
+		Active.FriendlyAlarm(AfterFuse, 1040) == GrenadeAlarmDelay{1000, 1500});
+
+	const auto AtLongFuse = PerceptionClock::Worker(0, &Authority);
+	const GrenadeReactionTiming Long(AtLongFuse, NoFuse - 1);
+	Passed &= Expect("large worker fuse estimates keep the configured alarm spread without wrapping",
+		Long.FriendlyAlarm(AtLongFuse, NoFuse - 1) == GrenadeAlarmDelay{NoFuse - 500, NoFuse});
 	return Passed;
 }
 
@@ -827,13 +955,17 @@ bool Run()
 	const bool CombatPlanner = CheckWorkerCombatPlannerTiming();
 	const bool DangerRefresh = CheckDangerLocationRefresh();
 	const bool DangerCadence = CheckWorkerDangerLocationCadence();
+	const bool FrameGrenades = CheckFrameSquadGrenadeTiming();
+	const bool WorkerGrenades = CheckWorkerSquadGrenadeTiming();
+	const bool WorkerAlarmEdges = CheckWorkerGrenadeAlarmEdges();
 	const bool Hearing = CheckHearingDecay();
 	const bool SoundOwnership = CheckSoundDispatchOwnership();
 	const bool SoundRegistration = CheckSoundPulseRegistration();
 	const bool BoundaryFailure = CheckSoundDispatchAfterBoundaryFailure();
 	return CheckExclusiveExecution() && Paused && Handoff && Cadence && Ownership && SoundOwnership && Decisions &&
 		SoundRegistration && BoundaryFailure && SchedulerFailure && PerceptionCadence && PerceptionAges && Hearing &&
-		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence;
+		EnemyFrames && EnemyTicks && ActionDeadline && CombatPlanner && DangerRefresh && DangerCadence &&
+		FrameGrenades && WorkerGrenades && WorkerAlarmEdges;
 }
 }
 

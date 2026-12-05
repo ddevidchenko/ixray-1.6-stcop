@@ -216,6 +216,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker squad danger locations use the perception clock.** The squad manager stamps new and repeated warnings with simulation time. Cover avoidance decays to neutral over the configured interval, and `Decisions` removes expired warnings before the scheduler runs. Portable tests cover catch-up, pauses and the deadline boundary. Native cover invalidation remains pending at W3. [Warning timing](../../src/xrGame/Multiplayer/DangerLocationTiming.h) [Squad integration](../../src/xrGame/agent_location_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
 
+**COOP-004 worker stalker squad grenade reactions use the perception clock.** The worker squad’s one-second planner cadence and the interval from detection to reaction use simulation time. A friendly grenade alarm ages the fuse estimate captured at detection and keeps its configured playback delay. Portable checks cover catch-up, pauses and a cancelled fuse. Native grenade reactions remain pending at W3. [Squad timing](../../src/xrGame/Multiplayer/SquadTiming.h) [Native reaction](../../src/xrGame/ai/stalker/ai_stalker_misc.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerFixedTickDriverTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

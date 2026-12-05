@@ -1262,7 +1262,7 @@ void CAI_Stalker::shedule_Update(u32 DT)
 	}
 	if (g_Alive() && UpdatePerception)
 	{
-		agent_manager().update();
+		agent_manager().update(memory().Perception());
 
 		Exec_Visibility();
 		update_can_kill_info();

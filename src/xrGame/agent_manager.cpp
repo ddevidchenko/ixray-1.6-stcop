@@ -18,7 +18,6 @@
 
 CAgentManager::CAgentManager()
 {
-	init_scheduler();
 	init_components();
 }
 
@@ -26,12 +25,6 @@ CAgentManager::~CAgentManager()
 {
 	VERIFY(member().members().empty());
 	remove_components();
-}
-
-void CAgentManager::init_scheduler()
-{
-	m_last_update_time = 0;
-	m_update_rate = 1000;
 }
 
 void CAgentManager::init_components()
@@ -80,14 +73,10 @@ void CAgentManager::update_impl()
 	m_brain->Update();
 }
 
-void CAgentManager::update()
+void CAgentManager::update(const Multiplayer::PerceptionClock& Clock)
 {
-	if (Device.dwTimeGlobal <= m_last_update_time)
-		return;
-
-	if (Device.dwTimeGlobal - m_last_update_time < m_update_rate)
-		return;
-
-	m_last_update_time = Device.dwTimeGlobal;
-	update_impl();
+	if (UpdateTiming.TryBegin(Clock))
+	{
+		update_impl();
+	}
 }

@@ -10,6 +10,7 @@
 
 #include "graph_engine_space.h"
 #include "condition_state.h"
+#include "Multiplayer/SquadTiming.h"
 
 class CAI_Stalker;
 class CCoverPoint;
@@ -39,7 +40,7 @@ public:
 	struct CGrenadeReaction {
 		const CExplosive		*m_grenade;
 		const CGameObject		*m_game_object;
-		u32						m_time;
+		Multiplayer::GrenadeReactionTiming Timing;
 		bool					m_processing;
 
 		IC			CGrenadeReaction	()
@@ -51,7 +52,7 @@ public:
 		{
 			m_grenade			= 0;
 			m_game_object		= 0;
-			m_time				= 0;
+			Timing = {};
 			m_processing		= false;
 		}
 	};

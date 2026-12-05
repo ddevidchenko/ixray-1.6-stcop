@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include "Multiplayer/SquadTiming.h"
+
 class CAgentCorpseManager;
 class CAgentEnemyManager;
 class CAgentExplosiveManager;
@@ -26,12 +28,9 @@ class CAgentManager final
 	CAgentMemoryManager* m_memory;
 	FRbmkAgentManagerPlanner* m_brain;
 
-private:
-	u32 m_last_update_time;
-	u32 m_update_rate;
+	Multiplayer::SquadUpdateTiming UpdateTiming;
 
 private:
-	void init_scheduler();
 	void init_components();
 	void remove_components();
 	void update_impl();
@@ -40,7 +39,7 @@ public:
 	CAgentManager();
 	~CAgentManager();
 
-	void update();
+	void update(const Multiplayer::PerceptionClock& Clock);
 	shared_str cName() const { return "agent_manager"; };
 	void remove_links(CObject* object);
 

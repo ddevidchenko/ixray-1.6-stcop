@@ -32,7 +32,7 @@ protected:
 public:
 	IC						CAgentExplosiveManager	(CAgentManager *object);
 			void			remove_links			(CObject *object);
-			void			register_explosive		(const CExplosive *explosive, const CGameObject *game_object);
+			void			register_explosive		(const CExplosive *explosive, const CGameObject *game_object, const Multiplayer::PerceptionClock& Clock);
 			void			react_on_explosives		();
 			void			update					();
 };

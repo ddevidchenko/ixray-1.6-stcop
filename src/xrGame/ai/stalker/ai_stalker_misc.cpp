@@ -33,7 +33,7 @@
 #include "../../agent_enemy_manager.h"
 
 const u32 TOLLS_INTERVAL					= 2000;
-const u32 GRENADE_INTERVAL					= 0*1000;
+const u32 GRENADE_INTERVAL					= 0;
 const float FRIENDLY_GRENADE_ALARM_DIST		= 5.f;
 const u32 DANGER_INFINITE_INTERVAL			= 60000000;
 const float DANGER_EXPLOSIVE_DISTANCE		= 10.f;
@@ -50,11 +50,12 @@ bool CAI_Stalker::useful		(const CItemManager *manager, const CGameObject *objec
 
 	if (explosive && (explosive->CurrentParentID() != 0xffff))
 	{
-		agent_manager().explosive().register_explosive(explosive,object);
+		const auto Clock = memory().Perception();
+		agent_manager().explosive().register_explosive(explosive, object, Clock);
 		if(CObject* O = Level().Objects.net_Find(explosive->CurrentParentID()))
 		{
 			if (CEntityAlive* entity_alive = O->cast_entity_alive())
-				memory().danger().add(CDangerObject(entity_alive, object->Position(), memory().Perception().Now(), CDangerObject::eDangerTypeGrenade, CDangerObject::eDangerPerceiveTypeVisual, object));
+				memory().danger().add(CDangerObject(entity_alive, object->Position(), Clock.Now(), CDangerObject::eDangerTypeGrenade, CDangerObject::eDangerPerceiveTypeVisual, object));
 		}
 	}
 
@@ -118,49 +119,47 @@ ALife::ERelationType CAI_Stalker::tfGetRelationType	(const CEntityAlive *tpEntit
 		return inherited::tfGetRelationType(tpEntityAlive);
 }
 
-void CAI_Stalker::react_on_grenades		()
+void CAI_Stalker::react_on_grenades()
 {
-	CMemberOrder::CGrenadeReaction	&reaction = agent_manager().member().member(this).grenade_reaction();
-	if (!reaction.m_processing)
+	auto& Reaction = agent_manager().member().member(this).grenade_reaction();
+	if (!Reaction.m_processing)
+	{
 		return;
+	}
 
-	if (Device.dwTimeGlobal < reaction.m_time + GRENADE_INTERVAL)
+	const auto Clock = memory().Perception();
+	if (!Reaction.Timing.Due(Clock, GRENADE_INTERVAL))
+	{
 		return;
+	}
 
-//	u32							interval = AFTER_GRENADE_DESTROYED_INTERVAL;
-	CExplosive* cast_explosive = const_cast<CExplosive*>(reaction.m_grenade);
-	const CMissile				*missile = cast_explosive != nullptr ? cast_explosive->cast_missile() : nullptr;
-//	if (missile && (missile->destroy_time() > Device.dwTimeGlobal))
-//		interval				= missile->destroy_time() - Device.dwTimeGlobal + AFTER_GRENADE_DESTROYED_INTERVAL;
-//	m_object->agent_manager().add_danger_location(reaction.m_game_object->Position(),Device.dwTimeGlobal,interval,GRENADE_RADIUS);
+	auto* Explosive = const_cast<CExplosive*>(Reaction.m_grenade);
+	const auto* Missile = Explosive ? Explosive->cast_missile() : nullptr;
+	if (Missile && agent_manager().member().group_behaviour())
+	{
+		auto* Thrower = Level().Objects.net_Find(Explosive->CurrentParentID());
+		if (!Thrower || Thrower->getDestroy())
+		{
+			return;
+		}
 
-	if (missile && agent_manager().member().group_behaviour()) {
-//		Msg						("%6d : Stalker %s : grenade reaction",Device.dwTimeGlobal,*m_object->cName());
-		CObject* O = Level().Objects.net_Find(reaction.m_grenade->CurrentParentID());
-		if (!O || O->getDestroy()) return;
-		CEntityAlive			*initiator = O->cast_entity_alive();
-/*		VERIFY2					(
-			initiator,
-			make_string(
-				"grenade[%d][%s], parent[%d]",
-				missile->ID(),
-				missile->cName().c_str(),
-				reaction.m_grenade->CurrentParentID()
-			)
-		);
-*/
-		if (initiator) {
-			if (is_relation_enemy(initiator))
-				sound().play		(StalkerSpace::eStalkerSoundGrenadeAlarm);
-			else
-				if (missile->Position().distance_to(Position()) < FRIENDLY_GRENADE_ALARM_DIST) {
-					u32 const time	= missile->destroy_time() >= Device.dwTimeGlobal ? u32(missile->destroy_time() - Device.dwTimeGlobal) : 0;
-					sound().play	( StalkerSpace::eStalkerSoundFriendlyGrenadeAlarm, time + 1500, time + 1000 );
+		if (const auto* Initiator = Thrower->cast_entity_alive())
+		{
+			if (is_relation_enemy(Initiator))
+			{
+				sound().play(StalkerSpace::eStalkerSoundGrenadeAlarm);
+			}
+			else if (Missile->Position().distance_to(Position()) < FRIENDLY_GRENADE_ALARM_DIST)
+			{
+				if (const auto Delay = Reaction.Timing.FriendlyAlarm(Clock, Missile->destroy_time()))
+				{
+					sound().play(StalkerSpace::eStalkerSoundFriendlyGrenadeAlarm, Delay->Maximum, Delay->Minimum);
 				}
+			}
 		}
 	}
 
-	reaction.clear				();
+	Reaction.clear();
 }
 
 void CAI_Stalker::react_on_member_death	()

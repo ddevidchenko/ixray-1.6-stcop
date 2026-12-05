@@ -371,7 +371,7 @@ MapReplicationSession::Peer* MapReplicationSession::Find(TransportPeer Connectio
 
 bool MapReplicationSession::Admit(TransportPeer Connection, const LanGrant& Grant, EntityRef Body, u64 Now) noexcept
 {
-	if (!Connection.Handle || Connection.Generation != Grant.ConnectionEpoch || Grant.Survivor.World != World ||
+	if (!Connection.Handle || !Connection.Generation || !Grant.ConnectionEpoch || Grant.Survivor.World != World ||
 		Grant.Lease.Worker != Worker || Grant.Survivor.Profile > std::numeric_limits<u32>::max() || !Body.IsAssigned() || Body.LifeId != Grant.Survivor.Life)
 	{
 		return false;
@@ -379,7 +379,8 @@ bool MapReplicationSession::Admit(TransportPeer Connection, const LanGrant& Gran
 	const LanMapAssignment Assignment{Grant, Body, Map, Version};
 	if (auto* Entry = Find(Connection))
 	{
-		if (Entry->Subject != Grant.Survivor || Entry->Lease != Grant.Lease || Entry->Body != Body || Entry->Closing)
+		if (Entry->Subject != Grant.Survivor || Entry->Lease != Grant.Lease || Entry->Body != Body ||
+			Entry->Identity != Assignment.Peer() || Entry->Closing)
 		{
 			return false;
 		}
@@ -536,6 +537,13 @@ void MapReplicationSession::Pump(IMapReplicationTransport& Network, u64 Now) noe
 bool MapReplicationSession::HasPeers() const noexcept
 {
 	return std::ranges::any_of(Peers, [](const auto& Entry) { return Entry && !Entry->Closing; });
+}
+
+bool MapReplicationSession::CanTravel(const Ipc::MapActor& Actor) const noexcept
+{
+	return std::ranges::any_of(Peers, [&](const auto& Entry) {
+		return Entry && !Entry->Closing && Entry->InputWindow && Entry->Actor() == Actor;
+	});
 }
 
 std::optional<Ipc::GameplayRequest> MapReplicationSession::BeginInputBind(u32 RequestId) noexcept

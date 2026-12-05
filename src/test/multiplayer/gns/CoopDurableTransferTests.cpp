@@ -43,12 +43,13 @@ SurvivorSnapshot FrozenSurvivor()
 class Actors final : public IWorkerSurvivors
 {
 public:
-	explicit Actors(MapWorker Identity, bool RequireInput) : Identity(Identity), RequireInput(RequireInput) {}
+	explicit Actors(MapWorker Identity, bool Lan) : Identity(Identity), Lan(Lan) {}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
 		const auto Index = Command.Subject.Profile - 1;
-		if (Index >= Bodies.size() || Bodies[Index] || (Command.Arrival != (Identity.Map == 0 ? 0u : Arrival)))
+		const u32 ExpectedArrival = Identity.Map != 0 || (Lan && Command.Transfer) ? Arrival : 0u;
+		if (Index >= Bodies.size() || Bodies[Index] || Command.Arrival != ExpectedArrival)
 		{
 			return false;
 		}
@@ -58,6 +59,12 @@ public:
 			return false;
 		}
 		Bodies[Index] = EntityRef{static_cast<u16>(Command.Subject.Profile), static_cast<u32>(Command.Lease.Generation), Command.Subject.Life};
+		Positions[Index] = 0.f;
+		if (Index == 0)
+		{
+			Entered = false;
+			PortalReported = false;
+		}
 		return true;
 	}
 
@@ -84,14 +91,16 @@ public:
 
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
+		const auto Index = Request.Address.Subject.Profile - 1;
 		switch (Request.Address.Operation)
 		{
 		case GameplayOperation::BindInput: return true;
 		case GameplayOperation::SubmitInput:
-			Entered |= Request.Address.Subject.Profile == 1 && Request.Input.Forward > 0;
+			Positions[Index] += Request.Input.Forward;
+			Entered |= Index == 0 && Request.Input.Forward > 0;
 			return true;
 		case GameplayOperation::ReadActor:
-			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Alive = true};
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {Positions[Index], 0.f, 0.f}, .Alive = true};
 			return true;
 		}
 		return false;
@@ -99,9 +108,9 @@ public:
 
 	std::optional<PortalName> TakePortalEntry(const GameplayAddress& Address) noexcept override
 	{
-		if (Identity == Source && Address.Subject.Profile == 1 && (!RequireInput || Entered) && !std::exchange(PortalReported, true))
+		if ((Lan ? Entered : Identity == Source) && Address.Subject.Profile == 1 && !std::exchange(PortalReported, true))
 		{
-			return PortalName::Parse(ExitName);
+			return PortalName::Parse(Identity == Source ? ExitName : "exit_to_cordon");
 		}
 		return {};
 	}
@@ -113,9 +122,10 @@ private:
 	MapWorker Identity;
 	u32 Tick = 1;
 	bool PortalReported = false;
-	bool RequireInput;
+	bool Lan;
 	bool Entered = false;
 	xr_array<std::optional<EntityRef>, 2> Bodies;
+	xr_array<f32, 2> Positions{};
 };
 
 bool Expect(const char* Step, bool Passed)
@@ -147,7 +157,7 @@ std::optional<LanReply> Join(LanAdmissions& Host, TransportPeer Peer, LanJoinKey
 	return Size ? Host.Receive(Peer, xr_span(Bytes).first(*Size)) : std::nullopt;
 }
 
-std::optional<WorkerExchange> Exchange(LanAdmissions& Host, WorkerIpcPump& Worker, WorkerOperation Operation)
+std::optional<WorkerExchange> Exchange(LanAdmissions& Host, WorkerIpcPump& Worker, WorkerOperation Operation, bool Accepted = true)
 {
 	const auto Request = Host.BeginWorkerCommand(Worker.Identity());
 	if (!Request || Request->Command.Operation != Operation ||
@@ -156,7 +166,7 @@ std::optional<WorkerExchange> Exchange(LanAdmissions& Host, WorkerIpcPump& Worke
 		return {};
 	}
 	auto Update = Await([&] { return Worker.Poll(); });
-	if (auto* Reply = Update ? std::get_if<WorkerExchange>(&*Update) : nullptr; Reply && Reply->Reply.Accepted)
+	if (auto* Reply = Update ? std::get_if<WorkerExchange>(&*Update) : nullptr; Reply && Reply->Reply.Accepted == Accepted)
 	{
 		return std::move(*Reply);
 	}
@@ -204,7 +214,9 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	(void)Join(Host, Traveller, {1});
 	(void)Join(Host, Companion, {2});
 	const auto Moving = Exchange(Host, SourcePipe, WorkerOperation::Activate);
-	if (!Moving || !Moving->Reply.Body || !Host.CompleteWorkerCommand(Source, *Moving))
+	const auto Joined = Moving ? Host.CompleteWorkerCommand(Source, *Moving) : std::nullopt;
+	const auto* FirstGrant = Joined && *Joined ? std::get_if<LanGrant>(&(**Joined).Message) : nullptr;
+	if (!Moving || !Moving->Reply.Body || !FirstGrant)
 	{
 		return false;
 	}
@@ -238,6 +250,23 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	{
 		return false;
 	}
+	PortalRoutes InvalidArrival;
+	if (!InvalidArrival.Add("mp_cordon:exit_to_swamps:mp_swamps:3", Maps) ||
+		InvalidArrival.Dispatch(*Capture, Available, Host) != 1)
+	{
+		return false;
+	}
+	const auto Declined = Exchange(Host, TargetPipe, WorkerOperation::Prepare, false);
+	const auto PrepareResult = Declined ? Host.CompleteWorkerCommand(Target, *Declined) : std::nullopt;
+	const auto Unchanged = Join(Host, Traveller, {1});
+	const auto* SourceGrant = Unchanged ? std::get_if<LanGrant>(&Unchanged->Message) : nullptr;
+	if (!Expect("a declined arrival keeps the source actor, lease and map epoch active",
+		PrepareResult && !*PrepareResult && SourceGrant && *SourceGrant == *FirstGrant &&
+		Host.WorkerFor(Traveller) == Source && !Host.BeginWorkerCommand(Source)))
+	{
+		return false;
+	}
+
 	auto Stale = *Capture;
 	++Stale.Capture->Roster[0].Actor.Body.Generation;
 	auto Dead = *Capture;
@@ -259,6 +288,11 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	{
 		return false;
 	}
+	if (!Expect("an accepted prepare stops packet routing only for the life about to be fenced",
+		!Host.WorkerFor(Traveller) && Host.BodyFor(Traveller) == Moving->Reply.Body && Host.WorkerFor(Companion) == Source))
+	{
+		return false;
+	}
 	const auto Fence = Exchange(Host, SourcePipe, WorkerOperation::Fence);
 	const auto ExpectedFrozen = EncodeSurvivorSnapshot(FrozenSurvivor());
 	if (!Expect("the fence captures exact survivor bytes and removes only the traveller on the source",
@@ -267,7 +301,6 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 	{
 		return false;
 	}
-	Host.Disconnect(Traveller);
 	const auto Frozen = ReadTransferJournal(File, Subject);
 	if (!Expect("the source fence reaches disk before the destination can activate",
 		Frozen && !Frozen->Commit && Frozen->Recovery.Owner == Original && Frozen->Payload == Fence->Payload &&
@@ -302,6 +335,12 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 		{
 			return false;
 		}
+		xr_array<TransportPeer, MaxLanSurvivors> Peers;
+		if (!Expect("only the unassignable traveller is eligible for disconnect if the committed worker cannot be replaced",
+			Host.UnassignablePeers(Peers) == 0 && Host.UnassignablePeers(Peers, Target) == 1 && Peers[0] == Traveller))
+		{
+			return false;
+		}
 		ReplacementPipe = std::make_unique<WorkerIpcPump>(Replacement, ReplacementArgs);
 		Host.WorkerReplaced(Replacement);
 		RecoveryPipe = ReplacementPipe.get();
@@ -328,14 +367,24 @@ bool CheckTransfer(const char* Executable, const fs::path& JournalDirectory, boo
 		Recovered && Recovered->Reply.Body && Recovered->Reply.Body != Moving->Reply.Body && Recorded && Recorded->Recovery.Owner == Recovered->Reply.Command.Lease &&
 		Recorded->Recovery.Owner.Worker == RecoveryPipe->Identity() && Recorded->Recovery.Owner.Generation > Original.Generation &&
 		Recorded->Commit == DurableCommit && Recorded->Payload == Fence->Payload &&
-		Recovered->Reply.Command.Arrival == (AfterCommit ? Arrival : 0u) && Host.CompleteWorkerCommand(RecoveryPipe->Identity(), *Recovered)))
+		Recovered->Reply.Command.Arrival == (AfterCommit ? Arrival : 0u)))
 	{
 		return false;
 	}
+	const auto Recovery = Host.CompleteWorkerCommand(RecoveryPipe->Identity(), *Recovered);
+	const auto* Grant = Recovery && *Recovery ? std::get_if<LanGrant>(&(**Recovery).Message) : nullptr;
+	if (!Expect("the recovery activation reassigns the original connection to the surviving lease",
+		Grant && (**Recovery).Peer == Traveller && Grant->Survivor == Subject &&
+		Grant->Lease == Recovered->Reply.Command.Lease && Grant->ConnectionEpoch != FirstGrant->ConnectionEpoch &&
+		Host.BodyFor(Traveller) == Recovered->Reply.Body && Host.WorkerFor(Traveller) == RecoveryPipe->Identity()))
+	{
+		return false;
+	}
+	Host.Disconnect(Traveller);
 	const auto Reply = Join(Host, Rejoined, {1});
-	const auto* Grant = Reply ? std::get_if<LanGrant>(&Reply->Message) : nullptr;
-	return Expect("the same survivor rejoins on the recovered map with one live body and the companion stays active",
-		Grant && Grant->Survivor == Subject && Grant->Lease == Recovered->Reply.Command.Lease &&
+	const auto* Rejoin = Reply ? std::get_if<LanGrant>(&Reply->Message) : nullptr;
+	return Expect("the survivor can later reconnect without creating another actor and the companion stays active",
+		Rejoin && Rejoin->Survivor == Subject && Rejoin->Lease == Recovered->Reply.Command.Lease &&
 		Host.BodyFor(Rejoined) == Recovered->Reply.Body && !Host.BeginWorkerCommand(Source) &&
 		ReadActor(SourcePipe, Staying->Reply, 3, true) && ReadActor(*RecoveryPipe, Recovered->Reply, 4, true) &&
 		ReadActor(SourcePipe, Moving->Reply, 5, false) &&
@@ -354,7 +403,7 @@ int Child(const char* Mode)
 		std::strcmp(Mode, "replacement") == 0 ? Replacement : Target;
 	const bool ExitAfterActivation = std::strcmp(Mode, "withhold") == 0;
 	bool Withheld = false;
-	Actors Backend(Identity, SourceLan);
+	Actors Backend(Identity, SourceLan || std::strcmp(Mode, "destination_lan") == 0);
 	WorkerEndpoint Endpoint(Identity);
 	for (;;)
 	{

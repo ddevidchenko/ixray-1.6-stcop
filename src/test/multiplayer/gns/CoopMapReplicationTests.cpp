@@ -164,10 +164,15 @@ bool CheckReplication()
 	auto& Session = Host.Session;
 	auto& Network = Host.Network;
 	xr_array<MapGameplayInput, MaxLanSurvivors> Movement;
-	bool Passed = Expect("only the correct world, lease and generation can become a playable assignment",
-		!Session.Admit(A, Grant(B, 1), First, Host.Now) &&
+	auto Unbound = Grant(A, 1);
+	Unbound.ConnectionEpoch = 0;
+	auto WrongWorker = Grant(A, 1);
+	++WrongWorker.Lease.Worker.Incarnation;
+	bool Passed = Expect("an assignment requires the correct worker, a map epoch and the current life",
+		!Session.Admit(A, Unbound, First, Host.Now) && !Session.Admit(A, WrongWorker, First, Host.Now) &&
 		!Session.Admit(A, Grant(A, 1), {First.ObjectId, First.Generation, 2}, Host.Now) &&
 		Session.Admit(A, Grant(A, 1), First, Host.Now) &&
+		!Session.Admit(A, Grant(B, 1), First, Host.Now) &&
 		!Session.Admit(B, Grant(B, 1), First, Host.Now) && !Session.Admit(B, Grant(B, 2), First, Host.Now));
 	Host.Pump();
 	const auto Assignment = DecodeLanMapAssignment(Network.Find(A, Wire::MessageType::CoopMapAssignment));
@@ -228,11 +233,14 @@ bool CheckReplication()
 	Host.Pump();
 	Host.Input(A, Identity(A), First, 0);
 	Passed &= Expect("a backpressured readiness confirmation keeps input and live snapshots closed",
-		Session.TakeInputs(Movement) == 0 && Network.Find(A, Wire::MessageType::SnapshotBatch).empty());
+		Session.TakeInputs(Movement) == 0 && Network.Find(A, Wire::MessageType::SnapshotBatch).empty() &&
+		!Session.CanTravel({1, Lease.Generation, First}));
 	Network.Blocked.reset();
 	Host.Pump();
 	const auto Confirmed = DecodeCoopControlReady(Network.Find(A, Wire::MessageType::CoopControlReady));
-	Passed &= Expect("the confirmed barrier is sent reliably", Confirmed && Confirmed->Barrier == Barrier->Barrier);
+	Passed &= Expect("only a ready actor under its exact lease can use a portal",
+		Confirmed && Confirmed->Barrier == Barrier->Barrier && Session.CanTravel({1, Lease.Generation, First}) &&
+		!Session.CanTravel({1, Lease.Generation + 1, First}) && !Session.CanTravel({1, Lease.Generation, Second}));
 	Host.Ready(A, Barrier->Barrier);
 	Host.Input(A, Identity(B), First, 0);
 	Host.Input(A, Identity(A), Second, 0);

@@ -36,6 +36,7 @@ public:
 	void Pump(IMapReplicationTransport&, u64 Now) noexcept;
 
 	[[nodiscard]] bool HasPeers() const noexcept;
+	[[nodiscard]] bool CanTravel(const Ipc::MapActor&) const noexcept;
 	[[nodiscard]] std::optional<Ipc::GameplayRequest> BeginInputBind(u32 RequestId) noexcept;
 	void CompleteInputBind(const Ipc::GameplayReply&) noexcept;
 	[[nodiscard]] std::size_t TakeInputs(xr_span<Ipc::MapGameplayInput>) noexcept;

@@ -18,7 +18,7 @@ struct LanGrant
 {
 	TransferSubject Survivor;
 	MapLease Lease;
-	u32 ConnectionEpoch;
+	u32 ConnectionEpoch; // Logical epoch of this survivor's map assignment.
 	u32 MessageSequence;
 
 	bool operator==(const LanGrant&) const = default;
@@ -61,6 +61,8 @@ public:
 	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
 	[[nodiscard]] std::size_t DisableWorker(MapWorker Worker, xr_span<TransportPeer, MaxLanSurvivors> Peers) noexcept;
+	[[nodiscard]] std::size_t UnassignablePeers(xr_span<TransportPeer, MaxLanSurvivors> Peers,
+		std::optional<MapWorker> Unavailable = {}) const noexcept;
 	void WorkerStopped(MapWorker Worker) noexcept;
 	[[nodiscard]] bool NeedsReplacement(MapWorker Worker) const noexcept;
 	void WorkerReplaced(MapWorker Worker) noexcept;
@@ -84,9 +86,11 @@ private:
 		LanJoinKey Key;
 		TransportPeer Peer;
 		u32 Sequence;
+		u32 MapEpoch;
 		CoordinatorTransfer Transfer;
 		std::optional<EntityRef> Body;
 		std::optional<WorkerCommand> InFlight;
+		bool AwaitingReassignment = false;
 		bool Quarantined = false;
 	};
 

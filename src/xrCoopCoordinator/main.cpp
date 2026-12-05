@@ -318,7 +318,14 @@ private:
 				{
 					Map->Replication->Disconnect(Response->Peer);
 					ClosePeer(Response->Peer);
+					return;
 				}
+				std::printf("COOP-003 coordinator phase=assigned peer=%u transport=%llu profile=%llu life=%u map=%u incarnation=%llu lease=%llu epoch=%u\n",
+					Response->Peer.Handle, static_cast<unsigned long long>(Response->Peer.Generation),
+					static_cast<unsigned long long>(Grant->Survivor.Profile), Grant->Survivor.Life, Grant->Lease.Worker.Map,
+					static_cast<unsigned long long>(Grant->Lease.Worker.Incarnation),
+					static_cast<unsigned long long>(Grant->Lease.Generation), Grant->ConnectionEpoch);
+				std::fflush(stdout);
 				return;
 			}
 			Length = EncodeLanGrant(*Grant, Bytes).value_or(0);
@@ -397,25 +404,40 @@ private:
 		}
 	}
 
+	void CloseUnassignablePeers(std::optional<MapWorker> Unavailable = {}) noexcept
+	{
+		xr_array<TransportPeer, MaxLanSurvivors> Peers;
+		const auto Count = Admissions->UnassignablePeers(Peers, Unavailable);
+		for (const auto& Peer : xr_span(Peers).first(Count))
+		{
+			ClosePeer(Peer);
+		}
+	}
+
 	void ReplaceWorker(const Options& Settings, std::unique_ptr<CoordinatorMap>& Map)
 	{
 		const auto Previous = Map->Pipe.Identity();
-		if (!Map->ExitConfirmed || !Map->CanReplace || !Admissions->NeedsReplacement(Previous) || Previous.Incarnation == u64(-1))
+		if (!Map->ExitConfirmed || !Admissions->NeedsReplacement(Previous))
 		{
 			return;
 		}
-		Map->CanReplace = false;
-		const MapWorker Next{Previous.Map, Previous.Incarnation + 1};
-		if (auto Replacement = StartWorker(Settings, Next))
+		if (Map->CanReplace && Previous.Incarnation != u64(-1))
 		{
-			// A replacement must acknowledge a restored life before another automatic restart.
-			Replacement->CanReplace = false;
-			Map = std::move(Replacement);
-			Admissions->WorkerReplaced(Next);
-			std::printf("COOP-003 coordinator phase=worker-replaced map=%u incarnation=%llu\n",
-				Next.Map, static_cast<unsigned long long>(Next.Incarnation));
-			std::fflush(stdout);
+			Map->CanReplace = false;
+			const MapWorker Next{Previous.Map, Previous.Incarnation + 1};
+			if (auto Replacement = StartWorker(Settings, Next))
+			{
+				// A replacement must acknowledge a restored life before another automatic restart.
+				Replacement->CanReplace = false;
+				Map = std::move(Replacement);
+				Admissions->WorkerReplaced(Next);
+				std::printf("COOP-003 coordinator phase=worker-replaced map=%u incarnation=%llu\n",
+					Next.Map, static_cast<unsigned long long>(Next.Incarnation));
+				std::fflush(stdout);
+				return;
+			}
 		}
+		CloseUnassignablePeers(Previous);
 	}
 
 	bool ApplyUpdate(CoordinatorMap& Map, WorkerIpcUpdate& Update, u64 Now)
@@ -434,14 +456,10 @@ private:
 			{
 				Map.CanReplace = true;
 			}
-			if (Traveller)
+			if (Traveller && Map.Replication)
 			{
-				// The current LAN assignment is single-map. Rejoin picks up the recovered or committed lease.
-				if (Map.Replication)
-				{
-					Map.Replication->Disconnect(*Traveller);
-				}
-				ClosePeer(*Traveller);
+				// Retire the source scope. The next capture publishes the departure to the remaining peers.
+				Map.Replication->Disconnect(*Traveller);
 			}
 			Reply(*Response);
 			return true;
@@ -461,7 +479,16 @@ private:
 		{
 			return false;
 		}
-		if (std::ranges::any_of(Capture->Capture->Actors(), [](const auto& Sample) { return Sample.Portal.has_value(); }))
+		bool HasEligiblePortal = false;
+		for (auto& Sample : xr_span(Capture->Capture->Roster).first(Capture->Capture->Count))
+		{
+			if (Sample.Portal && !Map.Replication->CanTravel(Sample.Actor))
+			{
+				Sample.Portal.reset();
+			}
+			HasEligiblePortal |= Sample.Portal.has_value();
+		}
+		if (HasEligiblePortal)
 		{
 			Map.PortalCapture = std::move(*Capture);
 		}
@@ -573,6 +600,7 @@ private:
 				ScheduleWorker(*Worker, Now);
 				CanProgress |= !Worker->Failed || !Worker->ExitConfirmed;
 			}
+			CloseUnassignablePeers();
 			if (!CanProgress)
 			{
 				return 1;

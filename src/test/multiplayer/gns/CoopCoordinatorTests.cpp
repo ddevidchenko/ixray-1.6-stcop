@@ -461,7 +461,7 @@ public:
 			Valid = Session.Receive(Packet, SDL_GetTicks());
 			return !Valid;
 		});
-		return Valid && (!Session.HasPendingMap() || Session.LoadPendingMap(SDL_GetTicks()));
+		return Valid && (HoldMount || !HasPendingMap() || Session.LoadPendingMap(SDL_GetTicks()));
 	}
 
 	bool Move(s8 Forward)
@@ -469,6 +469,9 @@ public:
 		return Session.SendInput(*this, {Target, {NextInput++, 0, Forward, 0, 0, 0, 0}});
 	}
 
+	bool HasPendingMap() const noexcept { return Session.HasPendingMap(); }
+	bool HoldMount = false;
+	JoinBarrier ReadyBarrier{};
 	bool Ready() const noexcept { return Session.State() == RenderedCoopState::Active; }
 	xr_string_view ExpectedMap = "replication_source";
 	u32 Opens = 0;
@@ -476,6 +479,8 @@ public:
 	u32 Baselines = 0;
 	u32 Binds = 0;
 	u32 Spawns = 0;
+	u32 Retires = 0;
+	u32 InputPackets = 0;
 	u32 LastPoseTick = 0;
 	ActorAssignment Target{};
 	xr_array<Wire::PublicCombatantState, 2> Actors{};
@@ -490,6 +495,7 @@ private:
 	void CloseMap() noexcept override
 	{
 		++Closes;
+		LastPoseTick = 0;
 		Actors = {};
 	}
 
@@ -525,6 +531,7 @@ private:
 			return false;
 		}
 		*Actor = {};
+		++Retires;
 		return true;
 	}
 
@@ -538,6 +545,7 @@ private:
 	{
 		++Binds;
 		Target = Assignment;
+		ReadyBarrier = Barrier;
 		return CatchUp.GetAppliedBarrier() == Barrier;
 	}
 
@@ -559,6 +567,7 @@ private:
 
 	ReliableSendAttempt SendCommand(xr_span<const u8> Packet) noexcept override
 	{
+		++InputPackets;
 		return SendFrame(Peer, Packet, false) ? ReliableSendAttempt::Accepted : ReliableSendAttempt::Failed;
 	}
 
@@ -898,8 +907,7 @@ bool CheckWorkerIpcIsolation(const char* Executable)
 		Active.IsOpen() && Capture(3, *Second).has_value() && Active.Stop() == 0 && Paused.Stop() == 0);
 }
 
-bool CheckPortalTravel(LanRuntime& Runtime, Client& A, const Client& B, const SteamNetworkingIPAddr& Address,
-	xr_string_view SourceMap, xr_string_view TargetMap)
+bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMap, xr_string_view TargetMap)
 {
 	RenderedPeer Traveller(A), Staying(B);
 	Traveller.ExpectedMap = Staying.ExpectedMap = SourceMap;
@@ -910,32 +918,85 @@ bool CheckPortalTravel(LanRuntime& Runtime, Client& A, const Client& B, const St
 	{
 		return false;
 	}
+	const auto OriginalConnection = A.Get().Connection;
 	const auto OriginalTraveller = Traveller.Target;
 	const auto OriginalStayer = Staying.Target;
+	const auto SourceBarrier = Staying.ReadyBarrier;
+	const auto SourceSpawns = Staying.Spawns;
+	const auto SourceRetires = Staying.Retires;
+	const auto TravellerBarrier = Traveller.ReadyBarrier;
+	const auto StayerX = Staying.Actors[1].Position[0];
 	const auto Tick = Staying.LastPoseTick;
-	if (!Expect("a worker contact fences only the traveller while the original source peer keeps receiving updates",
+	const auto StayerUnchanged = [&] {
+		return Connected(B) && Staying.Ready() && Staying.Opens == 1 && Staying.Closes == 0 &&
+			Staying.Baselines == 1 && Staying.Binds == 1 && Staying.ReadyBarrier == SourceBarrier && Staying.Target == OriginalStayer;
+	};
+	const auto Poll = [&] {
+		return Connected(A) && A.Get().Connection == OriginalConnection && Traveller.Pump() && Staying.Pump();
+	};
+	Traveller.ExpectedMap = TargetMap;
+	Traveller.HoldMount = true;
+	if (!Expect("the traveller waits for the destination mount while the other peer moves on its original baseline",
 		Traveller.Move(127) && Until(3000, [&] {
-			return Staying.Pump() && !Connected(A) && !Staying.Actors[0].Body.IsAssigned() && Staying.LastPoseTick > Tick;
-		}) && Staying.Ready() && Staying.Opens == 1 && Staying.Target == OriginalStayer))
+			return Poll() && Traveller.HasPendingMap() && !Staying.Actors[0].Body.IsAssigned();
+		}) && !Traveller.Ready() && Traveller.Opens == 1 && Staying.Retires == SourceRetires + 1 && Staying.Move(127) &&
+		Until(3000, [&] { return Poll() && Staying.LastPoseTick > Tick && Staying.Actors[1].Position[0] > StayerX; }) &&
+		StayerUnchanged()))
 	{
 		return false;
 	}
-	A.Close();
-	Client Rejoin;
-	if (!Connect(Runtime, Rejoin, Address) || !Until(3000, [&] { return Connected(Rejoin); }))
+
+	// Replay source input and readiness over the still-open connection.
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Replay = [&](EntityRef Body) {
+		const UserCommand Command{10000, 0, 127, 0, 0, 0, 0};
+		const auto Input = Wire::EncodePlayerInput({OriginalTraveller.Peer, 10000, Body}, xr_span(&Command, 1), {}, Bytes);
+		if (!Input || !SendFrame(A, xr_span(Bytes).first(*Input), false))
+		{
+			return false;
+		}
+		const auto Ack = Wire::EncodeReadyAcknowledgement({OriginalTraveller.Peer, 10000, TravellerBarrier}, Bytes);
+		return Ack && SendFrame(A, xr_span(Bytes).first(*Ack), true);
+	};
+	const auto Sent = Traveller.InputPackets;
+	if (!Expect("source replays cannot bind controls for the destination",
+		Replay(OriginalTraveller.Body) && Traveller.Move(127) && Poll() && Traveller.InputPackets == Sent &&
+		Traveller.Binds == 1 && Traveller.HasPendingMap()))
 	{
 		return false;
 	}
-	RenderedPeer Arrived(Rejoin);
-	Arrived.ExpectedMap = TargetMap;
-	return Expect("the traveller rejoins on the committed destination with the same life and a new lease",
-		Arrived.Start({1}) && Until(3000, [&] { return Arrived.Pump() && Staying.Pump() && Arrived.Ready(); }) &&
-		Arrived.Target.Body.LifeId == OriginalTraveller.Body.LifeId && Arrived.Target.Lease.Worker.Map == 1 &&
-		Arrived.Target.Lease.Generation > OriginalTraveller.Lease.Generation && Staying.Target == OriginalStayer);
+	Traveller.HoldMount = false;
+	if (!Expect("the traveller binds a new baseline on the destination using the same socket and life",
+		Until(3000, [&] { return Poll() && Traveller.Ready(); }) &&
+		Traveller.Opens == 2 && Traveller.Closes == 1 && Traveller.Baselines == 2 && Traveller.Binds == 2 &&
+		IsSequenceNewer(Traveller.Target.Peer.ConnectionEpoch, OriginalTraveller.Peer.ConnectionEpoch) &&
+		Traveller.Target.Body.LifeId == OriginalTraveller.Body.LifeId && Traveller.Target.Lease.Worker.Map == 1 &&
+		Traveller.Target.Lease.Generation > OriginalTraveller.Lease.Generation &&
+		!Traveller.Actors[1].Body.IsAssigned() && StayerUnchanged()))
+	{
+		return false;
+	}
+	const auto Destination = Traveller.Target;
+	const auto DestinationTick = Traveller.LastPoseTick;
+	if (!Expect("a newer serial from the old scope cannot move the destination actor after readiness",
+		Replay(Destination.Body) && Until(3000, [&] { return Poll() && Traveller.LastPoseTick > DestinationTick + 2; }) &&
+		Traveller.Actors[0].Position[0] == 0.f && Traveller.Ready()))
+	{
+		return false;
+	}
+	Traveller.ExpectedMap = SourceMap;
+	return Expect("the traveller returns on the same connection and rejoins the stationary client's original baseline",
+		Traveller.Move(127) && Until(3000, [&] {
+			return Poll() && Traveller.Ready() && Traveller.Opens == 3 && Staying.Actors[0].Body == Traveller.Target.Body;
+		}) && Traveller.Closes == 2 && Traveller.Baselines == 3 && Traveller.Binds == 3 &&
+		IsSequenceNewer(Traveller.Target.Peer.ConnectionEpoch, Destination.Peer.ConnectionEpoch) &&
+		Traveller.Target.Body.LifeId == OriginalTraveller.Body.LifeId && Traveller.Target.Lease.Worker == OriginalTraveller.Lease.Worker &&
+		Traveller.Target.Lease.Generation > Destination.Lease.Generation && Traveller.Actors[1].Body == OriginalStayer.Body &&
+		StayerUnchanged() && Staying.Retires == SourceRetires + 1 && Staying.Spawns == SourceSpawns + 1);
 }
 
 bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime,
-	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr)
+	u32 FirstGrantTimeout = 0, bool Playable = false, bool RenderedProtocol = false, std::optional<int> TargetExit = {}, const char* Portal = nullptr, const char* ReturnPortal = nullptr)
 {
 	std::vector<const char*> Args{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime};
 	if (Playable)
@@ -944,6 +1005,10 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		if (Portal)
 		{
 			Args.insert(Args.end(), {"--portal", Portal});
+		}
+		if (ReturnPortal)
+		{
+			Args.insert(Args.end(), {"--portal", ReturnPortal});
 		}
 		Args.insert(Args.end(), {Worker, SourceMap});
 		if (TargetMap)
@@ -1041,7 +1106,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
-	if (Portal ? !CheckPortalTravel(Runtime, A, B, Address, SourceMap, TargetMap) :
+	if (Portal ? !CheckPortalTravel(A, B, SourceMap, TargetMap) :
 		RenderedProtocol ? !CheckRenderedSessions(A, B) :
 		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout) :
 		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
@@ -1148,7 +1213,7 @@ int main(int Count, char** Args)
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-portal-travel") == 0)
 	{
 		return CheckExternal(Args[2], Args[0], "portal_source", "portal_target", "8000", 3000, true, true, {},
-			"portal_source:exit_to_swamps:portal_target:2") ? 0 : 1;
+			"portal_source:exit_to_swamps:portal_target:2", "portal_target:exit_to_cordon:portal_source:2") ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-failed-worker") == 0)
 	{

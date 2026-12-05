@@ -16,6 +16,11 @@ using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
 constexpr u64 InitialSnapshotReference = 1;
+
+constexpr u32 NextMapEpoch(u32 Epoch) noexcept
+{
+	return Epoch == std::numeric_limits<u32>::max() ? 1u : Epoch + 1u;
+}
 }
 
 namespace Detail
@@ -80,7 +85,8 @@ LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::Sna
 
 LanAdmissions::Resident::Resident(LanJoinKey Key, TransportPeer Peer, u32 Sequence, TransferSubject Survivor,
 	MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot, std::filesystem::path Journal)
-	: Key(Key), Peer(Peer), Sequence(Sequence), Transfer(Survivor, Lease, InitialSnapshotReference, InitialSnapshot, std::move(Journal))
+	: Key(Key), Peer(Peer), Sequence(Sequence), MapEpoch(static_cast<u32>(Peer.Generation)),
+	  Transfer(Survivor, Lease, InitialSnapshotReference, InitialSnapshot, std::move(Journal))
 {
 }
 
@@ -137,7 +143,12 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 		{
 			return Reject(Wire::AdmissionRejectReason::CredentialsRejected);
 		}
-		MatchingKey->Peer = Peer;
+		if (!MatchingKey->Peer.Handle)
+		{
+			// A reconnect may bind the existing body again after one or more map epochs.
+			MatchingKey->MapEpoch = std::max(static_cast<u32>(Peer.Generation), NextMapEpoch(MatchingKey->MapEpoch));
+			MatchingKey->Peer = Peer;
+		}
 		MatchingKey->Sequence = Hello->MessageSequence;
 		return Grant(*MatchingKey);
 	}
@@ -199,11 +210,32 @@ std::size_t LanAdmissions::DisableWorker(MapWorker Worker, xr_span<TransportPeer
 	for (auto& Entry : Residents)
 	{
 		const auto Recovery = Entry ? Entry->Transfer.State().RecoveryState() : std::nullopt;
-		if (Recovery && Recovery->Owner.Worker == Worker && Entry->Peer.Handle)
+		if (Recovery && Recovery->Owner.Worker == Worker && Entry->Peer.Handle && !Entry->AwaitingReassignment)
 		{
 			const auto Peer = Entry->Peer;
 			Peers[Count++] = Peer;
 			Disconnect(Peer);
+		}
+	}
+	return Count;
+}
+
+std::size_t LanAdmissions::UnassignablePeers(xr_span<TransportPeer, MaxLanSurvivors> Peers,
+	std::optional<MapWorker> Unavailable) const noexcept
+{
+	std::size_t Count = 0;
+	for (const auto& Entry : Residents)
+	{
+		if (!Entry || !Entry->Peer.Handle)
+		{
+			continue;
+		}
+		const auto& State = Entry->Transfer.State();
+		const auto Recovery = State.RecoveryState();
+		if (Entry->Quarantined || (Unavailable && State.Phase() == TransferPhase::WaitingForWorker &&
+			Recovery && Recovery->Owner.Worker == *Unavailable))
+		{
+			Peers[Count++] = Entry->Peer;
 		}
 	}
 	return Count;
@@ -269,11 +301,16 @@ std::optional<MapWorker> LanAdmissions::WorkerFor(TransportPeer Peer) const noex
 {
 	for (const auto& Entry : Residents)
 	{
-		if (Entry && !Entry->Quarantined && Peer.Handle && Entry->Peer == Peer)
+		if (Entry && Peer.Handle && Entry->Peer == Peer && Entry->Body && !Entry->Quarantined)
 		{
-			// During handoff, the current authoritative map still receives its scope's packets.
-			const auto Recovery = Entry->Transfer.State().RecoveryState();
-			return Recovery ? std::optional(Recovery->Owner.Worker) : std::nullopt;
+			const auto& State = Entry->Transfer.State();
+			const auto Recovery = State.RecoveryState();
+			// Stop source ingress before dispatching the fence. A declined fence keeps the same scope.
+			if (State.Phase() != TransferPhase::Fencing && Recovery && State.CanPublish(Recovery->Subject, Recovery->Owner))
+			{
+				return Recovery->Owner.Worker;
+			}
+			return {};
 		}
 	}
 	return {};
@@ -287,7 +324,7 @@ std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexce
 	{
 		return {};
 	}
-	return LanReply{Entry.Peer, LanGrant{Lease->Subject, Lease->Owner, static_cast<u32>(Entry.Peer.Generation), Entry.Sequence}};
+	return LanReply{Entry.Peer, LanGrant{Lease->Subject, Lease->Owner, Entry.MapEpoch, Entry.Sequence}};
 }
 
 std::optional<TransportPeer> LanAdmissions::PeerFor(TransferSubject Survivor, MapLease Source) const noexcept
@@ -416,11 +453,14 @@ std::expected<std::optional<LanReply>, LanTransferError> LanAdmissions::Complete
 		if (Reply.Command.Operation == WorkerOperation::Activate)
 		{
 			Entry->Body = Reply.Body;
+			Entry->AwaitingReassignment = false;
 			return Grant(*Entry);
 		}
 		if (Reply.Command.Operation == WorkerOperation::Fence && Reply.Accepted)
 		{
 			Entry->Body.reset();
+			Entry->MapEpoch = NextMapEpoch(Entry->MapEpoch);
+			Entry->AwaitingReassignment = true;
 		}
 		return std::nullopt;
 	}

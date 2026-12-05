@@ -31,7 +31,7 @@ bool CTorridZone::net_Spawn(CSE_Abstract* DC)
 void CTorridZone::UpdateWorkload(u32 dt)
 {
 	inherited::UpdateWorkload	(dt);
-	m_animator->Update			(Device.fTimeDelta);
+	m_animator->Update			(dt / 1000.f);
 	XFORM().set					(m_animator->XFORM());
 	OnMove						();
 }

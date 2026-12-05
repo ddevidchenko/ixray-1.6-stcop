@@ -26,6 +26,7 @@
 #include "AnomalyGravity.h"
 #include "AnomalyRandomHudVertexParticles.h"
 #include "..\xrEngine\Rain.h"
+#include "Multiplayer/PerceptionClock.h"
 
 #define WIND_RADIUS (4*Radius())	//расстояние до актера, когда появляется ветер 
 #define FASTMODE_DISTANCE (50.f)	//distance to camera from sphere, when zone switches to fast update sequence
@@ -58,7 +59,6 @@ CAnomalyZone::CAnomalyZone(void)
 	m_pIdleLAnim				= nullptr;
 
 
-	m_dwAffectFrameNum			= 0;
 	m_fBlowoutWindPowerMax = m_fStoreWindPower = 0.f;
 	m_fDistanceToCurEntity		= flt_max;
 	m_ef_weapon_type			= u32(-1);
@@ -404,13 +404,14 @@ bool CAnomalyZone::net_Spawn(CSE_Abstract* DC)
 	m_fMaxPower					= pSettings->r_float(cNameSect(),"max_start_power");
 	m_fAttenuation				= pSettings->r_float(cNameSect(),"attenuation");
 	m_owner_id					= Z->m_owner_id;
+	const u64 SpawnTime			= ZoneTime();
 	if(m_owner_id != u32(-1))
-		m_ttl					= Device.dwTimeGlobal + 40000;// 40 sec
+		m_ttl					= SpawnTime + 40000;// 40 sec
 	else
-		m_ttl					= u32(-1);
+		m_ttl					= (std::numeric_limits<u64>::max)();
 
-	Schedule					= AnomalyZoneSchedule::Make(Z->m_enabled_time*1000, Z->m_disabled_time*1000, Z->m_start_time_shift*1000);
-	m_StartTime					= Device.dwTimeGlobal;
+	Schedule					= AnomalyZoneSchedule::Make(Z->m_enabled_time*1000, Z->m_disabled_time*1000, Z->m_start_time_shift*1000, SpawnTime);
+	Clock						= AnomalyZoneClock(SpawnTime);
 
 	//добавить источники света
 	bool br1 = (0==psDeviceFlags.test(rsR2|rsR4));
@@ -533,6 +534,19 @@ void CAnomalyZone::IdleState()
 
 void CAnomalyZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
+}
+
+u64 CAnomalyZone::ZoneTime() const
+{
+	return Level().WorkerPerceptionClock().Now().Time;
+}
+
+void CAnomalyZone::AdvanceZone()
+{
+	if (const auto Elapsed = Clock.Advance(ZoneTime()))
+	{
+		UpdateWorkload(*Elapsed);
+	}
 }
 
 void CAnomalyZone::UpdateWorkload	(u32 dt)
@@ -839,7 +853,7 @@ void CAnomalyZone::UpdateCL()
 {
 	UpdateComponents(true);
 	inherited::UpdateCL();
-	UpdateWorkload(Device.dwTimeDelta);
+	AdvanceZone();
 }
 
 EAuraPostEffectType CAnomalyZone::GetAuraPostEffectType()
@@ -922,7 +936,7 @@ void CAnomalyZone::shedule_Update(u32 dt)
 
 		if (!m_zone_flags.test(eFastMode))
 		{
-			UpdateWorkload(dt);
+			AdvanceZone();
 		}
 
 	};
@@ -931,7 +945,7 @@ void CAnomalyZone::shedule_Update(u32 dt)
 
 	if( !IsGameTypeSingle() && Local() )
 	{
-		if(Device.dwTimeGlobal > m_ttl)
+		if(ZoneTime() > m_ttl)
 		{
 			DestroyObject();
 		}
@@ -984,6 +998,7 @@ void CAnomalyZone::feel_touch_new(CObject* O)
 
 	SZoneObjectInfo& object_info = m_ObjectInfoMap.emplace_back();
 	object_info.object = pGameObject;
+	object_info.Exposure = AnomalyZoneExposure(ZoneTime());
 	object_info.nonalive_object = !(pEntityAlive && pEntityAlive->g_Alive());
 	object_info.small_object = pGameObject->Radius() < SMALL_OBJECT_RADIUS;
 	object_info.zone_ignore = ((object_info.small_object && m_zone_flags.test(eIgnoreSmall)) || (object_info.nonalive_object && m_zone_flags.test(eIgnoreNonAlive)) || (pGameObject->cast_artefact() && m_zone_flags.test(eIgnoreArtefact)));
@@ -1494,12 +1509,12 @@ void CAnomalyZone::UpdateBlowoutLight	()
 
 void CAnomalyZone::AffectObjects()
 {
-	if (m_dwAffectFrameNum == Device.dwFrame)
+	if (AffectedAt == Clock.Time())
 	{
 		return;
 	}
 
-	m_dwAffectFrameNum = Device.dwFrame;
+	AffectedAt = Clock.Time();
 
 	if (Device.dwPrecacheFrame)
 	{
@@ -1839,7 +1854,7 @@ void CAnomalyZone::UpdateOnOffState()
 		return;
 	}
 
-	const auto Request = Cycle.RequestScheduled(Schedule->IsOn(Device.dwTimeGlobal - m_StartTime));
+	const auto Request = Cycle.RequestScheduled(Schedule->IsOn(ZoneTime()));
 	if (Request == AnomalyZoneState::Idle)
 	{
 		GoEnabledState();

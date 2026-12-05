@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <limits>
+#include <utility>
 #include <vector>
 
 namespace
@@ -12,6 +14,8 @@ using State = AnomalyZoneState;
 constexpr u32 AwakingTime = 100;
 constexpr u32 BlowoutTime = 1000;
 constexpr u32 AccumulateTime = 500;
+// Worker clocks start at 2^32 so saved 32-bit ages can be restored.
+constexpr u64 WorkerStart = (u64{1} << 32) + 200;
 
 bool Expect(const char* Detail, bool Passed)
 {
@@ -251,15 +255,22 @@ bool CheckForcedEntries()
 bool CheckSchedule()
 {
 	bool Passed = Expect("a schedule needs both enabled and disabled time",
-		!AnomalyZoneSchedule::Make(0, 1000, 0) && !AnomalyZoneSchedule::Make(1000, 0, 0));
-	const auto Schedule = AnomalyZoneSchedule::Make(1000, 3000, 500);
+		!AnomalyZoneSchedule::Make(0, 1000, 0, WorkerStart) && !AnomalyZoneSchedule::Make(1000, 0, 0, WorkerStart));
+	const auto Schedule = AnomalyZoneSchedule::Make(1000, 3000, 500, WorkerStart);
 	if (!Expect("a complete schedule is accepted", Schedule.has_value()))
 	{
 		return false;
 	}
-	Passed &= Expect("the start offset shifts the enabled window",
-		Schedule->IsOn(0) && Schedule->IsOn(499) && !Schedule->IsOn(500) && !Schedule->IsOn(3499) && Schedule->IsOn(3500));
-	Passed &= Expect("the schedule repeats every period", Schedule->IsOn(4000 * 1000 + 100) && !Schedule->IsOn(4000 * 1000 + 600));
+	Passed &= Expect("the start offset shifts the enabled window from the zone's start time",
+		Schedule->IsOn(WorkerStart) && Schedule->IsOn(WorkerStart + 499) && !Schedule->IsOn(WorkerStart + 500) &&
+		!Schedule->IsOn(WorkerStart + 3499) && Schedule->IsOn(WorkerStart + 3500));
+	Passed &= Expect("the schedule repeats every period",
+		Schedule->IsOn(WorkerStart + 4000 * 1000 + 100) && !Schedule->IsOn(WorkerStart + 4000 * 1000 + 600));
+	Passed &= Expect("a reading before the start counts as the start", Schedule->IsOn(WorkerStart - 1000));
+
+	const auto Unshifted = AnomalyZoneSchedule::Make(1000, 3000, 0, 0);
+	// 2^32 % 4000 == 3296, while a 32-bit reading would wrap to 0 and report enabled.
+	Passed &= Expect("time since the start is not truncated to 32 bits", Unshifted && !Unshifted->IsOn(u64{1} << 32));
 
 	AnomalyZoneCycle Cycle(Timing());
 	Passed &= Expect("an enabled idle zone needs no scheduled change", !Cycle.RequestScheduled(true));
@@ -289,6 +300,85 @@ bool CheckPause()
 	Passed &= Expect("entering a state clears the latest window", !Cycle.Window().Crosses(0));
 	return Passed;
 }
+
+bool CheckClock()
+{
+	AnomalyZoneClock Clock(WorkerStart);
+	bool Passed = Expect("the start instant is not advanced again", !Clock.Advance(WorkerStart) && Clock.Time() == WorkerStart);
+	Passed &= Expect("a later instant reports the time since the previous advance", Clock.Advance(WorkerStart + 20) == 20u && Clock.Time() == WorkerStart + 20);
+	Passed &= Expect("each instant advances once", !Clock.Advance(WorkerStart + 20));
+	Passed &= Expect("an earlier reading does not move the clock back", !Clock.Advance(WorkerStart + 10) && Clock.Time() == WorkerStart + 20);
+	Passed &= Expect("time after an earlier reading is counted once", Clock.Advance(WorkerStart + 60) == 40u);
+
+	AnomalyZoneClock Long(0);
+	Passed &= Expect("a gap beyond the 32-bit range reports the largest elapsed time",
+		Long.Advance(u64{1} << 33) == std::numeric_limits<u32>::max() && Long.Time() == u64{1} << 33);
+	return Passed;
+}
+
+// Native zones read the clock from two drivers, so an instant can be read more than once.
+bool CheckRepeatedReadings()
+{
+	const auto Run = [](u32 Period, u32 Readings)
+	{
+		AnomalyZoneClock Clock(WorkerStart);
+		Authority Owner(Timing());
+		Owner.Cycle.Enter(State::Blowout);
+		u64 Elapsed = 0;
+		for (u64 Now = WorkerStart + Period; Now <= WorkerStart + 4000; Now += Period)
+		{
+			for (u32 Reading = 0; Reading < Readings; ++Reading)
+			{
+				if (const auto Step = Clock.Advance(Now))
+				{
+					Elapsed += *Step;
+					Owner.Advance(*Step, true);
+				}
+			}
+		}
+		return std::pair{Elapsed, Owner.Cues.Explosion};
+	};
+
+	const auto Once = Run(20, 1);
+	bool Passed = Expect("ticks advance the cycle by the clock's elapsed time", Once.first == 4000);
+	Passed &= Expect("a repeated reading does not advance the cycle twice", Run(20, 2) == Once && Run(50, 3) == Once);
+	return Passed;
+}
+
+bool CheckExposure()
+{
+	constexpr u32 Interval = 100;
+	constexpr u64 Contact = WorkerStart + 40;
+
+	AnomalyZoneExposure Exposure(Contact);
+	bool Passed = Expect("no pulse is due before a full interval", Exposure.Take(Contact + 99, Interval) == 0);
+	Passed &= Expect("a pulse is due at a full interval", Exposure.Take(Contact + 100, Interval) == 1);
+	Passed &= Expect("a due pulse is taken once", Exposure.Take(Contact + 100, Interval) == 0);
+	Passed &= Expect("pulses keep their phase", Exposure.Take(Contact + 250, Interval) == 1 && Exposure.Take(Contact + 300, Interval) == 1);
+	Passed &= Expect("an earlier reading takes nothing", Exposure.Take(Contact, Interval) == 0 && Exposure.Take(Contact + 400, Interval) == 1);
+
+	const auto PulsesOver = [](u32 Step)
+	{
+		AnomalyZoneExposure Partitioned(Contact);
+		u32 Pulses = 0;
+		for (u64 Now = Contact + Step; Now < Contact + 1000; Now += Step)
+		{
+			Pulses += Partitioned.Take(Now, Interval);
+		}
+		return Pulses + Partitioned.Take(Contact + 1000, Interval);
+	};
+	Passed &= Expect("ticks and frames take one pulse per interval",
+		PulsesOver(20) == 10 && PulsesOver(30) == 10 && PulsesOver(100) == 10 && PulsesOver(160) == 10);
+
+	AnomalyZoneExposure Backlog(Contact);
+	Passed &= Expect("catch-up is limited to two pulses", Backlog.Take(Contact + 10000, Interval) == 2);
+	Passed &= Expect("the dropped backlog keeps the phase",
+		Backlog.Take(Contact + 10099, Interval) == 0 && Backlog.Take(Contact + 10100, Interval) == 1);
+
+	AnomalyZoneExposure Unpaced(Contact);
+	Passed &= Expect("a zero interval takes no pulses", Unpaced.Take(Contact + 1000, 0) == 0);
+	return Passed;
+}
 } // namespace
 
 int main()
@@ -303,5 +393,8 @@ int main()
 	Passed &= CheckForcedEntries();
 	Passed &= CheckSchedule();
 	Passed &= CheckPause();
+	Passed &= CheckClock();
+	Passed &= CheckRepeatedReadings();
+	Passed &= CheckExposure();
 	return Passed ? 0 : 1;
 }

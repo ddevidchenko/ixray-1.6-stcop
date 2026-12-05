@@ -57,10 +57,10 @@ void CMosquitoBald::Affect(SZoneObjectInfo* O)
 
 void CMosquitoBald::UpdateSecondaryHit()
 {
-	if(m_dwAffectFrameNum == Device.dwFrame)	
+	if(AffectedAt == Clock.Time())
 		return;
 
-	m_dwAffectFrameNum	= Device.dwFrame;
+	AffectedAt			= Clock.Time();
 	if(Device.dwPrecacheFrame)					
 		return;
 

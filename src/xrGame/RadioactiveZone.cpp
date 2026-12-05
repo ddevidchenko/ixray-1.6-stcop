@@ -27,13 +27,13 @@ void CRadioactiveZone::BlowoutState(const AnomalyZoneWindow& Window)
 
 void CRadioactiveZone::Affect(SZoneObjectInfo* O) 
 {
-	float one				= 0.1f;
-	float tg				= Device.fTimeGlobal;
-
-	if(!O->object || O->f_time_affected+one > Device.fTimeGlobal) 
+	constexpr u32 PulseInterval	= 100;
+	if(!O->object)
 		return;
 
-	clamp					(O->f_time_affected, tg-(one*3), tg);
+	const u32 Pulses		= O->Exposure.Take(Clock.Time(), PulseInterval);
+	if(Pulses == 0)
+		return;
 
 	Fvector					pos; 
 	XFORM().transform_tiny	(pos,CFORM()->getSphere().P);
@@ -44,17 +44,16 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)
 	float impulse			= 0.0f;
 	if(fHitPower < EPS)
 	{
-		O->f_time_affected	= tg;
 		return;
 	}
 	
 	float send_power		= fHitPower;
 	if (!legacyHit)
 	{
-		send_power *= one;
+		send_power *= PulseInterval / 1000.f;
 	}
 
-	while(O->f_time_affected+one < tg)
+	for (u32 Pulse = 0; Pulse < Pulses; ++Pulse)
 	{
 		CreateHit	(	O->object->ID(),
 						ID(),
@@ -64,18 +63,7 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)
 						Fvector().set(0.0f,0.0f,0.0f),
 						impulse,
 						m_eHitTypeBlowout);
-#ifdef DEBUG
-//		if(bDebug)
-/*		Msg			(	"Zone[%s]-hit->[%s] Power=%3.3f Frame=%d Time=%3.3f", 
-						cName().c_str(), 
-						O->object->cName().c_str(), 
-						send_power, 
-						Device.dwFrame, 
-						tg);*/
-///		Msg( "Zone hit ___   damage = %.4f    Frame=%d ", send_power, Device.dwFrame );
-#endif
-		O->f_time_affected += one;
-	}//while
+	}
 }
 
 void CRadioactiveZone::feel_touch_new(CObject* O)

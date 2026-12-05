@@ -52,6 +52,7 @@ public:
 	virtual		void	load							(IReader &input_packet);
 	
 	virtual		void	UpdateCL						();
+	// Elapsed time comes from the zone clock; see AdvanceZone.
 	virtual		void	UpdateWorkload					(u32 dt);
 	virtual		float	shedule_Scale					() override;
 	virtual		void	shedule_Update					(u32 dt);
@@ -123,7 +124,7 @@ protected:
 		DeleteBolts = (1 << 22),
 	};
 	u32					m_owner_id;
-	u32					m_ttl;
+	u64					m_ttl;
 	Flags32				m_zone_flags;
 
 	//максимальная сила заряда зоны
@@ -144,7 +145,12 @@ public:
 protected:
 	AnomalyZoneCycle	Cycle{AnomalyZoneTiming{}};
 	std::optional<AnomalyZoneSchedule> Schedule;
-	u32					m_StartTime;
+	AnomalyZoneClock	Clock{0};
+
+	// Simulation time: Device time on ordinary levels, the simulation tick on map workers.
+	[[nodiscard]] u64	ZoneTime					() const;
+	// Advances the zone once per new instant of zone time.
+				void		AdvanceZone					();
 
 	virtual		void		SwitchZoneState				(EZoneState new_state);
 	virtual		void		OnStateSwitch				(EZoneState new_state);
@@ -175,7 +181,8 @@ protected:
 	//воздействовать на все объекты в зоне
 	void					AffectObjects				();
 
-	u32						m_dwAffectFrameNum;	
+	// Instant of the latest advance that affected objects.
+	std::optional<u64>		AffectedAt;
 
 	//параметры для выброса, с какой задержкой 
 	//включать эффекты и логику
@@ -340,7 +347,7 @@ private:
 //информация о объекте, находящемся в зоне
 struct SZoneObjectInfo
 {
-	SZoneObjectInfo() :object(NULL), zone_ignore(false), dw_time_in_zone(0), f_time_affected(Device.fTimeGlobal), small_object(false), nonalive_object(false) {}
+	SZoneObjectInfo() :object(NULL), zone_ignore(false), dw_time_in_zone(0), small_object(false), nonalive_object(false) {}
 	CGameObject* object;
 	bool					small_object;
 	bool					nonalive_object;
@@ -350,7 +357,7 @@ struct SZoneObjectInfo
 	xr_vector<CParticlesObject*>	particles_vector;
 	//время прибывания в зоне
 	u32						dw_time_in_zone;
-	float					f_time_affected;
+	AnomalyZoneExposure		Exposure;
 
 	static xr_vector<SZoneObjectInfo>::iterator find(CAnomalyZone* zone, CGameObject* GO)
 	{

@@ -97,7 +97,7 @@ void CZoneCampfire::shedule_Update(u32	dt)
 {
 	if (!IsEnabled() && m_turn_time)
 	{
-		UpdateWorkload	(dt);
+		AdvanceZone		();
 	}
 
 	if(m_pIdleParticles)

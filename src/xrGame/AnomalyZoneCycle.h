@@ -2,6 +2,8 @@
 
 #include "../xrCore/ScalarTypes.h"
 
+#include <algorithm>
+#include <limits>
 #include <optional>
 
 // Values match CAnomalyZone::EZoneState and the GE_ZONE_STATE_CHANGE payload.
@@ -41,34 +43,84 @@ struct AnomalyZoneAdvance
 	std::optional<AnomalyZoneState> Request;
 };
 
-// Authored on/off window, repeating from the zone's spawn time.
+// Zone time in milliseconds. Each instant is advanced at most once, whichever driver reads it.
+class AnomalyZoneClock
+{
+public:
+	explicit AnomalyZoneClock(u64 Start) noexcept : Latest(Start) {}
+
+	// Instant of the latest advance, or the start.
+	[[nodiscard]] u64 Time() const noexcept { return Latest; }
+
+	// Time since the previous advance, or nothing when Now is not a later instant.
+	[[nodiscard]] std::optional<u32> Advance(u64 Now) noexcept
+	{
+		if (Now <= Latest)
+		{
+			return std::nullopt;
+		}
+		const u64 Elapsed = Now - Latest;
+		Latest = Now;
+		return static_cast<u32>(std::min<u64>(Elapsed, (std::numeric_limits<u32>::max)()));
+	}
+
+private:
+	u64 Latest;
+};
+
+// Authored on/off window, repeating from the zone's start time.
 class AnomalyZoneSchedule
 {
 public:
-	[[nodiscard]] static std::optional<AnomalyZoneSchedule> Make(u32 Enabled, u32 Disabled, u32 Shift) noexcept
+	[[nodiscard]] static std::optional<AnomalyZoneSchedule> Make(u32 Enabled, u32 Disabled, u32 Shift, u64 Start) noexcept
 	{
 		if (Enabled == 0 || Disabled == 0)
 		{
 			return std::nullopt;
 		}
-		return AnomalyZoneSchedule(Enabled, Disabled, Shift);
+		return AnomalyZoneSchedule(Enabled, Disabled, Shift, Start);
 	}
 
-	// Uses the engine's 32-bit millisecond arithmetic.
-	[[nodiscard]] bool IsOn(u32 SinceStart) const noexcept
+	[[nodiscard]] bool IsOn(u64 Now) const noexcept
 	{
-		return (SinceStart + Shift) % (Enabled + Disabled) < Enabled;
+		const u64 SinceStart = Now - std::min(Now, Start);
+		return (SinceStart + Shift) % (u64{Enabled} + Disabled) < Enabled;
 	}
 
 private:
-	AnomalyZoneSchedule(u32 EnabledTime, u32 DisabledTime, u32 ShiftTime) noexcept :
-		Enabled(EnabledTime), Disabled(DisabledTime), Shift(ShiftTime)
+	AnomalyZoneSchedule(u32 EnabledTime, u32 DisabledTime, u32 ShiftTime, u64 StartTime) noexcept :
+		Enabled(EnabledTime), Disabled(DisabledTime), Shift(ShiftTime), Start(StartTime)
 	{
 	}
 
 	u32 Enabled;
 	u32 Disabled;
 	u32 Shift;
+	u64 Start;
+};
+
+// Fixed-interval pulses for one object in a zone. A pulse is due at each full interval since contact.
+// An update takes at most two pulses; older backlog is dropped without shifting the phase.
+class AnomalyZoneExposure
+{
+public:
+	static constexpr u64 MaxPulses = 2;
+
+	explicit AnomalyZoneExposure(u64 Contact = 0) noexcept : Last(Contact) {}
+
+	[[nodiscard]] u32 Take(u64 Now, u32 Interval) noexcept
+	{
+		if (Interval == 0 || Now < Last || Now - Last < Interval)
+		{
+			return 0;
+		}
+		const u64 Due = (Now - Last) / Interval;
+		Last += Due * Interval;
+		return static_cast<u32>(std::min(Due, MaxPulses));
+	}
+
+private:
+	u64 Last;
 };
 
 // Zone cycle timing. The owner requests each transition the cycle reports and applies it with Enter.

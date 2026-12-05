@@ -31,7 +31,7 @@ private:
 		void Advance(u32 NewFirst) noexcept;
 
 		u32 First;
-		std::bitset<64> Seen{};
+		std::bitset<InputSerialWindowSize> Seen{};
 	};
 
 	JoinIdentity Identity;

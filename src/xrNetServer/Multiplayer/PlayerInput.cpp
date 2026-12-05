@@ -3,6 +3,21 @@
 
 namespace Multiplayer
 {
+bool InputAction::IsValid() const noexcept
+{
+	switch (Kind)
+	{
+		case InputActionKind::FirePress:
+		case InputActionKind::Reload:
+		case InputActionKind::Interact:
+		case InputActionKind::Jump:
+			return Parameter == 0;
+		case InputActionKind::Equip:
+			return Parameter < 32;
+	}
+	return false;
+}
+
 namespace Wire
 {
 constexpr std::size_t InputHeaderSize = sizeof(u16) + 2 * sizeof(u32) + 2 * sizeof(u8);
@@ -14,21 +29,6 @@ static_assert(MaxInputPayload <= MaxPayloadSize);
 static bool HasValidCounts(std::size_t CommandCount, std::size_t ActionCount) noexcept
 {
 	return CommandCount <= MaxInputCommands && ActionCount <= MaxInputActions && (CommandCount != 0 || ActionCount != 0);
-}
-
-static bool IsValidAction(const InputAction& Action) noexcept
-{
-	switch (Action.Kind)
-	{
-		case InputActionKind::FirePress:
-		case InputActionKind::Reload:
-		case InputActionKind::Interact:
-		case InputActionKind::Jump:
-			return Action.Parameter == 0;
-		case InputActionKind::Equip:
-			return Action.Parameter < 32;
-	}
-	return false;
 }
 
 std::expected<PlayerInput, BoundMessageError> PlayerInput::Decode(xr_span<const u8> Bytes) noexcept
@@ -76,7 +76,7 @@ std::expected<PlayerInput, BoundMessageError> PlayerInput::Decode(xr_span<const 
 	for (std::size_t Index = 0; Index < ActionCount; ++Index)
 	{
 		const InputAction Action{*Reader.ReadInteger<u32>(), *Reader.ReadInteger<u32>(), static_cast<InputActionKind>(*Reader.ReadInteger<u8>()), *Reader.ReadInteger<u8>()};
-		if (!IsValidAction(Action))
+		if (!Action.IsValid())
 		{
 			return std::unexpected(InvalidPayload);
 		}
@@ -112,7 +112,7 @@ std::expected<std::size_t, BoundMessageError> EncodePlayerInput(PlayerInputHeade
 	}
 	for (const auto& Action : Actions)
 	{
-		if (!IsValidAction(Action) || !Writer.WriteInteger(Action.Id) || !Writer.WriteInteger(Action.CommandSequence) ||
+		if (!Action.IsValid() || !Writer.WriteInteger(Action.Id) || !Writer.WriteInteger(Action.CommandSequence) ||
 			!Writer.WriteInteger(static_cast<u8>(Action.Kind)) || !Writer.WriteInteger(Action.Parameter))
 		{
 			return std::unexpected(InvalidPayload);

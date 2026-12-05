@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace FixedTickPlayerInputTests { bool Run(); }
+namespace FixedTickPlayerActionTests { bool Run(); }
 
 namespace AuthoritativeMapTests
 {
@@ -459,6 +460,7 @@ bool Run()
 	Passed &= CheckFixedTickPhaseOwnership();
 	Passed &= CheckFixedTickStopsInPublish();
 	Passed &= FixedTickPlayerInputTests::Run();
+	Passed &= FixedTickPlayerActionTests::Run();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

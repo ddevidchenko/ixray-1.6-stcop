@@ -13,6 +13,7 @@ inline constexpr s16 MaxInputPitch = 16384;
 
 inline constexpr std::size_t MaxInputCommands = 4;
 inline constexpr std::size_t MaxInputActions = 8;
+inline constexpr std::size_t InputSerialWindowSize = 64;
 
 enum class HeldButton : u16
 {
@@ -74,6 +75,7 @@ struct InputAction
 	InputActionKind Kind;
 	u8 Parameter;
 
+	[[nodiscard]] bool IsValid() const noexcept;
 	bool operator==(const InputAction&) const = default;
 };
 

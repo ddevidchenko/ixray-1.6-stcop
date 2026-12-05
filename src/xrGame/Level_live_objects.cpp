@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "Level.h"
+#include "Actor.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "../xrEngine/CustomHUD.h"
 #include "InventoryBox.h"
@@ -11,7 +12,7 @@ namespace
 class LevelObjectStore
 {
 public:
-	explicit LevelObjectStore(CObjectList& List) : Objects(List) {}
+	explicit LevelObjectStore(CObjectList& List, bool WorkerActor = false) : Objects(List), WorkerActor(WorkerActor) {}
 
 	CObject* Find(u16 Id) const { return Objects.net_Find(Id); }
 	static CObject* ParentOf(CObject& Object) { return Object.H_Parent(); }
@@ -20,6 +21,17 @@ public:
 	CObject* Spawn(CSE_Abstract& Record)
 	{
 		auto* Object = Objects.Create(Record.s_name.c_str());
+		if (WorkerActor && Object)
+		{
+			auto* Actor = Object->cast_actor();
+			if (!Actor)
+			{
+				Objects.DiscardFailedSpawn(*Object);
+				Msg("! Worker actor record produced a non-actor object");
+				return nullptr;
+			}
+			Actor->SetWorkerOwned();
+		}
 		if (Object && Object->net_Spawn(&Record))
 		{
 			return Object;
@@ -85,6 +97,7 @@ private:
 	}
 
 	CObjectList& Objects;
+	bool WorkerActor;
 };
 }
 
@@ -98,9 +111,11 @@ CObject* CLevel::CreateLiveObject(CSE_Abstract& Record)
 	return LevelObjectStore(Objects).Spawn(Record);
 }
 
-bool CLevel::SpawnAuthoritativeObject(CSE_Abstract& Record)
+bool CLevel::SpawnAuthoritativeObject(CSE_Abstract& Record, bool WorkerActor)
 {
-	if (!CanManageAuthoritativeObjects() || Record.s_flags.is(M_SPAWN_OBJECT_ASPLAYER) ||
+	const bool IsActor = smart_cast<CSE_ALifeCreatureActor*>(&Record) != nullptr;
+	if (!CanManageAuthoritativeObjects() || IsActor != WorkerActor ||
+		(!WorkerActor && Record.s_flags.is(M_SPAWN_OBJECT_ASPLAYER)) ||
 		!StalkerNavigation::CanSpawn(Record))
 	{
 		return false;
@@ -109,7 +124,11 @@ bool CLevel::SpawnAuthoritativeObject(CSE_Abstract& Record)
 	const auto Flags = Record.s_flags;
 	const xr_scope_exit RestoreFlags([&] { Record.s_flags = Flags; });
 	Record.s_flags.set(M_SPAWN_OBJECT_LOCAL, true);
-	LevelObjectStore Store(Objects);
+	if (WorkerActor)
+	{
+		Record.s_flags.set(M_SPAWN_OBJECT_ASPLAYER, false);
+	}
+	LevelObjectStore Store(Objects, WorkerActor);
 	return Multiplayer::LiveObjects::Spawn(Store, Record, Record.ID, Record.ID_Parent,
 		Flags.is(M_SPAWN_OBJECT_PHANTOM));
 }

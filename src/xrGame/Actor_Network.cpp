@@ -474,20 +474,9 @@ void	CActor::net_Import_Physic_proceed	( )
 	CrPr_SetActivationStep(0);
 };
 
-bool CActor::net_Spawn(CSE_Abstract* DC)
+void CActor::BindLegacyActorView(CSE_ALifeCreatureActor& Record)
 {
-	ResetCameraFocus();
-	m_holder_id				= ALife::_OBJECT_ID(-1);
-	m_snd_noise			= 0.0f;
-
-	if (m_pPhysicsShell)
-	{
-		m_pPhysicsShell->Deactivate();
-		xr_delete(m_pPhysicsShell);
-	};
-	//force actor to be local on server client
-	CSE_Abstract			*e	= (CSE_Abstract*)(DC);
-	CSE_ALifeCreatureActor	*E	= smart_cast<CSE_ALifeCreatureActor*>(e);
+	auto& Flags = Record.s_flags;
 
 	if (!IsGameTypeSingle()) 
 	{
@@ -495,8 +484,8 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 		{
 			if (!smart_cast<CActorMP*>(this))
 			{
-				E->s_flags.set(M_SPAWN_OBJECT_LOCAL, true);
-				E->s_flags.set(M_SPAWN_OBJECT_ASPLAYER, false);
+				Flags.set(M_SPAWN_OBJECT_LOCAL, true);
+				Flags.set(M_SPAWN_OBJECT_ASPLAYER, false);
 				
 				Msg("[Actor.cpp] single_actor_spawn");
 				g_actor = this;
@@ -509,9 +498,9 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 		{
 			if (smart_cast<CActorMP*>(this)) 
 			{
-				if (true == E->s_flags.test(M_SPAWN_OBJECT_LOCAL))
+				if (true == Flags.test(M_SPAWN_OBJECT_LOCAL))
 				{
-					if (true == E->s_flags.test(M_SPAWN_OBJECT_ASPLAYER))
+					if (true == Flags.test(M_SPAWN_OBJECT_ASPLAYER))
 					{
 						Msg("[Actor.cpp] mp_actor_spawn");
 						g_actor = this;
@@ -537,10 +526,10 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	{
 		if (OnServer())
 		{
-			E->s_flags.set(M_SPAWN_OBJECT_LOCAL, true);
+			Flags.set(M_SPAWN_OBJECT_LOCAL, true);
 		}
 
-		if (true == E->s_flags.test(M_SPAWN_OBJECT_LOCAL) && true == E->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+		if (true == Flags.test(M_SPAWN_OBJECT_LOCAL) && true == Flags.is(M_SPAWN_OBJECT_ASPLAYER))
 		{
 			GActorInterface = this;
 			g_actor = this;
@@ -549,6 +538,32 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 		if(smart_cast<CActorMP*>(this) == nullptr) {
 			g_actor_single = this;
 		}
+	}
+}
+
+bool CActor::net_Spawn(CSE_Abstract* DC)
+{
+	ResetCameraFocus();
+	EquipmentEffectTime = 0.f;
+	m_holder_id				= ALife::_OBJECT_ID(-1);
+	m_snd_noise			= 0.0f;
+
+	if (m_pPhysicsShell)
+	{
+		m_pPhysicsShell->Deactivate();
+		xr_delete(m_pPhysicsShell);
+	};
+	//force actor to be local on server client
+	CSE_Abstract			*e	= (CSE_Abstract*)(DC);
+	CSE_ALifeCreatureActor	*E	= smart_cast<CSE_ALifeCreatureActor*>(e);
+
+	if (!E)
+	{
+		return false;
+	}
+	if (!IsWorkerOwned())
+	{
+		BindLegacyActorView(*E);
 	}
 
 	// motions
@@ -706,7 +721,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	m_bWasHitted = false;
 	m_dwILastUpdateTime		= 0;
 
-	if (IsGameTypeSingleCompatible())
+	if (!IsWorkerOwned() && IsGameTypeSingleCompatible())
 	{
 
 		Level().MapManager().AddMapLocation("actor_location",ID());
@@ -724,8 +739,15 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 
 	SpatialComponent->type |= ESPATIAL_TYPE::REACTTOSOUND;
 
-	psHUD_Flags.set(HUD_WEAPON_RT,true);
-	psHUD_Flags.set(HUD_WEAPON_RT2,true);
+	if (IsWorkerOwned())
+	{
+		setVisible(true);
+	}
+	else
+	{
+		psHUD_Flags.set(HUD_WEAPON_RT,true);
+		psHUD_Flags.set(HUD_WEAPON_RT2,true);
+	}
 	
 	if (Level().IsDemoPlay() && OnClient())
 	{
@@ -737,7 +759,10 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 void CActor::net_Destroy	()
 {
 	ResetCameraFocus();
-	CActorAuraPostEffectsBalancer::clear_all	();
+	if (!IsWorkerOwned())
+	{
+		CActorAuraPostEffectsBalancer::clear_all();
+	}
 
 	if (g_pGameLevel)
 	{
@@ -832,7 +857,10 @@ void CActor::net_Relcase(CObject* O)
 		memory().remove_links(O);
 
 	m_pPhysics_support->in_NetRelcase(O);
-	HUD().net_Relcase(O);
+	if (!IsWorkerOwned())
+	{
+		HUD().net_Relcase(O);
+	}
 
 	feel_touch_relcase(O);
 }
@@ -1957,6 +1985,11 @@ void				CActor::SetHitInfo				(CObject* who, CObject* weapon, s16 element, Fvect
 
 void				CActor::OnHitHealthLoss					(float NewHealth)
 {
+	if (IsWorkerOwned())
+	{
+		m_bWasHitted = false;
+		return;
+	}
 	if (!m_bWasHitted) return;
 	if (IsGameTypeSingle() || !OnServer()) return;
 	float fNewHealth = NewHealth;
@@ -1980,6 +2013,11 @@ void				CActor::OnHitHealthLoss					(float NewHealth)
 
 void CActor::OnCriticalHitHealthLoss()
 {
+	if (IsWorkerOwned())
+	{
+		m_bWasHitted = false;
+		return;
+	}
 	if (IsGameTypeSingle() || !OnServer()) return;
 
 	CObject* pLastHitter = Level().Objects.net_Find(m_iLastHitterID);
@@ -2087,7 +2125,7 @@ void				CActor::OnPlayHeadShotParticle (NET_Packet P)
 
 void				CActor::OnCriticalWoundHealthLoss		() 
 {
-	if (IsGameTypeSingle() || !OnServer()) return;
+	if (IsWorkerOwned() || IsGameTypeSingle() || !OnServer()) return;
 #ifdef DEBUG
 	Msg("--- %s is bleed out", *cName());
 #endif // #ifdef DEBUG
@@ -2105,7 +2143,7 @@ void				CActor::OnCriticalWoundHealthLoss		()
 
 void				CActor::OnCriticalRadiationHealthLoss	() 
 {
-	if (IsGameTypeSingle() || !OnServer()) return;
+	if (IsWorkerOwned() || IsGameTypeSingle() || !OnServer()) return;
 	//-------------------------------
 	Msg("%s killed by radiation", *cName());
 	NET_Packet P;

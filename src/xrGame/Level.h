@@ -379,7 +379,7 @@ public:
 	
 	// Worker operations run on the simulation lane. Drain scheduled removals
 	// before releasing physics and navigation or reusing an object's ID.
-	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record);
+	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record, bool WorkerActor = false);
 	[[nodiscard]] bool AttachAuthoritativeObject(u16 ChildId, u16 ParentId);
 	[[nodiscard]] bool RemoveAuthoritativeObject(u16 Id);
 	[[nodiscard]] bool DetachAuthoritativeObject(u16 Id, bool Removing = false);

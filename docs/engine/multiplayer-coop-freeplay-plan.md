@@ -63,6 +63,8 @@ The native worker accepts local hits on server-owned creatures and uses native d
 
 IPC control of the native worker, persistent player scoring and late-join baselines remain open. Exercise a map-authored physics prop and an NPC with attached inventory, including removal and a later baseline without duplicate objects.
 
+The native worker can explicitly register and remove server-owned actors using their current registry identities. Each actor runs physics and conditions without a local player binding, and the worker damage queue applies hits to the addressed body. The Windows checkpoint covers two simultaneously live actors and verifies that the second keeps ticking after the first is removed. [Actor registry](../../src/xrGame/xrServer_worker_actors.cpp) [Windows actor checkpoint](multiplayer-checkpoints/w0.md#coop-003-server-owned-actors-on-the-native-worker)
+
 The worker still needs an explicit level context for ALife, which currently selects its live level from the distinguished actor. Survivor snapshot import and export must run on the authoritative tick before IPC can drive live transfer. [ALife level ownership](../../src/xrGame/alife_graph_registry.cpp)
 
 ### NPC and world synchronization

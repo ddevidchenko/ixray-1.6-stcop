@@ -9,34 +9,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../Include/xrRender/Kinematics.h"
 
-bool xrServer::RegisterWorkerActor(CSE_ALifeCreatureActor& Record)
-{
-	if (!StandaloneMapWorker || Record.ID != u16(-1) || Record.ID_Parent != u16(-1) || Record.owner ||
-		Record.s_flags.is(M_SPAWN_OBJECT_PHANTOM) || Record.RespawnTime || !game->OnPreCreate(&Record))
-	{
-		return false;
-	}
-
-	Record.ID = PerformIDgen(Record.ID);
-	Record.s_RP = 0xfe; // Use the supplied position.
-	Record.s_flags.set(M_SPAWN_OBJECT_ASPLAYER, true);
-	RegisterServerEntity(&Record);
-	game->OnCreate(Record.ID);
-	game->OnPostCreate(Record.ID);
-	return true;
-}
-
-bool xrServer::RemoveWorkerActor(Multiplayer::WorkerCombatant Actor)
-{
-	auto* Record = ID_to_entity(Actor.Id);
-	if (!StandaloneMapWorker || !smart_cast<CSE_ALifeCreatureActor*>(Record) ||
-		WorkerCombatantAt(Actor.Id, u64(-1)) != Actor)
-	{
-		return false;
-	}
-	Perform_destroy(Record, net_flags(true, true));
-	return true;
-}
+#include <cstring>
 
 bool xrServer::SeedWorkerActorProbe()
 {
@@ -62,7 +35,7 @@ bool xrServer::SeedWorkerActorProbe()
 	for (u32 Side = 0; Side < 2; ++Side)
 	{
 		auto* Record = entity_Create("mp_actor");
-		auto* Actor = smart_cast<CSE_ALifeCreatureActor*>(Record);
+		auto* Actor = Record ? smart_cast<CSE_ALifeCreatureActor*>(Record) : nullptr;
 		if (!Actor)
 		{
 			if (Record)
@@ -110,7 +83,7 @@ bool xrServer::TickWorkerActorProbe()
 		auto* Object = Level().Objects.net_Find(Probe.Bodies[Side]);
 		Actors[Side] = Object ? Object->cast_actor() : nullptr;
 		Records[Side] = ID_to_entity(Probe.Bodies[Side]);
-		if ((Object && (!Actors[Side] || !Object->Local() || Object->getDestroy() ||
+		if ((Object && (!Actors[Side] || !Actors[Side]->IsWorkerOwned() || !Object->Local() || Object->getDestroy() ||
 			Object == Level().CurrentControlEntity() || Object == Level().CurrentViewEntity())) ||
 			(Records[Side] && Records[Side]->owner))
 		{
@@ -197,10 +170,14 @@ bool xrServer::TickWorkerActorProbe()
 	switch (Probe.Phase)
 	{
 	case Spawned:
+		if (Actors[0]->Position().distance_to_sqr(Actors[1]->Position()) < 1.f)
+		{
+			return false;
+		}
 		for (u32 Side = 0; Side < 2; ++Side)
 		{
 			const auto Life = WorkerCombatantAt(Probe.Bodies[Side], u64(-1));
-			if (!Life)
+			if (!Life || std::strcmp(Actors[Side]->Name(), Records[Side]->name_replace()) != 0)
 			{
 				return false;
 			}

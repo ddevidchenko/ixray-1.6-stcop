@@ -9,6 +9,7 @@
 #include "Multiplayer/AuthoritativeMap.h"
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
+#include "Multiplayer/WorkerObjectRole.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -89,6 +90,8 @@ private:
 	void AdvanceMapRules();
 	void PublishClientUpdates();
 	bool StandaloneMapWorker = false;
+	xr_hash_set<u16> WorkerActorIds;
+	Multiplayer::WorkerObjectRole WorkerRole(const CSE_Abstract& Record) const;
 	xr_vector<u16> RetiredWorkerIds;
 	xrCriticalSection WorkerEventLock;
 	Multiplayer::WorkerLocalEvents WorkerEvents;

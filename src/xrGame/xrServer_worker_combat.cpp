@@ -2,9 +2,23 @@
 #include "xrServer.h"
 #include "Level.h"
 #include "Entity.h"
+#include "Actor.h"
 #include "Hit.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../Include/xrRender/Kinematics.h"
+
+namespace
+{
+bool CanApplyWorkerDamage(CEntity* Body)
+{
+	if (!Body || !Body->CanFinalizeWorkerDeath())
+	{
+		return false;
+	}
+	const auto* Actor = Body->cast_actor();
+	return !Actor || Actor->IsWorkerOwned();
+}
+}
 
 std::optional<Multiplayer::WorkerCombatant> xrServer::WorkerCombatantAt(u16 Id, u64 Watermark)
 {
@@ -24,7 +38,7 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	auto* Object = Objects.net_Find(Target.ID);
 	auto* Body = Object ? Object->cast_entity() : nullptr;
 	const auto Victim = WorkerCombatantAt(Target.ID, Event.RegistryWatermark);
-	if (!Creature || !Body || !Victim || Body->cast_actor() || !Body->CanFinalizeWorkerDeath() ||
+	if (!Creature || !Victim || !CanApplyWorkerDamage(Body) ||
 		!Creature->g_Alive() || !Body->g_Alive())
 	{
 		return;
@@ -102,7 +116,7 @@ void xrServer::FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::Wo
 	auto& Objects = Level().Objects;
 	auto* Object = Objects.net_Find(Target.ID);
 	auto* Body = Object ? Object->cast_entity() : nullptr;
-	if (!Creature || !Body || Body->cast_actor() || !Body->CanFinalizeWorkerDeath())
+	if (!Creature || !CanApplyWorkerDamage(Body))
 	{
 		return;
 	}

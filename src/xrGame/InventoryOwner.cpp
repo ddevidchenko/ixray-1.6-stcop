@@ -152,8 +152,13 @@ bool CInventoryOwner::net_Spawn(CSE_Abstract* DC)
 	{
 		CharacterInfo().m_SpecificCharacter.Load("mp_actor");
 		CharacterInfo().InitSpecificCharacter("mp_actor");
-		CharacterInfo().m_SpecificCharacter.data()->m_sGameName = (E->name_replace()[0]) ? E->name_replace() : *pThis->cName();
-		m_game_name = (E->name_replace()[0]) ? E->name_replace() : *pThis->cName();
+		const char* Name = E->name_replace()[0] ? E->name_replace() : *pThis->cName();
+		const auto* Actor = pThis->cast_actor();
+		if (!Actor || !Actor->IsWorkerOwned())
+		{
+			CharacterInfo().m_SpecificCharacter.data()->m_sGameName = Name;
+		}
+		m_game_name = Name;
 	}
 
 	CharacterInfo().m_SpecificCharacter.updateMechanic(READ_IF_EXISTS(pSettings, r_bool, cast_game_object()->cNameSect(), "mechanic", SpecificCharacter().upgrade_mechanic()));

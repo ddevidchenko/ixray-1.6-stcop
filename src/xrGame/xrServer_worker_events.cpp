@@ -52,8 +52,7 @@ bool xrServer::DrainWorkerLocalEvents()
 void xrServer::RegisterServerEntity(CSE_Abstract* Entity)
 {
 	const bool Inserted = entities.emplace(Entity->ID, Entity).second;
-	if (Inserted && StandaloneMapWorker && !Entity->s_flags.is(M_SPAWN_OBJECT_PHANTOM) &&
-		!Entity->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+	if (Inserted && StandaloneMapWorker && WorkerRole(*Entity) != Multiplayer::WorkerObjectRole::Ignored)
 	{
 		u64 Birth;
 		{

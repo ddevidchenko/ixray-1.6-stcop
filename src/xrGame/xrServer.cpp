@@ -1124,6 +1124,7 @@ void xrServer::entity_Destroy(CSE_Abstract*& P)
 	if (StandaloneMapWorker)
 	{
 		RetiredWorkerIds.push_back(P->ID);
+		WorkerActorIds.erase(P->ID);
 		WorkerCombat.Retire(P->ID);
 		xrCriticalSectionGuard Guard(WorkerEventLock);
 		WorkerEvents.Retire(P->ID);
@@ -3532,7 +3533,7 @@ CSE_Abstract* xrServer::ProcessSpawnPacket(NET_Packet& P, xrClientData* CL, bool
 		}
 		R_ASSERT3(E, "Can't create entity.", s_name);
 		const bool Loaded = E->Spawn_Read(P);
-		if (LocalEvent && (!Loaded || E->ID_Parent != LocalEvent->Command.Target ||
+		if (LocalEvent && (!Loaded || smart_cast<CSE_ALifeCreatureActor*>(E) || E->ID_Parent != LocalEvent->Command.Target ||
 			E->ID != u16(-1) || E->s_flags.test(M_SPAWN_OBJECT_ASPLAYER | M_SPAWN_OBJECT_PHANTOM)))
 		{
 			F_entity_Destroy(E);

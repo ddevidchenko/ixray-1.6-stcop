@@ -112,6 +112,10 @@ ENGINE_API extern float		psHUD_FOV;
 
 void CActor::OnFrame()
 {
+	if (IsWorkerOwned())
+	{
+		return;
+	}
 	if (THudVertexAssignedPatricles* HudVertexAssignedPatricles = GetComponent<THudVertexAssignedPatricles>())
 	{
 		HudVertexAssignedPatricles->OnFrame();
@@ -785,7 +789,7 @@ struct playing_pred
 
 void	CActor::Hit(SHit* pHDS)
 {
-	if (pHDS->hit_type == ALife::EHitType::eHitTypeBurn && HudAnimator() && HudAnimator()->BurnAnimator())
+	if (!IsWorkerOwned() && pHDS->hit_type == ALife::EHitType::eHitTypeBurn && HudAnimator() && HudAnimator()->BurnAnimator())
 	{
 		pHDS->add_wound = true;
 	}
@@ -810,6 +814,13 @@ void	CActor::Hit(SHit* pHDS)
 		DBG_ClosedCashedDraw(500);
 	}
 #endif // DEBUG
+
+	if (IsWorkerOwned())
+	{
+		m_hit_slowmo = conditions().HitSlowmo(&HDS);
+		ApplyMultiplayerHit(HDS);
+		return;
+	}
 
 	bool bPlaySound = true;
 	if (!g_Alive()) bPlaySound = false;
@@ -1000,46 +1011,46 @@ void	CActor::Hit(SHit* pHDS)
 	}
 	else
 	{
-		m_bWasBackStabbed			= false;
-		if (HDS.hit_type == ALife::eHitTypeWound_2 && Check_for_BackStab_Bone(HDS.bone()))
-		{
-			// convert impulse into local coordinate system
-			Fmatrix					mInvXForm;
-			mInvXForm.invert		(XFORM());
-			Fvector					vLocalDir;
-			mInvXForm.transform_dir	(vLocalDir,HDS.dir);
-			vLocalDir.invert		();
-
-			Fvector a				= {0,0,1};
-			float res				= a.dotproduct(vLocalDir);
-			if (res < -0.707)
-			{
-				game_PlayerState* ps = Game().GetPlayerByGameID(ID());
-				
-				if (!ps || !ps->testFlag(GAME_PLAYER_FLAG_INVINCIBLE))						
-					m_bWasBackStabbed = true;
-			}
-		};
-		
-		float hit_power				= 0.0f;
-
-		if (m_bWasBackStabbed) 
-			hit_power				= (HDS.damage() == 0) ? 0 : 100000.0f;
-		else 
-			hit_power				= EngineExternal().GetEffectiveBalanceMode() == EEngineExternalBalance::ShadowOfChernobyl ? HitArtefactsOnBeltLegacy(HDS.damage(), HDS.hit_type) : HitArtefactsOnBelt(HDS.damage(), HDS.hit_type);
-
-		HDS.power					= hit_power;
-		HDS.add_wound				= true;
-		inherited::Hit				(&HDS);
-
-		if(OnServer() && !g_Alive() && HDS.hit_type==ALife::eHitTypeExplosion)
-		{
-			game_PlayerState* ps							= Game().GetPlayerByGameID(ID());
-			Game().m_WeaponUsageStatistic->OnExplosionKill	(ps, HDS);
-		}
+		ApplyMultiplayerHit(HDS);
 	}
 }
 
+void CActor::ApplyMultiplayerHit(SHit& Hit)
+{
+	m_bWasBackStabbed = false;
+	if (Hit.hit_type == ALife::eHitTypeWound_2 && Check_for_BackStab_Bone(Hit.bone()))
+	{
+		Fmatrix InverseTransform;
+		InverseTransform.invert(XFORM());
+		Fvector LocalDirection;
+		InverseTransform.transform_dir(LocalDirection, Hit.dir);
+		LocalDirection.invert();
+		if (LocalDirection.z < -.707)
+		{
+			auto* Player = IsWorkerOwned() ? nullptr : Game().GetPlayerByGameID(ID());
+			m_bWasBackStabbed = !Player || !Player->testFlag(GAME_PLAYER_FLAG_INVINCIBLE);
+		}
+	}
+
+	if (m_bWasBackStabbed)
+	{
+		Hit.power = Hit.damage() == 0.f ? 0.f : 100000.f;
+	}
+	else
+	{
+		Hit.power = EngineExternal().GetEffectiveBalanceMode() == EEngineExternalBalance::ShadowOfChernobyl
+			? HitArtefactsOnBeltLegacy(Hit.damage(), Hit.hit_type)
+			: HitArtefactsOnBelt(Hit.damage(), Hit.hit_type);
+	}
+	Hit.add_wound = true;
+	inherited::Hit(&Hit);
+
+	if (!IsWorkerOwned() && OnServer() && !g_Alive() && Hit.hit_type == ALife::eHitTypeExplosion)
+	{
+		auto* Player = Game().GetPlayerByGameID(ID());
+		Game().m_WeaponUsageStatistic->OnExplosionKill(Player, Hit);
+	}
+}
 
 float CActor::CalcHitDamage(SHit* pHDS)
 {
@@ -1395,7 +1406,7 @@ void CActor::Die	(CObject* who)
 
 	inherited::Die(who);
 
-	if (this == Level().CurrentControlEntity())
+	if (!IsWorkerOwned() && this == Level().CurrentControlEntity())
 	{
 		GGamepadService->ClearTriggerEffect(true);
 		GGamepadService->ClearTriggerEffect(false);
@@ -1470,6 +1481,18 @@ void CActor::Die	(CObject* who)
 		};
 	};
 
+	if (!IsWorkerOwned())
+	{
+		PlayActorDeathPresentation();
+	}
+
+	mstate_wishful &= ~mcAnyMove;
+	mstate_real &= ~mcAnyMove;
+	DestroyComponent<TSndShockEffector>();
+}
+
+void CActor::PlayActorDeathPresentation()
+{
 	if(!g_dedicated_server)
 	{
 		::Sound->play_at_pos	(sndDie[Random.randI(SND_DIE_COUNT)],this,Position());
@@ -1493,11 +1516,6 @@ void CActor::Die	(CObject* who)
 	{
 		cam_Set				(eacFixedLookAt);
 	}
-	
-	mstate_wishful	&=		~mcAnyMove;
-	mstate_real		&=		~mcAnyMove;
-
-	DestroyComponent<TSndShockEffector>();
 }
 
 void	CActor::SwitchOutBorder(bool new_border_state)
@@ -1539,7 +1557,7 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 		character_physics_support()->movement()->Calculate(accel, cameras[cam_active]->vDirection, 0, jump, dt, false);
 		character_physics_support()->movement()->GetPosition(PosTo);
 
-		if (!IsGameTypeSingle())
+		if (!IsWorkerOwned() && !IsGameTypeSingle())
 		{
 			// Проверка на телепортацию актёра
 			if (IsFocused() && PosTo.distance_to_sqr(Pos) > 16.0f)
@@ -1554,7 +1572,7 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 			SwitchOutBorder(new_border_state);
 		}
 #ifndef MASTER_GOLD
-		if (psActorFlags.test(AF_NO_CLIP))
+		if (!IsWorkerOwned() && psActorFlags.test(AF_NO_CLIP))
 		{
 			character_physics_support()->movement()->SetNonInteractive(true);
 			character_physics_support()->movement()->SetVelocity(Fvector().set(0.f,0.f,0.f));
@@ -1583,14 +1601,17 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 			Fvector hdir;di->HitDir(hdir);
 			SetHitInfo(this, nullptr, 0, Fvector().set(0, 0, 0), hdir);
 			//				Hit	(m_PhysicMovementControl->gcontact_HealthLost,hdir,di->DamageInitiator(),m_PhysicMovementControl->ContactBone(),di->HitPos(),0.f,ALife::eHitTypeStrike);//s16(6 + 2*::Random.randI(0,2))
-			if (Level().CurrentControlEntity() == this)
+			if (IsWorkerOwned() || Level().CurrentControlEntity() == this)
 			{
+				auto* Source = di->DamageInitiator();
+				const u16 SourceId = Source ? Source->ID() : u16(-1);
+				const u16 Bone = Source ? character_physics_support()->movement()->ContactBone() : BI_NONE;
 				
 				SHit HDS = SHit(character_physics_support()->movement()->gcontact_HealthLost,
 //.								0.0f,
 								hdir,
-								di->DamageInitiator(),
-								character_physics_support()->movement()->ContactBone(),
+								Source,
+								Bone,
 								di->HitPos(),
 								0.f,
 								di->HitType(),
@@ -1600,8 +1621,8 @@ void CActor::g_Physics			(Fvector& _accel, float jump, float dt)
 
 				NET_Packet	l_P;
 				HDS.GenHeader(GE_HIT, ID());
-				HDS.whoID = di->DamageInitiator()->ID();
-				HDS.weaponID = di->DamageInitiator()->ID();
+				HDS.whoID = SourceId;
+				HDS.weaponID = SourceId;
 				HDS.Write_Packet(l_P);
 
 				u_EventSend	(l_P);
@@ -1784,6 +1805,12 @@ void CActor::UpdateCL()
 {
 	PROF_EVENT("CActor UpdateCL");
 
+	if (IsWorkerOwned())
+	{
+		UpdateWorkerActorFrame();
+		return;
+	}
+
 	if (cam_active == eacFirstEye && !psGameFlags.test(rsActorShadow))
 	{
 		PKinematics(Visual())->CalculateBones();
@@ -1794,30 +1821,7 @@ void CActor::UpdateCL()
 		CheckFlyhack();
 	}
 
-	IAntigas* antigas = nullptr;
-	if (CInventoryItem* helmet = inventory().ItemFromSlot((u16)HELMET_SLOT))
-	{
-		if (IAntigas* _antigas = smart_cast<IAntigas*>(helmet))
-		{
-			antigas = _antigas;
-		}
-	}
-
-	if (antigas == nullptr) 
-	{
-		if (CInventoryItem* outfit = inventory().ItemFromSlot((u16)OUTFIT_SLOT))
-		{
-			if (IAntigas* _antigas = smart_cast<IAntigas*>(outfit))
-			{
-				antigas = _antigas;
-			}
-		}
-	}
-
-	if (antigas != nullptr) 
-	{
-		antigas->OnUpdate(this, Position());
-	}
+	UpdateActorEquipmentProtection();
 
 	PIItem active_item = inventory().ActiveItem();
 	CHudItem* item = active_item != nullptr ? active_item->cast_hud_item() : nullptr;
@@ -2739,6 +2743,16 @@ void CActor::shedule_Update	(u32 DT)
 	PROF_EVENT("CActor shedule_Update");
 	setSVU							(OnServer());
 
+	if (IsWorkerOwned())
+	{
+		inherited::shedule_Update(DT);
+		if (!m_holder && getEnabled() && Ready())
+		{
+			UpdateActorPhysicsAndEquipment(DT);
+		}
+		return;
+	}
+
 	CActorAuraPostEffectsBalancer::update	();
 
 	if(m_holder || !getEnabled() || !Ready())
@@ -2855,8 +2869,7 @@ void CActor::shedule_Update	(u32 DT)
 //	UpdateSleep									();
 
 	//для свойст артефактов, находящихся на поясе
-	UpdateArtefactsOnBeltAndOutfit				();
-	m_pPhysics_support->in_shedule_Update		(DT);
+	UpdateActorPhysicsAndEquipment(DT);
 }
 
 #include "debug_renderer.h"
@@ -3243,11 +3256,12 @@ void CActor::OnItemTakeFromGround(CInventoryItem* inventory_item)
 {
 	if (CArtefact* art = inventory_item->cast_artefact())
 	{
+		const auto& ActorPosition = IsWorkerOwned() ? Position() : Actor()->Position();
 		static xr_vector<ISpatialShared> R;
 		R.clear();
 		R.reserve(64);
 
-		g_SpatialSpace->q_sphere(R, 0, ESPATIAL_TYPE::ANOMALY_ZONE, Actor()->Position(), 160);
+		g_SpatialSpace->q_sphere(R, 0, ESPATIAL_TYPE::ANOMALY_ZONE, ActorPosition, 160);
 
 		for (ISpatialShared& spatial : R)
 		{
@@ -3264,7 +3278,7 @@ void CActor::OnItemTakeFromGround(CInventoryItem* inventory_item)
 
 			if (CAnomalyZone* p_az = p_go->cast_anomaly_zone())
             {
-			    p_az->OnActorTakeArtefact(160.f, art, Actor()->Position());
+			    p_az->OnActorTakeArtefact(160.f, art, ActorPosition);
 			}
 		}
 	}
@@ -3409,7 +3423,7 @@ void CActor::MoveArtefactBelt(const CArtefact* artefact, bool on_belt)
 		VERIFY(it != m_ArtefactsOnBelt.end());
 		m_ArtefactsOnBelt.erase(it);
 	}	
-	if (CurrentGameUI()->UIMainIngameWnd->m_artefactPanel && Level().CurrentViewEntity() && Level().CurrentViewEntity() == this)
+	if (Level().CurrentViewEntity() == this && CurrentGameUI()->UIMainIngameWnd->m_artefactPanel)
 		CurrentGameUI()->UIMainIngameWnd->m_artefactPanel->InitIcons(m_ArtefactsOnBelt);
 }
 
@@ -3417,21 +3431,20 @@ void CActor::MoveArtefactBelt(const CArtefact* artefact, bool on_belt)
 
 void CActor::UpdateArtefactsOnBeltAndOutfit()
 {
-	static float update_time = 0;
 	const static bool enableSleepiness = EngineExternal()[EEngineExternalGame::EnableSleepiness];
 	const bool IsLegacyBalance = EngineExternal().GetEffectiveBalanceMode() != EEngineExternalBalance::CallOfPripyat;
 
 	float f_update_time = 0;
 
-	if(update_time<ARTEFACTS_UPDATE_TIME)
+	if (EquipmentEffectTime < ARTEFACTS_UPDATE_TIME)
 	{
-		update_time += conditions().fdelta_time();
+		EquipmentEffectTime += conditions().fdelta_time();
 		return;
 	}
 	else
 	{
-		f_update_time	= update_time;
-		update_time		= 0.0f;
+		f_update_time = EquipmentEffectTime;
+		EquipmentEffectTime = 0.f;
 	}
 
 	for (const PIItem item : inventory().m_belt)

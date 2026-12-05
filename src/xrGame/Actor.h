@@ -29,6 +29,7 @@ using namespace ACTOR_DEFS;
 class CInfoPortion;
 struct GAME_NEWS_DATA;
 class CActorCondition;
+class CSE_ALifeCreatureActor;
 class CAI_Stalker;
 class CInventoryItem;
 class CCustomOutfit;
@@ -90,6 +91,14 @@ class CActor:
 	friend class CActorCondition;
 private:
 	typedef CEntityAlive	inherited;
+	bool WorkerOwned = false;
+	float EquipmentEffectTime = 0.f;
+	void BindLegacyActorView(CSE_ALifeCreatureActor& Record);
+	void UpdateActorEquipmentProtection();
+	void UpdateWorkerActorFrame();
+	void UpdateActorPhysicsAndEquipment(u32 Delta);
+	void ApplyMultiplayerHit(SHit& Hit);
+	void PlayActorDeathPresentation();
 	CameraFocus Focus;
 	CGameObject* FocusTarget = nullptr;
 	Fvector FocusPoint = {};
@@ -141,6 +150,8 @@ public:
 	void draw_electrical_fur();
 			void						UpdateLensFOV		(CWeapon* wpn, float value);
 	void CheckFlyhack();
+	void SetWorkerOwned() { WorkerOwned = true; }
+	[[nodiscard]] bool IsWorkerOwned() const { return WorkerOwned; }
 			void						UpdatePlayerView	( );
 
 	virtual void						OnEvent				( NET_Packet& P, u16 type		);

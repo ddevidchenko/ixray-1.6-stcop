@@ -14,6 +14,14 @@ struct WorkerObjectTraits
 
 inline constexpr WorkerObjectRole ResolveWorkerObjectRole(WorkerObjectTraits Traits)
 {
-	return Traits.Phantom || Traits.Player ? WorkerObjectRole::Ignored : WorkerObjectRole::Object;
+	if (Traits.Phantom)
+	{
+		return WorkerObjectRole::Ignored;
+	}
+	if (Traits.WorkerOwned)
+	{
+		return Traits.Actor ? WorkerObjectRole::Survivor : WorkerObjectRole::Ignored;
+	}
+	return Traits.Player || Traits.Actor ? WorkerObjectRole::Ignored : WorkerObjectRole::Object;
 }
 }

@@ -32,7 +32,7 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 				Msg("! Invalid standalone map registry record for id=%u", unsigned(Id));
 				return false;
 			}
-			if (!Entity->s_flags.is(M_SPAWN_OBJECT_PHANTOM) && !Entity->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
+			if (WorkerRole(*Entity) != WorkerObjectRole::Ignored)
 			{
 				Registry.push_back({Id, Entity->ID_Parent});
 			}
@@ -62,7 +62,7 @@ bool xrServer::ReconcileWorkerObjects(bool Unloading)
 		case WorkerObjectAction::Spawn:
 			if (auto* Entity = ID_to_entity(Change.Id))
 			{
-				Applied = Map.SpawnAuthoritativeObject(*Entity);
+				Applied = Map.SpawnAuthoritativeObject(*Entity, WorkerRole(*Entity) == WorkerObjectRole::Survivor);
 			}
 			break;
 		case WorkerObjectAction::Attach:

@@ -27,6 +27,7 @@ param(
     [switch] $NativeSnapshots,
     [switch] $NativeRestart,
     [switch] $NativeListener,
+    [switch] $NativeAdmission,
     [string] $WorkspaceRoot
 )
 
@@ -45,8 +46,9 @@ if (($NativeMaps.Count -and !$NativeTwoMap) -or ($NativeTwoMap -and (!$GameDataR
 }
 if ($NativeSnapshots -and !$NativeTwoMap) { throw '-NativeSnapshots requires the native two-map checkpoint.' }
 if ($NativeRestart -and (!$NativeTwoMap -or $NativeSnapshots)) { throw '-NativeRestart requires the native two-map checkpoint on its own.' }
-if ($NativeListener -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart)) {
-    throw '-NativeListener requires the native two-map checkpoint on its own.'
+$CoordinatorProbe = $NativeListener -or $NativeAdmission
+if ($CoordinatorProbe -and (!$NativeTwoMap -or $NativeSnapshots -or $NativeRestart -or ($NativeListener -and $NativeAdmission))) {
+    throw 'Select either -NativeListener or -NativeAdmission with the native two-map checkpoint.'
 }
 $NativeMaps = @($NativeMaps | ForEach-Object { $_.ToLowerInvariant() })
 $ImportMode = !$NativeTwoMap -and $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
@@ -277,11 +279,11 @@ try {
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
         . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
         . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-        $NativeOptions = if ($NativeSnapshots -or $NativeRestart -or $NativeListener) { @{ Snapshots = $true } } else { @{} }
+        $NativeOptions = if ($NativeSnapshots -or $NativeRestart -or $CoordinatorProbe) { @{ Snapshots = $true } } else { @{} }
         $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime @NativeOptions
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         $Targets = @('xrServerCLI')
-        if ($NativeListener) {
+        if ($CoordinatorProbe) {
             $Configure += '-DIXRAY_TESTS=ON'
             $Targets += @('CoopCoordinator', 'TestCoopCoordinator')
         }
@@ -289,10 +291,10 @@ try {
         $BuildArguments = @('--build', $Build, '--config', $Config.configuration, '--parallel', '--target') + $Targets
         $null = Invoke-CheckpointStep 'build-native-coop' $CMake $BuildArguments $Source $Config.buildTimeoutSeconds
         $Engine = Join-Path $Build "bin/$($Config.configuration)/xrServerCLI.exe"
-        if ($NativeListener) {
+        if ($CoordinatorProbe) {
             $Bin = Split-Path -Parent $Engine
             $Report.status = Invoke-CoopNativeListenerProbe (Join-Path $Bin 'TestCoopCoordinator.exe') (Join-Path $Bin 'CoopCoordinator.exe') `
-                $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds
+                $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds -Admission:$NativeAdmission
         }
         else {
             $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config

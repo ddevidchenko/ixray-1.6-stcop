@@ -132,6 +132,26 @@ Assert-Result ((Get-CoopListenerEvidence ($ListenerLog + "`nCOOP-003 coordinator
 Assert-Result ((Get-CoopListenerEvidence $ListenerLog ($ListenerWorkers.Replace('clients=0', 'clients=1')) $NativeMaps).status -ceq 'failed') 'Native workers must stay private.'
 Assert-Result ((Get-CoopListenerEvidence $ListenerLog ($ListenerWorkers + "`n- [SteamNetServer] created on port 31234") $NativeMaps).status -ceq 'failed') 'Opening a worker listener is a regression.'
 
+$AdmissionLog = $ListenerLog.Replace('COOP-003 coordinator phase=stopped', @'
+COOP-003 coordinator admission phase=verified first=1 second=2 replay=1 duplicate-rejected=1
+COOP-003 coordinator phase=stopped
+'@)
+$ActorLines = @'
+COOP-003 worker survivor restored: map=0 profile=1 life=1 lease=1 body=42 clients=0
+COOP-003 worker survivor restored: map=0 profile=2 life=1 lease=1 body=43 clients=0
+'@
+Assert-Result ((Get-CoopAdmissionEvidence $AdmissionLog ($ListenerWorkers + "`n" + $ActorLines) $NativeMaps).status -ceq 'ready') 'Two distinct profile grants match two native actor restores.'
+Assert-Result ((Get-CoopAdmissionEvidence 'COOP-003 coordinator admission phase=missing' '' $NativeMaps).status -ceq 'missing') 'The test-only build reports the absent join path.'
+foreach ($Invalid in @(
+    ($ActorLines + "`n" + ($ActorLines -split '\r?\n')[0]),
+    $ActorLines.Replace('body=43', 'body=42'),
+    $ActorLines.Replace('profile=2', 'profile=3'),
+    $ActorLines.Replace('map=0 profile=2', 'map=1 profile=2'),
+    $ActorLines.Replace('clients=0', 'clients=1')
+)) {
+    Assert-Result ((Get-CoopAdmissionEvidence $AdmissionLog ($ListenerWorkers + "`n" + $Invalid) $NativeMaps).status -ceq 'failed') 'Duplicate, mismatched and wrong-worker restores fail the checkpoint.'
+}
+
 $Bundle = Join-Path ([IO.Path]::GetTempPath()) ('coop-two-map-' + [guid]::NewGuid().ToString('N'))
 try {
     $null = [IO.Directory]::CreateDirectory((Join-Path $Bundle 'logs'))

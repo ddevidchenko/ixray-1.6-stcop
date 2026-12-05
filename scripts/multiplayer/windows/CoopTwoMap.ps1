@@ -228,23 +228,52 @@ function Get-CoopListenerEvidence {
     return $Evidence
 }
 
+function Get-CoopAdmissionEvidence {
+    param([string] $Log, [string] $WorkerLog, [string[]] $Maps)
+    if ($Log -cmatch '(?m)^COOP-003 coordinator admission phase=missing\r?$') {
+        return [ordered] @{ status = 'missing'; error = 'The first GNS join did not receive a worker-backed survivor grant.' }
+    }
+
+    $Evidence = Get-CoopListenerEvidence $Log $WorkerLog $Maps
+    if ($Evidence.status -cne 'ready') { return $Evidence }
+
+    $Proof = [regex]::Matches($Log, '(?m)^COOP-003 coordinator admission phase=verified first=([1-9]\d*) second=([1-9]\d*) replay=1 duplicate-rejected=1\r?$')
+    $RestoreLines = [regex]::Matches($WorkerLog, '(?m)^COOP-003 worker survivor restored:')
+    $Actors = [regex]::Matches($WorkerLog, '(?m)^COOP-003 worker survivor restored: map=0 profile=([1-9]\d*) life=1 lease=1 body=(\d+) clients=0\r?$')
+    if ($Proof.Count -ne 1 -or $RestoreLines.Count -ne 2 -or $Actors.Count -ne 2 -or
+        $Proof[0].Index -le $Log.IndexOf('COOP-003 coordinator GNS peers connected=2') -or
+        $Proof[0].Index -ge $Log.IndexOf('COOP-003 coordinator phase=stopped') -or
+        $Proof[0].Groups[1].Value -ceq $Proof[0].Groups[2].Value -or
+        $Actors[0].Groups[2].Value -ceq $Actors[1].Groups[2].Value -or
+        $Actors[0].Groups[1].Value -cne $Proof[0].Groups[1].Value -or
+        $Actors[1].Groups[1].Value -cne $Proof[0].Groups[2].Value) {
+        $Evidence.status = 'failed'
+        $Evidence.error = 'Expected one native actor restore per admitted profile and proof of replay and duplicate-claim handling.'
+        return $Evidence
+    }
+    $Evidence.actors = @($Actors | ForEach-Object { @{ profile = $_.Groups[1].Value; body = $_.Groups[2].Value } })
+    return $Evidence
+}
+
 function Invoke-CoopNativeListenerProbe {
-    param([string] $Probe, [string] $Coordinator, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout)
-    $Report.nativeTwoMap.stage = 'native coordinator listener'
+    param([string] $Probe, [string] $Coordinator, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout, [switch] $Admission)
+    $Check = if ($Admission) { 'admission' } else { 'listener' }
+    $Mode = if ($Admission) { '--native-admission' } else { '--native' }
+    $Report.nativeTwoMap.stage = "native coordinator $Check"
     $ProcessError = $null
-    try { $null = Invoke-CheckpointStep 'coop-listener' $Probe (@('--native', $Coordinator, $Engine) + $Maps) $Runtime $Timeout }
+    try { $null = Invoke-CheckpointStep "coop-$Check" $Probe (@($Mode, $Coordinator, $Engine) + $Maps) $Runtime $Timeout }
     catch { $ProcessError = $_.Exception.Message }
     Copy-CoopNativeWorkerLogs $Runtime
-    $Path = Join-Path $Bundle 'logs/coop-listener.stdout.log'
+    $Path = Join-Path $Bundle "logs/coop-$Check.stdout.log"
     $Log = if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' }
     $WorkerLog = @(Get-ChildItem -LiteralPath (Join-Path $Bundle 'logs') -File -Filter 'coop-native-coordinator-*' |
         ForEach-Object { [IO.File]::ReadAllText($_.FullName) }) -join "`n"
-    $Evidence = Get-CoopListenerEvidence $Log $WorkerLog $Maps
+    $Evidence = if ($Admission) { Get-CoopAdmissionEvidence $Log $WorkerLog $Maps } else { Get-CoopListenerEvidence $Log $WorkerLog $Maps }
     $Report.nativeTwoMap.evidence = $Evidence
     if ($ProcessError) { $Evidence.processError = $ProcessError }
-    if ($ProcessError -or $Evidence.status -cne 'ready') { throw 'Native coordinator listener validation failed. See nativeTwoMap.evidence and the worker logs.' }
-    $Report.nativeTwoMap.stage = 'native coordinator listener complete'
-    return 'coop_coordinator_listener_passed'
+    if ($ProcessError -or $Evidence.status -cne 'ready') { throw "Native coordinator $Check validation failed. See nativeTwoMap.evidence and the worker logs." }
+    $Report.nativeTwoMap.stage = "native coordinator $Check complete"
+    return "coop_coordinator_${Check}_passed"
 }
 
 function Get-CoopRestartEvidence {

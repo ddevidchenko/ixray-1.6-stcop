@@ -1,4 +1,8 @@
 #include "CoopLanListener.h"
+#include "CoopLanAdmission.h"
+#include "CoopWorkerEndpoint.h"
+#include "GnsReliableSend.h"
+#include "../portable/Platform/CoopWorkerStdio.h"
 #include "CoopWorkerProcess.h"
 
 #include <SDL3/SDL_init.h>
@@ -114,7 +118,131 @@ bool CheckListener(const char* Executable)
 	return Passed;
 }
 
-bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime)
+bool SendHello(const Client& Peer, LanJoinKey Key, u32 Sequence)
+{
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Size = Wire::EncodeClientHello({Sequence, {}, {}, LanAdmissionRules, "Co-op guest", Key}, Bytes);
+	const auto View = Peer.Get();
+	return Size && SubmitGnsReliableFrame(*View.Sockets, View.Connection, xr_span(Bytes).first(*Size)) == ReliableSendAttempt::Accepted;
+}
+
+template <class Decode, class Result = typename std::invoke_result_t<Decode, xr_span<const u8>>::value_type>
+std::optional<Result> WaitForAdmissionReply(const Client& Peer, u32 Sequence, u32 Timeout, Decode Read)
+{
+	const auto View = Peer.Get();
+	std::optional<Result> Answer;
+	(void)Until(Timeout, [&] {
+		SteamNetworkingMessage_t* Raw = nullptr;
+		if (View.Sockets->ReceiveMessagesOnConnection(View.Connection, &Raw, 1) != 1)
+		{
+			return false;
+		}
+		const auto Release = [](SteamNetworkingMessage_t* Packet) { Packet->Release(); };
+		const std::unique_ptr<SteamNetworkingMessage_t, decltype(Release)> Packet(Raw, Release);
+		const auto Decoded = Read(xr_span(static_cast<const u8*>(Packet->m_pData), static_cast<std::size_t>(Packet->m_cbSize)));
+		if (!Decoded || Decoded->MessageSequence != Sequence)
+		{
+			return false;
+		}
+		Answer = *Decoded;
+		return true;
+	});
+	return Answer;
+}
+
+bool CheckAdmissionPeers(const Client& A, const Client& B, u32 FirstGrantTimeout)
+{
+	constexpr LanJoinKey KeyA{12, 4}, KeyB{78, 3};
+	if (!SendHello(A, KeyA, 1) || !SendHello(A, KeyA, 1))
+	{
+		return false;
+	}
+	const auto First = WaitForAdmissionReply(A, 1, FirstGrantTimeout, DecodeLanGrant);
+	if (!Expect("the first real GNS join gets a life and a lease after worker activation", First.has_value()))
+	{
+		std::puts("COOP-003 coordinator admission phase=missing");
+		return false;
+	}
+	if (!SendHello(A, KeyA, 2) || !SendHello(B, KeyA, 3))
+	{
+		return false;
+	}
+	const auto Replay = WaitForAdmissionReply(A, 2, 3000, DecodeLanGrant);
+	auto Expected = *First;
+	Expected.MessageSequence = 2;
+	const auto Refused = WaitForAdmissionReply(B, 3, 3000, Wire::DecodeAdmissionReject);
+	if (!Expect("replay returns the original binding and a second connection cannot claim it",
+		Replay == Expected && Refused && Refused->Reason == Wire::AdmissionRejectReason::CredentialsRejected) ||
+		!SendHello(B, KeyB, 4))
+	{
+		return false;
+	}
+	const auto Second = WaitForAdmissionReply(B, 4, 5000, DecodeLanGrant);
+	if (!Expect("a distinct profile gets its own life on the same worker",
+		Second && First->Survivor.World == Second->Survivor.World && First->Survivor.Life == 1 && Second->Survivor.Life == 1 &&
+		First->Survivor.Profile != Second->Survivor.Profile && First->ConnectionEpoch != Second->ConnectionEpoch &&
+		First->Lease == MapLease{{0, 1}, 1} && First->Lease == Second->Lease))
+	{
+		return false;
+	}
+	std::printf("COOP-003 coordinator admission phase=verified first=%llu second=%llu replay=1 duplicate-rejected=1\n",
+		static_cast<unsigned long long>(First->Survivor.Profile), static_cast<unsigned long long>(Second->Survivor.Profile));
+	return true;
+}
+
+class FixtureActors final : public IWorkerSurvivors
+{
+public:
+	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
+	{
+		if (Payload.empty() || RestoreCount == Survivors.size() ||
+			std::ranges::find(Survivors, Command.Subject) != Survivors.end())
+		{
+			return false;
+		}
+		Survivors[RestoreCount++] = Command.Subject;
+		return true;
+	}
+
+	std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand&) noexcept override
+	{
+		return {};
+	}
+
+	std::size_t RestoreCount = 0;
+
+private:
+	xr_array<TransferSubject, 2> Survivors{};
+};
+
+int CheckFixtureWorker(MapWorker Worker)
+{
+	if (!CoopWorkerStdio::UseBinaryStreams())
+	{
+		return 1;
+	}
+	FixtureActors Actors;
+	WorkerEndpoint Endpoint(Worker);
+	for (;;)
+	{
+		const auto Status = Endpoint.Poll(1, [](xr_span<u8> Bytes) {
+			const auto Count = std::fread(Bytes.data(), 1, Bytes.size(), stdin);
+			return PipeRead{Count ? PipeStatus::Data : (std::feof(stdin) ? PipeStatus::Closed : PipeStatus::Error), Count};
+		}, [](const Frame& Reply, xr_span<const u8>) {
+			return std::fwrite(Reply.data(), 1, Reply.size(), stdout) == Reply.size() && std::fflush(stdout) == 0;
+		}, Actors);
+		if (Status == WorkerPoll::Failed)
+		{
+			return 1;
+		}
+		if (Status == WorkerPoll::Closed)
+		{
+			return Actors.RestoreCount == (Worker.Map == 0 ? 2 : 0) ? 0 : 1;
+		}
+	}
+}
+
+bool CheckExternal(const char* Coordinator, const char* Worker, const char* SourceMap, const char* TargetMap, const char* RunTime, u32 FirstGrantTimeout = 0)
 {
 	const char* Args[]{Coordinator, "--listen", "127.0.0.1", "0", "--run-for-ms", RunTime, Worker, SourceMap, TargetMap, nullptr};
 	const auto Release = [](SDL_Process* Process) {
@@ -185,10 +313,14 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 		return false;
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
+	if (FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
+	{
+		return false;
+	}
 	A.Close();
 	B.Close();
 	int Exit = 0;
-	const bool Stopped = Until(80000, [&] {
+	const bool Stopped = Until(140000, [&] {
 		Read();
 		return SDL_WaitProcess(Process.get(), false, &Exit);
 	});
@@ -207,13 +339,20 @@ int main(int Count, char** Args)
 	}
 	if (Count > 1 && std::strcmp(Args[1], "-coop_worker_ipc") == 0)
 	{
-		if (Count != 9 || std::strcmp(Args[3], "1") != 0 || std::strcmp(Args[5], "-overlaypath") != 0 ||
-			(std::strcmp(Args[8], "server(fixture_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") != 0 &&
-			std::strcmp(Args[8], "server(fixture_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") != 0))
+		if (Count != 9 || std::strcmp(Args[3], "1") != 0 || std::strcmp(Args[5], "-overlaypath") != 0)
 		{
 			return 1;
 		}
-		return std::getchar() == EOF ? 0 : 1;
+		const xr_string_view Map = Args[8];
+		const xr_string_view Index = Args[2];
+		if ((Index == "0" && Map == "server(admission_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") ||
+			(Index == "1" && Map == "server(admission_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)"))
+		{
+			return CheckFixtureWorker({Index == "0" ? 0u : 1u, 1});
+		}
+		return ((Index == "0" && Map == "server(fixture_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)") ||
+			(Index == "1" && Map == "server(fixture_target/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")) &&
+			std::getchar() == EOF ? 0 : 1;
 	}
 	if (!SDL_Init(0))
 	{
@@ -223,6 +362,14 @@ int main(int Count, char** Args)
 	if (Count == 6 && std::strcmp(Args[1], "--native") == 0)
 	{
 		return CheckExternal(Args[2], Args[3], Args[4], Args[5], "60000") ? 0 : 1;
+	}
+	if (Count == 6 && std::strcmp(Args[1], "--native-admission") == 0)
+	{
+		return CheckExternal(Args[2], Args[3], Args[4], Args[5], "120000", 90000) ? 0 : 1;
+	}
+	if (Count == 3 && std::strcmp(Args[1], "--fixture-admission") == 0)
+	{
+		return CheckExternal(Args[2], Args[0], "admission_source", "admission_target", "5000", 3000) ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-coordinator") == 0)
 	{

@@ -16,6 +16,7 @@ add_executable(TestMultiplayerUnit
     MapSyncWaitTests.cpp
     CoopMapTransferTests.cpp
     CoopTransferJournalTests.cpp
+    CoopLanAdmissionTests.cpp
     AuthoritativeMapTests.cpp
     LiveObjectLifecycleTests.cpp
     WorkerObjectPlanTests.cpp
@@ -88,6 +89,8 @@ add_test(NAME Multiplayer.Sequence COMMAND TestMultiplayerUnit)
 add_test(NAME Multiplayer.MapSyncDeadline COMMAND TestMultiplayerUnit --map-sync)
 add_test(NAME Multiplayer.CoopMapWorker COMMAND TestMultiplayerUnit --coop-map-worker)
 add_test(NAME Multiplayer.CoopMapTransfer COMMAND TestMultiplayerUnit --coop-map-transfer)
+add_test(NAME Multiplayer.CoopLanAdmission COMMAND TestMultiplayerUnit --coop-lan-admission)
+set_tests_properties(Multiplayer.CoopLanAdmission PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.CoopTransferJournal COMMAND TestMultiplayerUnit --coop-transfer-journal)
 set_tests_properties(Multiplayer.CoopTransferJournal PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.CoopWorkerIpc COMMAND TestMultiplayerUnit --coop-worker-ipc)

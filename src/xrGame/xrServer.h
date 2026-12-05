@@ -10,7 +10,7 @@
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerObjectRole.h"
-#include "Multiplayer/WorkerSurvivorSnapshot.h"
+#include "../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.h"
 #include "../xrNetServer/Multiplayer/CoopWorkerEndpoint.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"

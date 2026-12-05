@@ -202,6 +202,15 @@ try {
     $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
     Assert-Result ($Result -ceq 'coop_coordinator_listener_passed' -and $Report.nativeTwoMap.evidence.port -eq 32123) 'The runner collects separate worker logs and verifies the single coordinator port.'
 
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-admission' -and $Program -ceq 'TestCoopCoordinator.exe' -and $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            ($Steps -join '|') -ceq '--native-admission|isolated binary/CoopCoordinator.exe|isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'The admission checkpoint selects the duplicate-join scenario with the staged native worker.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-admission.stdout.log') -Value $AdmissionLog
+        Add-Content -LiteralPath (Join-Path $Bundle 'coop-native-coordinator-mp_coop_source/logs/worker.log') -Value $ActorLines
+    }
+    $Result = Invoke-CoopNativeListenerProbe 'TestCoopCoordinator.exe' 'isolated binary/CoopCoordinator.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420 -Admission
+    Assert-Result ($Result -ceq 'coop_coordinator_admission_passed' -and $Report.nativeTwoMap.evidence.actors.Count -eq 2) 'The runner records the two verified native survivor bodies.'
+
     $Stages = [Collections.Generic.List[string]]::new()
     function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
         $Stages.Add($Steps[1])

@@ -112,7 +112,7 @@ static bool CheckHeaderRejection()
 	}
 	for (u16 Tag = 0; Tag <= 0xff; ++Tag)
 	{
-		if (Tag >= 1 && Tag <= 0x0d)
+		if (Tag >= static_cast<u8>(MessageType::ClientHello) && Tag <= static_cast<u8>(MessageType::CoopAdmissionGrant))
 		{
 			continue;
 		}

@@ -27,6 +27,7 @@ enum class MessageType : u8
 	SnapshotBatch = 0x0b,
 	CombatantBarrierChunk = 0x0c,
 	PlayerInput = 0x0d,
+	CoopAdmissionGrant = 0x0e,
 };
 
 enum class EnvelopeError

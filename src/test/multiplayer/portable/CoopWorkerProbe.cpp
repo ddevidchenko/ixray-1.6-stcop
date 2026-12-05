@@ -4,7 +4,7 @@
 #include "CoopWorkerEndpoint.h"
 #include "Platform/CoopWorkerStdio.h"
 #include "WireEndian.h"
-#include "../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.h"
+#include "WorkerSurvivorSnapshot.h"
 #include "../../../utils/ArenaNavPack/CFormReader.h"
 #include "../../../utils/ArenaNavPack/WalkGrid.h"
 

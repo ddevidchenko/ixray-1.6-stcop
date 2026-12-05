@@ -26,7 +26,7 @@ static bool CheckClassification()
 		OutgoingTraffic Traffic;
 	};
 	constexpr Case Cases[] = {
-		{ClientHello, Control}, {ServerWelcome, Control}, {AdmissionReject, Control},
+		{ClientHello, Control}, {ServerWelcome, Control}, {AdmissionReject, Control}, {CoopAdmissionGrant, Control},
 		{ClientMapLoaded, Control}, {ReadyAcknowledgement, Control},
 		{BaselineBegin, Control}, {BaselineChunk, Bulk}, {BaselineEnd, Control},
 		{ServerJoinBarrier, Control}, {CatchUpStateEvent, Control},

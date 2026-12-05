@@ -1,6 +1,7 @@
 add_library(CoopCoordinatorRuntime STATIC
     CoopLanListener.cpp CoopLanListener.h
     ../xrNetServer/Multiplayer/CoopWorkerProcess.cpp
+    ../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
 )
 target_include_directories(CoopCoordinatorRuntime PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../xrNetServer/Multiplayer")

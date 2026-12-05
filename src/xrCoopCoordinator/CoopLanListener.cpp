@@ -1,5 +1,6 @@
 #include "CoopLanListener.h"
 #include "GnsReceive.h"
+#include "GnsReliableSend.h"
 #include "LoopbackListener.h"
 
 #include <SDL3/SDL_timer.h>
@@ -59,38 +60,52 @@ void LanListener::Close() noexcept
 	Count = 0;
 }
 
-void LanListener::Apply(const TransportEvent& Event) noexcept
+ReliableSendAttempt LanListener::Send(TransportPeer Peer, xr_span<const u8> Packet) noexcept
+{
+	const auto View = Endpoint.Get();
+	if (!View.Sockets || std::ranges::find(Peers(), Peer) == Peers().end() ||
+		View.Sockets->GetConnectionUserData(Peer.Handle) != static_cast<s64>(Peer.Generation))
+	{
+		return ReliableSendAttempt::Failed;
+	}
+	return SubmitGnsReliableFrame(*View.Sockets, Peer.Handle, Packet);
+}
+
+void LanListener::Apply(const TransportEvent& Event, LanEventConsumer Consume, void* Context) noexcept
 {
 	auto Peers = xr_span(Connected).first(Count);
 	const auto Peer = std::ranges::find(Peers, Event.Peer);
-	switch (Event.Kind)
+	if (Event.Kind == TransportEventKind::Connected)
 	{
-	case TransportEventKind::Connected:
+		if (Peer != Peers.end())
+		{
+			return;
+		}
+		if (Count == Connected.size())
+		{
+			Endpoint.Get().Sockets->CloseConnection(Event.Peer.Handle, 0, nullptr, false);
+			return;
+		}
+		Connected[Count++] = Event.Peer;
+	}
+	else
+	{
 		if (Peer == Peers.end())
 		{
-			if (Count == Connected.size())
-			{
-				Endpoint.Get().Sockets->CloseConnection(Event.Peer.Handle, 0, nullptr, false);
-			}
-			else
-			{
-				Connected[Count++] = Event.Peer;
-			}
+			return;
 		}
-		break;
-	case TransportEventKind::Disconnected:
-		if (Peer != Peers.end())
+		if (Event.Kind == TransportEventKind::Disconnected)
 		{
 			*Peer = Connected[--Count];
 		}
-		break;
-	case TransportEventKind::Packet:
-		// Gameplay admission and packet dispatch belong to the next integration step.
-		break;
+	}
+	if (Consume)
+	{
+		Consume(Context, Event);
 	}
 }
 
-bool LanListener::Poll() noexcept
+bool LanListener::Poll(LanEventConsumer Consume, void* Context) noexcept
 {
 	const auto View = Endpoint.Get();
 	if (!View.Sockets)
@@ -99,8 +114,10 @@ bool LanListener::Poll() noexcept
 	}
 	const GnsCallbackPump<Inbox>::ServerRoute Route{View, Ingress};
 	const auto Result = Callbacks.Poll(&Route, nullptr);
-	const auto Drain = [this] {
-		return Ingress.Drain(Events.size(), [this](const TransportEvent& Event) noexcept { Apply(Event); }).has_value();
+	const auto Drain = [&] {
+		return Ingress.Drain(Events.size(), [&](const TransportEvent& Event) noexcept {
+			Apply(Event, Consume, Context);
+		}).has_value();
 	};
 	if (!Result || Result->Server != GnsEndpointEventStatus::Ok || !Drain())
 	{

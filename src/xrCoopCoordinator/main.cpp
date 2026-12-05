@@ -1,7 +1,9 @@
 #include "CoopLanListener.h"
+#include "CoopLanAdmission.h"
 #include "CoopNativeWorkerLaunch.h"
 #include "CoopWorkerProcess.h"
 #include "LoopbackListener.h"
+#include "WorkerSurvivorSnapshot.h"
 
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_main.h>
@@ -91,8 +93,11 @@ public:
 			return 1;
 		}
 		int Result = 1;
-		if (StartWorkers(Settings))
+		auto Snapshot = EncodeSurvivorSnapshot({});
+		if (Snapshot && StartWorkers(Settings))
 		{
+			const WorldIdentity World{std::max<u64>(1, SDL_GetPerformanceCounter()), 1};
+			Admissions.emplace(World, Workers.front()->Identity(), std::move(*Snapshot));
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
@@ -144,12 +149,73 @@ private:
 		return true;
 	}
 
+	static void Dispatch(void* Context, const TransportEvent& Event) noexcept
+	{
+		auto& Host = *static_cast<Coordinator*>(Context);
+		if (Event.Kind == TransportEventKind::Disconnected)
+		{
+			Host.Admissions->Disconnect(Event.Peer);
+		}
+		else if (Event.Kind == TransportEventKind::Packet)
+		{
+			Host.Reply(Host.Admissions->Receive(Event.Peer, Event.GetPayload()));
+		}
+	}
+
+	void Reply(const std::optional<LanReply>& Response) noexcept
+	{
+		if (!Response)
+		{
+			return;
+		}
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		std::size_t Length = 0;
+		if (const auto* Grant = std::get_if<LanGrant>(&Response->Message))
+		{
+			Length = EncodeLanGrant(*Grant, Bytes).value_or(0);
+		}
+		else
+		{
+			Length = Wire::EncodeAdmissionReject(std::get<Wire::AdmissionReject>(Response->Message), Bytes).value_or(0);
+		}
+		if (Length)
+		{
+			// A peer can retry under backpressure. Its reservation and acknowledged life remain idempotent.
+			(void)Listener.Send(Response->Peer, xr_span(Bytes).first(Length));
+		}
+	}
+
+	bool PumpAdmissions(WorkerProcess& Worker)
+	{
+		if (Admissions->AwaitingWorker())
+		{
+			const auto Exchange = Worker.PollExchange();
+			if (Exchange.Status == WorkerExchangeStatus::Pending)
+			{
+				return true;
+			}
+			if (!Exchange.Result)
+			{
+				return false;
+			}
+			const auto Response = Admissions->CompleteActivation(Worker.Identity(), *Exchange.Result);
+			if (!Response)
+			{
+				return false;
+			}
+			Reply(*Response);
+		}
+		const auto Command = Admissions->BeginActivation();
+		constexpr u32 ActivationTimeoutMs = 90000;
+		return !Command || Worker.BeginExchange(*Command, ActivationTimeoutMs, Admissions->ActivationSnapshot());
+	}
+
 	int Pump(u32 RunTimeMs)
 	{
 		const auto Started = SDL_GetTicks();
 		while (!g_StopRequested && (!RunTimeMs || SDL_GetTicks() - Started < RunTimeMs))
 		{
-			if (!Listener.Poll())
+			if (!Listener.Poll(Dispatch, this))
 			{
 				std::puts("COOP-003 coordinator phase=listener-failed");
 				return 1;
@@ -162,6 +228,11 @@ private:
 					return 1;
 				}
 			}
+			if (!PumpAdmissions(*Workers.front()))
+			{
+				std::puts("COOP-003 coordinator phase=activation-failed");
+				return 1;
+			}
 			SDL_Delay(1);
 		}
 		return 0;
@@ -170,6 +241,7 @@ private:
 	std::vector<std::unique_ptr<WorkerProcess>> Workers;
 	LanRuntime Runtime;
 	LanListener Listener{Runtime};
+	std::optional<LanAdmissions> Admissions;
 };
 }
 

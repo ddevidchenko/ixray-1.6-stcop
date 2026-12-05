@@ -20,6 +20,11 @@
                 "step": "coop-map-transfer"
             },
             {
+                "name": "Multiplayer.CoopLanAdmission",
+                "successMessage": "Co-op LAN admission checks passed",
+                "step": "coop-lan-admission"
+            },
+            {
                 "name": "Multiplayer.CoopTransferJournal",
                 "successMessage": "Co-op transfer journal checks passed",
                 "step": "coop-transfer-journal"

@@ -1,4 +1,4 @@
-#include "../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.h"
+#include "WorkerSurvivorSnapshot.h"
 
 #include <algorithm>
 #include <array>

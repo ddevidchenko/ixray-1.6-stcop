@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GnsCallbackPump.h"
+#include "ReliableSendQueue.h"
 #include "GnsRuntime.h"
 
 namespace Multiplayer::Coop
@@ -12,6 +13,7 @@ struct CoordinatorLaneGuard
 	explicit CoordinatorLaneGuard(CoordinatorLane*) noexcept {}
 };
 
+using LanEventConsumer = void (*)(void*, const TransportEvent&) noexcept;
 using LanRuntime = GnsRuntime<CoordinatorLane, CoordinatorLaneGuard>;
 
 class LanListener
@@ -22,14 +24,15 @@ public:
 	LanListener& operator=(const LanListener&) = delete;
 
 	[[nodiscard]] bool Open(const SteamNetworkingIPAddr& Address) noexcept;
-	[[nodiscard]] bool Poll() noexcept;
+	[[nodiscard]] bool Poll(LanEventConsumer Consume = nullptr, void* Context = nullptr) noexcept;
+	[[nodiscard]] ReliableSendAttempt Send(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Close() noexcept;
 	[[nodiscard]] std::optional<SteamNetworkingIPAddr> Address() const noexcept;
 	[[nodiscard]] xr_span<const TransportPeer> Peers() const noexcept { return xr_span(Connected).first(Count); }
 
 private:
 	using Inbox = TransportInbox<CoordinatorLane, CoordinatorLaneGuard>;
-	void Apply(const TransportEvent& Event) noexcept;
+	void Apply(const TransportEvent& Event, LanEventConsumer Consume, void* Context) noexcept;
 
 	LanRuntime& Runtime;
 	GnsEndpoint<LanRuntime::Lease> Endpoint;

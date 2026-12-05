@@ -1,5 +1,5 @@
 #include "WorkerSurvivorSnapshot.h"
-#include "../../xrNetServer/Multiplayer/WireEndian.h"
+#include "WireEndian.h"
 
 #include <algorithm>
 #include <array>

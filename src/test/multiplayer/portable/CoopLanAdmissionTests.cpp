@@ -74,7 +74,9 @@ bool CheckBinding()
 	++Wrong.Lease.Generation;
 	Ok &= Expect("a stale lease or another worker cannot grant the reserved life",
 		!Admissions.CompleteActivation({Source.Map, Source.Incarnation + 1}, {{*Command, true, 0}, {}}) &&
-		!Admissions.CompleteActivation(Source, {{Wrong, true, 0}, {}}) && !Admissions.BeginActivation());
+		!Admissions.CompleteActivation(Source, {{Wrong, true, 0}, {}}) &&
+		!Admissions.CompleteActivation(Source, {{*Command, false, 0}, {}}) &&
+		!Admissions.CompleteActivation(Source, {{*Command, true, 0}, {42}}) && !Admissions.BeginActivation());
 
 	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}});
 	Ok &= Expect("the acknowledgement grants the intended life on the original connection",
@@ -127,6 +129,29 @@ bool CheckDisconnectAndCapacity()
 	Admissions.Disconnect({102, 102});
 	Ok &= Expect("a disconnected request that never reached the pipe releases its reservation",
 		!Join(Admissions, Overflow, {99}));
+	const auto Next = Admissions.BeginActivation();
+	Ok &= Expect("reusing a released slot cannot put the newest profile ahead of other queued peers",
+		Next && Next->Subject.Profile == 3);
+	return Ok;
+}
+
+bool CheckReconnectDuringActivation()
+{
+	LanAdmissions Admissions(World, Source, Snapshot);
+	(void)Join(Admissions, A, {1});
+	const auto Command = Admissions.BeginActivation();
+	if (!Command)
+	{
+		return false;
+	}
+	Admissions.Disconnect(A);
+	bool Ok = Expect("a returning peer can attach to the same in-flight activation",
+		!Join(Admissions, ReusedA, {1}, 9) && !Admissions.BeginActivation());
+	Admissions.Disconnect(A);
+	const auto Confirmed = Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}});
+	Ok &= Expect("a delayed worker receipt grants only the current connection generation",
+		Confirmed && Granted(*Confirmed, ReusedA, {Command->Subject, Lease, 13, 9}) &&
+		!Admissions.CompleteActivation(Source, {{*Command, true, 0}, {}}) && !Admissions.BeginActivation());
 	return Ok;
 }
 
@@ -151,6 +176,12 @@ bool Run()
 {
 	const bool Binding = CheckBinding();
 	const bool Disconnect = CheckDisconnectAndCapacity();
-	return CheckGrantCodec() && Binding && Disconnect;
+	const bool Reconnect = CheckReconnectDuringActivation();
+	if (!CheckGrantCodec() || !Binding || !Disconnect || !Reconnect)
+	{
+		return false;
+	}
+	std::puts("Co-op LAN admission checks passed");
+	return true;
 }
 }

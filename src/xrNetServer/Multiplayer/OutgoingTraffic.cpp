@@ -9,6 +9,7 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 		case Wire::MessageType::ClientHello:
 		case Wire::MessageType::ServerWelcome:
 		case Wire::MessageType::AdmissionReject:
+		case Wire::MessageType::CoopAdmissionGrant:
 		case Wire::MessageType::ClientMapLoaded:
 		case Wire::MessageType::ReadyAcknowledgement:
 		case Wire::MessageType::BaselineBegin:

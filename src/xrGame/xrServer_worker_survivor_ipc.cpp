@@ -98,6 +98,9 @@ bool xrServer::WorkerSurvivors::Restore(const Multiplayer::Coop::WorkerCommand& 
 
 	Residents.push_back({Command.Subject, Command.Lease, *Life});
 	RemoveFailedActor.release();
+	Msg("COOP-003 worker survivor restored: map=%u profile=%llu life=%u lease=%llu body=%u clients=%u",
+		Command.Lease.Worker.Map, static_cast<unsigned long long>(Command.Subject.Profile), Command.Subject.Life,
+		static_cast<unsigned long long>(Command.Lease.Generation), static_cast<unsigned>(Id), Server.GetClientsCount());
 	return true;
 }
 

@@ -2,6 +2,7 @@
 #include "CoopLanAdmission.h"
 #include "CoopWorkerEndpoint.h"
 #include "GnsReliableSend.h"
+#include "WorkerSurvivorSnapshot.h"
 #include "../portable/Platform/CoopWorkerStdio.h"
 #include "CoopWorkerProcess.h"
 
@@ -195,7 +196,8 @@ class FixtureActors final : public IWorkerSurvivors
 public:
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
 	{
-		if (Payload.empty() || RestoreCount == Survivors.size() ||
+		const auto Snapshot = DecodeSurvivorSnapshot(Payload);
+		if (!Snapshot || *Snapshot != SurvivorSnapshot{} || RestoreCount == Survivors.size() ||
 			std::ranges::find(Survivors, Command.Subject) != Survivors.end())
 		{
 			return false;

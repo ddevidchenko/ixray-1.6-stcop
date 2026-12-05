@@ -39,6 +39,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::SnapshotBatch:
 	case MessageType::CombatantBarrierChunk:
 	case MessageType::PlayerInput:
+	case MessageType::CoopAdmissionGrant:
 		return true;
 	}
 	return false;

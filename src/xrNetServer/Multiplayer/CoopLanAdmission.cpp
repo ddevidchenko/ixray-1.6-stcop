@@ -1,15 +1,62 @@
 #include "CoopLanAdmission.h"
+#include "BoundMessage.h"
+#include "WireEndian.h"
+
+#include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace Multiplayer::Coop
 {
-std::optional<std::size_t> EncodeLanGrant(const LanGrant&, xr_span<u8>) noexcept
+namespace
 {
-	return {};
+using Wire::Detail::ReadLittleEndian;
+using Wire::Detail::WriteLittleEndian;
+
+constexpr std::size_t GrantPayloadSize = 32;
+constexpr u64 InitialSnapshotReference = 1;
+
+bool ValidGrant(const LanGrant& Grant) noexcept
+{
+	return Grant.Survivor.IsBound() && Grant.ConnectionEpoch && Grant.Lease.Worker.Incarnation && Grant.Lease.Generation;
+}
 }
 
-std::optional<LanGrant> DecodeLanGrant(xr_span<const u8>) noexcept
+std::optional<std::size_t> EncodeLanGrant(const LanGrant& Grant, xr_span<u8> Output) noexcept
 {
-	return {};
+	if (!ValidGrant(Grant))
+	{
+		return {};
+	}
+	xr_array<u8, GrantPayloadSize> Payload;
+	const auto Bytes = xr_span(Payload);
+	WriteLittleEndian(Bytes.subspan<0, 8>(), Grant.Survivor.Profile);
+	WriteLittleEndian(Bytes.subspan<8, 4>(), Grant.Survivor.Life);
+	WriteLittleEndian(Bytes.subspan<12, 4>(), Grant.Lease.Worker.Map);
+	WriteLittleEndian(Bytes.subspan<16, 8>(), Grant.Lease.Worker.Incarnation);
+	WriteLittleEndian(Bytes.subspan<24, 8>(), Grant.Lease.Generation);
+	const auto& World = Grant.Survivor.World;
+	const auto Size = Wire::Detail::EncodeBoundMessage(Wire::MessageType::CoopAdmissionGrant,
+		{World.ServerSession, World.WorldEpoch, Grant.ConnectionEpoch}, Grant.MessageSequence, Payload, Output);
+	return Size ? std::optional(*Size) : std::nullopt;
+}
+
+std::optional<LanGrant> DecodeLanGrant(xr_span<const u8> Bytes) noexcept
+{
+	const auto Frame = Wire::Detail::DecodeBoundMessage(Bytes, Wire::MessageType::CoopAdmissionGrant, GrantPayloadSize, GrantPayloadSize);
+	if (!Frame)
+	{
+		return {};
+	}
+	const auto Payload = Frame->Payload;
+	const LanGrant Grant{
+		{{Frame->Identity.ServerSession, Frame->Identity.WorldEpoch},
+			ReadLittleEndian<u64>(Payload.subspan<0, 8>()), ReadLittleEndian<u32>(Payload.subspan<8, 4>())},
+		{{ReadLittleEndian<u32>(Payload.subspan<12, 4>()), ReadLittleEndian<u64>(Payload.subspan<16, 8>())},
+			ReadLittleEndian<u64>(Payload.subspan<24, 8>())},
+		Frame->Identity.ConnectionEpoch, Frame->MessageSequence
+	};
+	return ValidGrant(Grant) ? std::optional(Grant) : std::nullopt;
 }
 
 LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot)
@@ -17,28 +64,151 @@ LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::Sna
 {
 }
 
-std::optional<LanReply> LanAdmissions::Receive(TransportPeer, xr_span<const u8>)
+LanAdmissions::Resident::Resident(LanJoinKey Key, TransportPeer Peer, u32 Sequence, TransferSubject Survivor,
+	MapLease Lease, const Ipc::SnapshotPayload& InitialSnapshot)
+	: Key(Key), Peer(Peer), Sequence(Sequence), Transfer(Survivor, Lease, InitialSnapshotReference, InitialSnapshot)
 {
+}
+
+std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept
+{
+	const auto Hello = Wire::DecodeClientHello(Packet);
+	if (!Hello || !Peer.Handle || !Peer.Generation || Peer.Generation > std::numeric_limits<u32>::max())
+	{
+		return {};
+	}
+	const auto Reject = [&](Wire::AdmissionRejectReason Reason) {
+		return LanReply{Peer, Wire::AdmissionReject{Hello->MessageSequence, Reason}};
+	};
+	if (Hello->Rules != LanAdmissionRules)
+	{
+		return Reject(Wire::AdmissionRejectReason::IncompatibleRules);
+	}
+	LanJoinKey Key{};
+	if (Hello->Credentials.size() != Key.size() || std::ranges::equal(Hello->Credentials, Key))
+	{
+		return Reject(Wire::AdmissionRejectReason::CredentialsRejected);
+	}
+	std::ranges::copy(Hello->Credentials, Key.begin());
+
+	Resident* MatchingKey = nullptr;
+	std::optional<Resident>* Free = nullptr;
+	for (auto& Slot : Residents)
+	{
+		if (!Slot)
+		{
+			if (!Free)
+			{
+				Free = &Slot;
+			}
+			continue;
+		}
+		if (Slot->Peer == Peer && Slot->Key != Key)
+		{
+			return Reject(Wire::AdmissionRejectReason::InvalidState);
+		}
+		if (Slot->Key == Key)
+		{
+			MatchingKey = &*Slot;
+		}
+	}
+	if (MatchingKey)
+	{
+		if (MatchingKey->Peer.Handle && MatchingKey->Peer != Peer)
+		{
+			return Reject(Wire::AdmissionRejectReason::CredentialsRejected);
+		}
+		MatchingKey->Peer = Peer;
+		MatchingKey->Sequence = Hello->MessageSequence;
+		return Grant(*MatchingKey);
+	}
+	if (!Free || LastProfile == std::numeric_limits<u64>::max())
+	{
+		return Reject(Wire::AdmissionRejectReason::ServerFull);
+	}
+	try
+	{
+		Free->emplace(Key, Peer, Hello->MessageSequence, TransferSubject{World, LastProfile + 1, 1},
+			MapLease{InitialMap, 1}, InitialSnapshot);
+		++LastProfile;
+	}
+	catch (...)
+	{
+		return Reject(Wire::AdmissionRejectReason::ServerBusy);
+	}
 	return {};
 }
 
-void LanAdmissions::Disconnect(TransportPeer) noexcept
+void LanAdmissions::Disconnect(TransportPeer Peer) noexcept
 {
+	if (!Peer.Handle)
+	{
+		return;
+	}
+	for (auto& Slot : Residents)
+	{
+		if (Slot && Slot->Peer == Peer)
+		{
+			if (&*Slot != InFlight && Slot->Transfer.State().Phase() == TransferPhase::Activating)
+			{
+				Slot.reset(); // Nothing reached the worker, so there is no body to retain.
+			}
+			else
+			{
+				Slot->Peer = {};
+			}
+			return;
+		}
+	}
+}
+
+std::optional<LanReply> LanAdmissions::Grant(const Resident& Entry) const noexcept
+{
+	const auto& State = Entry.Transfer.State();
+	const auto Lease = State.RecoveryState();
+	if (!Entry.Peer.Handle || !Lease || !State.CanPublish(Lease->Subject, Lease->Owner))
+	{
+		return {};
+	}
+	return LanReply{Entry.Peer, LanGrant{Lease->Subject, Lease->Owner, static_cast<u32>(Entry.Peer.Generation), Entry.Sequence}};
 }
 
 std::optional<WorkerCommand> LanAdmissions::BeginActivation() noexcept
 {
-	return {};
+	if (InFlight)
+	{
+		return {};
+	}
+	std::optional<WorkerCommand> Next;
+	for (auto& Slot : Residents)
+	{
+		if (!Slot)
+		{
+			continue;
+		}
+		const auto Candidate = Slot->Transfer.State().NextCommand();
+		if (Candidate && Candidate->Operation == WorkerOperation::Activate &&
+			(!Next || Candidate->Subject.Profile < Next->Subject.Profile))
+		{
+			Next = Candidate;
+			InFlight = &*Slot;
+		}
+	}
+	return Next;
 }
 
 xr_span<const u8> LanAdmissions::ActivationSnapshot() const noexcept
 {
-	return {};
+	return InFlight ? InFlight->Transfer.Snapshot() : xr_span<const u8>{};
 }
 
 std::expected<std::optional<LanReply>, LanActivationError> LanAdmissions::CompleteActivation(
-	MapWorker, const Ipc::WorkerExchange&)
+	MapWorker Worker, const Ipc::WorkerExchange& Result)
 {
-	return std::unexpected(LanActivationError::UnexpectedWorkerReply);
+	if (!InFlight || Result.Reply.Command.Operation != WorkerOperation::Activate || !InFlight->Transfer.Accept(Worker, Result))
+	{
+		return std::unexpected(LanActivationError::UnexpectedWorkerReply);
+	}
+	return Grant(*std::exchange(InFlight, nullptr));
 }
 }

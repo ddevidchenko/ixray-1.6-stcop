@@ -23,7 +23,7 @@ add_executable(TestMultiplayerUnit
     WorkerLocalEventTests.cpp
     WorkerCombatTests.cpp
     WorkerSurvivorSnapshotTests.cpp
-    ../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.cpp
+    ../../../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
     CoopWorkerIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
@@ -203,7 +203,7 @@ if(IXRAY_COOP_WORKER_PROBE)
         FetchContent_MakeAvailable(SDL3)
     endif()
     add_executable(CoopWorkerProbe CoopWorkerProbe.cpp ../../../xrNetServer/Multiplayer/CoopWorkerProcess.cpp
-        ../../../xrGame/Multiplayer/WorkerSurvivorSnapshot.cpp)
+        ../../../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp)
     target_link_libraries(CoopWorkerProbe PRIVATE xrNetServerMultiplayer ArenaNavigationFormat SDL3::SDL3)
     target_compile_features(CoopWorkerProbe PRIVATE cxx_std_23)
     set_target_properties(CoopWorkerProbe PROPERTIES CXX_EXTENSIONS OFF)

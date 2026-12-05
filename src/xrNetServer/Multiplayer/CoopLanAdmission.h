@@ -42,9 +42,10 @@ public:
 	LanAdmissions(const LanAdmissions&) = delete;
 	LanAdmissions& operator=(const LanAdmissions&) = delete;
 
-	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet);
+	[[nodiscard]] std::optional<LanReply> Receive(TransportPeer Peer, xr_span<const u8> Packet) noexcept;
 	void Disconnect(TransportPeer Peer) noexcept;
 	[[nodiscard]] std::optional<WorkerCommand> BeginActivation() noexcept;
+	[[nodiscard]] bool AwaitingWorker() const noexcept { return InFlight != nullptr; }
 	[[nodiscard]] xr_span<const u8> ActivationSnapshot() const noexcept;
 	[[nodiscard]] std::expected<std::optional<LanReply>, LanActivationError> CompleteActivation(
 		MapWorker Worker, const Ipc::WorkerExchange& Result);

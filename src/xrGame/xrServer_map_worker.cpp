@@ -171,24 +171,29 @@ bool xrServer::PrepareWorkerProbeTick()
 
 bool xrServer::TickWorkerProbe(u64 CompletedTick)
 {
-	if (WorkerSnapshotProbe.Phase != SnapshotProbePhase::Inactive)
-	{
-		return TickWorkerSnapshotProbe();
-	}
+	const bool ProbeSnapshot = WorkerSnapshotProbe.Phase != SnapshotProbePhase::Inactive;
 	const bool ProbeActors = WorkerActorProbe.Phase != ActorProbePhase::Inactive;
-	if (!ProbeActors && WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
+	if (!ProbeSnapshot && !ProbeActors && WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
 	{
 		return TickWorkerStalkerProbe();
 	}
-	if (ProbeActors || WorkerCombatProbe.Phase != CombatProbePhase::Inactive)
+	// The probes that enqueue events observe the results after a committed tick.
+	if (LastWorkerProbeTick == CompletedTick)
 	{
-		// These probes send damage and inspect it on their next pass.
-		if (CompletedTick == LastCombatProbeTick)
-		{
-			return true;
-		}
-		LastCombatProbeTick = CompletedTick;
-		return ProbeActors ? TickWorkerActorProbe() : TickWorkerCombatProbe();
+		return true;
+	}
+	LastWorkerProbeTick = CompletedTick;
+	if (ProbeSnapshot)
+	{
+		return TickWorkerSnapshotProbe();
+	}
+	if (ProbeActors)
+	{
+		return TickWorkerActorProbe();
+	}
+	if (WorkerCombatProbe.Phase != CombatProbePhase::Inactive)
+	{
+		return TickWorkerCombatProbe();
 	}
 	if (WorkerProbe.Phase == WorkerProbePhase::Inactive || WorkerProbe.Phase == WorkerProbePhase::Complete)
 	{

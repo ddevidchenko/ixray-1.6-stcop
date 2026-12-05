@@ -63,6 +63,10 @@ bool CheckWorkerCadence()
 	std::vector<TickVisit> Visits;
 	std::vector<u32> ScheduleTimes;
 	bool CommittedBeforePublish = true;
+	const auto ApplyBoundary = [&](u64 Tick) {
+		Visits.push_back({Tick, 0});
+		return true;
+	};
 	const auto ScheduleTick = [&](u64 Tick) {
 		const auto Time = Clock.AdvanceFixedStep(WorkerFixedTickDriver::TickMilliseconds);
 		if (!Time || Clock.FrameUpdateTime(9000))
@@ -70,36 +74,36 @@ bool CheckWorkerCadence()
 			return false;
 		}
 		ScheduleTimes.push_back(*Time);
-		Visits.push_back({Tick, 0});
-		return true;
-	};
-	const auto PrepareMovement = [&](u64 Tick) {
 		Visits.push_back({Tick, 1});
 		return true;
 	};
+	const auto PrepareMovement = [&](u64 Tick) {
+		Visits.push_back({Tick, 2});
+		return true;
+	};
 	const auto PhysicsStep = [&](u64 Tick, u32 Substep) {
-		Visits.push_back({Tick, Substep + 1});
+		Visits.push_back({Tick, Substep + 2});
 		return true;
 	};
 	const auto Publish = [&](u64 Tick) {
 		CommittedBeforePublish &= Driver.CompletedTick() == Tick;
-		Visits.push_back({Tick, 5});
+		Visits.push_back({Tick, 6});
 	};
 
 	bool Passed = Expect("a frame with no due tick leaves scheduling and physics untouched",
-		Driver.Advance(Start + 19ms, false, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) == FixedStepClock::Update{0, 0, 19ms, 0ns} &&
+		Driver.Advance(Start + 19ms, false, ApplyBoundary, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) == FixedStepClock::Update{0, 0, 19ms, 0ns} &&
 		Visits.empty() && ScheduleTimes.empty());
-	Passed &= Expect("a due worker tick schedules and prepares once, advances three substeps and publishes after commit",
-		Driver.Advance(Start + 20ms, false, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) == FixedStepClock::Update{1, 1, 0ns, 0ns} &&
-		Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}} &&
+	Passed &= Expect("a due worker tick runs the boundary, schedules and prepares once, advances three substeps and publishes after commit",
+		Driver.Advance(Start + 20ms, false, ApplyBoundary, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) == FixedStepClock::Update{1, 1, 0ns, 0ns} &&
+		Visits == std::vector<TickVisit>{{1, 0}, {1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}, {1, 6}} &&
 		ScheduleTimes == std::vector<u32>{4020} && CommittedBeforePublish);
 	Visits.clear();
 	ScheduleTimes.clear();
-	const auto Update = Driver.Advance(Start + 120ms, false, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
+	const auto Update = Driver.Advance(Start + 120ms, false, ApplyBoundary, ScheduleTick, PrepareMovement, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
 	std::vector<TickVisit> Expected;
 	for (u64 Tick = 2; Tick <= 5; ++Tick)
 	{
-		for (u32 Step = 0; Step <= 5; ++Step)
+		for (u32 Step = 0; Step <= 6; ++Step)
 		{
 			Expected.push_back({Tick, Step});
 		}
@@ -123,7 +127,7 @@ bool CheckPauseAndFailure()
 	};
 	const auto Publish = [&](u64) { ++Published; };
 	const auto Advance = [&](WorkerFixedTickDriver::TimePoint Now, bool Paused = false) {
-		return Driver.Advance(Now, Paused, ScheduleTick, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
+		return Driver.Advance(Now, Paused, NoOpPhase, ScheduleTick, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
 	};
 	bool Passed = Expect("pause discards partial tick debt and stops the scheduler and physics",
 		Advance(Start + 35ms) == FixedStepClock::Update{1, 1, 15ms, 0ns} &&
@@ -147,17 +151,17 @@ bool CheckExclusiveExecution()
 	const auto Publish = [&](u64) { ++Publishes; };
 	const auto NoSchedule = [](u64) { return false; };
 	const auto FailedSchedule = [&](u64) {
-		NestedRejected = !Driver.Advance(Start + 1s, false, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
+		NestedRejected = !Driver.Advance(Start + 1s, false, NoOpPhase, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish);
 		return false;
 	};
 	bool Passed = Expect("a recursive update and a failed scheduler pass cannot advance physics or publish",
-		!Driver.Advance(Start + 20ms, false, FailedSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) && NestedRejected &&
-		!Driver.IsReady() && !Driver.Advance(Start + 40ms, false, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) &&
+		!Driver.Advance(Start + 20ms, false, NoOpPhase, FailedSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) && NestedRejected &&
+		!Driver.IsReady() && !Driver.Advance(Start + 40ms, false, NoOpPhase, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) &&
 		PhysicsCalls == 0 && Publishes == 0 && Driver.CompletedTick() == 0);
 	WorkerFixedTickDriver Stopped(Start);
 	Stopped.Stop();
 	Passed &= Expect("worker teardown closes the driver before releasing callback ownership",
-		!Stopped.IsReady() && !Stopped.Advance(Start + 20ms, false, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) &&
+		!Stopped.IsReady() && !Stopped.Advance(Start + 20ms, false, NoOpPhase, NoSchedule, NoOpPhase, PhysicsStep, NoOpPhase, NoOpPhase, NoOpPhase, Publish) &&
 		PhysicsCalls == 0 && Publishes == 0);
 	return Passed;
 }

@@ -639,6 +639,7 @@ bool CLevel::AdvanceWorkerFrame()
 		return false;
 	}
 	return WorkerTicks->Advance(WorkerFixedTickDriver::Clock::now(), Paused,
+		[this](u64) { return Server->ApplyWorkerBoundary(); },
 		[](u64) { return Engine.Sheduler.UpdateFixedStep(WorkerFixedTickDriver::TickMilliseconds); },
 		[this](u64) { Server->PrepareWorkerMovement(); return true; },
 		[](u64, u32) { return AdvanceWorkerPhysicsSubstep(); },

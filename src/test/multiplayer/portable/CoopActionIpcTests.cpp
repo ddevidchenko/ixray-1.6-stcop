@@ -75,7 +75,7 @@ public:
 	void Advance()
 	{
 		Now += 20ms;
-		(void)Driver.Advance(Now, false, [](u64) { return true; }, [&](u64) {
+		(void)Driver.Advance(Now, false, [](u64) { return true; }, [](u64) { return true; }, [&](u64) {
 			Movement->PrepareMovement([&](const std::optional<UserCommand>&) { return CanApplyMovement; });
 			return true;
 		}, [](u64, u32) { return true; }, [&](u64 Tick) {

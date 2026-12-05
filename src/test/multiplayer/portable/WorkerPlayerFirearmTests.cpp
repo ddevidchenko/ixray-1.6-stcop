@@ -58,7 +58,7 @@ class Fixture
 public:
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused = false)
 	{
-		return Driver.Advance(Now, Paused, [](u64) { return true; }, [&](u64) {
+		return Driver.Advance(Now, Paused, [](u64) { return true; }, [](u64) { return true; }, [&](u64) {
 			Movement.PrepareMovement([&](const std::optional<UserCommand>&) { return CanApplyMovement; });
 			return true;
 		}, [&](u64, u32) {

@@ -45,7 +45,7 @@ class Fixture
 public:
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused = false)
 	{
-		return Driver.Advance(Now, Paused, [this](u64 Tick) {
+		return Driver.Advance(Now, Paused, NoOpPhase, [this](u64 Tick) {
 			PhaseOrder &= !Bullets.Run(Driver.Authority(), WorkerBulletBudget{}, [](float) {}, [] {}, [] {});
 			// A legacy scheduled emitter also enters the worker launch queue.
 			if (Tick == 2)

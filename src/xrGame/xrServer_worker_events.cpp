@@ -30,25 +30,38 @@ bool xrServer::QueueWorkerLocalEvent(const NET_Packet& Packet)
 	return true;
 }
 
-bool xrServer::DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane Lane)
+bool xrServer::ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane)
 {
+	bool Reconciled = true;
 	const auto Result = Multiplayer::DrainWorkerLocalBatch(Lane, [this](auto AccessQueue) {
 		xrCriticalSectionGuard Guard(WorkerEventLock);
 		return AccessQueue(WorkerEvents);
-	}, [this](const Multiplayer::WorkerLocalEvent& Event) {
-		ApplyWorkerLocalEvent(Event);
+	}, [&](xr_span<const Multiplayer::WorkerLocalEvent> Batch) {
+		for (const auto& Event : Batch)
+		{
+			ApplyWorkerLocalEvent(Event);
+		}
+		if (Lane == Multiplayer::WorkerLocalEventLane::World && !Batch.empty())
+		{
+			Reconciled = ReconcileWorkerObjects();
+		}
 	});
 	if (!Result)
 	{
 		Msg("! Could not drain local gameplay events on the standalone map worker (reason=%u)", unsigned(Result.error()));
 		return false;
 	}
-	return true;
+	return Reconciled;
+}
+
+bool xrServer::ApplyWorkerBoundary()
+{
+	return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::World);
 }
 
 bool xrServer::ResolveWorkerCombat()
 {
-	return DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane::Combat);
+	return ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::Combat);
 }
 
 void xrServer::RegisterServerEntity(CSE_Abstract* Entity)

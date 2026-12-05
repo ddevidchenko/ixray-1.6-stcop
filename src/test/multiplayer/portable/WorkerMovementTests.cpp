@@ -32,7 +32,7 @@ class Worker
 public:
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused = false)
 	{
-		return Driver.Advance(Now, Paused, [&](u64) {
+		return Driver.Advance(Now, Paused, [](u64) { return true; }, [&](u64) {
 			Lane.PrepareMovement([&](std::optional<UserCommand>) { WrongPhase = true; return true; });
 			return true;
 		}, [&](u64 Tick) {

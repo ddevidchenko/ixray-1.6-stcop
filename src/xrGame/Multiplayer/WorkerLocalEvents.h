@@ -307,20 +307,17 @@ private:
 	bool Closed = false;
 };
 
-// AccessQueue serializes queue access. Applying a batch runs outside that
-// access, so callbacks may enqueue work for a later batch.
+// AccessQueue serializes queue access. The batch is applied and reconciled
+// outside that access, so callbacks may enqueue work for a later batch.
 template <class Access, class Apply>
-[[nodiscard]] std::expected<void, WorkerLocalError> DrainWorkerLocalBatch(WorkerLocalEventLane Lane, Access AccessQueue, Apply ApplyEvent)
+[[nodiscard]] std::expected<void, WorkerLocalError> DrainWorkerLocalBatch(WorkerLocalEventLane Lane, Access AccessQueue, Apply ApplyBatch)
 {
 	const auto Batch = AccessQueue([Lane](WorkerLocalEvents& Queue) { return Queue.TakeBatch(Lane); });
 	if (!Batch)
 	{
 		return std::unexpected(Batch.error());
 	}
-	for (const auto& Event : *Batch)
-	{
-		ApplyEvent(Event);
-	}
+	ApplyBatch(xr_span<const WorkerLocalEvent>(*Batch));
 	return AccessQueue([](const WorkerLocalEvents& Queue) { return Queue.Status(); });
 }
 }

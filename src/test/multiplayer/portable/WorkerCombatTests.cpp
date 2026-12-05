@@ -198,21 +198,31 @@ public:
 	std::expected<void, WorkerLocalError> DrainWorld()
 	{
 		return DrainWorkerLocalBatch(WorkerLocalEventLane::World, [this](auto Access) { return Access(Queue); },
-			[this](const WorkerLocalEvent& Event) { WorldEvents.push_back(Event.Command.Action); });
+			[this](xr_span<const WorkerLocalEvent> Batch) {
+				for (const auto& Event : Batch)
+				{
+					WorldEvents.push_back(Event.Command.Action);
+				}
+			});
 	}
 
 	template <class Weapons>
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused, Weapons Emit)
 	{
 		const auto NoOp = [](u64) { return true; };
-		return Driver.Advance(Now, Paused, NoOp, NoOp, [this](u64 Tick, u32 Substep) {
+		return Driver.Advance(Now, Paused, NoOp, NoOp, NoOp, [this](u64 Tick, u32 Substep) {
 			return Tick != FailPhysicsAt || Substep != 2;
 		}, NoOp, Emit, [this](u64 Tick) {
 			ResolveTicks.push_back(Tick);
 			ResolvedInPhase &= Driver.Authority().ActiveTickPhase() == TickPhaseContext{TickPhase::ResolveAndCommit, Tick} &&
 				Driver.CompletedTick() == Tick - 1;
 			const auto Result = DrainWorkerLocalBatch(WorkerLocalEventLane::Combat, [this](auto Access) { return Access(Queue); },
-				[this](const WorkerLocalEvent& Event) { ApplyCombat(Event); });
+				[this](xr_span<const WorkerLocalEvent> Batch) {
+					for (const auto& Event : Batch)
+					{
+						ApplyCombat(Event);
+					}
+				});
 			if (!Result)
 			{
 				Error = Result.error();

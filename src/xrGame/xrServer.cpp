@@ -264,12 +264,13 @@ bool xrServer::TickAuthoritativeMap()
 bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 {
 	VERIFY(verify_entities());
-	if (!StandaloneMapWorker || GetClientsCount() != 0 || !DrainWorkerLocalEvents(Multiplayer::WorkerLocalEventLane::World))
+	if (!StandaloneMapWorker || GetClientsCount() != 0)
 	{
 		return false;
 	}
 	AdvanceMapRules();
 	VERIFY(verify_entities());
+	// Reconcile direct map-rule changes before the frame updates live objects.
 	if (!PrepareWorkerProbeTick() || !ReconcileWorkerObjects())
 	{
 		return false;

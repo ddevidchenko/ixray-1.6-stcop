@@ -6,6 +6,9 @@ artefact_points_by_id				= {}
 parent_zones_by_artefact_id			= {}
 
 function bind(obj)
+	if level and level.is_standalone_map_worker and level.is_standalone_map_worker() then
+		return
+	end
 	obj:bind_object(anomaly_zone_binder(obj))
 end
 

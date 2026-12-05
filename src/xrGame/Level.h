@@ -338,7 +338,7 @@ protected:
 	std::optional<xr_hash_set<shared_str>> WorkerEmissionShelterNames;
 	bool LoadWorkerEmissionShelters();
 	bool PrepareWorkerEmission();
-	void AdvanceWorkerEmission(u64 Tick);
+	bool AdvanceWorkerEmission(u64 Tick);
 	[[nodiscard]] bool AdvanceWorkerFrame();
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();

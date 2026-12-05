@@ -277,6 +277,11 @@ f64 GetWorkerSimulationTime()
 	return g_pGameLevel ? static_cast<f64>(Level().WorkerPerceptionClock().SimulationTime().value_or(0)) : 0.0;
 }
 
+bool IsStandaloneMapWorker()
+{
+	return g_pGameLevel && Level().IsStandaloneMapWorker();
+}
+
 const char* GetWorkerEmissionPhaseName()
 {
 	const auto Phase = g_pGameLevel ? Level().GetWorkerEmissionPhase() : Multiplayer::WorkerEmissionPhase::Idle;
@@ -1986,6 +1991,7 @@ void CLevel::script_register(lua_State *L)
 		def("set_next_weather", set_next_wdesc),
 		def("get_weather_game_time", get_weather_game_time),
 		def("get_worker_simulation_time", GetWorkerSimulationTime),
+		def("is_standalone_map_worker", IsStandaloneMapWorker),
 		def("get_worker_emission_phase", GetWorkerEmissionPhaseName),
 		def("is_in_worker_emission_shelter", IsInWorkerEmissionShelter),
 		def("get_past_wdesc_execution_time", get_past_wdesc_execution_time),

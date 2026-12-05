@@ -30,6 +30,19 @@ bool xrServer::QueueWorkerLocalEvent(const NET_Packet& Packet)
 	return true;
 }
 
+bool xrServer::QueueWorkerEmissionRecovery(u64 Emission)
+{
+	const auto Queued = [&] {
+		xrCriticalSectionGuard Guard(WorkerEventLock);
+		return WorkerEvents.PushEmissionRecovery(Emission);
+	}();
+	if (!Queued)
+	{
+		Msg("! Could not queue emission recovery on the standalone map worker (reason=%u)", unsigned(Queued.error()));
+	}
+	return Queued.has_value();
+}
+
 bool xrServer::ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane)
 {
 	bool Reconciled = true;
@@ -37,13 +50,17 @@ bool xrServer::ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane)
 		xrCriticalSectionGuard Guard(WorkerEventLock);
 		return AccessQueue(WorkerEvents);
 	}, [&](xr_span<const Multiplayer::WorkerLocalEvent> Batch) {
+		if (Lane == Multiplayer::WorkerLocalEventLane::World)
+		{
+			Reconciled = Multiplayer::ApplyWorkerWorldBatch(Batch,
+				[this](const auto& Event) { ApplyWorkerLocalEvent(Event); },
+				[this] { return ReconcileWorkerObjects(); },
+				[this](const auto& Event) { return ApplyWorkerEmissionRecovery(Event.Emission, Event.RegistryWatermark); });
+			return;
+		}
 		for (const auto& Event : Batch)
 		{
 			ApplyWorkerLocalEvent(Event);
-		}
-		if (Lane == Multiplayer::WorkerLocalEventLane::World && !Batch.empty())
-		{
-			Reconciled = ReconcileWorkerObjects();
 		}
 	});
 	if (!Result)
@@ -232,6 +249,8 @@ void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
 		}
 		break;
 	}
+	case EmissionRecovery:
+		break;
 	case ZoneState:
 	{
 		auto* Object = Map.Objects.net_Find(Target->ID);

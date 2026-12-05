@@ -15,7 +15,7 @@
 
 namespace Multiplayer
 {
-enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death, WeaponState };
+enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death, WeaponState, EmissionRecovery };
 enum class WorkerLocalEventLane { World, Combat };
 enum class WorkerLocalError { Unsupported, Malformed, Overflow, Closed };
 struct WorkerLocalCommand
@@ -26,6 +26,7 @@ struct WorkerLocalCommand
 	u8 Value = 0;
 };
 
+inline constexpr std::size_t WorkerLocalEventLimit = 256;
 inline constexpr std::size_t WorkerLocalPacketLimit = 16 * 1024;
 
 namespace WorkerLocalEventEncoding
@@ -202,6 +203,7 @@ struct WorkerLocalEvent
 	WorkerLocalCommand Command;
 	u64 RegistryWatermark;
 	std::vector<u8> PacketBytes;
+	u64 Emission = 0;
 };
 
 // The native caller serializes access. Birth stamps fence a queued batch from
@@ -209,7 +211,7 @@ struct WorkerLocalEvent
 class WorkerLocalEvents
 {
 public:
-	explicit WorkerLocalEvents(std::size_t MaxEvents = 256, std::size_t MaxPacketBytes = 512 * 1024)
+	explicit WorkerLocalEvents(std::size_t MaxEvents = WorkerLocalEventLimit, std::size_t MaxPacketBytes = 512 * 1024)
 		: MaxEvents(MaxEvents), MaxPacketBytes(MaxPacketBytes) {}
 
 	u64 Register(u16 Id)
@@ -260,23 +262,29 @@ public:
 		}
 
 		const bool KeepPacket = Command->Action == WorkerLocalAction::Spawn || Command->Action == WorkerLocalAction::Hit;
-		const auto PacketBytes = KeepPacket ? Packet.size() : 0;
-		if (World.Events.size() + Combat.Events.size() == MaxEvents ||
-			PacketBytes > MaxPacketBytes - World.PacketBytes - Combat.PacketBytes)
-		{
-			Overflowed = true;
-			return std::unexpected(WorkerLocalError::Overflow);
-		}
+		return Append(*Command, KeepPacket ? Packet : xr_span<const u8>{});
+	}
 
-		WorkerLocalEvent Event{*Command, LastBirth, {}};
-		if (PacketBytes)
+	std::expected<void, WorkerLocalError> PushEmissionRecovery(u64 Emission)
+	{
+		if (const auto State = Status(); !State)
 		{
-			Event.PacketBytes.assign(Packet.begin(), Packet.end());
+			return State;
 		}
-		auto& Pending = (Command->Action == WorkerLocalAction::Hit || Command->Action == WorkerLocalAction::Death) ? Combat : World;
-		Pending.Events.push_back(std::move(Event));
-		Pending.PacketBytes += PacketBytes;
-		return {};
+		if (!Emission)
+		{
+			return std::unexpected(WorkerLocalError::Malformed);
+		}
+		if (Emission <= LastRecovery)
+		{
+			return {};
+		}
+		const auto Result = Append({WorkerLocalAction::EmissionRecovery, u16(-1)}, {}, Emission);
+		if (Result)
+		{
+			LastRecovery = Emission;
+		}
+		return Result;
 	}
 
 	[[nodiscard]] std::expected<std::vector<WorkerLocalEvent>, WorkerLocalError> TakeBatch(WorkerLocalEventLane Lane)
@@ -299,6 +307,26 @@ public:
 	}
 
 private:
+	std::expected<void, WorkerLocalError> Append(WorkerLocalCommand Command, xr_span<const u8> Packet, u64 Emission = 0)
+	{
+		if (World.Events.size() + Combat.Events.size() == MaxEvents ||
+			Packet.size() > MaxPacketBytes - World.PacketBytes - Combat.PacketBytes)
+		{
+			Overflowed = true;
+			return std::unexpected(WorkerLocalError::Overflow);
+		}
+
+		WorkerLocalEvent Event{Command, LastBirth, {}, Emission};
+		if (!Packet.empty())
+		{
+			Event.PacketBytes.assign(Packet.begin(), Packet.end());
+		}
+		auto& Pending = (Command.Action == WorkerLocalAction::Hit || Command.Action == WorkerLocalAction::Death) ? Combat : World;
+		Pending.Events.push_back(std::move(Event));
+		Pending.PacketBytes += Packet.size();
+		return {};
+	}
+
 	struct PendingBatch
 	{
 		std::vector<WorkerLocalEvent> Events;
@@ -308,6 +336,7 @@ private:
 	PendingBatch World;
 	PendingBatch Combat;
 	u64 LastBirth = 0;
+	u64 LastRecovery = 0;
 	std::size_t MaxEvents;
 	std::size_t MaxPacketBytes;
 	bool Overflowed = false;
@@ -326,6 +355,34 @@ template <class Access, class Apply>
 	}
 	ApplyBatch(xr_span<const WorkerLocalEvent>(*Batch));
 	return AccessQueue([](const WorkerLocalEvents& Queue) { return Queue.Status(); });
+}
+
+// The recovery marker was queued in the previous boundary. Finish the ordinary
+// events from that tick before sampling occupancy or applying the final field states.
+template <class Apply, class Reconcile, class Recover>
+[[nodiscard]] bool ApplyWorkerWorldBatch(xr_span<const WorkerLocalEvent> Batch, Apply ApplyEvent, Reconcile ReconcileLive, Recover ApplyRecovery)
+{
+	bool Changed = false;
+	for (const auto& Event : Batch)
+	{
+		if (Event.Command.Action != WorkerLocalAction::EmissionRecovery)
+		{
+			ApplyEvent(Event);
+			Changed = true;
+		}
+	}
+	if (Changed && !ReconcileLive())
+	{
+		return false;
+	}
+	for (const auto& Event : Batch)
+	{
+		if (Event.Command.Action == WorkerLocalAction::EmissionRecovery && !ApplyRecovery(Event))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 template <class World, class Rules, class Reconcile, class Validate>

@@ -12,7 +12,6 @@ bool RunWorkerBoundary(World ApplyWorld, Clocks AdvanceClocks, Environment Sampl
 	AdvanceClocks();
 	SampleWeather();
 	UpdateWeather();
-	UpdateEmission();
-	return true;
+	return UpdateEmission();
 }
 } // namespace Multiplayer

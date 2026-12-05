@@ -654,19 +654,20 @@ Multiplayer::WorkerEmissionPhase CLevel::GetWorkerEmissionPhase() const noexcept
 	return Emission ? Emission->Scheduler.Phase() : Multiplayer::WorkerEmissionPhase::Idle;
 }
 
-void CLevel::AdvanceWorkerEmission(u64 Tick)
+bool CLevel::AdvanceWorkerEmission(u64 Tick)
 {
 	if (!Emission)
 	{
-		return;
+		return true;
 	}
 	auto& Environment = g_pGamePersistent->Environment();
 	const u64 GameTime = GetGameTime();
-	Emission->Scheduler.Advance(Tick, GameTime, Environment.WorkerWeatherEffectId(), [&]
+	const auto Recovery = Emission->Scheduler.Advance(Tick, GameTime, Environment.WorkerWeatherEffectId(), [&]
 	{
 		const auto& Effect = Multiplayer::WorkerEmissionIsDay(GameTime) ? Emission->DayEffect : Emission->NightEffect;
 		return Environment.SetWeatherFX(Effect) ? Environment.WorkerWeatherEffectId() : u64{0};
 	});
+	return !Recovery || Server->QueueWorkerEmissionRecovery(*Recovery);
 }
 
 bool CLevel::AdvanceWorkerFrame()
@@ -691,7 +692,7 @@ bool CLevel::AdvanceWorkerFrame()
 						UpdateWorkerWeather();
 					}
 				},
-				[this, Tick] { AdvanceWorkerEmission(Tick); });
+				[this, Tick] { return AdvanceWorkerEmission(Tick); });
 		},
 		[this](u64 Tick) {
 			return Multiplayer::RunWorkerStalkerDecisions(

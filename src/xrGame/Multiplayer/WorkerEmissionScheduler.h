@@ -89,12 +89,13 @@ public:
 	}
 
 	template <class StartEffect>
-	void Advance(u64 Tick, u64 GameTime, u64 PlayingEffect, StartEffect TryStart)
+	std::optional<u64> Advance(u64 Tick, u64 GameTime, u64 PlayingEffect, StartEffect TryStart)
 	{
 		if (Tick <= LastTick)
 		{
-			return;
+			return std::nullopt;
 		}
+		const bool PhaseWasActive = Phase() != WorkerEmissionPhase::Idle;
 		LastTick = Tick;
 		const u64 ElapsedGameTime = GameTime >= LastGameTime ? GameTime - LastGameTime : 0;
 		LastGameTime = GameTime;
@@ -102,12 +103,14 @@ public:
 		if (Active)
 		{
 			// Rearm once the fixed phases and this emission's own weather playback have ended.
-			if (PlayingEffect != Active->Effect && Phase() == WorkerEmissionPhase::Idle)
+			const bool Ended = Phase() == WorkerEmissionPhase::Idle;
+			const auto Recovery = Ended && PhaseWasActive ? std::optional(Active->StartTick) : std::nullopt;
+			if (Ended && PlayingEffect != Active->Effect)
 			{
 				Active.reset();
 				Remaining = Delay(Repeat);
 			}
-			return;
+			return Recovery;
 		}
 
 		Remaining -= std::min(Remaining, ElapsedGameTime);
@@ -118,6 +121,7 @@ public:
 				Active = Emission{Tick, Effect};
 			}
 		}
+		return std::nullopt;
 	}
 
 private:

@@ -17,6 +17,14 @@ if(IXRAY_LUA_TEST_EXECUTABLE)
                 "${asset_variant}")
         set_tests_properties(Multiplayer.WorkerDoorScriptTiming.${asset_variant} PROPERTIES LABELS multiplayer)
     endforeach()
+    foreach(asset_variant IN ITEMS gamedata gamedata_coc)
+        cmake_path(SET anomaly_script NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../${asset_variant}/scripts/bind_anomaly_zone.script")
+        add_test(NAME Multiplayer.WorkerAnomalyBinder.${asset_variant}
+            COMMAND "${IXRAY_LUA_TEST_EXECUTABLE}" -joff
+                "${CMAKE_CURRENT_SOURCE_DIR}/WorkerAnomalyBinderTests.lua"
+                "${anomaly_script}")
+        set_tests_properties(Multiplayer.WorkerAnomalyBinder.${asset_variant} PROPERTIES LABELS multiplayer)
+    endforeach()
     foreach(asset_variant IN ITEMS gamedata_coc gamedata_soc)
         cmake_path(SET weather_script NORMALIZE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../${asset_variant}/scripts/level_weathers.script")
         add_test(NAME Multiplayer.WorkerWeatherScriptTiming.${asset_variant}
@@ -41,6 +49,11 @@ add_executable(TestCompiledMapProbeOptions CompiledMapProbeOptionsTests.cpp)
 set_target_properties(TestCompiledMapProbeOptions PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
 add_test(NAME Multiplayer.CompiledMapProbeOptions COMMAND TestCompiledMapProbeOptions)
 set_tests_properties(Multiplayer.CompiledMapProbeOptions PROPERTIES LABELS "multiplayer")
+
+add_executable(TestWorkerAnomalyRecovery WorkerAnomalyRecoveryTests.cpp)
+set_target_properties(TestWorkerAnomalyRecovery PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerAnomalyRecovery COMMAND TestWorkerAnomalyRecovery)
+set_tests_properties(Multiplayer.WorkerAnomalyRecovery PROPERTIES LABELS multiplayer)
 
 add_executable(TestWorkerAnomalyBootstrap WorkerAnomalyBootstrapTests.cpp)
 set_target_properties(TestWorkerAnomalyBootstrap PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

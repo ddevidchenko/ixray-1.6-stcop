@@ -203,6 +203,7 @@ bool CheckBoundarySchedule()
 									  {
 						Valid &= Weather.StartEffect(WeatherTrack{2, {{40, 2}}}, 0);
 						return Weather.ActiveEffectId(); });
+					return true;
 				};
 				return RunWorkerBoundary(ApplyWorld, AdvanceClocks, SampleWeather, UpdateWeather, UpdateEmission);
 			};

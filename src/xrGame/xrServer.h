@@ -133,6 +133,7 @@ private:
 	void ApplyWorkerDeath(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
 	void FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::WorkerCombatant Victim,
 		std::optional<Multiplayer::WorkerCombatant> Attacker);
+	[[nodiscard]] bool ApplyWorkerEmissionRecovery(u64 Emission, u64 Watermark);
 	bool ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane Lane);
 	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
 	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);
@@ -493,6 +494,7 @@ public:
 	[[nodiscard]] bool TickAuthoritativeMap();
 	[[nodiscard]] bool PrepareWorkerFrame(u64 CompletedTick);
 	[[nodiscard]] bool ApplyWorkerBoundary();
+	[[nodiscard]] bool QueueWorkerEmissionRecovery(u64 Emission);
 	[[nodiscard]] bool CollectWorkerStalkerTurns();
 	[[nodiscard]] bool QueueWorkerStalkerTurn(u16 Id, u32 Elapsed);
 	void DistributeWorkerSquadEnemies(u64 Tick);

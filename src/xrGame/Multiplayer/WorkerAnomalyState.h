@@ -56,6 +56,15 @@ public:
 		return Zones.try_emplace(Life.Id, ZoneEntry{Life.Birth, std::move(Authored), InitialLayer}).second;
 	}
 
+	template <class Visit>
+	void VisitZones(Visit VisitLife) const
+	{
+		for (const auto& [Id, Zone] : Zones)
+		{
+			VisitLife(WorkerObjectLifetime{Id, Zone.Birth});
+		}
+	}
+
 	[[nodiscard]] bool SetActiveLayer(WorkerObjectLifetime Life, u32 Layer)
 	{
 		auto* Zone = FindZone(Life);

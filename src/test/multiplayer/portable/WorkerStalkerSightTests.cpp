@@ -42,6 +42,8 @@ bool CheckPosePass()
 			{
 				++LastLife.Birth;
 			}
+		}, [&] {
+			Order.push_back(30);
 		}, [&](WorkerCombatant Life, WorkerStalkerSightStep Step) {
 			if (Life.Id == LastLife.Id && Life.Birth != LastLife.Birth)
 			{
@@ -77,11 +79,11 @@ bool CheckPosePass()
 		Correct &= !Run(Tick);
 		return true;
 	}, [&](u64 Tick) {
-		Correct &= !Run(Tick) && Order == std::vector{2, 4, 9, 12, 22, 14};
+		Correct &= !Run(Tick) && Order == std::vector{2, 4, 9, 30, 12, 22, 14};
 		return true;
 	}, NoOp, NoOp);
 
-	return Expect("pose history runs once after physics, syncs the whole roster, then aims before capturing each live muzzle",
+	return Expect("pose history syncs the whole roster and records targets before aim and same-tick muzzle capture",
 		Correct && Result && TickDriver.CompletedTick() == 1);
 }
 
@@ -106,7 +108,7 @@ std::vector<PoseSample> SampleAim(const std::vector<std::chrono::milliseconds>& 
 	{
 		const auto Result = TickDriver.Advance(Start + Frame, false, NoOp, NoOp, NoOp, [](u64, u32) { return true; },
 			[&](u64 Tick) {
-				return Sight.Run(TickDriver.Authority(), Tick, Roster, [](WorkerCombatant) {},
+				return Sight.Run(TickDriver.Authority(), Tick, Roster, [](WorkerCombatant) {}, [] {},
 					[&](WorkerCombatant, WorkerStalkerSightStep Step) {
 						Correct &= Step.Seconds == .02f && Step.Tick == Tick;
 						State = {Step.Tick, Step.Milliseconds, State.Yaw + Step.Seconds, State.Recoil - Step.Seconds};
@@ -142,7 +144,7 @@ bool CheckPauseAndPhysicsFailure()
 		return TickDriver.Advance(Start + Time, Paused, NoOp, NoOp, NoOp, [&](u64, u32 Substep) {
 			return Substep != PhysicsSubsteps || PhysicsSucceeded;
 		}, [&](u64 Tick) {
-			return Sight.Run(TickDriver.Authority(), Tick, Roster, [](WorkerCombatant) {},
+			return Sight.Run(TickDriver.Authority(), Tick, Roster, [](WorkerCombatant) {}, [] {},
 				[&](WorkerCombatant, WorkerStalkerSightStep Step) {
 					Times.push_back(Step.Milliseconds);
 					return true;

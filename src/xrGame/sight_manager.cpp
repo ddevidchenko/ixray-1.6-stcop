@@ -115,11 +115,6 @@ u32 CSightManager::ActionTime() const
 	return UsesWorkerSight() ? WorkerSightTime : Device.dwTimeGlobal;
 }
 
-float CSightManager::PredictionSeconds() const
-{
-	return UsesWorkerSight() ? Multiplayer::WorkerFixedTickDriver::TickSeconds : Device.fTimeDelta;
-}
-
 void CSightManager::AdvanceSight(float DeltaSeconds)
 {
 	try

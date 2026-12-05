@@ -11,6 +11,7 @@
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerStalkerSight.h"
+#include "Multiplayer/WorkerTargetHistory.h"
 #include "Multiplayer/WorkerObjectRole.h"
 #include "Multiplayer/FixedTickPlayerInput.h"
 #include "Multiplayer/WorkerPlayerFirearm.h"
@@ -23,6 +24,7 @@ class CSE_Abstract;
 class CSE_ALifeCreatureActor;
 class CActor;
 class CAI_Stalker;
+class CGameObject;
 class CWeaponMagazined;
 class CExplosiveRocket;
 class CRocketLauncher;
@@ -156,10 +158,12 @@ private:
 	};
 	xr_vector<Multiplayer::WorkerCombatant> WorkerStalkers;
 	Multiplayer::WorkerStalkerSight WorkerStalkerSight;
+	Multiplayer::WorkerTargetHistory WorkerTargetHistory;
 	[[nodiscard]] CAI_Stalker* FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept;
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerStalkerMovement() noexcept;
 	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
+	void CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;
 	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors
 	{
@@ -475,6 +479,7 @@ public:
 	[[nodiscard]] const Multiplayer::AuthoritativeMap* WorkerTickAuthority() const noexcept;
 	void PrepareWorkerMovement() noexcept;
 	void CaptureWorkerPoses(u64 Tick) noexcept;
+	[[nodiscard]] std::optional<Fvector> WorkerTargetLead(const CGameObject& Target) noexcept;
 	void RunWorkerWeapons() noexcept;
 	[[nodiscard]] bool ResolveWorkerCombat();
 	[[nodiscard]] std::optional<Multiplayer::Coop::WorkerProjectileLaunch> SampleWorkerProjectile(CWeaponMagazined& Weapon, u64 Tick);

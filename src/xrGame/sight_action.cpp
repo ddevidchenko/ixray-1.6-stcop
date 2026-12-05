@@ -13,6 +13,8 @@
 #include "ai_object_location.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "Inventory.h"
+#include "Level.h"
+#include "xrServer.h"
 
 u32 CSightAction::ActionTime() const
 {
@@ -348,6 +350,24 @@ void CSightAction::predict_object_position		( bool use_exact_position )
 	else
 		m_vector3d			= m_object->sight().object_position();
 
+	if (m_object->sight().UsesWorkerSight())
+	{
+		if (const auto Lead = Level().Server->WorkerTargetLead(*m_object_to_look))
+		{
+			m_vector3d.add(*Lead);
+		}
+	}
+	else
+	{
+		AddFrameTargetLead();
+	}
+
+	VERIFY					( _valid(m_vector3d) );
+	execute_position		(m_object->eye_matrix.c);
+}
+
+void CSightAction::AddFrameTargetLead()
+{
 	u32 const count			= m_object_to_look->ps_Size();
 	if ( count > 1 ) {
 		CObject::SavedPosition const current_position = m_object_to_look->ps_Element( count - 1 );
@@ -362,13 +382,10 @@ void CSightAction::predict_object_position		( bool use_exact_position )
 				Fvector offset				= Fvector().sub( current_position.vPosition, previous_position.vPosition );
 				offset.y					= 0.f;
 				Fvector const velocity		= Fvector(offset).div( float(current_position.dwTime - previous_position.dwTime)/1000.f );
-				m_vector3d.mad				( velocity, m_object->sight().PredictionSeconds());
+				m_vector3d.mad				( velocity, Device.fTimeDelta);
 			}
 		}
 	}
-
-	VERIFY					( _valid(m_vector3d) );
-	execute_position		(m_object->eye_matrix.c);
 }
 
 void CSightAction::execute_fire_object()

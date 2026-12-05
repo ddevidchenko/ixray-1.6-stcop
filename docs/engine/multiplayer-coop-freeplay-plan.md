@@ -194,6 +194,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker sight and aim wired to fixed ticks.** In `PoseHistory`, the worker first publishes the solved stalker positions. Each ready stalker then advances sight, look and recoil by one 20 ms tick, refreshes the aim bones and eye transform, and supplies that pose to the equipped weapon’s muzzle capture. Script and smart-cover actions continue to select sight goals. [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Native sight](../../src/xrGame/sight_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerStalkerSightTests.cpp)
 
+**COOP-004 worker stalker target prediction wired to fixed-tick history.** After physics and before sight advances, the worker samples the solved positions of live registered characters with interactive bodies. Two consecutive samples of the same life supply one tick of horizontal lead for a visible target. Missing samples, replacements, forced transforms and position jumps restart the pair. The existing sight action still chooses the aim point. [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Portable history](../../src/xrGame/Multiplayer/WorkerTargetHistory.h) [Portable tests](../../src/test/multiplayer/portable/WorkerTargetHistoryTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

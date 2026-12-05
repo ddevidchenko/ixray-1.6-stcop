@@ -92,7 +92,6 @@ public:
 	void AdvanceWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step);
 	[[nodiscard]] bool UsesWorkerSight() const;
 	[[nodiscard]] u32 ActionTime() const;
-	[[nodiscard]] float PredictionSeconds() const;
 			void	SetPointLookAngles					(const Fvector &tPosition, float &yaw, float &pitch, Fvector const& look_position, const CGameObject *object = 0);
 			void	SetFirePointLookAngles				(const Fvector &tPosition, float &yaw, float &pitch, Fvector const& look_position, const CGameObject *object = 0);
 			void	SetDirectionLook					();

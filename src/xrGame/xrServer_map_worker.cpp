@@ -161,6 +161,68 @@ void xrServer::PrepareWorkerStalkerMovement() noexcept
 	}
 }
 
+namespace
+{
+CCharacterPhysicsSupport* WorkerTargetPhysics(CObject& Object)
+{
+	auto* Target = Object.cast_entity_alive();
+	if (!Target || !Target->Ready() || !Target->Local() || Target->getDestroy() ||
+		Target->object_removed() || !Target->g_Alive() || Target->animation_movement_controlled())
+	{
+		return nullptr;
+	}
+
+	auto* Physics = Target->character_physics_support();
+	return Physics && Physics->movement()->CanDriveArenaCharacter() ? Physics : nullptr;
+}
+}
+
+void xrServer::CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept
+{
+	(void)WorkerTargetHistory.Capture(Authority, Tick, [this](const auto& Record) {
+		auto& Objects = Level().Objects;
+		for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+		{
+			auto& Object = *Objects.o_get_by_iterator(Index);
+			auto* Physics = WorkerTargetPhysics(Object);
+			if (!Physics)
+			{
+				continue;
+			}
+
+			if (const auto Life = WorkerCombatantAt(Object.ID(), u64(-1)))
+			{
+				Fvector Position;
+				Physics->movement()->GetCharacterPosition(Position);
+				(void)Record(*Life, {Position.x, Position.y, Position.z}, Physics->GetPositionRevision());
+			}
+		}
+	});
+}
+
+std::optional<Fvector> xrServer::WorkerTargetLead(const CGameObject& Target) noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	auto* Object = Level().Objects.net_Find(Target.ID());
+	if (!Authority || Object != &Target)
+	{
+		return {};
+	}
+	auto* Physics = WorkerTargetPhysics(*Object);
+	if (!Physics)
+	{
+		return {};
+	}
+
+	const auto Life = WorkerCombatantAt(Target.ID(), u64(-1));
+	const auto Lead = Life ? WorkerTargetHistory.Lead(*Authority, *Life, Physics->GetPositionRevision()) : std::nullopt;
+	if (!Lead)
+	{
+		return {};
+	}
+	return Fvector().set((*Lead)[0], (*Lead)[1], (*Lead)[2]);
+}
+
 void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 {
 	const auto* Authority = WorkerTickAuthority();
@@ -175,6 +237,9 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 			{
 				Stalker->SyncWorkerSteeringPose();
 			}
+		},
+		[this, Authority, Tick] {
+			CaptureWorkerTargetPositions(*Authority, Tick);
 		},
 		[this](Multiplayer::WorkerCombatant Life, const Multiplayer::WorkerStalkerSightStep& Step) {
 			auto* Stalker = FindWorkerStalker(Life);

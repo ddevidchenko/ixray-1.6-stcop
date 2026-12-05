@@ -51,6 +51,7 @@ protected:
 
 private:
 			void		predict_object_position		(bool use_exact_position);
+	void AddFrameTargetLead();
 
 protected:
 	[[nodiscard]] u32 ActionTime() const;

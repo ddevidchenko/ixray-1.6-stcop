@@ -77,6 +77,8 @@ private:
 	SHit								m_sv_hit;
 	u32									m_hit_valide_time;
 	u32									m_physics_shell_animated_time_destroy;
+	// Authored movement breaks continuity between solved positions.
+	u32 PositionRevision = 0;
 public:
 EType Type( )
 	{
@@ -116,6 +118,7 @@ IC	const	CPHMovementControl			*movement						( ) const{ return m_PhysicMovementC
 		float							BonceDamageFactor				( ){ return m_BonceDamageFactor; }
 		void							set_movement_position			( const Fvector &pos);
 		void							ForceTransform					( const Fmatrix &m);
+	[[nodiscard]] u32 GetPositionRevision() const { return PositionRevision; }
 		void							set_use_hit_anims				( bool v ){ m_flags.set( fl_use_hit_anims, (bool)v );}
 //////////////////base hierarchi methods///////////////////////////////////////////////////
 		void							CreateCharacterSafe				( );

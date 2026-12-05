@@ -658,6 +658,7 @@ void CCharacterPhysicsSupport::ForceTransform( const Fmatrix &m )
 	if( !m_EntityAlife.g_Alive() )
 				return;
 	VERIFY(_valid(m));
+	++PositionRevision;
 	m_EntityAlife.XFORM().set( m );
 	if( movement()->CharacterExist() )
 			movement()->EnableCharacter();
@@ -1193,6 +1194,7 @@ void CCharacterPhysicsSupport::on_create_anim_mov_ctrl()
 	VERIFY(!anim_mov_state.active);
 	m_PhysicMovementControl->SetNonInteractive(true);
 	anim_mov_state.active = true;
+	++PositionRevision;
 }
 
 void CCharacterPhysicsSupport::on_destroy_anim_mov_ctrl()

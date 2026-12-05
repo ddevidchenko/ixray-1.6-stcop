@@ -19,6 +19,7 @@ add_executable(TestMultiplayerUnit
     LiveObjectLifecycleTests.cpp
     WorkerObjectPlanTests.cpp
     WorkerLocalEventTests.cpp
+    WorkerCombatTests.cpp
     CoopWorkerIpcTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
@@ -89,7 +90,8 @@ add_test(NAME Multiplayer.AuthoritativeMap COMMAND TestMultiplayerUnit --authori
 add_test(NAME Multiplayer.LiveObjectLifecycle COMMAND TestMultiplayerUnit --live-object-lifecycle)
 add_test(NAME Multiplayer.WorkerObjectRegistry COMMAND TestMultiplayerUnit --worker-object-registry)
 add_test(NAME Multiplayer.WorkerLocalEvents COMMAND TestMultiplayerUnit --worker-local-events)
-set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents PROPERTIES LABELS multiplayer)
+add_test(NAME Multiplayer.WorkerCombat COMMAND TestMultiplayerUnit --worker-combat)
+set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.LegacyStartup COMMAND TestMultiplayerUnit --legacy-startup)
 add_test(NAME Multiplayer.LegacyMultipacket COMMAND TestMultiplayerUnit --legacy-multipacket)

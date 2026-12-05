@@ -8,6 +8,7 @@
 #include "xrMessages.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "Level.h"
+#include "Level_Bullet_Manager.h"
 #include "game_cl_base.h"
 #include "game_sv_mp.h"
 #include "game_cl_base_weapon_usage_statistic.h"
@@ -266,6 +267,7 @@ bool xrServer::TickAuthoritativeMap()
 			{
 				return false;
 			}
+			Level().BulletManager().Update(Device.fTimeDelta);
 			Level().UpdateLiveObjects();
 			return TickWorkerProbe();
 		}
@@ -1121,6 +1123,7 @@ void xrServer::entity_Destroy(CSE_Abstract*& P)
 	if (StandaloneMapWorker)
 	{
 		RetiredWorkerIds.push_back(P->ID);
+		WorkerCombat.Retire(P->ID);
 		xrCriticalSectionGuard Guard(WorkerEventLock);
 		WorkerEvents.Retire(P->ID);
 	}

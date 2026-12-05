@@ -25,6 +25,11 @@
                 "step": "authoritative-map"
             },
             {
+                "name": "Multiplayer.WorkerCombat",
+                "successMessage": "Worker combat checks passed",
+                "step": "worker-combat"
+            },
+            {
                 "name": "Multiplayer.WorkerLocalEvents",
                 "successMessage": "Worker local event checks passed",
                 "step": "worker-local-events"

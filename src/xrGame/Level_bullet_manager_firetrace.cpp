@@ -281,7 +281,7 @@ void CBulletManager::DynamicObjectHit(CBulletManager::_event& E)
 
 	bool NeedShootmark = true;
 
-	if (ERO->cast_actor() != nullptr)
+	if (ERO->cast_actor() != nullptr && Level().game)
 	{
 		game_PlayerState* ps = Game().GetPlayerByGameID(ERO->ID());
 		if (ps && ps->testFlag(GAME_PLAYER_FLAG_INVINCIBLE))
@@ -326,7 +326,7 @@ void CBulletManager::DynamicObjectHit(CBulletManager::_event& E)
 	if (E.bullet.flags.allow_sendhit && !E.Repeated)
 	{
 		bool AddStatistic = false;
-		if (!IsGameTypeSingle() && E.bullet.flags.allow_sendhit && Game().m_WeaponUsageStatistic->CollectData())
+		if (!IsGameTypeSingle() && Level().game && Game().m_WeaponUsageStatistic->CollectData())
 		{
 			if (ERO->cast_actor() != nullptr)
 			{

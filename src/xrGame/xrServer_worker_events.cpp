@@ -54,8 +54,15 @@ void xrServer::RegisterServerEntity(CSE_Abstract* Entity)
 	if (Inserted && StandaloneMapWorker && !Entity->s_flags.is(M_SPAWN_OBJECT_PHANTOM) &&
 		!Entity->s_flags.is(M_SPAWN_OBJECT_ASPLAYER))
 	{
-		xrCriticalSectionGuard Guard(WorkerEventLock);
-		WorkerEvents.Register(Entity->ID);
+		u64 Birth;
+		{
+			xrCriticalSectionGuard Guard(WorkerEventLock);
+			Birth = WorkerEvents.Register(Entity->ID);
+		}
+		if (const auto* Creature = Entity->cast_creature_abstract())
+		{
+			WorkerCombat.Register({Entity->ID, Birth}, Creature->g_Alive());
+		}
 	}
 }
 
@@ -95,7 +102,7 @@ void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
 	case Spawn:
 	{
 		NET_Packet Packet;
-		Packet.construct(Event.SpawnPacket.data(), static_cast<unsigned>(Event.SpawnPacket.size()));
+		Packet.construct(Event.PacketBytes.data(), static_cast<unsigned>(Event.PacketBytes.size()));
 		u16 Message;
 		Packet.r_begin(Message);
 		if (!ProcessSpawnPacket(Packet, nullptr, false, nullptr, &Event))
@@ -148,6 +155,12 @@ void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
 			}
 		}
 		Perform_destroy(Target, net_flags(true, true));
+		break;
+	case Hit:
+		ApplyWorkerHit(*Target, Event);
+		break;
+	case Death:
+		ApplyWorkerDeath(*Target, Event);
 		break;
 	case ZoneState:
 	{

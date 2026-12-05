@@ -4,6 +4,11 @@
 #include <cstdlib>
 #include <cstring>
 
+namespace WorkerCombatTests
+{
+bool Run();
+}
+
 namespace WorkerLocalEventTests
 {
 bool Run();
@@ -314,6 +319,10 @@ static bool CheckIsNewer(const SequenceCase& Case)
 
 int main(int ArgumentCount, char** Arguments)
 {
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-combat") == 0)
+	{
+		return WorkerCombatTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-local-events") == 0)
 	{
 		return WorkerLocalEventTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;

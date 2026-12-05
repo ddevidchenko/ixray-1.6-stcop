@@ -70,6 +70,17 @@ void CEntity::OnEvent		(NET_Packet& P, u16 type)
 	}
 }
 
+bool CEntity::CanFinalizeWorkerDeath() const
+{
+	return Local() && m_registered_member && !getDestroy();
+}
+
+void CEntity::FinalizeWorkerDeath(CObject* Killer)
+{
+	m_killer_id = Killer ? Killer->ID() : u16(-1);
+	Die(Killer);
+}
+
 void CEntity::Die(CObject* who)
 {
 	if (!AlreadyDie()) set_death_time();

@@ -53,6 +53,14 @@ bool xrServer::TickWorkerCombatProbe()
 		return false;
 	}
 
+	const auto ScoreMatches = [&] {
+		const auto AttackerLife = WorkerCombatantAt(Probe.Attacker, u64(-1));
+		const auto VictimLife = WorkerCombatantAt(Probe.Victim, u64(-1));
+		return AttackerLife && VictimLife &&
+			WorkerCombat.Score(*AttackerLife) == Multiplayer::WorkerCombatScore{1, 0, 0} &&
+			WorkerCombat.Score(*VictimLife) == Multiplayer::WorkerCombatScore{0, 1, 0};
+	};
+
 	const auto QueueHit = [&](float Power, u16 Type) {
 		SHit Shot(Power, Fvector().set(1.f, 0.f, 0.f), Attacker, 0, Fvector().set(0.f, 0.f, 0.f),
 			0.f, ALife::eHitTypeFireWound, 1.f, false);
@@ -93,12 +101,13 @@ bool xrServer::TickWorkerCombatProbe()
 		return Victim->g_Alive();
 	case Death:
 		if (Victim->g_Alive() || Record->g_Alive() || Victim->killer_id() != Probe.Attacker ||
-			Record->get_killer_id() != Probe.Attacker || !Victim->AlreadyDie())
+			Record->get_killer_id() != Probe.Attacker || !Victim->AlreadyDie() || !ScoreMatches())
 		{
 			return false;
 		}
 		Probe.DeathTime = Record->m_game_death_time;
 		Trace("death");
+		QueueHit(1000.f, GE_HIT_STATISTIC);
 		{
 			NET_Packet Duplicate;
 			CGameObject::u_EventGen(Duplicate, GE_DIE, Probe.Victim);
@@ -110,7 +119,7 @@ bool xrServer::TickWorkerCombatProbe()
 		return true;
 	case Stable:
 		if (Victim->g_Alive() || Record->g_Alive() || Victim->killer_id() != Probe.Attacker ||
-			Record->get_killer_id() != Probe.Attacker || Record->m_game_death_time != Probe.DeathTime)
+			Record->get_killer_id() != Probe.Attacker || Record->m_game_death_time != Probe.DeathTime || !ScoreMatches())
 		{
 			return false;
 		}

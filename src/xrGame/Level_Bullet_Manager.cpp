@@ -182,7 +182,7 @@ void CBulletManager::Step()
 
 			case EVENT_REMOVE:
 			{
-				if (e.bullet.flags.allow_sendhit && !IsGameTypeSingle())
+				if (e.bullet.flags.allow_sendhit && !IsGameTypeSingle() && Level().game)
 				{
 					Game().m_WeaponUsageStatistic->OnBullet_Remove(&e.bullet);
 				}
@@ -385,12 +385,9 @@ void CBulletManager::AddBullet(
 	bullet.Init(position, direction, starting_speed, power, impulse, sender_id, sendersweapon_id, e_hit_type, maximum_distance, cartridge, air_resistance_factor, SendHit);
 	bullet.flags.aim_bullet = AimBullet;
 	
-	if (!IsGameTypeSingle())
+	if (!IsGameTypeSingle() && SendHit && Level().game)
 	{
-		if (SendHit)
-		{
-			Game().m_WeaponUsageStatistic->OnBullet_Fire(&bullet, cartridge);
-		}
+		Game().m_WeaponUsageStatistic->OnBullet_Fire(&bullet, cartridge);
 	}
 }
 

@@ -8,6 +8,7 @@
 #include "xrServer_updates_compressor.h"
 #include "Multiplayer/AuthoritativeMap.h"
 #include "Multiplayer/WorkerLocalEvents.h"
+#include "Multiplayer/WorkerCombatScores.h"
 #include "xrClientsPool.h"
 #include "FreeMP/ScriptEvents.h"
 
@@ -90,6 +91,12 @@ private:
 	xr_vector<u16> RetiredWorkerIds;
 	xrCriticalSection WorkerEventLock;
 	Multiplayer::WorkerLocalEvents WorkerEvents;
+	Multiplayer::WorkerCombatScores WorkerCombat;
+	std::optional<Multiplayer::WorkerCombatant> WorkerCombatantAt(u16 Id, u64 Watermark);
+	void ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
+	void ApplyWorkerDeath(CSE_Abstract& Target, const Multiplayer::WorkerLocalEvent& Event);
+	void FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::WorkerCombatant Victim,
+		std::optional<Multiplayer::WorkerCombatant> Attacker);
 	bool DrainWorkerLocalEvents();
 	void ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event);
 	CSE_Abstract* WorkerEventEntity(u16 Id, u64 Watermark);

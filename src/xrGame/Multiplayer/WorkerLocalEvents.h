@@ -2,16 +2,19 @@
 
 #include "../../xrCore/ScalarTypes.h"
 #include "../../xrCore/_stl_extensions_nonalloc.h"
+#include "../../xrEngine/AI/HitType.h"
 #include "../../xrServerEntities/xrMessages.h"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <expected>
 #include <unordered_map>
 #include <vector>
 
 namespace Multiplayer
 {
-enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState };
+enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death };
 enum class WorkerLocalError { Unsupported, Malformed, Overflow, Closed };
 struct WorkerLocalCommand
 {
@@ -28,6 +31,43 @@ namespace WorkerLocalEventEncoding
 inline u16 ReadWord(xr_span<const u8> Bytes, std::size_t Offset)
 {
 	return u16(u16(Bytes[Offset]) | (u16(Bytes[Offset + 1]) << 8));
+}
+
+inline float ReadFloat(xr_span<const u8> Bytes, std::size_t Offset)
+{
+	return std::bit_cast<float>(u32(ReadWord(Bytes, Offset)) | (u32(ReadWord(Bytes, Offset + sizeof(u16))) << 16));
+}
+
+inline bool IsValidDamage(xr_span<const u8> Body, bool HasStatistics)
+{
+	// SHit::Write_Packet_Cont in multiplayer. Native code decodes the hit
+	// after this check so neither a partial record nor statistics drive damage.
+	constexpr std::size_t PowerOffset = 3 * sizeof(u16);
+	constexpr std::size_t PositionOffset = PowerOffset + sizeof(float) + sizeof(u16);
+	constexpr std::size_t ImpulseOffset = PositionOffset + 3 * sizeof(float);
+	constexpr std::size_t TypeOffset = ImpulseOffset + sizeof(float);
+	constexpr std::size_t BaseSize = TypeOffset + sizeof(u16);
+	if (Body.size() < BaseSize)
+	{
+		return false;
+	}
+	const u16 Type = ReadWord(Body, TypeOffset);
+	const bool FireWound = Type == ALife::eHitTypeFireWound;
+	const std::size_t Size = BaseSize + (FireWound ? sizeof(float) : 0) + (HasStatistics ? 2 * sizeof(u32) : 0);
+	if (Type >= ALife::eHitTypeMax || Body.size() != Size)
+	{
+		return false;
+	}
+
+	const auto Nonnegative = [&](std::size_t Offset) {
+		const float Value = ReadFloat(Body, Offset);
+		return std::isfinite(Value) && Value >= 0.f;
+	};
+	return Nonnegative(PowerOffset) && Nonnegative(ImpulseOffset) &&
+		std::isfinite(ReadFloat(Body, PositionOffset)) &&
+		std::isfinite(ReadFloat(Body, PositionOffset + sizeof(float))) &&
+		std::isfinite(ReadFloat(Body, PositionOffset + 2 * sizeof(float))) &&
+		(!FireWound || Nonnegative(BaseSize));
 }
 
 inline std::expected<WorkerLocalCommand, WorkerLocalError> DecodeSpawn(xr_span<const u8> Body)
@@ -128,6 +168,19 @@ inline std::expected<WorkerLocalCommand, WorkerLocalError> DecodeWorkerLocalEven
 			return WorkerLocalCommand{Destroy, Target};
 		}
 		break;
+	case GE_HIT:
+	case GE_HIT_STATISTIC:
+		if (IsValidDamage(Body, Type == GE_HIT_STATISTIC))
+		{
+			return WorkerLocalCommand{Hit, Target, ReadWord(Body, 0)};
+		}
+		break;
+	case GE_DIE:
+		if (Body.size() == sizeof(u16) + sizeof(u32))
+		{
+			return WorkerLocalCommand{Death, Target, ReadWord(Body, 0)};
+		}
+		break;
 	case GE_ZONE_STATE_CHANGE:
 		if (Body.size() == sizeof(u8))
 		{
@@ -144,7 +197,7 @@ struct WorkerLocalEvent
 {
 	WorkerLocalCommand Command;
 	u64 RegistryWatermark;
-	std::vector<u8> SpawnPacket;
+	std::vector<u8> PacketBytes;
 };
 
 // The native caller serializes access. Birth stamps fence a queued batch from
@@ -152,24 +205,28 @@ struct WorkerLocalEvent
 class WorkerLocalEvents
 {
 public:
-	explicit WorkerLocalEvents(std::size_t MaxEvents = 256, std::size_t MaxSpawnBytes = 512 * 1024)
-		: MaxEvents(MaxEvents), MaxSpawnBytes(MaxSpawnBytes) {}
+	explicit WorkerLocalEvents(std::size_t MaxEvents = 256, std::size_t MaxPacketBytes = 512 * 1024)
+		: MaxEvents(MaxEvents), MaxPacketBytes(MaxPacketBytes) {}
 
-	void Register(u16 Id)
+	u64 Register(u16 Id)
 	{
-		if (Births.try_emplace(Id, LastBirth + 1).second)
+		const auto [Entry, Inserted] = Births.try_emplace(Id, LastBirth + 1);
+		if (Inserted)
 		{
 			++LastBirth;
 		}
+		return Entry->second;
 	}
 
 	void Retire(u16 Id) { Births.erase(Id); }
 
-	bool IsCurrent(u16 Id, u64 Watermark) const
+	u64 Birth(u16 Id, u64 Watermark) const
 	{
 		const auto It = Births.find(Id);
-		return It != Births.end() && It->second <= Watermark;
+		return It != Births.end() && It->second <= Watermark ? It->second : 0;
 	}
+
+	bool IsCurrent(u16 Id, u64 Watermark) const { return Birth(Id, Watermark) != 0; }
 
 	std::expected<void, WorkerLocalError> Push(xr_span<const u8> Packet)
 	{
@@ -183,20 +240,21 @@ public:
 			return std::unexpected(Command.error());
 		}
 
-		const auto SpawnBytes = Command->Action == WorkerLocalAction::Spawn ? Packet.size() : 0;
-		if (Pending.size() == MaxEvents || SpawnBytes > MaxSpawnBytes - PendingSpawnBytes)
+		const bool KeepPacket = Command->Action == WorkerLocalAction::Spawn || Command->Action == WorkerLocalAction::Hit;
+		const auto PacketBytes = KeepPacket ? Packet.size() : 0;
+		if (Pending.size() == MaxEvents || PacketBytes > MaxPacketBytes - PendingPacketBytes)
 		{
 			Overflowed = true;
 			return std::unexpected(WorkerLocalError::Overflow);
 		}
 
 		WorkerLocalEvent Event{*Command, LastBirth, {}};
-		if (SpawnBytes)
+		if (PacketBytes)
 		{
-			Event.SpawnPacket.assign(Packet.begin(), Packet.end());
+			Event.PacketBytes.assign(Packet.begin(), Packet.end());
 		}
 		Pending.push_back(std::move(Event));
-		PendingSpawnBytes += SpawnBytes;
+		PendingPacketBytes += PacketBytes;
 		return {};
 	}
 
@@ -206,7 +264,7 @@ public:
 		{
 			return std::unexpected(Closed ? WorkerLocalError::Closed : WorkerLocalError::Overflow);
 		}
-		PendingSpawnBytes = 0;
+		PendingPacketBytes = 0;
 		return std::exchange(Pending, {});
 	}
 
@@ -214,7 +272,7 @@ public:
 	{
 		Closed = true;
 		Pending.clear();
-		PendingSpawnBytes = 0;
+		PendingPacketBytes = 0;
 		Births.clear();
 	}
 
@@ -222,9 +280,9 @@ private:
 	std::unordered_map<u16, u64> Births;
 	std::vector<WorkerLocalEvent> Pending;
 	u64 LastBirth = 0;
-	std::size_t PendingSpawnBytes = 0;
+	std::size_t PendingPacketBytes = 0;
 	std::size_t MaxEvents;
-	std::size_t MaxSpawnBytes;
+	std::size_t MaxPacketBytes;
 	bool Overflowed = false;
 	bool Closed = false;
 };

@@ -135,6 +135,7 @@ void CLevel::net_Stop()
 	{
 		Device.seqFrame.Remove(this);
 		bReady = false;
+		BulletManager().Clear();
 		if (Server)
 		{
 			Server->Disconnect();

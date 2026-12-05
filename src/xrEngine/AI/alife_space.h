@@ -8,6 +8,8 @@
 
 #ifndef XRAY_ALIFE_SPACE
 #define XRAY_ALIFE_SPACE
+
+#include "HitType.h"
 //#include "../xrcore/_std_extensions.h"
 
 // ALife objects, events and tasks
@@ -91,21 +93,6 @@ namespace ALife
 		eRelationTypeDummy = u32(-1),
 	};
 
-	enum EHitType {
-		eHitTypeBurn = u32(0),
-		eHitTypeShock,
-		eHitTypeChemicalBurn,
-		eHitTypeRadiation,
-		eHitTypeTelepatic,
-		eHitTypeWound,
-		eHitTypeFireWound,
-		eHitTypeStrike,
-		eHitTypeExplosion,
-		eHitTypeWound_2,		//knife's alternative fire
-		eHitTypePhysicStrike,
-		eHitTypeLightBurn,
-		eHitTypeMax,
-	};
 
 	enum EInfluenceType	{
 		infl_rad = u32(0),

@@ -210,6 +210,8 @@ bool CLevel::FinishMapWorkerStartup()
 		return true;
 	}
 
+	BulletManager().Clear();
+	BulletManager().Load();
 	bReady = true;
 	Device.seqFrame.Add(this);
 	return true;

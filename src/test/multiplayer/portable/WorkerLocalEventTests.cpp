@@ -71,8 +71,8 @@ bool CheckDecoding()
 	const auto SpawnWithParent = DecodeWorkerLocalEvent(Spawn(0x1234));
 	Passed &= Expect("a queued spawn retains the parent identity from the generic spawn header",
 		SpawnWithParent && SpawnWithParent->Target == 0x1234);
-	Passed &= Expect("an unrelated peer or combat message cannot enter the local lifecycle queue",
-		DecodeWorkerLocalEvent(Event(GE_HIT, 7)) == std::unexpected(WorkerLocalError::Unsupported) &&
+	Passed &= Expect("an unrelated peer or inventory UI message cannot enter the local lifecycle queue",
+		DecodeWorkerLocalEvent(Event(GE_INV_ACTION, 7)) == std::unexpected(WorkerLocalError::Unsupported) &&
 		DecodeWorkerLocalEvent(std::array<u8, 2>{u8(M_CHAT), 0}) == std::unexpected(WorkerLocalError::Unsupported));
 
 	auto Truncated = Spawn();
@@ -104,7 +104,7 @@ bool CheckTickSnapshots()
 	Bytes[2] = 0;
 	const auto Tick = Queue.TakeBatch();
 	if (!Expect("one FIFO snapshot owns the submitted bytes until the next authoritative tick",
-		First && Second && Tick && Tick->size() == 2 && (*Tick)[0].SpawnPacket == Original &&
+		First && Second && Tick && Tick->size() == 2 && (*Tick)[0].PacketBytes == Original &&
 		(*Tick)[1].Command.Action == WorkerLocalAction::Destroy))
 	{
 		return false;

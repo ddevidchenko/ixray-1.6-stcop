@@ -822,7 +822,7 @@ void CAI_Stalker::debug_text			()
 				indent,
 				indent,
 				indent,
-				(Device.dwTimeGlobal < (*I).m_start_time)
+				(!(*I).started())
 				?
 				"not yet started"
 				:

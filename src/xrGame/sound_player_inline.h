@@ -11,7 +11,7 @@
 IC	void CSoundPlayer::set_sound_mask		(u32 sound_mask)
 {
 	m_sound_mask						= sound_mask;
-	remove_inappropriate_sounds			(m_sound_mask);
+	remove_inappropriate_sounds			(m_sound_mask, PlaybackTime());
 }
 
 IC	void CSoundPlayer::remove_active_sounds	(u32 sound_mask)
@@ -26,50 +26,20 @@ IC	const xr_vector<CSoundPlayer::CSoundSingle> &CSoundPlayer::playing_sounds() c
 	return								(m_playing_sounds);
 }
 
-IC	u32	CSoundPlayer::active_sound_count(bool only_playing) const
+IC u32 CSoundPlayer::active_sound_count(bool only_playing) const
 {
-	u32									count = 0;
-	xr_vector<CSoundSingle>::const_iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::const_iterator	E = m_playing_sounds.end();
-	if (!only_playing) {
-		for ( ; I != E; ++I)
-			if ((*I).m_sound->is_playing() || ((*I).m_start_time <= Device.dwTimeGlobal))
-				++count;
-	}
-	else {
-		for ( ; I != E; ++I)
-			if ((*I).m_sound->is_playing())
-				++count;
-	}
-	return								(count);
+	const u64 Now = PlaybackTime();
+	return static_cast<u32>(std::ranges::count_if(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		return IsSoundActive(Sound, Now, only_playing);
+	}));
 }
 
-IC	u32	CSoundPlayer::active_sound_count_script(bool only_playing) const
+IC u32 CSoundPlayer::active_sound_count_script(bool only_playing) const
 {
-	u32									count = 0;
-	xr_vector<CSoundSingle>::const_iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::const_iterator	E = m_playing_sounds.end();
-	if (!only_playing) 
-	{
-		for (; I != E; ++I)
-		{
-			if ((*I).m_script_sound && ((*I).m_sound->is_playing() || ((*I).m_start_time <= Device.dwTimeGlobal)))
-			{
-				++count;
-			}
-		}
-	}
-	else 
-	{
-		for (; I != E; ++I)
-		{
-			if ((*I).m_script_sound && (*I).m_sound->is_playing())
-			{
-				++count;
-			}
-		}
-	}
-	return								(count);
+	const u64 Now = PlaybackTime();
+	return static_cast<u32>(std::ranges::count_if(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		return Sound.m_script_sound && IsSoundActive(Sound, Now, only_playing);
+	}));
 }
 
 IC	ref_sound *CSoundPlayer::CSoundCollection::add	(ESoundTypes type, const char* name) const
@@ -86,19 +56,12 @@ IC	const CSoundPlayer::SOUND_COLLECTIONS &CSoundPlayer::objects	() const
 	return				(m_sounds);
 }
 
-IC	bool CSoundPlayer::active_sound_type							(u32 synchro_mask) const
+IC bool CSoundPlayer::active_sound_type(u32 synchro_mask) const
 {
-	xr_vector<CSoundSingle>::const_iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::const_iterator	E = m_playing_sounds.end();
-	for ( ; I != E; ++I) {
-		if ((*I).m_sound->is_playing() || ((*I).m_start_time <= Device.dwTimeGlobal)) {
-			if (synchro_mask == (*I).m_synchro_mask) {
-				return	(true);
-			}
-		}
-	}
-
-	return				(false);
+	const u64 Now = PlaybackTime();
+	return std::ranges::any_of(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		return Sound.m_synchro_mask == synchro_mask && IsSoundActive(Sound, Now, false);
+	});
 }
 
 IC	void CSoundPlayer::sound_prefix									(const shared_str &sound_prefix)

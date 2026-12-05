@@ -34,6 +34,11 @@ enum class StalkerWeaponPlannerPass { Frame, Scheduler, FixedTick };
 	return Role == StalkerRole::Authority && Ready && Alive && !Retiring;
 }
 
+[[nodiscard]] constexpr bool CanServiceWorkerStalkerSound(StalkerRole Role, bool Ready, bool Retiring) noexcept
+{
+	return Role == StalkerRole::Authority && Ready && !Retiring;
+}
+
 template <class Schedule, class Decide>
 [[nodiscard]] bool RunWorkerStalkerDecisions(Schedule RunScheduler, Decide DecideWeapons)
 {

@@ -671,14 +671,19 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 
 	m_group_behaviour				= !!tpHuman->m_flags.test(CSE_ALifeObject::flGroupBehaviour);
 
-	SetWorkerAnimationTrackPlayback(Level().IsStandaloneMapWorker() && OnServer() && tpHuman->g_Alive() &&
-		tpHuman->s_flags.test(M_SPAWN_OBJECT_LOCAL));
+	const bool WorkerAuthority = Level().IsStandaloneMapWorker() && OnServer() &&
+		tpHuman->s_flags.test(M_SPAWN_OBJECT_LOCAL);
+	SetWorkerAnimationTrackPlayback(WorkerAuthority && tpHuman->g_Alive());
+	sound().SetWorkerPlayback(WorkerAuthority);
 	if (!CObjectHandler::net_Spawn(DC) || !inherited::net_Spawn(DC))
 	{
 		SetWorkerAnimationTrackPlayback(false);
+		sound().SetWorkerPlayback(false);
 		return false;
 	}
-	SetWorkerAnimationTrackPlayback(UsesWorkerStalkerSteering() && g_Alive());
+	const bool WorkerOwnsStalker = UsesWorkerStalkerSteering();
+	SetWorkerAnimationTrackPlayback(WorkerOwnsStalker && g_Alive());
+	sound().SetWorkerPlayback(WorkerOwnsStalker);
 	
 	set_money						(tpHuman->m_dwMoney, false);
 
@@ -834,6 +839,7 @@ void CAI_Stalker::net_Destroy()
 	ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance::Unspecified);
 	ClearArenaClimbPose();
 	inherited::net_Destroy();
+	sound().SetWorkerPlayback(false);
 	CInventoryOwner::net_Destroy();
 	m_pPhysics_support->in_NetDestroy();
 
@@ -1000,6 +1006,32 @@ bool CAI_Stalker::FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& 
 	return Visual() == Model && CanRunWorkerTick();
 }
 
+void CAI_Stalker::PlayMovementSound()
+{
+	if (movement().body_state() == eBodyStateStand && movement().movement_type() == eMovementTypeRun &&
+		movement().mental_state() == eMentalStateDanger &&
+		movement().speed(character_physics_support()->movement()) > EPS_L)
+	{
+		sound().play(eStalkerSoundRunningInDanger);
+	}
+}
+
+void CAI_Stalker::UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick)
+{
+	const auto Role = Multiplayer::ResolveStalkerRole(OnServer(), Local());
+	if (!Level().IsStandaloneMapWorker() ||
+		!Multiplayer::CanServiceWorkerStalkerSound(Role, Ready(), getDestroy() || object_removed()))
+	{
+		return;
+	}
+
+	if (g_Alive() && processing_enabled())
+	{
+		PlayMovementSound();
+	}
+	sound().UpdateWorkerPlayback(Authority, Tick);
+}
+
 void CAI_Stalker::update_object_handler	()
 {
 	if (!g_Alive())
@@ -1107,19 +1139,9 @@ void CAI_Stalker::UpdateCL()
 		}
 
 
-		if ((movement().speed(character_physics_support()->movement()) > EPS_L) && (eMovementTypeStand != movement().movement_type()) && (eMentalStateDanger == movement().mental_state()))
+		if (!UsesWorkerStalkerSteering())
 		{
-			if (
-				(eBodyStateStand == movement().body_state())
-				&&
-				(eMovementTypeRun == movement().movement_type())
-				) {
-				sound().play(eStalkerSoundRunningInDanger);
-			}
-			else
-			{
-				//sound().play(eStalkerSoundWalkingInDanger);
-			}
+			PlayMovementSound();
 		}
 	}
 

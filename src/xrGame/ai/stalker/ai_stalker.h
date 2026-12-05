@@ -204,6 +204,7 @@ private:
 	Multiplayer::WorkerStalkerSteering WorkerSteering;
 	bool WorkerOwnsAnimationTracks = false;
 	void SetWorkerAnimationTrackPlayback(bool Enabled);
+	void PlayMovementSound();
 
 public:
 	bool							m_wounded;
@@ -271,6 +272,7 @@ public:
 	void SyncWorkerSteeringPose();
 	[[nodiscard]] bool AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step);
 	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);
+	void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);
 	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);

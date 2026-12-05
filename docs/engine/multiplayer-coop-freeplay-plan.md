@@ -200,6 +200,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker footsteps wired to fixed ticks.** The worker collects authored footstep markers crossed by the active blend as it advances. After the stalker pose refreshes, the worker dispatches material step sounds and native footstep callbacks before muzzle capture. The blend’s loop and playback identity keep paused tracks, replacement clips and catch-up ticks from replaying earlier steps. [Footstep timing](../../src/xrGame/Multiplayer/WorkerFootsteps.h) [Native step manager](../../src/xrGame/step_manager.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerFootstepsTests.cpp)
 
+**COOP-004 worker stalker sound players wired to fixed ticks.** After pose updates, the worker starts due voices, updates their world positions and retires them using simulation time. A delayed or short clip keeps its full configured duration and stop delay from the tick that starts it. Registered corpses remain eligible while they have sound queued or playing. [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Native player](../../src/xrGame/sound_player.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerSoundPlaybackTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

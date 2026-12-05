@@ -44,6 +44,7 @@ void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 {
 	WorkerIpcSurvivors.CapturePoses(Tick);
 	CaptureWorkerStalkerPoses(Tick);
+	UpdateWorkerStalkerSounds(Tick);
 }
 
 void xrServer::RunWorkerWeapons() noexcept

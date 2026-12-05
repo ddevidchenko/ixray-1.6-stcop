@@ -371,9 +371,11 @@ void CCreature::UpdateCL	()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-	update_sound_player			();
-
 	const bool WorkerOwnsMovement = UsesWorkerStalkerSteering();
+	if (!WorkerOwnsMovement)
+	{
+		update_sound_player();
+	}
 	if (NET.empty())
 	{
 		if (!WorkerOwnsMovement || !g_Alive())

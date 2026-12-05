@@ -16,6 +16,8 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "sound_collection_storage.h"
 #include "object_broker.h"
+#include "Level.h"
+#include "xrServer.h"
 
 CSoundPlayer::CSoundPlayer			(CObject *object)
 {
@@ -30,18 +32,11 @@ CSoundPlayer::~CSoundPlayer			()
 	clear							();
 }
 
-void CSoundPlayer::clear			()
+void CSoundPlayer::clear()
 {
-	m_sounds.clear					();
-	
-	xr_vector<CSoundSingle>::iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::iterator	E = m_playing_sounds.end();
-	for ( ; I != E; ++I)
-		(*I).destroy				();
-
-	m_playing_sounds.clear			();
-
-	m_sound_mask					= 0;
+	m_sounds.clear();
+	m_playing_sounds.clear();
+	m_sound_mask = 0;
 }
 
 void CSoundPlayer::reinit			()
@@ -55,10 +50,9 @@ void CSoundPlayer::reload			(const char* section)
 	m_sound_prefix					= "";
 }
 
-void CSoundPlayer::unload			()
+void CSoundPlayer::unload()
 {
-	remove_active_sounds			(u32(-1));
-	VERIFY							(m_playing_sounds.empty());
+	m_playing_sounds.clear();
 }
 
 u32 CSoundPlayer::add				(const char* prefix, u32 max_count, ESoundTypes type, u32 priority, u32 mask, u32 internal_type, const char* bone_name, CSound_UserDataPtr data, bool isScripted)
@@ -93,84 +87,134 @@ void CSoundPlayer::remove			(u32 internal_type)
 	m_sounds.erase					(I);
 }
 
-bool CSoundPlayer::check_sound_legacy(u32 internal_type) const
+bool CSoundPlayer::CanPlaySound(const CSoundParams& Requested, u64 Now) const
 {
-	SOUND_COLLECTIONS::const_iterator	J = m_sounds.find(internal_type);
-	if (m_sounds.end() == J) {
-#ifdef DEBUG
-		ai().script_engine().script_log(eLuaMessageTypeMessage,"Can't find sound with internal type %d (sound_script = %d)",internal_type,StalkerSpace::eStalkerSoundScript);
-#endif
-		return						(false);
+	if (Requested.m_synchro_mask & m_sound_mask)
+	{
+		return false;
 	}
 
-	VERIFY								(m_sounds.end() != J);
-	const CSoundCollectionParamsFull	&sound = (*J).second.first;
-	if (sound.m_synchro_mask & m_sound_mask)
-		return						(false);
-
-	xr_vector<CSoundSingle>::const_iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::const_iterator	E = m_playing_sounds.end();
-	for ( ; I != E; ++I)
-		if ((*I).m_synchro_mask & sound.m_synchro_mask)
-			if ((*I).m_priority <= sound.m_priority)
-				return				(false);
-	return							(true);
+	return std::ranges::none_of(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		return (Sound.m_synchro_mask & Requested.m_synchro_mask) && Sound.m_priority <= Requested.m_priority &&
+			(!WorkerPlayback || !Sound.Timing.WorkerExpired(Now));
+	});
 }
 
-void CSoundPlayer::update			(float time_delta)
+u64 CSoundPlayer::PlaybackTime() const
+{
+	if (!WorkerPlayback)
+	{
+		return Device.dwTimeGlobal;
+	}
+
+	const auto* Server = Level().Server;
+	return WorkerClock.Now(Server ? Server->WorkerTickAuthority() : nullptr);
+}
+
+bool CSoundPlayer::IsSoundActive(const CSoundSingle& Sound, u64 Now, bool OnlyPlaying) const
+{
+	if (OnlyPlaying)
+	{
+		return Sound.m_sound->is_playing();
+	}
+
+	if (WorkerPlayback)
+	{
+		return Sound.Timing.EarliestStart <= Now && !Sound.Timing.WorkerExpired(Now);
+	}
+
+	return Sound.m_sound->is_playing() || Sound.Timing.EarliestStart <= Now;
+}
+
+void CSoundPlayer::SetWorkerPlayback(bool Enabled)
+{
+	if (WorkerPlayback == Enabled)
+	{
+		return;
+	}
+
+	m_playing_sounds.clear();
+	WorkerPlayback = Enabled;
+	WorkerClock = {};
+}
+
+void CSoundPlayer::update(float)
 {
 	PROF_EVENT("Sound Player")
-	remove_inappropriate_sounds		(m_sound_mask);
-	update_playing_sounds			();
-}
-
-void CSoundPlayer::remove_inappropriate_sounds(u32 sound_mask)
-{
-	m_playing_sounds.erase				(
-		std::remove_if(
-			m_playing_sounds.begin(),
-			m_playing_sounds.end(),
-			CInappropriateSoundPredicate(sound_mask)
-		),
-		m_playing_sounds.end()
-	);
-}
-
-void CSoundPlayer::update_playing_sounds()
-{
-	xr_vector<CSoundSingle>::iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::iterator	E = m_playing_sounds.end();
-	for ( ; I != E; ++I) {
-		if ((*I).m_sound->is_playing())
-			(*I).m_sound->set_position(compute_sound_point(*I));
-		else
-			if (!(*I).started() && (Device.dwTimeGlobal >= (*I).m_start_time))
-				(*I).play_at_pos		(m_object,compute_sound_point(*I));
+	if (!WorkerPlayback)
+	{
+		const auto Now = PlaybackTime();
+		remove_inappropriate_sounds(m_sound_mask, Now);
+		update_playing_sounds(Now);
 	}
 }
 
-bool CSoundPlayer::need_bone_data	() const
+void CSoundPlayer::UpdateWorkerPlayback(const Multiplayer::AuthoritativeMap& Authority, u64 Tick)
 {
-	xr_vector<CSoundSingle>::const_iterator	I = m_playing_sounds.begin();
-	xr_vector<CSoundSingle>::const_iterator	E = m_playing_sounds.end();
-	for ( ; I != E; ++I) {
-		if ((*I).m_sound->is_playing())
-			return					(true);
-		else
-			if (!(*I).started() && (Device.dwTimeGlobal >= (*I).m_start_time))
-				return				(true);
+	PROF_EVENT("Worker Sound Player")
+	if (!WorkerPlayback)
+	{
+		return;
 	}
-	return							(false);
+
+	if (const auto Now = WorkerClock.AdvancePose(Authority, Tick))
+	{
+		remove_inappropriate_sounds(m_sound_mask, *Now);
+		update_playing_sounds(*Now);
+	}
+}
+
+void CSoundPlayer::remove_inappropriate_sounds(u32 sound_mask, u64 Now)
+{
+	std::erase_if(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		VERIFY(Sound.m_sound);
+		const bool Expired = WorkerPlayback ? Sound.Timing.WorkerExpired(Now)
+			: (!Sound.m_sound->is_playing() && Sound.Timing.RetireAt <= Now);
+		return (Sound.m_synchro_mask & sound_mask) || Expired;
+	});
+}
+
+void CSoundPlayer::update_playing_sounds(u64 Now)
+{
+	for (auto& Sound : m_playing_sounds)
+	{
+		if (Sound.m_sound->is_playing())
+		{
+			Sound.m_sound->set_position(compute_sound_point(Sound));
+		}
+		else if (WorkerPlayback ? Sound.Timing.StartOnWorker(Now) : Sound.Timing.Due(Now))
+		{
+			Sound.play_at_pos(m_object, compute_sound_point(Sound));
+		}
+	}
+}
+
+bool CSoundPlayer::need_bone_data() const
+{
+	const auto Now = PlaybackTime();
+	return std::ranges::any_of(m_playing_sounds, [&](const CSoundSingle& Sound) {
+		return Sound.m_sound->is_playing() || Sound.Timing.Due(Now);
+	});
 }
 
 void CSoundPlayer::play				(u32 internal_type, u32 max_start_time, u32 min_start_time, u32 max_stop_time, u32 min_stop_time, u32 id)
 {
-	if (!check_sound_legacy(internal_type))
+	const auto I = m_sounds.find(internal_type);
+	if (I == m_sounds.end())
+	{
+#ifdef DEBUG
+		ai().script_engine().script_log(eLuaMessageTypeMessage, "Can't find sound with internal type %d (sound_script = %d)",
+			internal_type, StalkerSpace::eStalkerSoundScript);
+#endif
 		return;
-	
-	SOUND_COLLECTIONS::iterator	I = m_sounds.find(internal_type);
-	VERIFY						(m_sounds.end() != I);
-	CSoundCollectionParamsFull	&sound = (*I).second.first;
+	}
+
+	const auto Now = PlaybackTime();
+	const auto& sound = I->second.first;
+	if (!CanPlaySound(sound, Now))
+	{
+		return;
+	}
 	if ((*I).second.second->m_sounds.empty()) {
 #ifdef DEBUG
 		Msg						("- There are no sounds in sound collection \"%s\" with internal type %d (sound_script = %d)",*sound.m_sound_prefix,internal_type,StalkerSpace::eStalkerSoundScript);
@@ -178,29 +222,17 @@ void CSoundPlayer::play				(u32 internal_type, u32 max_start_time, u32 min_start
 		return;
 	}
 
-	remove_inappropriate_sounds	(sound.m_synchro_mask);
+	remove_inappropriate_sounds(sound.m_synchro_mask, Now);
 
 	CSoundSingle				sound_single;
-	(CSoundParams&)sound_single	= (CSoundParams&)sound;
-	sound_single.m_bone_id		= smart_cast<IKinematics*>(m_object->Visual())->LL_BoneID(sound.m_bone_name);
-	R_ASSERT					  (sound_single.m_bone_id != BI_NONE);
+	static_cast<CSoundParams&>(sound_single) = sound;
+	if (!WorkerPlayback)
+	{
+		sound_single.m_bone_id = smart_cast<IKinematics*>(m_object->Visual())->LL_BoneID(sound.m_bone_name);
+		R_ASSERT(sound_single.m_bone_id != BI_NONE);
+	}
 
-	sound_single.m_sound		= new ref_sound();
-	/**
-	sound_single.m_sound->clone	(
-		*(*I).second.second->m_sounds[
-			id == u32(-1)
-			?
-			(*I).second.second->random(
-				(*I).second.second->m_sounds.size()
-			)
-			:
-			id
-		],
-		st_Effect,
-		sg_SourceType
-	);
-	/**/
+	sound_single.m_sound.reset(new ref_sound());
 	sound_single.m_sound->clone	(
 		(*I).second.second->random(id),
 		st_Effect,
@@ -210,7 +242,6 @@ void CSoundPlayer::play				(u32 internal_type, u32 max_start_time, u32 min_start
 	// No sound device: the collection holds empty sounds
 	if (!sound_single.m_sound->_p)
 	{
-		xr_delete				(sound_single.m_sound);
 		return;
 	}
 
@@ -224,21 +255,38 @@ void CSoundPlayer::play				(u32 internal_type, u32 max_start_time, u32 min_start
 	if (max_start_time)
 		random_time				= (max_start_time > min_start_time) ? random(max_start_time - min_start_time) + min_start_time : max_start_time;
 
-	sound_single.m_start_time	= Device.dwTimeGlobal + random_time;
+	const u64 Start = Now + random_time;
+	sound_single.Timing.EarliestStart = WorkerPlayback ? Start : static_cast<u32>(Start);
 	
 	random_time					= 0;
 	if (max_stop_time)
 		random_time				= (max_stop_time > min_stop_time) ? random(max_stop_time - min_stop_time) + min_stop_time : max_stop_time;
 
-	sound_single.m_stop_time	= sound_single.m_start_time + iFloor(sound_single.m_sound->get_length_sec()*1000.0f) + random_time;
-	m_playing_sounds.push_back	(sound_single);
-	
-	if (Device.dwTimeGlobal >= m_playing_sounds.back().m_start_time)
-		m_playing_sounds.back().play_at_pos(m_object,compute_sound_point(m_playing_sounds.back()));
+	const u64 Stop = sound_single.Timing.EarliestStart + iFloor(sound_single.m_sound->get_length_sec() * 1000.f) + random_time;
+	sound_single.Timing.RetireAt = WorkerPlayback ? Stop : static_cast<u32>(Stop);
+	m_playing_sounds.push_back(std::move(sound_single));
+
+	if (!WorkerPlayback && m_playing_sounds.back().Timing.Due(Now))
+	{
+		m_playing_sounds.back().play_at_pos(m_object, compute_sound_point(m_playing_sounds.back()));
+	}
 }
 
 IC	Fvector CSoundPlayer::compute_sound_point(const CSoundSingle &sound)
 {
+	if (WorkerPlayback)
+	{
+		auto* Bones = PKinematics(m_object->Visual());
+		const u16 Bone = Bones ? Bones->LL_BoneID(sound.m_bone_name) : BI_NONE;
+		if (Bone == BI_NONE || Bone >= Bones->LL_BoneCount())
+		{
+			return m_object->Position();
+		}
+		Fvector Position;
+		Bones->LL_GetBoneWorldPosition(Bone, m_object->XFORM(), Position);
+		return Position;
+	}
+
 	Fmatrix						l_tMatrix;
 	l_tMatrix.mul_43			(m_object->XFORM(),smart_cast<IKinematics*>(m_object->Visual())->LL_GetBoneInstance(sound.m_bone_id).mTransform);
 	return						(l_tMatrix.c);

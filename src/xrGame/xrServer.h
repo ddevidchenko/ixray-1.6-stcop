@@ -163,6 +163,7 @@ private:
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerStalkerMovement() noexcept;
 	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
+	void UpdateWorkerStalkerSounds(u64 Tick) noexcept;
 	void CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;
 	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors

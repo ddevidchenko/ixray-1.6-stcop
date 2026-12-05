@@ -5,6 +5,7 @@
 #include "CharacterPhysicsSupport.h"
 #include "Inventory.h"
 #include "PHMovementControl.h"
+#include "sound_player.h"
 #include "WeaponMagazined.h"
 #include "Multiplayer/WorkerObjectPlan.h"
 #include "xrServer_Objects_ALife_All.h"
@@ -104,7 +105,7 @@ void xrServer::DecideWorkerStalkerWeapons()
 	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
 	{
 		auto* Stalker = Objects.o_get_by_iterator(Index)->cast_stalker();
-		if (Stalker && Stalker->g_Alive())
+		if (Stalker && (Stalker->g_Alive() || !Stalker->sound().playing_sounds().empty()))
 		{
 			if (const auto Life = WorkerCombatantAt(Stalker->ID(), u64(-1)))
 			{
@@ -113,7 +114,7 @@ void xrServer::DecideWorkerStalkerWeapons()
 		}
 	}
 
-	// Planner actions may change the live object list. Each phase resolves the registered lives again.
+	// Keep corpses with queued or playing sounds in the roster. Each phase rechecks the registered life.
 	std::ranges::sort(WorkerStalkers, {}, &Multiplayer::WorkerCombatant::Id);
 	for (const auto& Life : WorkerStalkers)
 	{
@@ -257,6 +258,22 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 					Equipped->Shooter.XFORM(), Equipped->Shooter);
 			}
 		});
+}
+
+void xrServer::UpdateWorkerStalkerSounds(u64 Tick) noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	for (const auto& Life : WorkerStalkers)
+	{
+		if (auto* Stalker = FindWorkerStalker(Life))
+		{
+			Stalker->UpdateWorkerSound(*Authority, Tick);
+		}
+	}
 }
 
 void xrServer::RunWorkerStalkerWeapons() noexcept

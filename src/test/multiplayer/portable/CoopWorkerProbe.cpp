@@ -165,6 +165,62 @@ struct MapInput
 	u32 Arrival;
 };
 
+std::string NativeOverlay(xr_string_view Stage, MapWorker Identity)
+{
+	return "coop-native-" + std::string(Stage) + "-" + std::to_string(Identity.Map) + "-" + std::to_string(Identity.Incarnation);
+}
+
+bool NativeCombatObserved(const fs::path& Overlay, xr_string_view Map)
+{
+	std::error_code Error;
+	fs::directory_iterator Logs(Overlay / "logs", Error);
+	if (Error)
+	{
+		return false;
+	}
+	const std::string Prefix = "COOP-003 worker stalkers: map=" + std::string(Map) + " phase=";
+	constexpr xr_string_view Phases[]{"armed", "hit", "death"};
+	for (const auto& Entry : Logs)
+	{
+		if (Entry.path().extension() != ".log")
+		{
+			continue;
+		}
+		std::ifstream Log(Entry.path());
+		std::string Line;
+		std::size_t Phase = 0;
+		u32 PreviousTick = 0;
+		while (std::getline(Log, Line) && !Log.eof())
+		{
+			if (!Line.empty() && Line.back() == '\r')
+			{
+				Line.pop_back();
+			}
+			Require(!Line.starts_with("[SteamNetServer] created on port ") &&
+				!Line.starts_with("[SteamNetClient] Connecting to server at "), "a native worker started a network peer");
+			if (!Line.starts_with(Prefix))
+			{
+				continue;
+			}
+			const auto Fields = xr_string_view(Line).substr(Prefix.size());
+			const auto TickStart = Fields.find(" tick=");
+			const auto Clients = Fields.find(" clients=");
+			Require(TickStart != xr_string_view::npos && Clients != xr_string_view::npos && Clients > TickStart + 6 &&
+				Fields.substr(Clients) == " clients=0" && Phase < std::size(Phases) && Fields.substr(0, TickStart) == Phases[Phase],
+				"native worker logged invalid autonomous combat evidence");
+			const auto Tick = Number<u32>(Fields.substr(TickStart + 6, Clients - TickStart - 6));
+			Require(Tick > PreviousTick, "native worker combat ticks were out of order");
+			PreviousTick = Tick;
+			++Phase;
+		}
+		if (Phase == std::size(Phases))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 struct Journal
 {
 	std::optional<TransferCommit> Last;
@@ -179,14 +235,15 @@ struct Journal
 class Scenario
 {
 public:
-	Scenario(std::string Executable, xr_array<MapInput, 2> Maps) : Executable(std::move(Executable)), Maps(std::move(Maps))
+	Scenario(std::string Executable, xr_array<MapInput, 2> Maps, bool Native)
+		: Executable(std::move(Executable)), Maps(std::move(Maps)), Native(Native)
 	{
 	}
 
 	void RunSplit()
 	{
-		auto Source = Start({0, 1});
-		auto Target = Start({1, 1});
+		auto Source = Start({0, 1}, "split");
+		auto Target = Start({1, 1}, "split");
 		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
 		MapTransfer Staying(Companion, {Source.Identity(), 1}, InitialSnapshot);
 		const auto StayGrant = Staying.NextCommand();
@@ -201,6 +258,18 @@ public:
 		Require(StillThere.Accepted && StillThere.Command == *StayGrant && Staying.CanPublish(Companion, StayGrant->Lease) &&
 			Store.Last && Moving.CanPublish(Traveller, Store.Last->Destination), "split workers did not retain both leases");
 		std::printf("COOP-003 split source_pid=%llu target_pid=%llu\n", Pid(Source), Pid(Target));
+		if (Native)
+		{
+			const auto TravellerGrant = WorkerCommand{Traveller, Store.Last->Transfer, WorkerOperation::Activate,
+				Store.Last->Destination, Store.Last->Arrival, Store.Last->Snapshot};
+			WaitForCombat(Source, Target);
+			Require(Exchange(Source, *StayGrant).Accepted && Exchange(Target, TravellerGrant).Accepted,
+				"both split leases must stay active through autonomous combat");
+			for (const auto* Worker : {&Source, &Target})
+			{
+				std::printf("COOP-003 native combat map=%s pid=%llu\n", Maps[Worker->Identity().Map].Directory.c_str(), Pid(*Worker));
+			}
+		}
 		Cross(Moving, Target, Source, Store, 3);
 		Require(Moving.CommittedMap() == Source.Identity().Map && Exchange(Source, *StayGrant).Accepted, "survivors did not reunite");
 		std::puts("COOP-003 reunion passed");
@@ -208,8 +277,9 @@ public:
 
 	void RunFailure(bool AfterCommit)
 	{
-		auto Source = Start({0, 1});
-		auto Target = Start({1, 1});
+		const char* Stage = AfterCommit ? "after" : "before";
+		auto Source = Start({0, 1}, Stage);
+		auto Target = Start({1, 1}, Stage);
 		MapTransfer Moving(Traveller, {Source.Identity(), 1}, InitialSnapshot);
 		Journal Store;
 		(void)Send(Moving, Source, WorkerOperation::Activate);
@@ -228,7 +298,7 @@ public:
 		Require(ExitCode && *ExitCode != 0 && Moving.WorkerStopped(Target.Identity()), "could not confirm the stopped destination process");
 		if (AfterCommit)
 		{
-			auto Replacement = Start({1, 2});
+			auto Replacement = Start({1, 2}, Stage);
 			Require(Store.Last && Moving.RestoreOn(Replacement.Identity()) && !ReceiveReply(Moving, Target.Identity(), *OldReply),
 				"delayed activation reply changed the replacement lease");
 			const auto Restored = Send(Moving, Replacement, WorkerOperation::Activate);
@@ -241,7 +311,7 @@ public:
 		else
 		{
 			const auto Restored = Send(Moving, Source, WorkerOperation::Activate);
-			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == 101 &&
+			Require(!Store.Last && Moving.CommittedMap() == 0 && Restored.Command.Snapshot == (Native ? InitialSnapshot : 101) &&
 				Restored.Command.Arrival == 0 && Restored.Command.Lease.Generation > 1 && Moving.CanPublish(Traveller, Restored.Command.Lease),
 				"uncommitted source was not recovered");
 			std::printf("COOP-003 fault before-commit stopped_pid=%llu exit=%d recovery_pid=%llu recovery_map=0\n",
@@ -252,13 +322,37 @@ public:
 private:
 	static unsigned long long Pid(const WorkerProcess& Worker) noexcept { return static_cast<unsigned long long>(Worker.Pid()); }
 
-	WorkerProcess Start(MapWorker Identity) const
+	WorkerProcess Start(MapWorker Identity, const char* Stage) const
 	{
 		const auto Index = std::to_string(Identity.Map);
 		const auto Incarnation = std::to_string(Identity.Incarnation);
 		const auto& Input = Maps[Identity.Map];
+		if (Native)
+		{
+			const auto Overlay = NativeOverlay(Stage, Identity);
+			Require(fs::create_directory(Overlay), "could not create isolated native worker overlay");
+			const auto Server = "server(" + Input.Directory + "/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)";
+			const char* Args[]{Executable.c_str(), "-coop_worker_ipc", Index.c_str(), Incarnation.c_str(), "-nosound",
+				"-overlaypath", Overlay.c_str(), "-coop_map_worker_stalker_probe", "-start", Server.c_str(), nullptr};
+			return WorkerProcess(Identity, Args);
+		}
 		const char* Args[]{Executable.c_str(), "--worker", Index.c_str(), Incarnation.c_str(), Input.Directory.c_str(), nullptr};
 		return WorkerProcess(Identity, Args);
+	}
+
+	void WaitForCombat(const WorkerProcess& Source, const WorkerProcess& Target) const
+	{
+		const u64 Deadline = SDL_GetTicks() + 120000;
+		while (SDL_GetTicks() < Deadline)
+		{
+			if (NativeCombatObserved(NativeOverlay("split", Source.Identity()), Maps[0].Directory) &&
+				NativeCombatObserved(NativeOverlay("split", Target.Identity()), Maps[1].Directory))
+			{
+				return;
+			}
+			SDL_Delay(100);
+		}
+		Require(false, "expected autonomous firearm damage and a scored death on each native map worker");
 	}
 
 	static WorkerReply Exchange(WorkerProcess& Process, const WorkerCommand& Command)
@@ -302,6 +396,7 @@ private:
 
 	std::string Executable;
 	xr_array<MapInput, 2> Maps;
+	bool Native;
 };
 }
 
@@ -317,8 +412,9 @@ int main(int Count, char** Args)
 			return WorkerMain(Worker, Args[4]);
 		}
 		const bool Fixture = Count == 2 && xr_string_view(Args[1]) == Synthetic;
-		Require(Fixture || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
-			"usage: CoopWorkerProbe --maps <cordon-directory> <cordon-arrival-node> <swamps-directory> <swamps-arrival-node>");
+		const bool Native = Count == 5 && xr_string_view(Args[1]) == "--native";
+		Require(Fixture || Native || (Count == 6 && xr_string_view(Args[1]) == "--maps"),
+			"usage: CoopWorkerProbe --native <server> <source-map> <target-map> or --maps <source-dir> <arrival> <target-dir> <arrival>");
 		Require(SDL_Init(0), "unable to initialize the process runtime");
 		const struct SdlGuard { ~SdlGuard() { SDL_Quit(); } } Sdl;
 		const auto Node = [&](int Arg) {
@@ -326,12 +422,13 @@ int main(int Count, char** Args)
 			Require(Value < std::numeric_limits<u32>::max() - 1, "arrival node cannot be represented");
 			return Value + 1;
 		};
-		xr_array<MapInput, 2> Maps{
-			MapInput{ Fixture ? std::string(Synthetic) : Args[2], Fixture ? 1u : Node(3)},
-			MapInput{ Fixture ? std::string(Synthetic) : Args[4], Fixture ? 2u : Node(5)}
-		};
-		const auto Program = fs::absolute(Utf8Path(Args[0])).u8string();
-		Scenario Check(std::string(Program.begin(), Program.end()), std::move(Maps));
+		xr_array<MapInput, 2> Maps = Native
+			? xr_array<MapInput, 2>{MapInput{Args[3], 1}, MapInput{Args[4], 1}}
+			: xr_array<MapInput, 2>{
+				MapInput{Fixture ? std::string(Synthetic) : Args[2], Fixture ? 1u : Node(3)},
+				MapInput{Fixture ? std::string(Synthetic) : Args[4], Fixture ? 2u : Node(5)}};
+		const auto Program = fs::absolute(Utf8Path(Args[Native ? 2 : 0])).u8string();
+		Scenario Check(std::string(Program.begin(), Program.end()), std::move(Maps), Native);
 		Check.RunSplit();
 		Check.RunFailure(false);
 		Check.RunFailure(true);

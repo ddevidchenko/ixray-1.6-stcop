@@ -1,10 +1,12 @@
 #include "stdafx.h"
 #include "resource.h"
 #include "../xrEngine/XR_IOConsole.h"
+#include "../xrNetServer/CoopWorkerTransport.h"
 #include "DedicatedConsoleInput.h"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstring>
 #include <cstdio>
 #include <string>
@@ -22,6 +24,14 @@ ENGINE_API void EngineLoopAndDestroy();
 
 namespace
 {
+template <class Integer>
+bool ReadWorkerNumber(const char* Text, Integer& Value)
+{
+	const auto End = Text + std::strlen(Text);
+	const auto Parsed = std::from_chars(Text, End, Value);
+	return Parsed.ec == std::errc{} && Parsed.ptr == End;
+}
+
 std::vector<char> BuildCommandLineBuffer(int argc, char** argv)
 {
 #if defined(IXR_WINDOWS)
@@ -116,6 +126,23 @@ void CreateGameWindow()
 
 int main(int argc, char** argv)
 {
+	using namespace Multiplayer::Coop::Ipc;
+	const auto End = argv + argc;
+	const auto WorkerOption = std::find_if(argv + 1, End, [](const char* Argument) {
+		return std::strcmp(Argument, "-coop_worker_ipc") == 0;
+	});
+	const bool OwnedMapWorker = WorkerOption != End;
+	if (OwnedMapWorker)
+	{
+		Multiplayer::Coop::MapWorker Identity;
+		if (End - WorkerOption < 3 || !ReadWorkerNumber(WorkerOption[1], Identity.Map) ||
+			!ReadWorkerNumber(WorkerOption[2], Identity.Incarnation) || !OpenNativeWorkerTransport(Identity))
+		{
+			std::fputs("COOP-003 could not reserve the native map worker pipes\n", stderr);
+			return 1;
+		}
+	}
+
 	if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_EVENTS))
 	{
 		return -1;
@@ -151,7 +178,10 @@ int main(int argc, char** argv)
 	{
 		return std::strcmp(Argument, "-local_bot_child") == 0;
 	});
-	DedicatedConsoleInput::Start(OwnedLocalMatch);
+	if (!OwnedMapWorker)
+	{
+		DedicatedConsoleInput::Start(OwnedLocalMatch);
+	}
 
 	EngineLoadStage4();
 	Console->Execute("rs_fullscreen 0");
@@ -161,7 +191,10 @@ int main(int argc, char** argv)
 	EngineLoadStage5();
 	EngineLoopAndDestroy();
 
-	DedicatedConsoleInput::Stop();
+	if (!OwnedMapWorker)
+	{
+		DedicatedConsoleInput::Stop();
+	}
 
 	xrLogger::RemoveLogCallback(StdoutLogCallback);
 	Core._destroy();

@@ -420,7 +420,8 @@
         "targets": ["xrCompress"],
         "configureTimeoutSeconds": 1200,
         "buildTimeoutSeconds": 3600,
-        "workerTimeoutSeconds": 180
+        "workerTimeoutSeconds": 180,
+        "nativeWorkerTimeoutSeconds": 420
     },
     "CoopRenderImport": {
         "workItems": ["COOP-002"],

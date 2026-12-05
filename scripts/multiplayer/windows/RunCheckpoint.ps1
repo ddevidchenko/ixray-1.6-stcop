@@ -23,6 +23,7 @@ param(
     [ValidateRange(1, 65535)][int] $LanPort = 5445,
     [switch] $WanIsolated,
     [string] $AnomalyRoot,
+    [ValidateCount(2, 2)][ValidatePattern('^[a-z0-9_-]{1,63}$')][string[]] $NativeMaps = @(),
     [string] $WorkspaceRoot
 )
 
@@ -35,9 +36,14 @@ if ($LanCase -and ($Mode -ne 'BaselineRuntime' -or !$LanHostAddress -or !$LanGue
 if (!$LanCase -and ($LanHostAddress -or $LanGuestAddress -or $WanIsolated -or $PSBoundParameters.ContainsKey('LanPort'))) {
     throw 'LAN options require -RuntimeCase CoopLanHost or CoopLanGuests.'
 }
-$ImportMode = $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
+$NativeTwoMap = $Mode -eq 'CoopTwoMap' -and $NativeMaps.Count -eq 2
+if (($NativeMaps.Count -and !$NativeTwoMap) -or ($NativeTwoMap -and (!$GameDataRoot -or $NativeMaps[0] -ieq $NativeMaps[1]))) {
+    throw '-NativeMaps needs CoopTwoMap, two distinct W1 maps and -GameDataRoot.'
+}
+$NativeMaps = @($NativeMaps | ForEach-Object { $_.ToLowerInvariant() })
+$ImportMode = !$NativeTwoMap -and $Mode -in @('CoopImport', 'CoopRenderImport', 'CoopTwoMap')
 if ($ImportMode -ne [bool] $AnomalyRoot) {
-    throw 'CoopImport, CoopRenderImport and CoopTwoMap require -AnomalyRoot, the stock Anomaly 1.5.3 installation directory.'
+    throw 'Use -AnomalyRoot with CoopImport, CoopRenderImport or the donor-data CoopTwoMap run.'
 }
 if ($Mode -eq 'CoopRenderImport' -and !$GameDataRoot) {
     throw 'CoopRenderImport requires an IX-Ray Call of Pripyat base installation as -GameDataRoot.'
@@ -258,6 +264,20 @@ try {
             $Report.status = 'build_passed'
         }
     }
+    elseif ($NativeTwoMap) {
+        if (!$IsWindows -or ![Environment]::UserInteractive) { throw 'The native two-map checkpoint requires the Windows desktop.' }
+        $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
+        . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
+        . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
+        $Runtime = Initialize-CoopNativeTwoMapRuntime $GameDataRoot $NativeMaps $Workspace $Definition.BaselineRuntime
+        $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
+        $null = Invoke-CheckpointStep 'configure-native-coop' $CMake $Configure $Source $Config.configureTimeoutSeconds
+        $null = Invoke-CheckpointStep 'build-native-coop' $CMake @('--build', $Build, '--config', $Config.configuration,
+            '--parallel', '--target', 'xrServerCLI') $Source $Config.buildTimeoutSeconds
+        $Engine = Join-Path $Build "bin/$($Config.configuration)/xrServerCLI.exe"
+        $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config
+        $Report.status = Invoke-CoopNativeTwoMapProbe $Program $Engine $Runtime $NativeMaps $Config.nativeWorkerTimeoutSeconds
+    }
     elseif ($ImportMode) {
         if (!$IsWindows) { throw 'The Anomaly import checkpoints require Windows.' }
         $RuntimeScripts = Join-Path $Source 'scripts/multiplayer/windows'
@@ -280,13 +300,7 @@ try {
         }
         elseif ($Mode -eq 'CoopTwoMap') {
             . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
-            $WorkerSource = Join-Path $Source 'src/test/multiplayer/portable'
-            $WorkerBuild = Join-Path $Workspace 'worker'
-            $WorkerConfigure = @('-S', $WorkerSource, '-B', $WorkerBuild, '-A', 'x64', '-DIXRAY_COOP_WORKER_PROBE=ON')
-            $null = Invoke-CheckpointStep 'configure-coop-worker' $CMake $WorkerConfigure $Source $Config.configureTimeoutSeconds
-            $null = Invoke-CheckpointStep 'build-coop-worker' $CMake @('--build', $WorkerBuild, '--config', $Config.configuration,
-                '--parallel', '--target', 'CoopWorkerProbe') $Source $Config.buildTimeoutSeconds
-            $Program = Join-Path $WorkerBuild "$($Config.configuration)/CoopWorkerProbe.exe"
+            $Program = Build-CoopTwoMapProbe $Source $Workspace $CMake $Config
             $Report.status = Invoke-CoopTwoMapProbe $Program $Workspace $Config.workerTimeoutSeconds
         }
         else {

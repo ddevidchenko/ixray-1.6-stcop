@@ -16,7 +16,7 @@ function New-CoopTwoMapArguments {
 }
 
 function Get-CoopTwoMapEvidence {
-    param([string] $Log, [string] $WorkerLog, $Import)
+    param([string] $Log, [string] $WorkerLog, $Import, [string[]] $NativeMaps = @())
 
     $Evidence = [ordered] @{ status = 'failed'; error = $null; split = $null; faults = @(); workers = @() }
     try {
@@ -42,6 +42,23 @@ function Get-CoopTwoMapEvidence {
             $Evidence.faults += [ordered] @{ point = $Fault.name; stoppedPid = $Stopped; exitCode = $Exit; recoveryPid = $Replacement; map = $Fault.map }
         }
 
+        if ($NativeMaps.Count) {
+            $Combat = [regex]::Matches($Log, '(?m)^COOP-003 native combat map=([a-z0-9_-]+) pid=([1-9]\d*)\r?$')
+            $SplitPids = @($Evidence.split.sourcePid, $Evidence.split.targetPid)
+            if ($NativeMaps.Count -ne 2 -or $Combat.Count -ne 2) { throw 'Expected two native combat results.' }
+            $Evidence.combat = @(for ($Index = 0; $Index -lt 2; ++$Index) {
+                $Record = $Combat[$Index]
+                $WorkerPid = [uint64] $Record.Groups[2].Value
+                if ($Record.Index -le $Split[0].Index -or $Record.Index -ge $Reunion[0].Index -or
+                    $Record.Groups[1].Value -cne $NativeMaps[$Index] -or $WorkerPid -ne $SplitPids[$Index]) {
+                    throw 'Native combat must come from the requested split workers before reunion.'
+                }
+                [ordered] @{ map = $NativeMaps[$Index]; pid = $WorkerPid }
+            })
+            $Evidence.status = 'passed'
+            return $Evidence
+        }
+
         $Names = @('l01_escape', 'k00_marsh')
         $Seen = @{}
         foreach ($Record in [regex]::Matches($WorkerLog, '(?m)^COOP-003 worker map=(\d+) incarnation=([1-9]\d*) grid_nodes=([1-9]\d*) collision_faces=([1-9]\d*)\r?$')) {
@@ -65,6 +82,80 @@ function Get-CoopTwoMapEvidence {
     }
     catch { $Evidence.error = $_.Exception.Message }
     return $Evidence
+}
+
+function Build-CoopTwoMapProbe {
+    param([string] $Source, [string] $Workspace, [string] $CMake, $Config)
+
+    $WorkerSource = Join-Path $Source 'src/test/multiplayer/portable'
+    $WorkerBuild = Join-Path $Workspace 'worker'
+    $Configure = @('-S', $WorkerSource, '-B', $WorkerBuild, '-A', 'x64', '-DIXRAY_COOP_WORKER_PROBE=ON')
+    $null = Invoke-CheckpointStep 'configure-coop-worker' $CMake $Configure $Source $Config.configureTimeoutSeconds
+    $null = Invoke-CheckpointStep 'build-coop-worker' $CMake @('--build', $WorkerBuild, '--config', $Config.configuration,
+        '--parallel', '--target', 'CoopWorkerProbe') $Source $Config.buildTimeoutSeconds
+    Join-Path $WorkerBuild "$($Config.configuration)/CoopWorkerProbe.exe"
+}
+
+function Initialize-CoopNativeTwoMapRuntime {
+    param([string] $GameDataRoot, [string[]] $Maps, [string] $Workspace, $Config)
+
+    $Install = Get-Item -LiteralPath $GameDataRoot
+    if ($Install -isnot [IO.DirectoryInfo] -or ($Install.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Use an existing physical IX-Ray game-data directory.'
+    }
+    $InstallPrefix = [IO.Path]::TrimEndingDirectorySeparator($Install.FullName) + [IO.Path]::DirectorySeparatorChar
+    if ($Bundle.StartsWith($InstallPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+        $Workspace.StartsWith($InstallPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Use workspace and results roots outside the game-data installation.'
+    }
+    $Report.nativeTwoMap = [ordered] @{ stage = 'fixture preflight'; maps = $Maps; inputFiles = @(); evidence = $null }
+    $Required = @('level', 'level.ltx', 'level.geom', 'level.cform') + $Config.stalkerNavigation.files + $Config.stalkerGameplay.files
+    foreach ($Map in $Maps) {
+        $Level = Join-Path $Install.FullName "gamedata/levels/$Map"
+        if (Test-Path -LiteralPath (Join-Path $Level 'alife.spawn')) { throw "Stage $Map using the W1 arena fixture procedure." }
+        foreach ($Name in $Required) {
+            $Asset = Get-Item -LiteralPath (Join-Path $Level $Name) -ErrorAction SilentlyContinue
+            if ($Asset -isnot [IO.FileInfo] -or !$Asset.Length -or ($Asset.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "The paired W1 arenas require a nonempty loose $Name for $Map."
+            }
+        }
+    }
+    $Runtime = (New-Item -ItemType Directory -Path (Join-Path $Workspace 'native-runtime')).FullName
+    Copy-W0RuntimeAssets $Install.FullName $Runtime $Config
+    foreach ($Map in $Maps) {
+        foreach ($Name in $Required) {
+            $Relative = "gamedata/levels/$Map/$Name"
+            $Hash = (Get-FileHash -LiteralPath (Join-Path $Runtime $Relative) -Algorithm SHA256).Hash
+            $Report.nativeTwoMap.inputFiles += [ordered] @{ path = $Relative; sha256 = $Hash }
+        }
+        Copy-Item -LiteralPath (Join-Path $Runtime "gamedata/levels/$Map/w1-fixture.json") -Destination (Join-Path $Bundle "$Map.w1-fixture.json")
+    }
+    return $Runtime
+}
+
+function Invoke-CoopNativeTwoMapProbe {
+    param([string] $Program, [string] $Engine, [string] $Runtime, [string[]] $Maps, [int] $Timeout)
+
+    $Report.nativeTwoMap.stage = 'native two-map worker IPC'
+    $ProcessError = $null
+    try { $null = Invoke-CheckpointStep 'coop-two-map-native' $Program (@('--native', $Engine) + $Maps) $Runtime $Timeout }
+    catch { $ProcessError = $_.Exception.Message }
+    foreach ($Overlay in Get-ChildItem -LiteralPath $Runtime -Filter 'coop-native-*' -Directory) {
+        foreach ($File in Get-ChildItem -LiteralPath (Join-Path $Overlay.FullName 'logs') -File -ErrorAction SilentlyContinue) {
+            Copy-Item -LiteralPath $File.FullName -Destination (Join-Path $Bundle "logs/$($Overlay.Name)-$($File.Name)")
+        }
+    }
+    $LogPath = Join-Path $Bundle 'logs/coop-two-map-native.stdout.log'
+    $Log = if (Test-Path -LiteralPath $LogPath) { [IO.File]::ReadAllText($LogPath) } else { '' }
+    $Evidence = Get-CoopTwoMapEvidence $Log '' -NativeMaps $Maps
+    $Report.nativeTwoMap.evidence = $Evidence
+    if ($ProcessError) {
+        $Evidence.status = 'failed'
+        $Evidence.processError = $ProcessError
+    }
+    if ($Evidence.status -cne 'passed') { throw 'Native two-map worker validation failed. See nativeTwoMap.evidence and the worker logs.' }
+    $Report.nativeTwoMap.stage = 'native two-map worker IPC complete'
+    return 'coop_two_map_native_combat_passed'
 }
 
 function Invoke-CoopTwoMapProbe {

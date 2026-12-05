@@ -1,4 +1,5 @@
 #include "CoopWorkerIpc.h"
+#include "CoopWorkerEndpoint.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -116,6 +117,95 @@ bool CheckPipeAndRouting()
 		Host.CanPublish(Survivor, Grant->Lease) && !ReceiveReply(Host, Cordon, Acknowledged));
 	return Passed;
 }
+
+bool CheckEndpoint()
+{
+	constexpr WorkerCommand Grant{Survivor, 17, WorkerOperation::Activate, Lease, 83, 91};
+	constexpr WorkerCommand Fence{Survivor, 18, WorkerOperation::Fence, Lease, 0, 0};
+	constexpr TransferSubject Companion{Survivor.World, Survivor.Profile + 1, 1};
+	constexpr WorkerCommand CompGrant{Companion, 0, WorkerOperation::Activate, {Swamps, 1}, 0, 515};
+
+	WorkerEndpoint Endpoint(Swamps);
+	std::optional<WorkerReply> Reply;
+	const auto Write = [&](const Frame& Packet) {
+		Reply = DecodeReply(Packet);
+		return Reply.has_value();
+	};
+	const auto Send = [&](WorkerEndpoint& Receiver, const WorkerCommand& Command, u32 Nodes) {
+		Reply.reset();
+		return Receiver.Poll(Nodes, [&](xr_span<u8> Output) {
+			const Frame Packet = EncodeCommand(Command);
+			std::ranges::copy(Packet, Output.begin());
+			return PipeRead{PipeStatus::Data, Packet.size()};
+		}, Write);
+	};
+
+	bool Passed = Expect("native preparation checks the loaded map's one-based arrival and preserves the echoed rejection",
+		Send(Endpoint, Prepare, 82) == WorkerPoll::Replied && Reply && !Reply->Accepted &&
+		Reply->Command == Prepare && !Reply->FrozenSnapshot);
+	const auto Packet = EncodeCommand(Prepare);
+	Reply.reset();
+	Passed &= Expect("a partial command makes no reply",
+		Endpoint.Poll(83, [&](xr_span<u8> Output) {
+			std::ranges::copy(xr_span(Packet).first(7), Output.begin());
+			return PipeRead{PipeStatus::Data, 7};
+		}, Write) == WorkerPoll::Waiting && !Reply);
+	Passed &= Expect("an empty nonblocking read retains the partial command",
+		Endpoint.Poll(83, [](xr_span<u8>) { return PipeRead{PipeStatus::Idle}; }, Write) == WorkerPoll::Waiting && !Reply);
+	Passed &= Expect("the next tick completes the same command against current map readiness",
+		Endpoint.Poll(83, [&](xr_span<u8> Output) {
+			const auto Remainder = xr_span(Packet).subspan(7);
+			if (Output.size() != Remainder.size())
+			{
+				return PipeRead{PipeStatus::Error};
+			}
+			std::ranges::copy(Remainder, Output.begin());
+			return PipeRead{PipeStatus::Data, Remainder.size()};
+		}, Write) == WorkerPoll::Replied && Reply && Reply->Accepted && Reply->Command == Prepare);
+	Passed &= Expect("both independently leased fixture survivors can activate without modifying each other's snapshots",
+		Send(Endpoint, Grant, 83) == WorkerPoll::Replied && Reply && Reply->Accepted &&
+		Send(Endpoint, CompGrant, 83) == WorkerPoll::Replied && Reply && Reply->Accepted);
+	Passed &= Expect("fencing preserves the active checkpoint and returns the same result on retry",
+		Send(Endpoint, Fence, 83) == WorkerPoll::Replied && Reply && Reply->FrozenSnapshot == Grant.Snapshot &&
+		Send(Endpoint, Fence, 83) == WorkerPoll::Replied && Reply && Reply->FrozenSnapshot == Grant.Snapshot);
+	Passed &= Expect("the other survivor keeps its grant after the fence",
+		Send(Endpoint, CompGrant, 83) == WorkerPoll::Replied && Reply && Reply->Accepted);
+	Passed &= Expect("a delayed activation cannot reopen the fenced lease",
+		Send(Endpoint, Grant, 83) == WorkerPoll::Failed && !Reply);
+
+	WorkerEndpoint Replacement({Swamps.Map, Swamps.Incarnation + 1});
+	Passed &= Expect("an old incarnation cannot address a replacement process",
+		Send(Replacement, Grant, 83) == WorkerPoll::Failed && !Reply);
+	auto Restore = Grant;
+	Restore.Lease.Worker.Incarnation++;
+	Restore.Lease.Generation++;
+	Passed &= Expect("recovery cannot activate a destination node that is absent from the live grid",
+		Send(Replacement, Restore, 82) == WorkerPoll::Failed && !Reply);
+	Passed &= Expect("a new worker can recover the committed fixture checkpoint without a local prepare",
+		Send(Replacement, Restore, 83) == WorkerPoll::Replied && Reply && Reply->Accepted);
+	auto ForeignWorld = Restore;
+	ForeignWorld.Subject.World.WorldEpoch++;
+	Passed &= Expect("an active worker cannot accept a second world",
+		Send(Replacement, ForeignWorld, 83) == WorkerPoll::Failed && !Reply);
+
+	WorkerEndpoint Stream(Swamps);
+	const auto Close = [](xr_span<u8>) { return PipeRead{PipeStatus::Closed}; };
+	Passed &= Expect("EOF between messages permits a clean stop",
+		Stream.Poll(83, Close, Write) == WorkerPoll::Closed);
+	Passed &= Expect("oversize reads and EOF inside a frame fail",
+		Stream.Poll(83, [](xr_span<u8> Out) { return PipeRead{PipeStatus::Data, Out.size() + 1}; }, Write) ==
+			WorkerPoll::Failed &&
+		Stream.Poll(83, [](xr_span<u8> Out) { Out[0] = 'C'; return PipeRead{PipeStatus::Data, 1}; }, Write) ==
+			WorkerPoll::Waiting &&
+		Stream.Poll(83, Close, Write) == WorkerPoll::Failed);
+	WorkerEndpoint BrokenOutput(Swamps);
+	Passed &= Expect("a failed reply write is a terminal transport error for the owning map worker",
+		BrokenOutput.Poll(83, [&](xr_span<u8> Output) {
+			std::ranges::copy(Packet, Output.begin());
+			return PipeRead{PipeStatus::Data, Packet.size()};
+		}, [](const Frame&) { return false; }) == WorkerPoll::Failed);
+	return Passed;
+}
 }
 
 bool Run()
@@ -123,6 +213,7 @@ bool Run()
 	bool Passed = CheckEncoding();
 	Passed &= CheckInvalidFrames();
 	Passed &= CheckPipeAndRouting();
+	Passed &= CheckEndpoint();
 	if (Passed)
 	{
 		std::puts("Co-op worker IPC checks passed");

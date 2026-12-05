@@ -45,6 +45,22 @@ foreach ($Case in @(
 Assert-Result ((Get-CoopTwoMapEvidence $Log ($Workers.Replace('grid_nodes=20', 'grid_nodes=21')) $Import).status -ceq 'failed') 'A worker must open the same native grid that preflight checked.'
 Assert-Result ((Get-CoopTwoMapEvidence $Log ($Workers.Replace('map=1 incarnation=2', 'map=0 incarnation=2')) $Import).status -ceq 'failed') 'The replacement must load the committed map with a fresh incarnation.'
 
+$NativeMaps = @('mp_coop_source', 'mp_coop_target')
+$NativeSource = 'COOP-003 native combat map=mp_coop_source pid=10'
+$NativeTarget = 'COOP-003 native combat map=mp_coop_target pid=11'
+$NativeLog = $Log.Replace('COOP-003 reunion passed', "$NativeSource`n$NativeTarget`nCOOP-003 reunion passed")
+$NativeEvidence = Get-CoopTwoMapEvidence $NativeLog '' -NativeMaps $NativeMaps
+Assert-Result ($NativeEvidence.status -ceq 'passed' -and @($NativeEvidence.combat).Count -eq 2) 'The native run requires fighting evidence for each live split worker.'
+foreach ($InvalidNative in @(
+    $Log,
+    $NativeLog.Replace($NativeTarget, $NativeSource),
+    $NativeLog.Replace('map=mp_coop_target pid=11', 'map=mp_coop_target pid=10'),
+    $NativeLog.Replace('map=mp_coop_target pid=11', 'map=mp_other pid=11'),
+    ($NativeLog.Replace($NativeTarget, '') + "`n$NativeTarget")
+)) {
+    Assert-Result ((Get-CoopTwoMapEvidence $InvalidNative '' -NativeMaps $NativeMaps).status -ceq 'failed') 'Native evidence must identify distinct split workers on the requested maps before reunion.'
+}
+
 $Incomplete = $Import.Clone()
 $Incomplete.evidence = @{ maps = @($Import.evidence.maps[0]) }
 $Rejected = $false
@@ -73,6 +89,16 @@ try {
     try { $null = Invoke-CoopTwoMapProbe 'CoopWorkerProbe.exe' $Bundle 180 }
     catch { $Rejected = $true }
     Assert-Result ($Rejected -and $Report.import.twoMap.status -ceq 'failed' -and $Report.import.twoMap.faults.Count -eq 2) 'A process failure cannot pass, and the runner retains partial evidence.'
+
+    $Report.nativeTwoMap = @{ stage = 'fixture preflight'; evidence = $null }
+    function Invoke-CheckpointStep([string] $Name, [string] $Program, [string[]] $Steps, [string] $Directory, [int] $Timeout) {
+        Assert-Result ($Name -ceq 'coop-two-map-native' -and $Program -ceq 'CoopWorkerProbe.exe' -and
+            $Directory -ceq $Bundle -and $Timeout -eq 420 -and
+            ($Steps -join '|') -ceq '--native|isolated binary/xrServerCLI.exe|mp_coop_source|mp_coop_target') 'The native coordinator receives the built engine and both staged map names as distinct arguments.'
+        Set-Content -LiteralPath (Join-Path $Bundle 'logs/coop-two-map-native.stdout.log') -Value $NativeLog
+    }
+    $Result = Invoke-CoopNativeTwoMapProbe 'CoopWorkerProbe.exe' 'isolated binary/xrServerCLI.exe' $Bundle $NativeMaps 420
+    Assert-Result ($Result -ceq 'coop_two_map_native_combat_passed' -and $Report.nativeTwoMap.evidence.combat.Count -eq 2) 'The wrapper distinguishes native gameplay from the donor-data result.'
 }
 finally { Remove-Item -LiteralPath $Bundle -Recurse -Force }
 

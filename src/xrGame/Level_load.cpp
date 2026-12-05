@@ -124,9 +124,13 @@ bool CLevel::PrepareMapWorkerLevel()
 
 namespace
 {
-u32 ReadEmissionDelay(const luabind::object& Policy, const char* Field)
+u32 ReadEmissionSeconds(const luabind::object& Policy, const char* Field, u32 Fallback = 0)
 {
 	const luabind::object Value = Policy[Field];
+	if (Value.type() == LUA_TNIL)
+	{
+		return Fallback;
+	}
 	const f64 Seconds = luabind::object_cast_nothrow<f64>(Value).value_or(0.0);
 	if (Seconds >= 1 && Seconds <= (std::numeric_limits<u32>::max)() && std::floor(Seconds) == Seconds)
 	{
@@ -153,11 +157,19 @@ bool CLevel::PrepareWorkerEmission()
 		return false;
 	}
 
-	const Multiplayer::WorkerEmissionInterval Initial{ReadEmissionDelay(Policy, "initial_min"), ReadEmissionDelay(Policy, "initial_max")};
-	const Multiplayer::WorkerEmissionInterval Repeat{ReadEmissionDelay(Policy, "repeat_min"), ReadEmissionDelay(Policy, "repeat_max")};
+	const Multiplayer::WorkerEmissionInterval Initial{ReadEmissionSeconds(Policy, "initial_min"), ReadEmissionSeconds(Policy, "initial_max")};
+	const Multiplayer::WorkerEmissionInterval Repeat{ReadEmissionSeconds(Policy, "repeat_min"), ReadEmissionSeconds(Policy, "repeat_max")};
+	const auto ReadPhaseTicks = [&](const char* Field, u32 Fallback)
+	{
+		return u64{ReadEmissionSeconds(Policy, Field, Fallback)} * 1000 / Multiplayer::WorkerFixedTickDriver::TickMilliseconds;
+	};
+	const Multiplayer::WorkerEmissionPhaseDurations Durations{
+		ReadPhaseTicks("warning_seconds", 140),
+		ReadPhaseTicks("impact_seconds", 35),
+		ReadPhaseTicks("recovery_seconds", 15)};
 	const u64 GameTime = GetGameTime();
 	const u32 Seed = crc32(map_data.m_name.c_str(), map_data.m_name.size()) ^ static_cast<u32>(GameTime);
-	auto Scheduler = Multiplayer::WorkerEmissionScheduler::Start(GameTime, Initial, Repeat, Seed);
+	auto Scheduler = Multiplayer::WorkerEmissionScheduler::Start(GameTime, Initial, Repeat, Durations, Seed);
 	const luabind::object Day = Policy["day_effect"];
 	const luabind::object Night = Policy["night_effect"];
 	const auto DayEffect = luabind::object_cast_nothrow<const char*>(Day).value_or(nullptr);

@@ -641,6 +641,7 @@ function get_worker_emission_policy()
 	return {
 		initial_min = minimum, initial_max = maximum,
 		repeat_min = minimum, repeat_max = maximum,
+		warning_seconds = 108, impact_seconds = 102, recovery_seconds = 12,
 		day_effect = "fx_blowout_day", night_effect = "fx_blowout_night",
 	}
 end

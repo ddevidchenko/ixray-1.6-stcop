@@ -250,6 +250,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 recurring worker emissions run in Boundary without an actor.** Call of Pripyat and Call of Chernobyl supply eligible maps, game-time delay ranges and authored weather effects. The worker starts one due emission after the weather update and waits for its own effect to finish before starting the next countdown. Portable tests cover pauses, catch-up, clock jumps, occupied weather and asset policy. Native verification remains pending at W3. [Emission scheduler](../../src/xrGame/Multiplayer/WorkerEmissionScheduler.h) [Boundary order](../../src/xrGame/Multiplayer/WorkerBoundary.h)
 
+**COOP-004 worker emissions publish warning, impact and recovery phases.** The worker enters warning when its weather effect is accepted and advances through all three phases on unscaled simulation ticks. The phase is available to same-tick decisions and Lua. The next game-time countdown begins after recovery and the emission’s own playback have ended. Portable tests cover exact deadlines, pauses, catch-up, clock changes and playback replacement. Native verification remains pending at W3. [Emission phases](../../src/xrGame/Multiplayer/WorkerEmissionScheduler.h) [Lua phase read](../../src/xrGame/level_script.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

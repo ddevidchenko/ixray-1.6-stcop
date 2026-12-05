@@ -163,6 +163,9 @@ if cop or coc then
 	expect(policy.repeat_max, (coc and 48 or 24) * 3600, "maximum recurring delay")
 	expect(policy.day_effect, coc and "fx_blowout_day" or "fx_surge_day_3", "authored day emission")
 	expect(policy.night_effect, coc and "fx_blowout_night" or policy.day_effect, "authored night emission")
+	expect(policy.warning_seconds, coc and 108 or 140, "simulation-time warning duration")
+	expect(policy.impact_seconds, coc and 102 or 35, "simulation-time impact duration")
+	expect(policy.recovery_seconds, coc and 12 or 15, "simulation-time recovery duration")
 	clock.emissions_disabled = true
 	expect(env.get_worker_emission_policy(), nil, "the session emission setting disables automatic starts")
 	clock.emissions_disabled = false

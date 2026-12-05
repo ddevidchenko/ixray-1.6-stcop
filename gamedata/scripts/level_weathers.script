@@ -340,6 +340,7 @@ function get_worker_emission_policy()
 	return {
 		initial_min = 2 * 3600, initial_max = 4 * 3600,
 		repeat_min = 12 * 3600, repeat_max = 24 * 3600,
+		warning_seconds = 140, impact_seconds = 35, recovery_seconds = 15,
 		day_effect = "fx_surge_day_3", night_effect = "fx_surge_day_3",
 	}
 end

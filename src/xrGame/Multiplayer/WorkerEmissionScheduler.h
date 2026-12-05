@@ -14,44 +14,110 @@ struct WorkerEmissionInterval
 	u32 Maximum;
 };
 
+enum class WorkerEmissionPhase : u8
+{
+	Idle,
+	Warning,
+	Impact,
+	Recovery,
+};
+
+struct WorkerEmissionPhaseDurations
+{
+	u64 WarningTicks;
+	u64 ImpactTicks;
+	u64 RecoveryTicks;
+};
+
+[[nodiscard]] constexpr const char* WorkerEmissionPhaseName(WorkerEmissionPhase Phase) noexcept
+{
+	switch (Phase)
+	{
+		case WorkerEmissionPhase::Warning:
+			return "warning";
+		case WorkerEmissionPhase::Impact:
+			return "impact";
+		case WorkerEmissionPhase::Recovery:
+			return "recovery";
+		default:
+			return "idle";
+	}
+}
+
 class WorkerEmissionScheduler
 {
 public:
 	[[nodiscard]] static std::optional<WorkerEmissionScheduler> Start(
-		u64 GameTime, WorkerEmissionInterval Initial, WorkerEmissionInterval Repeat, u32 Seed
+		u64 GameTime, WorkerEmissionInterval Initial, WorkerEmissionInterval Repeat, WorkerEmissionPhaseDurations Durations, u32 Seed
 	)
 	{
-		if (!Initial.Minimum || Initial.Minimum > Initial.Maximum || !Repeat.Minimum || Repeat.Minimum > Repeat.Maximum)
+		if (!Initial.Minimum || Initial.Minimum > Initial.Maximum || !Repeat.Minimum || Repeat.Minimum > Repeat.Maximum ||
+			!Durations.WarningTicks || !Durations.ImpactTicks || !Durations.RecoveryTicks)
 		{
 			return std::nullopt;
 		}
-		return WorkerEmissionScheduler(GameTime, Initial, Repeat, Seed);
+		return WorkerEmissionScheduler(GameTime, Initial, Repeat, Durations, Seed);
+	}
+
+	[[nodiscard]] WorkerEmissionPhase Phase() const noexcept
+	{
+		if (!Active)
+		{
+			return WorkerEmissionPhase::Idle;
+		}
+		u64 Elapsed = LastTick - Active->StartTick;
+		if (Elapsed < Durations.WarningTicks)
+		{
+			return WorkerEmissionPhase::Warning;
+		}
+		Elapsed -= Durations.WarningTicks;
+		if (Elapsed < Durations.ImpactTicks)
+		{
+			return WorkerEmissionPhase::Impact;
+		}
+		return Elapsed - Durations.ImpactTicks < Durations.RecoveryTicks ? WorkerEmissionPhase::Recovery : WorkerEmissionPhase::Idle;
 	}
 
 	template <class StartEffect>
-	void Advance(u64 GameTime, u64 PlayingEffect, StartEffect TryStart)
+	void Advance(u64 Tick, u64 GameTime, u64 PlayingEffect, StartEffect TryStart)
 	{
-		const u64 Elapsed = GameTime >= LastGameTime ? GameTime - LastGameTime : 0;
-		LastGameTime = GameTime;
-		if (ActiveEffect)
+		if (Tick <= LastTick)
 		{
-			if (PlayingEffect != ActiveEffect)
+			return;
+		}
+		LastTick = Tick;
+		const u64 ElapsedGameTime = GameTime >= LastGameTime ? GameTime - LastGameTime : 0;
+		LastGameTime = GameTime;
+
+		if (Active)
+		{
+			// Rearm once the fixed phases and this emission's own weather playback have ended.
+			if (PlayingEffect != Active->Effect && Phase() == WorkerEmissionPhase::Idle)
 			{
-				ActiveEffect = 0;
+				Active.reset();
 				Remaining = Delay(Repeat);
 			}
 			return;
 		}
 
-		Remaining -= std::min(Remaining, Elapsed);
+		Remaining -= std::min(Remaining, ElapsedGameTime);
 		if (Remaining == 0 && PlayingEffect == 0)
 		{
-			ActiveEffect = TryStart();
+			if (const u64 Effect = TryStart())
+			{
+				Active = Emission{Tick, Effect};
+			}
 		}
 	}
 
 private:
-	WorkerEmissionScheduler(u64 GameTime, WorkerEmissionInterval Initial, WorkerEmissionInterval Repeat, u32 Seed) : Repeat(Repeat), Random(Seed), LastGameTime(GameTime), Remaining(Delay(Initial))
+	struct Emission
+	{
+		u64 StartTick;
+		u64 Effect;
+	};
+
+	WorkerEmissionScheduler(u64 GameTime, WorkerEmissionInterval Initial, WorkerEmissionInterval Repeat, WorkerEmissionPhaseDurations Durations, u32 Seed) : Repeat(Repeat), Durations(Durations), Random(Seed), LastGameTime(GameTime), Remaining(Delay(Initial))
 	{
 	}
 
@@ -61,10 +127,12 @@ private:
 	}
 
 	WorkerEmissionInterval Repeat;
+	WorkerEmissionPhaseDurations Durations;
 	std::minstd_rand Random;
 	u64 LastGameTime;
 	u64 Remaining;
-	u64 ActiveEffect = 0;
+	u64 LastTick = 0;
+	std::optional<Emission> Active;
 };
 
 [[nodiscard]] inline bool WorkerEmissionIsDay(u64 GameTime)

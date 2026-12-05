@@ -336,7 +336,7 @@ protected:
 	};
 	std::optional<WorkerEmission> Emission;
 	bool PrepareWorkerEmission();
-	void AdvanceWorkerEmission();
+	void AdvanceWorkerEmission(u64 Tick);
 	[[nodiscard]] bool AdvanceWorkerFrame();
 	const char* ProbeLiveObjects();
 	bool CanManageAuthoritativeObjects();
@@ -480,6 +480,7 @@ public:
 	//возвращает время в милисекундах относительно начала игры
 	game_GameState* SimulationGame() const;
 	bool IsStandaloneMapWorker() const { return MapWorkerStartup; }
+	[[nodiscard]] Multiplayer::WorkerEmissionPhase GetWorkerEmissionPhase() const noexcept;
 	[[nodiscard]] Multiplayer::PerceptionClock WorkerPerceptionClock() const noexcept;
 	bool UsesFixedTickSoundDispatch() const noexcept override { return IsStandaloneMapWorker(); }
 	ALife::_TIME_ID GetStartGameTime();

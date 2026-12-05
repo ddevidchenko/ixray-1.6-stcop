@@ -7,7 +7,6 @@
 CMosquitoBald::CMosquitoBald(void) 
 {
 	m_fHitImpulseScale		= 1.f;
-	m_bLastBlowoutUpdate	= false;
 }
 
 CMosquitoBald::~CMosquitoBald(void) 
@@ -19,21 +18,9 @@ void CMosquitoBald::Load(const char* section)
 	inherited::Load(section);
 }
 
-bool CMosquitoBald::BlowoutState()
+void CMosquitoBald::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool result = inherited::BlowoutState();
-	if(!result)
-	{
-		m_bLastBlowoutUpdate = false;
-		UpdateBlowout();
-	}
-	else if(!m_bLastBlowoutUpdate)
-	{
-		m_bLastBlowoutUpdate = true;
-		UpdateBlowout();
-	}
-
-	return result;
+	UpdateBlowout(Window);
 }
 
 void CMosquitoBald::Affect(SZoneObjectInfo* O) 

@@ -17,11 +17,8 @@ public:
 	CMosquitoBald* cast_mosquito_bald_zone() override { return this; }
 
 protected:
-	virtual bool BlowoutState();
+	virtual void BlowoutState(const AnomalyZoneWindow& Window);
 	virtual void UpdateSecondaryHit();
-	//для того чтобы blowout обновился один раз
-	//после того как зона перключилась в другое состояние
-	bool m_bLastBlowoutUpdate;
 
 	DECLARE_SCRIPT_REGISTER_FUNCTION
 };

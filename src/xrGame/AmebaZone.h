@@ -20,7 +20,7 @@ public:
 protected:
 	virtual void PhTune(float step);
 	virtual void PhDataUpdate(float step) { ; }
-	virtual bool BlowoutState();
+	virtual void BlowoutState(const AnomalyZoneWindow& Window);
 	virtual void SwitchZoneState(EZoneState new_state);
 	virtual void Load(const char* section);
 	virtual float distance_to_center(CObject* O);

@@ -30,7 +30,7 @@ public:
 	virtual bool feel_touch_contact(CObject* O);
 	virtual void feel_touch_new(CObject* O);
 	virtual void Load(const char* section);
-	virtual bool BlowoutState();
+	virtual void BlowoutState(const AnomalyZoneWindow& Window);
 
 	virtual void AffectPullDead(CPhysicsShellHolder* GO, const Fvector& throw_in_dir, float dist)
 	{

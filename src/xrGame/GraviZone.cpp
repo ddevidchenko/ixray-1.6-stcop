@@ -60,23 +60,18 @@ void CBaseGraviZone::shedule_Update	(u32 dt)
 	telekinesis()->schedule_update();
 }
 
-bool  CBaseGraviZone::BlowoutState()
+void CBaseGraviZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool result = inherited::BlowoutState();
-
-	UpdateBlowout();
+	UpdateBlowout(Window);
 	AffectObjects();
-
-	return result;
 }
 
-bool CBaseGraviZone::IdleState()
+void CBaseGraviZone::IdleState()
 {
-	bool result = inherited::IdleState();
+	inherited::IdleState();
 
 	m_dwTeleTime += Device.dwTimeDelta;
 
-	if(!result)
 	{
 		if(m_dwTeleTime> m_dwTimeToTele)
 		{
@@ -123,10 +118,6 @@ bool CBaseGraviZone::IdleState()
 			}
 		}
 	}
-	else
-		telekinesis()->deactivate();
-
-	return result;
 }
 
 bool CBaseGraviZone::CheckAffectField(CPhysicsShellHolder* GO,float dist_to_radius)
@@ -170,8 +161,7 @@ void CBaseGraviZone::Affect(SZoneObjectInfo* O)
 		// выброс аномалии
 		
 		//если врем€ выброса еще не пришло
-		if(m_dwBlowoutExplosionTime<(u32)m_iPreviousStateTime ||
-			m_dwBlowoutExplosionTime>=(u32)m_iStateTime)
+		if(!Cycle.Window().Crosses(m_dwBlowoutExplosionTime))
 		{
 
 			AffectPull(GO,throw_in_dir,BlowoutRadiusPercent(GO)*Radius());	

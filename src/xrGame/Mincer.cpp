@@ -21,7 +21,7 @@ CMincer::~CMincer()
 
 void CMincer::OnStateSwitch(EZoneState new_state)
 {
-	if (m_eZoneState != eZoneStateBlowout && new_state == eZoneStateBlowout)
+	if (ZoneState() != eZoneStateBlowout && new_state == eZoneStateBlowout)
 	{
 		for (SZoneObjectInfo& info : m_ObjectInfoMap)
 		{
@@ -45,7 +45,7 @@ void CMincer::OnStateSwitch(EZoneState new_state)
 		}
 	}
 
-	if (m_eZoneState == eZoneStateBlowout && new_state != eZoneStateBlowout)
+	if (ZoneState() == eZoneStateBlowout && new_state != eZoneStateBlowout)
 	{
 		telekinesis()->clear_deactivate();
 	}
@@ -84,7 +84,7 @@ void CMincer::feel_touch_new(CObject* O)
 {
 	inherited::feel_touch_new(O);
 	
-	if (m_eZoneState == eZoneStateBlowout && m_dwBlowoutExplosionTime > (u32)m_iStateTime)
+	if (ZoneState() == eZoneStateBlowout && m_dwBlowoutExplosionTime > Cycle.StateTime())
 	{
 		if (CPhysicsShellHolder* physics_object = O && !O->getDestroy() ? O->cast_physics_shell_holder() : nullptr)
 		{
@@ -113,14 +113,14 @@ void CMincer::AffectThrow(SZoneObjectInfo* O, CPhysicsShellHolder* GO,const Fvec
 	inherited::AffectThrow(O,GO,throw_in_dir,dist);
 }
 
-bool CMincer::BlowoutState()
+void CMincer::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool ret=inherited::BlowoutState	();
+	inherited::BlowoutState(Window);
 
-	if(m_dwBlowoutExplosionTime<(u32)m_iPreviousStateTime ||
-		m_dwBlowoutExplosionTime>=(u32)m_iStateTime) return ret;
-	telekinesis()->deactivate();
-	return ret;
+	if (Window.Crosses(m_dwBlowoutExplosionTime))
+	{
+		telekinesis()->deactivate();
+	}
 }
 
 void CMincer::ThrowInCenter(Fvector& C)

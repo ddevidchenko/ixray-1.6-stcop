@@ -53,7 +53,7 @@ bool CVisualZone::	net_Spawn						(CSE_Abstract* DC)
 
 void CVisualZone::SwitchZoneState(EZoneState new_state)
 {
-	if(m_eZoneState==eZoneStateBlowout && new_state != eZoneStateBlowout)
+	if(ZoneState()==eZoneStateBlowout && new_state != eZoneStateBlowout)
 	{
 		Visual()->dcast_PKinematicsAnimated()->PlayCycle(m_idle_animation);
 	}
@@ -69,18 +69,18 @@ void CVisualZone::Load(const char* section)
 	VERIFY2(m_dwAttackAnimaionStart<m_dwAttackAnimaionEnd,"attack_animation_start must be less then attack_animation_end");
 }
 
-void CVisualZone::UpdateBlowout()
+void CVisualZone::UpdateBlowout(const AnomalyZoneWindow& Window)
 {
-	inherited::UpdateBlowout();
+	inherited::UpdateBlowout(Window);
 
 	IKinematicsAnimated* pKA = Visual()->dcast_PKinematicsAnimated();
 
-	if (m_dwAttackAnimaionStart >= (u32)m_iPreviousStateTime && m_dwAttackAnimaionStart < (u32)m_iStateTime)
+	if (Window.Crosses(m_dwAttackAnimaionStart))
 	{
 		pKA->PlayCycle(m_attack_animation);
 	}
 
-	if (m_dwAttackAnimaionEnd >= (u32)m_iPreviousStateTime && m_dwAttackAnimaionEnd < (u32)m_iStateTime)
+	if (Window.Crosses(m_dwAttackAnimaionEnd))
 	{
 		pKA->PlayCycle(m_idle_animation);
 	}

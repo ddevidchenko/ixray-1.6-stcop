@@ -6,6 +6,7 @@
 #include "ElectricCurve.h"
 #include "RandomSoundEmmiter.h"
 #include "CActorAuraPostEffectsBalancer.h"
+#include "AnomalyZoneCycle.h"
 
 
 class CActor;
@@ -106,7 +107,6 @@ protected:
 		eBlowoutLight			=(1<<5),
 		eIdleLight				=(1<<6),
 		eBlowoutWindActive		=(1<<7),
-		eUseOnOffTime			=(1<<8),
 		eIdleLightVolumetric	=(1<<9),
 		eIdleLightShadow		=(1<<10),
 		eAlwaysFastmode			=(1<<11),
@@ -142,31 +142,17 @@ public:
 	//тип наносимого хита
 	ALife::EHitType		m_eHitTypeBlowout;
 protected:
-	EZoneState			m_eZoneState;
-
-	//текущее время пребывания зоны в определенном состоянии 
-	int					m_iStateTime;
-	int					m_iPreviousStateTime;
-	
-	u32					m_TimeToDisable;
-	u32					m_TimeToEnable;
-	u32					m_TimeShift;
+	AnomalyZoneCycle	Cycle{AnomalyZoneTiming{}};
+	std::optional<AnomalyZoneSchedule> Schedule;
 	u32					m_StartTime;
-
-	//массив с временами, сколько каждое состояние должно 
-	//длиться (если 0, то мгновенно -1 - бесконечность, 
-	//-2 - вообще не должно вызываться)
-	typedef	FixedVector<int, eZoneStateMax>					StateTimeSVec;
-	StateTimeSVec		m_StateTime;
 
 	virtual		void		SwitchZoneState				(EZoneState new_state);
 	virtual		void		OnStateSwitch				(EZoneState new_state);
 	virtual		void		CheckForAwaking				();
+				void		Wake						();
 	//обработка зоны в различных состояниях
-	virtual		bool		IdleState					();
-	virtual		bool		AwakingState				();
-	virtual		bool		BlowoutState				();
-	virtual		bool		AccumulateState				();
+	virtual		void		IdleState					();
+	virtual		void		BlowoutState				(const AnomalyZoneWindow& Window);
 
 	virtual		void		UpdateSecondaryHit			() {};
 
@@ -176,10 +162,10 @@ protected:
 	virtual		void		GoEnabledState				();
 	virtual		void		GoDisabledState				();
 public:
-				bool		IsEnabled					()	{return m_eZoneState != eZoneStateDisabled; };
+				bool		IsEnabled					()	{return ZoneState() != eZoneStateDisabled; };
 				void		ZoneEnable					();	
 				void		ZoneDisable					();
-	EZoneState				ZoneState					() {return m_eZoneState;}
+	EZoneState				ZoneState					() const {return static_cast<EZoneState>(Cycle.State());}
 protected:
 
 
@@ -197,7 +183,7 @@ protected:
 	u32						m_dwBlowoutLightTime;
 	u32						m_dwBlowoutSoundTime;
 	u32						m_dwBlowoutExplosionTime;
-	void					UpdateBlowout				();
+	void					UpdateBlowout				(const AnomalyZoneWindow& Window);
 	
 	//ветер
 	u32						m_dwBlowoutWindTimeStart;
@@ -225,7 +211,6 @@ protected:
 	shared_str				m_sIdleParticles;
 	//выброс зоны
 	shared_str				m_sBlowoutParticles;
-	bool					m_bBlowoutOnce;
 	shared_str				m_sAccumParticles;
 	shared_str				m_sAwakingParticles;
 

@@ -20,11 +20,9 @@ void CRadioactiveZone::Load(const char* section)
 	legacyHit = READ_IF_EXISTS(pSettings, r_bool, section, "pure_hit_damage", false);
 }
 
-bool  CRadioactiveZone::BlowoutState	()
+void CRadioactiveZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool result = inherited::BlowoutState();
-	if(!result) UpdateBlowout();
-	return result;
+	UpdateBlowout(Window);
 }
 
 void CRadioactiveZone::Affect(SZoneObjectInfo* O) 

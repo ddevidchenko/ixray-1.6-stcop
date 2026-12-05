@@ -7,12 +7,9 @@
 #include "PHMovementControl.h"
 #include "CharacterPhysicsSupport.h"
 #include "../xrEngine/xr_collide_form.h"
-bool CHairsZone::BlowoutState()
+void CHairsZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool result = inherited::BlowoutState();
-	if(!result) UpdateBlowout();
-
-	return result;
+	UpdateBlowout(Window);
 }
 
 void CHairsZone::CheckForAwaking()
@@ -25,7 +22,7 @@ void CHairsZone::CheckForAwaking()
 			{
 				float sp = pEnt->character_physics_support()->movement()->GetVelocityActual();
 				if (sp > m_min_speed_to_react) {
-					SwitchZoneState(eZoneStateAwaking);
+					Wake();
 					return;
 				}
 			}

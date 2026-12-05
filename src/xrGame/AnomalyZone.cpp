@@ -30,6 +30,19 @@
 #define WIND_RADIUS (4*Radius())	//расстояние до актера, когда появляется ветер 
 #define FASTMODE_DISTANCE (50.f)	//distance to camera from sphere, when zone switches to fast update sequence
 
+static_assert(u8(AnomalyZoneState::Idle) == CAnomalyZone::eZoneStateIdle && u8(AnomalyZoneState::Awaking) == CAnomalyZone::eZoneStateAwaking &&
+	u8(AnomalyZoneState::Blowout) == CAnomalyZone::eZoneStateBlowout && u8(AnomalyZoneState::Accumulate) == CAnomalyZone::eZoneStateAccumulate &&
+	u8(AnomalyZoneState::Disabled) == CAnomalyZone::eZoneStateDisabled && CAnomalyZone::eZoneStateMax == 5);
+
+namespace
+{
+// Negative authored durations ended their state on the next update.
+u32 ReadZoneDuration(const char* Section, const char* Line)
+{
+	return static_cast<u32>(std::max(0, pSettings->r_s32(Section, Line)));
+}
+} // namespace
+
 CAnomalyZone::CAnomalyZone(void) 
 {
 	m_zone_flags.zero			();
@@ -43,11 +56,6 @@ CAnomalyZone::CAnomalyZone(void)
 	m_pLight					= nullptr;
 	m_pIdleLight				= nullptr;
 	m_pIdleLAnim				= nullptr;
-	
-
-	m_StateTime.resize(eZoneStateMax);
-	for(int i=0; i<eZoneStateMax; i++)
-		m_StateTime[i] = 0;
 
 
 	m_dwAffectFrameNum			= 0;
@@ -60,8 +68,6 @@ CAnomalyZone::CAnomalyZone(void)
 	m_zone_flags.set			(eIdleObjectParticlesDontStop, false);
 	m_zone_flags.set			(eBlowoutWindActive, false);
 	m_zone_flags.set			(eFastMode, true);
-
-	m_eZoneState				= eZoneStateIdle;
 
 	m_idle_sounds_variants.clear();
 	m_awaking_sounds_variants.clear();
@@ -166,10 +172,10 @@ void CAnomalyZone::Load(const char* section)
 	m_zone_flags.set(DeleteBolts, pSettings->read_if_exists<bool>(section, "delete_bolts", true));
 
 	//загрузить времена для зоны
-	m_StateTime[eZoneStateIdle]			= -1;
-	m_StateTime[eZoneStateAwaking]		= pSettings->r_s32(section, "awaking_time");
-	m_StateTime[eZoneStateBlowout]		= pSettings->r_s32(section, "blowout_time");
-	m_StateTime[eZoneStateAccumulate]	= pSettings->r_s32(section, "accamulate_time");
+	AnomalyZoneTiming Timing;
+	Timing.Awaking		= ReadZoneDuration(section, "awaking_time");
+	Timing.Blowout		= ReadZoneDuration(section, "blowout_time");
+	Timing.Accumulate	= ReadZoneDuration(section, "accamulate_time");
 	
 	const char* sound_str = nullptr;
 	
@@ -186,9 +192,8 @@ void CAnomalyZone::Load(const char* section)
 	if(pSettings->line_exist(section,"blowout_particles")) 
 		m_sBlowoutParticles = pSettings->r_string(section,"blowout_particles");
 
-	m_bBlowoutOnce = false;
-	if (pSettings->line_exist(section, "blowout_once"))
-		m_bBlowoutOnce		= pSettings->r_bool(section,"blowout_once");
+	Timing.BlowoutOnce	= READ_IF_EXISTS(pSettings, r_bool, section, "blowout_once", false);
+	Cycle				= AnomalyZoneCycle(Timing);
 
 	if(pSettings->line_exist(section,"accum_particles")) 
 		m_sAccumParticles = pSettings->r_string(section,"accum_particles");
@@ -249,8 +254,8 @@ void CAnomalyZone::Load(const char* section)
 	if(pSettings->line_exist(section,"blowout_particles_time")) 
 	{
 		m_dwBlowoutParticlesTime = pSettings->r_u32(section,"blowout_particles_time");
-		if (s32(m_dwBlowoutParticlesTime)>m_StateTime[eZoneStateBlowout])	{
-			m_dwBlowoutParticlesTime=m_StateTime[eZoneStateBlowout];
+		if (s32(m_dwBlowoutParticlesTime)>s32(Timing.Blowout))	{
+			m_dwBlowoutParticlesTime=Timing.Blowout;
 #ifndef MASTER_GOLD
 			Msg("! ERROR: invalid 'blowout_particles_time' in '%s'",section);
 #endif // #ifndef MASTER_GOLD
@@ -262,8 +267,8 @@ void CAnomalyZone::Load(const char* section)
 	if(pSettings->line_exist(section,"blowout_light_time")) 
 	{
 		m_dwBlowoutLightTime = pSettings->r_u32(section,"blowout_light_time");
-		if (s32(m_dwBlowoutLightTime)>m_StateTime[eZoneStateBlowout])	{
-			m_dwBlowoutLightTime=m_StateTime[eZoneStateBlowout];
+		if (s32(m_dwBlowoutLightTime)>s32(Timing.Blowout))	{
+			m_dwBlowoutLightTime=Timing.Blowout;
 #ifndef MASTER_GOLD
 			Msg("! ERROR: invalid 'blowout_light_time' in '%s'",section);
 #endif // #ifndef MASTER_GOLD
@@ -275,8 +280,8 @@ void CAnomalyZone::Load(const char* section)
 	if(pSettings->line_exist(section,"blowout_sound_time")) 
 	{
 		m_dwBlowoutSoundTime = pSettings->r_u32(section,"blowout_sound_time");
-		if (s32(m_dwBlowoutSoundTime)>m_StateTime[eZoneStateBlowout])	{
-			m_dwBlowoutSoundTime=m_StateTime[eZoneStateBlowout];
+		if (s32(m_dwBlowoutSoundTime)>s32(Timing.Blowout))	{
+			m_dwBlowoutSoundTime=Timing.Blowout;
 #ifndef MASTER_GOLD
 			Msg("! ERROR: invalid 'blowout_sound_time' in '%s'",section);
 #endif // #ifndef MASTER_GOLD
@@ -287,8 +292,8 @@ void CAnomalyZone::Load(const char* section)
 
 	if(pSettings->line_exist(section,"blowout_explosion_time"))	{
 		m_dwBlowoutExplosionTime = pSettings->r_u32(section,"blowout_explosion_time"); 
-		if (s32(m_dwBlowoutExplosionTime)>m_StateTime[eZoneStateBlowout])	{
-			m_dwBlowoutExplosionTime=m_StateTime[eZoneStateBlowout];
+		if (s32(m_dwBlowoutExplosionTime)>s32(Timing.Blowout))	{
+			m_dwBlowoutExplosionTime=Timing.Blowout;
 #ifndef MASTER_GOLD
 			Msg("! ERROR: invalid 'blowout_explosion_time' in '%s'",section);
 #endif // #ifndef MASTER_GOLD
@@ -305,8 +310,8 @@ void CAnomalyZone::Load(const char* section)
 		R_ASSERT(m_dwBlowoutWindTimeStart < m_dwBlowoutWindTimePeak);
 		R_ASSERT(m_dwBlowoutWindTimePeak < m_dwBlowoutWindTimeEnd);
 
-		if((s32)m_dwBlowoutWindTimeEnd < m_StateTime[eZoneStateBlowout]){
-			m_dwBlowoutWindTimeEnd =u32( m_StateTime[eZoneStateBlowout]-1);
+		if(m_dwBlowoutWindTimeEnd < Timing.Blowout){
+			m_dwBlowoutWindTimeEnd =Timing.Blowout-1;
 #ifndef MASTER_GOLD
 			Msg("! ERROR: invalid 'blowout_wind_time_end' in '%s'",section);
 #endif // #ifndef MASTER_GOLD
@@ -404,11 +409,8 @@ bool CAnomalyZone::net_Spawn(CSE_Abstract* DC)
 	else
 		m_ttl					= u32(-1);
 
-	m_TimeToDisable				= Z->m_disabled_time*1000;
-	m_TimeToEnable				= Z->m_enabled_time*1000;
-	m_TimeShift					= Z->m_start_time_shift*1000;
+	Schedule					= AnomalyZoneSchedule::Make(Z->m_enabled_time*1000, Z->m_disabled_time*1000, Z->m_start_time_shift*1000);
 	m_StartTime					= Device.dwTimeGlobal;
-	m_zone_flags.set			(eUseOnOffTime,	(m_TimeToDisable!=0)&&(m_TimeToEnable!=0) );
 
 	//добавить источники света
 	bool br1 = (0==psDeviceFlags.test(rsR2|rsR4));
@@ -450,8 +452,6 @@ bool CAnomalyZone::net_Spawn(CSE_Abstract* DC)
 	{
 		PlayIdleParticles();
 	}
-
-	m_iPreviousStateTime		= m_iStateTime = 0;
 
 	m_dwLastTimeMoved			= Device.dwTimeGlobal;
 	m_vPrevPos.set				(Position());
@@ -526,53 +526,18 @@ void CAnomalyZone::net_Export(NET_Packet& P)
 	inherited::net_Export(P);
 }
 
-bool CAnomalyZone::IdleState()
+void CAnomalyZone::IdleState()
 {
 	UpdateOnOffState	();
-
-	return false;
 }
 
-bool CAnomalyZone::AwakingState()
+void CAnomalyZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	if(m_iStateTime>=m_StateTime[eZoneStateAwaking])
-	{
-		SwitchZoneState(eZoneStateBlowout);
-		return true;
-	}
-	return false;
 }
 
-bool CAnomalyZone::BlowoutState()
-{
-	if(m_iStateTime>=m_StateTime[eZoneStateBlowout])
-	{
-		SwitchZoneState(eZoneStateAccumulate);
-		if (m_bBlowoutOnce){
-			ZoneDisable();
-		}
-		
-		return true;
-	}
-	return false;
-}
-bool CAnomalyZone::AccumulateState()
-{
-	if(m_iStateTime>=m_StateTime[eZoneStateAccumulate])
-	{
-		if(m_zone_flags.test(eZoneIsActive) )
-			SwitchZoneState(eZoneStateBlowout);
-		else
-			SwitchZoneState(eZoneStateIdle);
-
-		return true;
-	}
-	return false;
-}
 void CAnomalyZone::UpdateWorkload	(u32 dt)
 {
-	m_iPreviousStateTime	= m_iStateTime;
-	m_iStateTime			+= (int)dt;
+	const AnomalyZoneAdvance Step = Cycle.Advance(dt, m_zone_flags.test(eZoneIsActive));
 
 	if (!IsEnabled())		{
 		if (m_actor_effector)
@@ -582,23 +547,18 @@ void CAnomalyZone::UpdateWorkload	(u32 dt)
 
 	UpdateIdleLight			();
 
-	switch(m_eZoneState)
+	if (Step.State == AnomalyZoneState::Idle)
 	{
-	case eZoneStateIdle:
 		IdleState();
-		break;
-	case eZoneStateAwaking:
-		AwakingState();
-		break;
-	case eZoneStateBlowout:
-		BlowoutState();
-		break;
-	case eZoneStateAccumulate:
-		AccumulateState();
-		break;
-	case eZoneStateDisabled:
-		break;
-	default: NODEFAULT;
+	}
+	else if (Step.State == AnomalyZoneState::Blowout)
+	{
+		BlowoutState(Step.Window);
+	}
+
+	if (Step.Request)
+	{
+		SwitchZoneState(static_cast<EZoneState>(*Step.Request));
 	}
 
 	if (Level().CurrentEntity()) 
@@ -617,7 +577,7 @@ void CAnomalyZone::UpdateWorkload	(u32 dt)
 	if(m_pLight && m_pLight->get_active())
 		UpdateBlowoutLight	();
 
-	if(m_zone_flags.test(eUseSecondaryHit) && m_eZoneState!=eZoneStateIdle && m_eZoneState!=eZoneStateDisabled)
+	if(m_zone_flags.test(eUseSecondaryHit) && ZoneState()!=eZoneStateIdle && ZoneState()!=eZoneStateDisabled)
 	{
 		UpdateSecondaryHit();
 	}
@@ -953,7 +913,7 @@ void CAnomalyZone::shedule_Update(u32 dt)
 			}
 		}
 
-		if(eZoneStateIdle == m_eZoneState)
+		if(eZoneStateIdle == ZoneState())
 		{
 			CheckForAwaking();
 		}
@@ -980,9 +940,17 @@ void CAnomalyZone::shedule_Update(u32 dt)
 
 void CAnomalyZone::CheckForAwaking()
 {
-	if(m_zone_flags.test(eZoneIsActive) && eZoneStateIdle ==  m_eZoneState)
+	if(m_zone_flags.test(eZoneIsActive))
 	{
-		SwitchZoneState(eZoneStateAwaking);
+		Wake();
+	}
+}
+
+void CAnomalyZone::Wake()
+{
+	if (const auto Request = Cycle.Wake())
+	{
+		SwitchZoneState(static_cast<EZoneState>(*Request));
 	}
 }
 
@@ -1560,19 +1528,19 @@ void CAnomalyZone::AffectObjects()
 	}
 }
 
-void CAnomalyZone::UpdateBlowout()
+void CAnomalyZone::UpdateBlowout(const AnomalyZoneWindow& Window)
 {
-	if(m_dwBlowoutParticlesTime>=(u32)m_iPreviousStateTime &&  m_dwBlowoutParticlesTime<(u32)m_iStateTime)
+	if(Window.Crosses(m_dwBlowoutParticlesTime))
 	{
 		PlayBlowoutParticles();
 	}
 
-	if(m_dwBlowoutLightTime>=(u32)m_iPreviousStateTime && m_dwBlowoutLightTime<(u32)m_iStateTime)
+	if(Window.Crosses(m_dwBlowoutLightTime))
 	{
 		StartBlowoutLight();
 	}
 
-	if (m_dwBlowoutSoundTime >= (u32)m_iPreviousStateTime && m_dwBlowoutSoundTime < (u32)m_iStateTime)
+	if (Window.Crosses(m_dwBlowoutSoundTime))
 	{
 		if (!m_blowout_sounds_variants.empty())
 		{
@@ -1580,14 +1548,14 @@ void CAnomalyZone::UpdateBlowout()
 		}
 	}
 
-	if(m_zone_flags.test(eBlowoutWind) && m_dwBlowoutWindTimeStart>=(u32)m_iPreviousStateTime && m_dwBlowoutWindTimeStart<(u32)m_iStateTime)
+	if(m_zone_flags.test(eBlowoutWind) && Window.Crosses(m_dwBlowoutWindTimeStart))
 	{
 		StartWind();
 	}
 
 	UpdateWind();
 
-	if(m_dwBlowoutExplosionTime>=(u32)m_iPreviousStateTime && m_dwBlowoutExplosionTime<(u32)m_iStateTime)
+	if(Window.Crosses(m_dwBlowoutExplosionTime))
 	{
 		AffectObjects();
 	}
@@ -1634,7 +1602,10 @@ void	CAnomalyZone::OnEvent (NET_Packet& P, u16 type)
 			{
 				u8				S;
 				P.r_u8			(S);
-				OnStateSwitch	(EZoneState(S));
+				if (S < eZoneStateMax)
+				{
+					OnStateSwitch	(EZoneState(S));
+				}
 				break;
 			}
 	}
@@ -1654,8 +1625,7 @@ void CAnomalyZone::OnStateSwitch	(EZoneState new_state)
 	if(new_state==eZoneStateAwaking)
 		PlayAwakingParticles();
 
-	m_eZoneState			= new_state;
-	m_iPreviousStateTime	= m_iStateTime = 0;
+	Cycle.Enter				(static_cast<AnomalyZoneState>(new_state));
 };
 
 void CAnomalyZone::SwitchZoneState(EZoneState new_state)
@@ -1668,8 +1638,6 @@ void CAnomalyZone::SwitchZoneState(EZoneState new_state)
 		P.w_u8			(u8(new_state));
 		u_EventSend		(P);
 	};
-
-	m_iPreviousStateTime = m_iStateTime = 0;
 }
 
 bool CAnomalyZone::Enable()
@@ -1740,23 +1708,24 @@ void CAnomalyZone::UpdateWind()
 {
 	if(!m_zone_flags.test(eBlowoutWindActive)) return;
 
-	if(m_fDistanceToCurEntity>WIND_RADIUS || m_dwBlowoutWindTimeEnd<(u32)m_iStateTime)
+	if(m_fDistanceToCurEntity>WIND_RADIUS || m_dwBlowoutWindTimeEnd<Cycle.StateTime())
 	{
 		StopWind();
 		return;
 	}
 
-	if(m_dwBlowoutWindTimePeak > (u32)m_iStateTime)
+	const u32 StateTime = static_cast<u32>(Cycle.StateTime());
+	if(m_dwBlowoutWindTimePeak > StateTime)
 	{
 		g_pGamePersistent->Environment().wind_strength_factor = m_fBlowoutWindPowerMax + ( m_fStoreWindPower - m_fBlowoutWindPowerMax)*
-								float(m_dwBlowoutWindTimePeak - (u32)m_iStateTime)/
+								float(m_dwBlowoutWindTimePeak - StateTime)/
 								float(m_dwBlowoutWindTimePeak - m_dwBlowoutWindTimeStart);
 		clamp(g_pGamePersistent->Environment().wind_strength_factor, 0.f, 1.f);
 	}
 	else
 	{
 		g_pGamePersistent->Environment().wind_strength_factor = m_fBlowoutWindPowerMax + (m_fStoreWindPower - m_fBlowoutWindPowerMax)*
-			float((u32)m_iStateTime - m_dwBlowoutWindTimePeak)/
+			float(StateTime - m_dwBlowoutWindTimePeak)/
 			float(m_dwBlowoutWindTimeEnd - m_dwBlowoutWindTimePeak);
 		clamp(g_pGamePersistent->Environment().wind_strength_factor, 0.f, 1.f);
 	}
@@ -1865,30 +1834,19 @@ void CAnomalyZone::PlayAwakingParticles()
 
 void CAnomalyZone::UpdateOnOffState()
 {
-	if(!m_zone_flags.test(eUseOnOffTime)) return;
-	
-	bool dest_state;
-	u32 t = (Device.dwTimeGlobal-m_StartTime+m_TimeShift) % (m_TimeToEnable+m_TimeToDisable);
-	if	(t < m_TimeToEnable)
+	if (!Schedule)
 	{
-		dest_state=true;
-	}else
-	if(t >=(m_TimeToEnable+m_TimeToDisable) ) 
-	{
-		dest_state=true;
-	}else
-	{
-		dest_state=false;
-		VERIFY(t<(m_TimeToEnable+m_TimeToDisable));
+		return;
 	}
 
-	if( (eZoneStateDisabled==m_eZoneState) && dest_state)
+	const auto Request = Cycle.RequestScheduled(Schedule->IsOn(Device.dwTimeGlobal - m_StartTime));
+	if (Request == AnomalyZoneState::Idle)
 	{
-		GoEnabledState		();
-	}else
-	if( (eZoneStateIdle==m_eZoneState) && !dest_state)
+		GoEnabledState();
+	}
+	else if (Request == AnomalyZoneState::Disabled)
 	{
-		GoDisabledState			();
+		GoDisabledState();
 	}
 }
 
@@ -2057,7 +2015,7 @@ void CAnomalyZone::o_switch_2_slow				()
 void CAnomalyZone::save							(NET_Packet &output_packet)
 {
 	inherited::save			(output_packet);
-	output_packet.w_u8		(static_cast<u8>(m_eZoneState));
+	output_packet.w_u8		(static_cast<u8>(ZoneState()));
 
 	if (TAnomalyGravity* AnomalyGravity = GetComponent<TAnomalyGravity>())
 	{
@@ -2071,10 +2029,7 @@ void CAnomalyZone::load							(IReader &input_packet)
 
 	CAnomalyZone::EZoneState temp = static_cast<CAnomalyZone::EZoneState>(input_packet.r_u8());
 
-	if (temp == eZoneStateDisabled)
-		m_eZoneState = eZoneStateDisabled;
-	else
-		m_eZoneState = eZoneStateIdle;
+	Cycle.Enter				(temp == eZoneStateDisabled ? AnomalyZoneState::Disabled : AnomalyZoneState::Idle);
 
 	if (TAnomalyGravity* AnomalyGravity = GetComponent<TAnomalyGravity>())
 	{

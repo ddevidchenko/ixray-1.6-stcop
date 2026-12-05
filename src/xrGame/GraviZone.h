@@ -37,8 +37,8 @@ public:
 	virtual void ThrowInCenter(Fvector& C);
 	virtual bool CheckAffectField(CPhysicsShellHolder* GO, float dist_to_radius);
 	virtual void shedule_Update(u32 dt);
-	virtual bool BlowoutState();
-	virtual bool IdleState();
+	virtual void BlowoutState(const AnomalyZoneWindow& Window);
+	virtual void IdleState();
 
 	virtual float BlowoutRadiusPercent(CPhysicsShellHolder* /*GO*/) { return m_fBlowoutRadiusPercent; }
 

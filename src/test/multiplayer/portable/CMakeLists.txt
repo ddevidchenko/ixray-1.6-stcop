@@ -50,6 +50,11 @@ set_target_properties(TestCompiledMapProbeOptions PROPERTIES CXX_STANDARD 23 CXX
 add_test(NAME Multiplayer.CompiledMapProbeOptions COMMAND TestCompiledMapProbeOptions)
 set_tests_properties(Multiplayer.CompiledMapProbeOptions PROPERTIES LABELS "multiplayer")
 
+add_executable(TestAnomalyZoneCycle AnomalyZoneCycleTests.cpp)
+set_target_properties(TestAnomalyZoneCycle PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.AnomalyZoneCycle COMMAND TestAnomalyZoneCycle)
+set_tests_properties(Multiplayer.AnomalyZoneCycle PROPERTIES LABELS multiplayer)
+
 add_executable(TestWorkerAnomalyRecovery WorkerAnomalyRecoveryTests.cpp)
 set_target_properties(TestWorkerAnomalyRecovery PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 add_test(NAME Multiplayer.WorkerAnomalyRecovery COMMAND TestWorkerAnomalyRecovery)

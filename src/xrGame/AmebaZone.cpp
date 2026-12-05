@@ -26,16 +26,12 @@ void CAmebaZone::Load(const char* section)
 	m_fVelocityLimit	= pSettings->r_float(section,"max_velocity_in_zone");
 }
 
-bool CAmebaZone::BlowoutState()
+void CAmebaZone::BlowoutState(const AnomalyZoneWindow& Window)
 {
-	bool result			= inherited::BlowoutState();
-	if(!result) 
-		UpdateBlowout	();
+	UpdateBlowout		(Window);
 
 	for (SZoneObjectInfo& info : m_ObjectInfoMap)
 		Affect(&info);
-
-	return result;
 }
 
 void  CAmebaZone::Affect(SZoneObjectInfo* O) 
@@ -90,12 +86,12 @@ void CAmebaZone::PhTune(float step)
 
 void CAmebaZone::SwitchZoneState(EZoneState new_state)
 {
-	if(new_state==eZoneStateBlowout&&m_eZoneState!=eZoneStateBlowout)
+	if(new_state==eZoneStateBlowout&&ZoneState()!=eZoneStateBlowout)
 	{
 		CPHUpdateObject::Activate();
 	}
 
-	if(new_state!=eZoneStateBlowout&&m_eZoneState==eZoneStateBlowout)
+	if(new_state!=eZoneStateBlowout&&ZoneState()==eZoneStateBlowout)
 	{
 		CPHUpdateObject::Deactivate();
 	}

@@ -23,6 +23,6 @@ public:
 
 protected:
 	bool legacyHit = false;
-	virtual bool BlowoutState();
+	virtual void BlowoutState(const AnomalyZoneWindow& Window);
 	DECLARE_SCRIPT_REGISTER_FUNCTION
 };

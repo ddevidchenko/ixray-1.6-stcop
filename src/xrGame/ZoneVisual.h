@@ -15,7 +15,7 @@ public:
 	virtual bool net_Spawn(CSE_Abstract* DC);
 	virtual void SwitchZoneState(EZoneState new_state);
 	virtual void Load(const char* section);
-	virtual void UpdateBlowout();
+	void UpdateBlowout(const AnomalyZoneWindow& Window);
 
 	CVisualZone* cast_visual_zone() override { return this; }
 };

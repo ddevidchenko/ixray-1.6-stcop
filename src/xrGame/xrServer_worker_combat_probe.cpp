@@ -5,6 +5,7 @@
 #include "Hit.h"
 #include "WeaponMagazined.h"
 #include "ai/stalker/ai_stalker.h"
+#include "inventory.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
 bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
@@ -24,14 +25,16 @@ bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
 		return false;
 	}
 	std::ranges::sort(Stalkers);
-	WorkerCombatProbe.Attacker = Stalkers.front();
-	WorkerCombatProbe.Victim = Stalkers.back();
 	if (Autonomous)
 	{
+		WorkerStalkerProbe.Stalkers[0].Body = Stalkers.front();
+		WorkerStalkerProbe.Stalkers[1].Body = Stalkers.back();
 		WorkerStalkerProbe.Phase = StalkerProbePhase::WaitingForWeapons;
 	}
 	else
 	{
+		WorkerCombatProbe.Attacker = Stalkers.front();
+		WorkerCombatProbe.Victim = Stalkers.back();
 		WorkerCombatProbe.Phase = CombatProbePhase::Initial;
 	}
 	return true;
@@ -40,7 +43,7 @@ bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
 void xrServer::TraceWorkerStalkerProbe(const char* Phase)
 {
 	Msg("COOP-003 worker stalkers: map=%s phase=%s tick=%u clients=%u",
-		PreparedMapDescription.map_name, Phase, WorkerCombatProbe.Tick, GetClientsCount());
+		PreparedMapDescription.map_name, Phase, WorkerStalkerProbe.Tick, GetClientsCount());
 	xrLogger::FlushLog();
 }
 
@@ -58,13 +61,14 @@ void xrServer::ObserveWorkerStalkerHit(const CObject* Source, const CObject& Vic
 	{
 		return;
 	}
-	if (Victim.ID() == WorkerCombatProbe.Victim && Source->ID() == WorkerCombatProbe.Attacker)
+	auto& Stalkers = WorkerStalkerProbe.Stalkers;
+	for (u32 Side = 0; Side < 2; ++Side)
 	{
-		WorkerStalkerProbe.Stalkers[1].TookShot = true;
-	}
-	else if (Victim.ID() == WorkerCombatProbe.Attacker && Source->ID() == WorkerCombatProbe.Victim)
-	{
-		WorkerStalkerProbe.Stalkers[0].TookShot = true;
+		if (Victim.ID() == Stalkers[Side].Body && Source->ID() == Stalkers[1 - Side].Body)
+		{
+			Stalkers[Side].HitByOpponent = true;
+			return;
+		}
 	}
 }
 
@@ -77,12 +81,11 @@ bool xrServer::TickWorkerStalkerProbe()
 		return true;
 	}
 
-	++WorkerCombatProbe.Tick;
-	const u16 Ids[]{WorkerCombatProbe.Attacker, WorkerCombatProbe.Victim};
+	++Probe.Tick;
 	CAI_Stalker* Stalkers[2]{};
 	for (u32 Side = 0; Side < 2; ++Side)
 	{
-		auto* Object = Level().Objects.net_Find(Ids[Side]);
+		auto* Object = Level().Objects.net_Find(Probe.Stalkers[Side].Body);
 		Stalkers[Side] = Object ? Object->cast_stalker() : nullptr;
 		if (!Stalkers[Side] || !Object->Local() || Object->getDestroy())
 		{
@@ -93,17 +96,17 @@ bool xrServer::TickWorkerStalkerProbe()
 	if (Probe.Phase == WaitingForWeapons || Probe.Phase == Armed)
 	{
 		const auto FindFirearm = [](CAI_Stalker& Stalker) -> CWeaponMagazined* {
-			if (auto* ActiveItem = Stalker.inventory().ActiveItem())
+			const auto Firearm = [&](CInventoryItem* Item) -> CWeaponMagazined* {
+				auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
+				return Weapon && Weapon->Local() && !Weapon->getDestroy() && Weapon->H_Parent() == &Stalker ? Weapon : nullptr;
+			};
+			if (auto* Active = Firearm(Stalker.inventory().ActiveItem()))
 			{
-				if (auto* Weapon = ActiveItem->cast_weapon_magazined(); Weapon && Weapon->Local() && Weapon->H_Parent() == &Stalker)
-				{
-					return Weapon;
-				}
+				return Active;
 			}
 			for (auto* Item : Stalker.inventory().m_all)
 			{
-				auto* Weapon = Item->cast_weapon_magazined();
-				if (Weapon && Weapon->Local() && Weapon->H_Parent() == &Stalker)
+				if (auto* Weapon = Firearm(Item))
 				{
 					return Weapon;
 				}
@@ -127,7 +130,7 @@ bool xrServer::TickWorkerStalkerProbe()
 			return true;
 		}
 
-		if (Probe.Stalkers[0].TookShot || Probe.Stalkers[1].TookShot)
+		if (Probe.Stalkers[0].HitByOpponent || Probe.Stalkers[1].HitByOpponent)
 		{
 			TraceWorkerStalkerProbe("hit");
 			Probe.Phase = Hit;
@@ -165,12 +168,13 @@ bool xrServer::TickWorkerStalkerProbe()
 		{
 			continue;
 		}
-		const u16 Killer = Ids[1 - Side];
-		auto* Record = ID_to_entity(Ids[Side]);
+		const auto& Victim = Probe.Stalkers[Side];
+		const u16 Killer = Probe.Stalkers[1 - Side].Body;
+		auto* Record = ID_to_entity(Victim.Body);
 		const auto* Creature = Record ? Record->cast_creature_abstract() : nullptr;
-		const auto VictimLife = WorkerCombatantAt(Ids[Side], u64(-1));
+		const auto VictimLife = WorkerCombatantAt(Victim.Body, u64(-1));
 		const auto KillerLife = WorkerCombatantAt(Killer, u64(-1));
-		if (!Probe.Stalkers[Side].TookShot || !Creature || Creature->g_Alive() ||
+		if (!Victim.HitByOpponent || !Creature || Creature->g_Alive() ||
 			Creature->get_killer_id() != Killer || Stalkers[Side]->killer_id() != Killer ||
 			!Stalkers[Side]->AlreadyDie() || !VictimLife || !KillerLife)
 		{

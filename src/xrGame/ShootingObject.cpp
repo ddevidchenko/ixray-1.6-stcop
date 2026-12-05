@@ -483,6 +483,11 @@ void CShootingObject::RenderLight()
 
 bool CShootingObject::SendHitAllowed		(CObject* pUser)
 {
+	if (Level().IsStandaloneMapWorker())
+	{
+		return OnServer() && pUser && pUser->Local() && !pUser->getDestroy();
+	}
+
 	if (Game().IsServerControlHits())
 		return OnServer();
 

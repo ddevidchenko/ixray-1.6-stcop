@@ -14,7 +14,7 @@
 
 namespace Multiplayer
 {
-enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death };
+enum class WorkerLocalAction { Spawn, Take, ForcedTake, Drop, Destroy, ZoneState, Hit, Death, WeaponState };
 enum class WorkerLocalError { Unsupported, Malformed, Overflow, Closed };
 struct WorkerLocalCommand
 {
@@ -182,9 +182,11 @@ inline std::expected<WorkerLocalCommand, WorkerLocalError> DecodeWorkerLocalEven
 		}
 		break;
 	case GE_ZONE_STATE_CHANGE:
+	case GE_WPN_STATE_CHANGE:
 		if (Body.size() == sizeof(u8))
 		{
-			return WorkerLocalCommand{ZoneState, Target, u16(-1), Body.front()};
+			const auto Action = Type == GE_WPN_STATE_CHANGE ? WeaponState : ZoneState;
+			return WorkerLocalCommand{Action, Target, u16(-1), Body.front()};
 		}
 		break;
 	default:

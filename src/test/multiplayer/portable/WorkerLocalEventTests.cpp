@@ -150,8 +150,8 @@ bool CheckWeaponState()
 		QueuedFirst && QueuedSecond && Batch && Batch->size() == 2 &&
 		Batch->front().Command.Target == Weapon && Batch->front().Command.Value == FirstState.front() &&
 		Batch->back().Command.Target == Weapon && Batch->back().Command.Value == SecondState.front() &&
-		Batch->front().Command.Action != WorkerLocalAction::ZoneState &&
-		Batch->front().Command.Action == Batch->back().Command.Action))
+		Batch->front().Command.Action == WorkerLocalAction::WeaponState &&
+		Batch->back().Command.Action == WorkerLocalAction::WeaponState))
 	{
 		return false;
 	}

@@ -2,6 +2,7 @@
 #include "xrServer.h"
 #include "Level.h"
 #include "AnomalyZone.h"
+#include "Weapon.h"
 #include "xrServer_Objects_ALife_All.h"
 
 bool xrServer::QueueWorkerLocalEvent(const NET_Packet& Packet)
@@ -162,6 +163,21 @@ void xrServer::ApplyWorkerLocalEvent(const Multiplayer::WorkerLocalEvent& Event)
 	case Death:
 		ApplyWorkerDeath(*Target, Event);
 		break;
+	case WeaponState:
+	{
+		auto* Object = Map.Objects.net_Find(Target->ID);
+		auto* GameObject = Object ? Object->cast_game_object() : nullptr;
+		auto* Weapon = GameObject ? GameObject->cast_weapon() : nullptr;
+		if (Weapon && Weapon->Local() && !Weapon->getDestroy() && Command.Value <= CWeapon::eSuicideStop)
+		{
+			NET_Packet Packet;
+			Packet.write_start();
+			Packet.w_u8(Command.Value);
+			Packet.read_start();
+			Weapon->OnEvent(Packet, GE_WPN_STATE_CHANGE);
+		}
+		break;
+	}
 	case ZoneState:
 	{
 		auto* Object = Map.Objects.net_Find(Target->ID);

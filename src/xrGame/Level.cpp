@@ -607,6 +607,8 @@ void CLevel::MakeReconnect()
 
 void CLevel::OnFrame()
 {
+	psDeviceFlags.set(rsDisableObjectsAsCrows, GameID() != eGameIDSingle);
+
 	if (MapWorkerStartup)
 	{
 		if (!Server->TickAuthoritativeMap())
@@ -628,9 +630,6 @@ void CLevel::OnFrame()
 
 	Fvector	temp_vector;
 	m_feel_deny.feel_touch_update(temp_vector, 0.f);
-
-	if (GameID() != eGameIDSingle)		psDeviceFlags.set(rsDisableObjectsAsCrows, true);
-	else								psDeviceFlags.set(rsDisableObjectsAsCrows, false);
 
 	BulletManager().Update(Device.fTimeDelta);
 

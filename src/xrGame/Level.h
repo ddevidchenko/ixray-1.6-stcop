@@ -415,6 +415,7 @@ public:
 	
 	//возвращает время в милисекундах относительно начала игры
 	game_GameState* SimulationGame() const;
+	bool IsStandaloneMapWorker() const { return MapWorkerStartup; }
 	ALife::_TIME_ID GetStartGameTime();
 	virtual ALife::_TIME_ID GetGameTime();
 	ALife::_TIME_ID GetPdaTime();

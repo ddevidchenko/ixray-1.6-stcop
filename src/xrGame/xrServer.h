@@ -128,7 +128,8 @@ private:
 	enum class StalkerProbePhase { Inactive, WaitingForWeapons, Armed, Hit, Complete };
 	struct StalkerProbeObservation
 	{
-		bool TookShot = false;
+		u16 Body = u16(-1);
+		bool HitByOpponent = false;
 		u32 PendingSince = 0;
 		u16 PendingWeapon = u16(-1);
 		u8 PendingState = 0;
@@ -136,6 +137,7 @@ private:
 	struct
 	{
 		StalkerProbePhase Phase = StalkerProbePhase::Inactive;
+		u32 Tick = 0;
 		StalkerProbeObservation Stalkers[2];
 	} WorkerStalkerProbe;
 

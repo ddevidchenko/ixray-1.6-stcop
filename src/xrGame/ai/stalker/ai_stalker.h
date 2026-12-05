@@ -96,6 +96,11 @@ class CSightManager;
 class stalker_movement_manager_smart_cover;
 class CStalkerSoundDataVisitor;
 class CWeaponShotEffector;
+
+namespace Multiplayer
+{
+struct WorkerStalkerSightStep;
+}
 struct SBoneProtections;
 class CDangerLocation;
 class CRestrictedObject;
@@ -262,6 +267,7 @@ public:
 	[[nodiscard]] bool CanRunWorkerTick();
 	void PrepareWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
 	void SyncWorkerSteeringPose();
+	void UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step);
 	void DecideWorkerWeapons();
 	virtual void						g_fireParams						(const CHudItem* pHudItem, Fvector& P, Fvector& D) final override;
 	virtual void						HitSignal							(float P,	Fvector& vLocalDir, CObject* who, s16 element);

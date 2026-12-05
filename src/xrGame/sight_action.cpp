@@ -14,13 +14,18 @@
 #include "stalker_movement_manager_smart_cover.h"
 #include "Inventory.h"
 
+u32 CSightAction::ActionTime() const
+{
+	return m_object->sight().ActionTime();
+}
+
 void CSightAction::initialize					()
 {
 	VERIFY							(!m_initialized);
 	m_initialized					= true;
 
-	m_start_time					= Device.dwTimeGlobal;
-	m_state_fire_switch_time		= Device.dwTimeGlobal;
+	m_start_time					= ActionTime();
+	m_state_fire_switch_time		= m_start_time;
 	m_already_switched				= false;
 	m_internal_state				= u32(-1);
 	
@@ -218,7 +223,7 @@ void CSightAction::execute_search()
 void CSightAction::initialize_cover_look_over	()
 {
 	m_internal_state	= 2;
-	m_start_state_time	= Device.dwTimeGlobal;
+	m_start_state_time	= ActionTime();
 	m_stop_state_time	= 3500;
 	execute_cover		();
 	m_cover_yaw			= object().movement().m_head.target.yaw;
@@ -234,8 +239,8 @@ void CSightAction::execute_cover_look_over		()
 #ifndef DEBUG
 fall_back:
 #endif // #ifndef DEBUG
-			if ((m_start_state_time + m_stop_state_time < Device.dwTimeGlobal) && target_reached()) {
-				m_start_state_time	= Device.dwTimeGlobal;
+			if ((ActionTime() - m_start_state_time > m_stop_state_time) && target_reached()) {
+				m_start_state_time	= ActionTime();
 				m_stop_state_time	= 3500;
 				m_internal_state	= 1;
 				object().movement().m_head.target.yaw = m_cover_yaw + ::Random.randF(-PI_DIV_8,PI_DIV_8);
@@ -244,10 +249,10 @@ fall_back:
 		}
 		case 1 :
 		{
-			if ((m_start_state_time + m_stop_state_time < Device.dwTimeGlobal) && target_reached()) {
+			if ((ActionTime() - m_start_state_time > m_stop_state_time) && target_reached()) {
 				execute_cover		();
 				m_internal_state	= 0;
-				m_start_state_time	= Device.dwTimeGlobal;
+				m_start_state_time	= ActionTime();
 			}
 			break;
 		}
@@ -357,7 +362,7 @@ void CSightAction::predict_object_position		( bool use_exact_position )
 				Fvector offset				= Fvector().sub( current_position.vPosition, previous_position.vPosition );
 				offset.y					= 0.f;
 				Fvector const velocity		= Fvector(offset).div( float(current_position.dwTime - previous_position.dwTime)/1000.f );
-				m_vector3d.mad				( velocity, Device.fTimeDelta);
+				m_vector3d.mad				( velocity, m_object->sight().PredictionSeconds());
 			}
 		}
 	}
@@ -395,7 +400,7 @@ void CSightAction::execute_fire_object()
 			}
 
 			m_state_fire_object = 1;
-			m_state_fire_switch_time = Device.dwTimeGlobal;
+			m_state_fire_switch_time = ActionTime();
 			m_object_start_position = m_object_to_look->Position();
 			m_holder_start_position = m_object->Position();
 			break;
@@ -403,7 +408,7 @@ void CSightAction::execute_fire_object()
 		case 1 : 
 		{
 
-			if (Device.dwTimeGlobal >= m_state_fire_switch_time + 1500)
+			if (ActionTime() - m_state_fire_switch_time >= 1500)
 			{
 				if (m_object_to_look->Position().distance_to_sqr(m_object->Position()) > _sqr(5.f))
 				{

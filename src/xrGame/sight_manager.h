@@ -18,6 +18,11 @@ namespace LevelGraph {
 
 class CAI_Stalker;
 
+namespace Multiplayer
+{
+struct WorkerStalkerSightStep;
+}
+
 class CSightManager : public CSetupManager<CSightControlAction,CAI_Stalker,u32> {
 public:
 	typedef CSetupManager<CSightControlAction,CAI_Stalker,u32> inherited;
@@ -68,10 +73,13 @@ private:
 	float						m_max_right_angle;
 	bool						m_enabled;
 	bool						m_turning_in_place;
+	u32 WorkerSightTime = 0;
 
 private:
 			bool	aim_target							(Fvector &my_position, Fvector &aim_target, const CGameObject *object) const;
 			void	process_action						(float const time_delta );
+	void UpdateSightAction();
+	void AdvanceLook(float DeltaSeconds);
 
 public:
 					CSightManager						(CAI_Stalker *object);
@@ -80,6 +88,11 @@ public:
 	virtual	void	reload								(const char* section);
 			void	remove_links						(CObject *object);
 			void	Exec_Look							(float dt);
+	void AdvanceSight(float DeltaSeconds);
+	void AdvanceWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step);
+	[[nodiscard]] bool UsesWorkerSight() const;
+	[[nodiscard]] u32 ActionTime() const;
+	[[nodiscard]] float PredictionSeconds() const;
 			void	SetPointLookAngles					(const Fvector &tPosition, float &yaw, float &pitch, Fvector const& look_position, const CGameObject *object = 0);
 			void	SetFirePointLookAngles				(const Fvector &tPosition, float &yaw, float &pitch, Fvector const& look_position, const CGameObject *object = 0);
 			void	SetDirectionLook					();

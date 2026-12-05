@@ -168,23 +168,31 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 	{
 		return;
 	}
-	for (const auto& Life : WorkerStalkers)
-	{
-		auto* Stalker = FindWorkerStalker(Life);
-		if (!Stalker || !Stalker->CanRunWorkerTick())
-		{
-			continue;
-		}
-		Stalker->SyncWorkerSteeringPose();
-		if (const auto Equipped = FindWorkerStalkerEquipment(Life))
-		{
-			if (Equipped->Shooter.character_physics_support()->movement()->CharacterExist())
+	(void)WorkerStalkerSight.Run(*Authority, Tick, WorkerStalkers,
+		[this](Multiplayer::WorkerCombatant Life) {
+			auto* Stalker = FindWorkerStalker(Life);
+			if (Stalker && Stalker->CanRunWorkerTick())
+			{
+				Stalker->SyncWorkerSteeringPose();
+			}
+		},
+		[this](Multiplayer::WorkerCombatant Life, const Multiplayer::WorkerStalkerSightStep& Step) {
+			auto* Stalker = FindWorkerStalker(Life);
+			if (!Stalker || !Stalker->CanRunWorkerTick())
+			{
+				return false;
+			}
+			Stalker->UpdateWorkerSight(Step);
+			return true;
+		},
+		[this, Authority, Tick](Multiplayer::WorkerCombatant Life) {
+			const auto Equipped = FindWorkerStalkerEquipment(Life);
+			if (Equipped && Equipped->Shooter.character_physics_support()->movement()->CharacterExist())
 			{
 				Equipped->Weapon.CaptureWorkerStalkerMuzzle(*Authority, Equipped->Binding, Tick,
 					Equipped->Shooter.XFORM(), Equipped->Shooter);
 			}
-		}
-	}
+		});
 }
 
 void xrServer::RunWorkerStalkerWeapons() noexcept

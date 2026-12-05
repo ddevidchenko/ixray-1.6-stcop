@@ -67,6 +67,7 @@ public:
 	void	SetSingleShoot(bool Single) { m_single_shot = Single; };
 
 	void	Update();
+	void Update(float DeltaSeconds);
 
 	void	SetRndSeed(s32 Seed);
 

@@ -14,6 +14,8 @@
 #include "aimers_bone.h"
 #include "stalker_animation_manager.h"
 #include "Weapon.h"
+#include "Level.h"
+#include "Multiplayer/WorkerStalkerSight.h"
 
 using MonsterSpace::SBoneRotation;
 
@@ -41,6 +43,7 @@ void CSightManager::reinit			()
 	inherited::reinit			();
 	m_enabled					= true;
 	m_turning_in_place			= false;
+	WorkerSightTime = 0;
 
 	VERIFY							(_valid(s_free_factors));
 	m_current.m_head.m_factor		= s_free_factors.x;
@@ -102,7 +105,50 @@ static inline float	select_speed(float const distance, float const speed, float 
 	return min_speed + factor * (speed - min_speed);
 }
 
+bool CSightManager::UsesWorkerSight() const
+{
+	return Level().IsStandaloneMapWorker() && OnServer() && object().Local();
+}
+
+u32 CSightManager::ActionTime() const
+{
+	return UsesWorkerSight() ? WorkerSightTime : Device.dwTimeGlobal;
+}
+
+float CSightManager::PredictionSeconds() const
+{
+	return UsesWorkerSight() ? Multiplayer::WorkerFixedTickDriver::TickSeconds : Device.fTimeDelta;
+}
+
+void CSightManager::AdvanceSight(float DeltaSeconds)
+{
+	try
+	{
+		UpdateSightAction();
+	}
+	catch (...)
+	{
+		setup(CSightAction(SightManager::eSightTypeCurrentDirection));
+		UpdateSightAction();
+	}
+	AdvanceLook(DeltaSeconds);
+}
+
+void CSightManager::AdvanceWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step)
+{
+	WorkerSightTime = Step.Milliseconds;
+	AdvanceSight(Step.Seconds);
+}
+
 void CSightManager::Exec_Look(float time_delta)
+{
+	if (!UsesWorkerSight())
+	{
+		AdvanceLook(time_delta);
+	}
+}
+
+void CSightManager::AdvanceLook(float time_delta)
 {
 	PROF_EVENT("Sight Manager")
 
@@ -177,7 +223,16 @@ void CSightManager::setup			(const CSightAction &sight_action)
 	add_action			(0,new CSightControlAction(1.f,u32(-1),sight_action));
 }
 
-void CSightManager::update			()
+void CSightManager::update()
+{
+	// Script and smart-cover updates can replace the sight action. The worker advances it in PoseHistory.
+	if (!UsesWorkerSight())
+	{
+		UpdateSightAction();
+	}
+}
+
+void CSightManager::UpdateSightAction()
 {
 	PROF_EVENT("Sight Manager")
 

@@ -192,6 +192,8 @@ The [one-map rendered LAN acceptance test](multiplayer-checkpoints/w0.md#coop-00
 
 **COOP-004 worker stalker steering wired to fixed ticks.** In `Prepare`, the worker checks the native route, doors and obstacles, then submits velocity from the solved character position. Grounded waypoint progress follows the body through the normal physics substeps. `PoseHistory` publishes solved positions for armed and unarmed stalkers before capturing weapon attachments. Scripted root motion retains its native animation playback and hands its final position back to the solver. [Route adapter](../../src/xrGame/movement_manager_physic.cpp) [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Portable tests](../../src/test/multiplayer/portable/WorkerStalkerSteeringTests.cpp)
 
+**COOP-004 worker stalker sight and aim wired to fixed ticks.** In `PoseHistory`, the worker first publishes the solved stalker positions. Each ready stalker then advances sight, look and recoil by one 20 ms tick, refreshes the aim bones and eye transform, and supplies that pose to the equipped weapon’s muzzle capture. Script and smart-cover actions continue to select sight goals. [Worker hookup](../../src/xrGame/xrServer_map_worker.cpp) [Native sight](../../src/xrGame/sight_manager.cpp) [Portable phase tests](../../src/test/multiplayer/portable/WorkerStalkerSightTests.cpp)
+
 The remaining phase split and Windows rate, phase and gameplay evidence in W3 remain pending. [Tick integration contract](multiplayer-implementation-contracts.md#7-one-authoritative-tick-owner-and-phase-order) [Windows milestones](multiplayer-development-workflow.md#windows-runtime-checkpoints)
 
 ### NPC and world synchronization

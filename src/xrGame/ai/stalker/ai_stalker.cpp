@@ -23,6 +23,7 @@
 #include "../../Artefact.h"
 #include "../../PHMovementControl.h"
 #include "../../Multiplayer/WorkerFixedTickDriver.h"
+#include "../../Multiplayer/WorkerStalkerSight.h"
 #include "../../../xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "../../cover_evaluators.h"
 #include "../../xrServer.h"
@@ -588,7 +589,8 @@ void CAI_Stalker::BoneCallback(CBoneInstance* HeadBone)
 void CAI_Stalker::LookAtActor(CBoneInstance* HeadBone, float Weight)
 {
 	if (ArenaClimbStage != Multiplayer::ArenaStalkerPose::Stage::Ground ||
-		!EngineExternal()[EEngineExternalGame::EnableNPCLookAtActor] || !m_bHeadRotate || !g_Alive() || wounded() || !g_actor)
+		!EngineExternal()[EEngineExternalGame::EnableNPCLookAtActor] || !m_bHeadRotate || !g_Alive() || wounded() || !g_actor ||
+		sight().UsesWorkerSight())
 	{
 		HeadLookOrientation.set(0.f, 0.f, 0.f);
 		HeadLookTime = u32(-1);
@@ -758,8 +760,15 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 		movement().locations().Load(*SpecificCharacter().terrain_sect());
 	}
 
-	sight().update					();
-	Exec_Look						(.001f);
+	if (sight().UsesWorkerSight())
+	{
+		eye_pp_s0();
+	}
+	else
+	{
+		sight().update();
+		Exec_Look(.001f);
+	}
 
 	m_pPhysics_support->in_NetSpawn	(e);
 
@@ -909,6 +918,21 @@ void CAI_Stalker::SyncWorkerSteeringPose()
 	{
 		spatial_move();
 	}
+}
+
+void CAI_Stalker::UpdateWorkerSight(const Multiplayer::WorkerStalkerSightStep& Step)
+{
+	eye_pp_s0();
+	sight().AdvanceWorkerSight(Step);
+	if (weapon_shot_effector().IsActive())
+	{
+		weapon_shot_effector().Update(Step.Seconds);
+	}
+
+	// Catch-up ticks can share a render frame while changing the aim bone transforms.
+	auto* Bones = PKinematics(Visual());
+	Bones->CalculateBones_Invalidate();
+	Bones->CalculateBones(true);
 	eye_pp_s0();
 }
 
@@ -1055,24 +1079,17 @@ void CAI_Stalker::UpdateCL()
 	{
 		VERIFY(!m_pPhysicsShell);
 
-		if (UpdateAuthoritativeState && !DrivingLadder)
+		const bool WorkerOwnsSight = sight().UsesWorkerSight();
+		if (!WorkerOwnsSight)
 		{
-			PROF_EVENT("sight_manager")
-			try
+			if (UpdateAuthoritativeState && !DrivingLadder)
 			{
-				sight().update();
+				sight().AdvanceSight(Device.fTimeDelta);
 			}
-			catch (...)
+			else if (!UpdateAuthoritativeState && !ArenaReplica.Bound())
 			{
-				sight().setup(CSightAction(SightManager::eSightTypeCurrentDirection));
-				sight().update();
+				Exec_Look(client_update_fdelta());
 			}
-
-			Exec_Look(Device.fTimeDelta); //Device.fTimeDelta
-		}
-		else if (!UpdateAuthoritativeState && !ArenaReplica.Bound())
-		{
-			Exec_Look(client_update_fdelta());
 		}
 
 		if (UpdateAuthoritativeState && g_dedicated_server)
@@ -1082,7 +1099,7 @@ void CAI_Stalker::UpdateCL()
 
 		CStepManager::update(false);
 
-		if (weapon_shot_effector().IsActive())
+		if (!WorkerOwnsSight && weapon_shot_effector().IsActive())
 		{
 			PROF_EVENT("weapon_shot_effector")
 			weapon_shot_effector().Update();

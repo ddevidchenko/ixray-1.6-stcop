@@ -10,6 +10,7 @@
 #include "Multiplayer/WorkerLocalEvents.h"
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerProjectileLifecycle.h"
+#include "Multiplayer/WorkerStalkerSight.h"
 #include "Multiplayer/WorkerObjectRole.h"
 #include "Multiplayer/FixedTickPlayerInput.h"
 #include "Multiplayer/WorkerPlayerFirearm.h"
@@ -154,6 +155,7 @@ private:
 		Multiplayer::Coop::WorkerFirearmBinding Binding;
 	};
 	xr_vector<Multiplayer::WorkerCombatant> WorkerStalkers;
+	Multiplayer::WorkerStalkerSight WorkerStalkerSight;
 	[[nodiscard]] CAI_Stalker* FindWorkerStalker(Multiplayer::WorkerCombatant Life) noexcept;
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerStalkerMovement() noexcept;

@@ -264,10 +264,12 @@ void CWeaponShotEffector::Relax(float dt)
 
 void CWeaponShotEffector::Update()
 {
-	// Общая логика получения дельты времени для фиксированного шага
-	float dt = Device.fTimeDelta;
+	Update(Device.fTimeDelta);
+}
 
-	m_accumulated_time += dt;
+void CWeaponShotEffector::Update(float DeltaSeconds)
+{
+	m_accumulated_time += DeltaSeconds;
 	if (m_accumulated_time > 0.1f)
 		m_accumulated_time = 0.1f;
 

@@ -53,6 +53,7 @@ private:
 			void		predict_object_position		(bool use_exact_position);
 
 protected:
+	[[nodiscard]] u32 ActionTime() const;
 			void		execute_current_direction	();
 			void		execute_path_direction		();
 			void		execute_direction			();

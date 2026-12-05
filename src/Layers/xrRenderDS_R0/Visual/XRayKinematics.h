@@ -88,6 +88,12 @@ public:
 
 	virtual  Fmatrix& LL_GetTransform(u16 bone_id) { return LL_GetBoneInstance(bone_id).mTransform; }
 	virtual const Fmatrix& LL_GetTransform(u16 bone_id) const { return LL_GetBoneInstance(bone_id).mTransform; }
+
+	void LL_GetBoneWorldPosition(u16 BoneId, const Fmatrix& Transform, Fvector& Position) override
+	{
+		Transform.transform_tiny(Position, LL_GetTransform(BoneId).c);
+	}
+
 	virtual   Fmatrix& LL_GetTransform_R(u16 bone_id) { return LL_GetBoneInstance(bone_id).mRenderTransform; } // rendering only
 
 	virtual Fobb& LL_GetBox(u16 bone_id)

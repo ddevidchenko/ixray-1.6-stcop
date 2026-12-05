@@ -490,6 +490,7 @@ void CCreature::UpdatePositionAnimation()
 		movement().on_frame(character_physics_support()->movement(), NET_Last.p_pos);
 	}
 	UpdateMovementAnimation();
+	eye_pp_s0();
 }
 
 void CCreature::UpdateMovementAnimation()
@@ -497,8 +498,6 @@ void CCreature::UpdateMovementAnimation()
 	PROF_EVENT("animation");
 	if (!bfScriptAnimation())
 		SelectAnimation			(XFORM().k,movement().detail().direction(),movement().speed());
-
-	eye_pp_s0();
 }
 
 bool CCreature::feel_visible_isRelevant (CObject* O)

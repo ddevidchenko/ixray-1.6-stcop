@@ -12,7 +12,8 @@ namespace
 class LevelObjectStore
 {
 public:
-	explicit LevelObjectStore(CObjectList& List, bool WorkerActor = false) : Objects(List), WorkerActor(WorkerActor) {}
+	explicit LevelObjectStore(CObjectList& List, bool WorkerActor = false, Multiplayer::EntityRef Replica = {})
+		: Objects(List), WorkerActor(WorkerActor), Replica(Replica) {}
 
 	CObject* Find(u16 Id) const { return Objects.net_Find(Id); }
 	static CObject* ParentOf(CObject& Object) { return Object.H_Parent(); }
@@ -21,16 +22,23 @@ public:
 	CObject* Spawn(CSE_Abstract& Record)
 	{
 		auto* Object = Objects.Create(Record.s_name.c_str());
-		if (WorkerActor && Object)
+		if ((WorkerActor || Replica.IsAssigned()) && Object)
 		{
 			auto* Actor = Object->cast_actor();
 			if (!Actor)
 			{
 				Objects.DiscardFailedSpawn(*Object);
-				Msg("! Worker actor record produced a non-actor object");
+				Msg("! Co-op actor record produced a non-actor object");
 				return nullptr;
 			}
-			Actor->SetWorkerOwned();
+			if (WorkerActor)
+			{
+				Actor->SetWorkerOwned();
+			}
+			else
+			{
+				Actor->SetCoopReplica(Replica);
+			}
 		}
 		if (Object && Object->net_Spawn(&Record))
 		{
@@ -98,6 +106,7 @@ private:
 
 	CObjectList& Objects;
 	bool WorkerActor;
+	Multiplayer::EntityRef Replica;
 };
 }
 
@@ -131,6 +140,33 @@ bool CLevel::SpawnAuthoritativeObject(CSE_Abstract& Record, bool WorkerActor)
 	LevelObjectStore Store(Objects, WorkerActor);
 	return Multiplayer::LiveObjects::Spawn(Store, Record, Record.ID, Record.ID_Parent,
 		Flags.is(M_SPAWN_OBJECT_PHANTOM));
+}
+
+bool CLevel::SpawnCoopActorReplica(CSE_Abstract& Record, Multiplayer::EntityRef Body)
+{
+	if (!bReady || Server || g_dedicated_server || !Body.IsAssigned() || Body.ObjectId != Record.ID ||
+		Record.ID_Parent != u16(-1) || !smart_cast<CSE_ALifeCreatureActor*>(&Record))
+	{
+		return false;
+	}
+	const auto Flags = Record.s_flags;
+	const xr_scope_exit RestoreFlags([&] { Record.s_flags = Flags; });
+	Record.s_flags.set(M_SPAWN_OBJECT_LOCAL | M_SPAWN_OBJECT_ASPLAYER, false);
+	LevelObjectStore Store(Objects, false, Body);
+	return Multiplayer::LiveObjects::Spawn(Store, Record, Record.ID, Record.ID_Parent,
+		Flags.is(M_SPAWN_OBJECT_PHANTOM));
+}
+
+bool CLevel::RemoveCoopActorReplica(Multiplayer::EntityRef Body)
+{
+	auto* Actor = FindCoopReplica(Body);
+	LevelObjectStore Store(Objects);
+	if (!Actor || !Multiplayer::LiveObjects::Remove(Store, Body.ObjectId))
+	{
+		return false;
+	}
+	ForgetCoopReplica(*Actor);
+	return true;
 }
 
 bool CLevel::AttachAuthoritativeObject(u16 ChildId, u16 ParentId)

@@ -192,14 +192,19 @@ list(FILTER XGM_SRC_FILES EXCLUDE REGEX "ai/monsters/rats/ai_rat_fsm.*")
 list(FILTER XGM_SRC_FILES EXCLUDE REGEX "ui/UIRankFraction.*")
 
 # xrGame project
-add_library(xrGame SHARED ${XGM_SRC_FILES} ../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp)
+set(CLIENT_CATCHUP_SOURCES
+	../xrNetServer/Multiplayer/ClientCatchUp.cpp
+	../xrNetServer/Multiplayer/JoinTypes.cpp
+	../xrNetServer/Multiplayer/SerialSequence.cpp
+)
+add_library(xrGame SHARED ${XGM_SRC_FILES} ../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES})
 
 if (IXRAY_UNITYBUILD)
 	set_target_properties(xrGame PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE ${IXRAY_BUILD_BATCH_SIZE})
 	if(MSVC)
     	target_compile_options(xrGame PRIVATE /bigobj)
 	endif()
-	set_source_files_properties(../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+	set_source_files_properties(../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp ${CLIENT_CATCHUP_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 	set_source_files_properties(../xrServerEntities/script_engine_export.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 	set_source_files_properties(CActorAuraPostEffectsBalancer.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 endif()

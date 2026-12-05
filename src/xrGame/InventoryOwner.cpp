@@ -154,7 +154,7 @@ bool CInventoryOwner::net_Spawn(CSE_Abstract* DC)
 		CharacterInfo().InitSpecificCharacter("mp_actor");
 		const char* Name = E->name_replace()[0] ? E->name_replace() : *pThis->cName();
 		const auto* Actor = pThis->cast_actor();
-		if (!Actor || !Actor->IsWorkerOwned())
+		if (!Actor || (!Actor->IsWorkerOwned() && !Actor->IsCoopReplica()))
 		{
 			CharacterInfo().m_SpecificCharacter.data()->m_sGameName = Name;
 		}

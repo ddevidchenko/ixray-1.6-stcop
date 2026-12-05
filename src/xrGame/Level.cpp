@@ -250,6 +250,7 @@ CLevel::~CLevel()
 	PROF_EVENT("CLevel::~CLevel");
 
 	StopLegacyClientProcessing();
+	ClearCoopActorControl();
 	(void)CloseClientMap();
 
 	xr_delete					(g_player_hud);

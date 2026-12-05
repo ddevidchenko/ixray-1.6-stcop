@@ -17,6 +17,9 @@ enum class HeldButton : u16
 	Walk = 0x0010,
 };
 
+inline constexpr u16 PlayerHeldButtonMask = static_cast<u16>(HeldButton::Fire) | static_cast<u16>(HeldButton::Aim) |
+	static_cast<u16>(HeldButton::Sprint) | static_cast<u16>(HeldButton::Crouch) | static_cast<u16>(HeldButton::Walk);
+
 struct MoveInput
 {
 	f32 Forward;

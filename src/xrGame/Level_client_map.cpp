@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "Level.h"
+#include "Actor.h"
 #include "../xrEngine/x_ray.h"
 #include "../Include/xrRender/RenderDeviceRender.h"
 #include "../xrPhysics/IPHWorld.h"
@@ -73,6 +74,15 @@ bool CLevel::CloseClientMap()
 
 void CLevel::ReleaseClientMapRuntime()
 {
+	ClearCoopActorControl();
+	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+	{
+		auto* Actor = Objects.o_get_by_iterator(Index)->cast_actor();
+		if (Actor && Actor->IsCoopReplica())
+		{
+			(void)RemoveCoopActorReplica(Actor->CoopBody());
+		}
+	}
 	CloseLevelRuntime();
 	if (!Server)
 	{

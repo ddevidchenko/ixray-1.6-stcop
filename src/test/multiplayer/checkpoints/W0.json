@@ -20,6 +20,11 @@
                 "step": "coop-map-transfer"
             },
             {
+                "name": "Multiplayer.CoopActorControls",
+                "successMessage": "Co-op actor controls checks passed",
+                "step": "coop-actor-controls"
+            },
+            {
                 "name": "Multiplayer.ClientMapLifecycle",
                 "successMessage": "Client map lifecycle checks passed",
                 "step": "client-map-lifecycle"

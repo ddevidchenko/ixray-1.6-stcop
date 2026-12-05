@@ -466,7 +466,7 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 		moving_idx						= STorsoWpn::eSprint;
 	}
 
-	if (this == Level().CurrentViewEntity())
+	if (!IsCoopReplica() && this == Level().CurrentViewEntity())
 	{
 		auto TestState = [&](u32 State)
 		{

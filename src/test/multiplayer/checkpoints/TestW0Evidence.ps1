@@ -49,10 +49,12 @@ foreach ($InvalidActorLog in @(
 & {
     $Bundle = 'bundle'
     $Report = @{ runtime = @{} }
+    $ProbeFlag = '-coop_rendered_map_probe'
+    $ProbeLog = $MapProbe
     function Start-W0Process {
         param($Name, $Executable, $Arguments, $Runtime, $UserSettings)
         Assert-Result ($Name -ceq 'rendered-map' -and $Executable -ceq (Join-Path 'bin' 'xrEngine.exe') -and $Runtime -ceq 'runtime' -and
-            ($Arguments -join '|') -ceq '-r2|-coop_rendered_map_probe|-start|client(mp_atp)' -and
+            ($Arguments -join '|') -ceq "-r2|$ProbeFlag|-start|client(mp_atp)" -and
             ($UserSettings -join '|') -ceq 'rs_fullscreen 0') 'The standalone checkpoint opens the rendered client through the engine command line.'
         $Process = [pscustomobject] @{}
         Add-Member -InputObject $Process -MemberType ScriptMethod -Name WaitForExit -Value { param($Timeout) $Timeout -eq 90000 }
@@ -67,10 +69,14 @@ foreach ($InvalidActorLog in @(
     function Get-W0Log {
         param($Path)
         Assert-Result ($Path -ceq (Join-Path 'bundle' 'logs/rendered-map.engine.log')) 'The runner reads the staged engine log after the client exits.'
-        return $MapProbe
+        return $ProbeLog
     }
     $Result = Invoke-W0Runtime 'runtime' 'mp_atp' @{ clientTimeoutSeconds = 90 } 'RenderedMapLifecycle' 'bin'
     Assert-Result ($Result -ceq 'coop_rendered_map_lifecycle_passed' -and $Report.runtime.renderedMapLifecycle -ceq 'ready') 'The W0 runtime dispatches and records the rendered lifecycle check.'
+    $ProbeFlag = '-coop_actor_presentation_probe'
+    $ProbeLog = $ActorProbeLog
+    $Result = Invoke-W0Runtime 'runtime' 'mp_atp' @{ clientTimeoutSeconds = 90 } 'ActorPresentation' 'bin'
+    Assert-Result ($Result -ceq 'coop_actor_presentation_passed' -and $Report.runtime.actorPresentation -ceq 'ready') 'The shared launcher selects and records the independent actor test.'
 }
 
 $BindFailure = '[SteamNetServer] Failed to listen on port 5446'

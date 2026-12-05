@@ -23,8 +23,11 @@
 #include "HudAnimatorManager.h"
 #include "nvg.h"
 #include "CameraFocus.h"
+#include "../xrNetServer/Multiplayer/CombatantIdentity.h"
 
 using namespace ACTOR_DEFS;
+
+namespace Multiplayer::Wire { struct PublicCombatantState; }
 
 class CInfoPortion;
 struct GAME_NEWS_DATA;
@@ -91,11 +94,14 @@ class CActor:
 	friend class CActorCondition;
 private:
 	typedef CEntityAlive	inherited;
-	bool WorkerOwned = false;
+	enum class RuntimeRole { Legacy, WorkerAuthority, CoopReplica };
+	RuntimeRole Role = RuntimeRole::Legacy;
+	Multiplayer::EntityRef ReplicaBody;
 	float EquipmentEffectTime = 0.f;
 	void BindLegacyActorView(CSE_ALifeCreatureActor& Record);
 	void UpdateActorEquipmentProtection();
 	void UpdateWorkerActorFrame();
+	void UpdateCoopReplicaFrame();
 	void UpdateActorPhysicsAndEquipment(u32 Delta);
 	void ApplyMultiplayerHit(SHit& Hit);
 	void PlayActorDeathPresentation();
@@ -150,8 +156,13 @@ public:
 	void draw_electrical_fur();
 			void						UpdateLensFOV		(CWeapon* wpn, float value);
 	void CheckFlyhack();
-	void SetWorkerOwned() { WorkerOwned = true; }
-	[[nodiscard]] bool IsWorkerOwned() const { return WorkerOwned; }
+	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }
+	[[nodiscard]] bool IsWorkerOwned() const { return Role == RuntimeRole::WorkerAuthority; }
+	void SetCoopReplica(Multiplayer::EntityRef Body);
+	[[nodiscard]] bool IsCoopReplica() const { return Role == RuntimeRole::CoopReplica; }
+	[[nodiscard]] Multiplayer::EntityRef CoopBody() const { return ReplicaBody; }
+	[[nodiscard]] bool ApplyCoopPose(const Multiplayer::Wire::PublicCombatantState& State);
+	void CoopLook(f32& Yaw, f32& Pitch) const;
 			void						UpdatePlayerView	( );
 
 	virtual void						OnEvent				( NET_Packet& P, u16 type		);

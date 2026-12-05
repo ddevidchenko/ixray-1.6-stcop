@@ -112,7 +112,7 @@ ENGINE_API extern float		psHUD_FOV;
 
 void CActor::OnFrame()
 {
-	if (IsWorkerOwned())
+	if (IsWorkerOwned() || IsCoopReplica())
 	{
 		return;
 	}
@@ -789,6 +789,10 @@ struct playing_pred
 
 void	CActor::Hit(SHit* pHDS)
 {
+	if (IsCoopReplica())
+	{
+		return;
+	}
 	if (!IsWorkerOwned() && pHDS->hit_type == ALife::EHitType::eHitTypeBurn && HudAnimator() && HudAnimator()->BurnAnimator())
 	{
 		pHDS->add_wound = true;
@@ -1805,6 +1809,12 @@ void CActor::UpdateCL()
 {
 	PROF_EVENT("CActor UpdateCL");
 
+	if (IsCoopReplica())
+	{
+		UpdateCoopReplicaFrame();
+		return;
+	}
+
 	if (IsWorkerOwned())
 	{
 		UpdateWorkerActorFrame();
@@ -2741,6 +2751,12 @@ void CActor::set_state_box(u32	mstate)
 void CActor::shedule_Update	(u32 DT)
 {
 	PROF_EVENT("CActor shedule_Update");
+	if (IsCoopReplica())
+	{
+		CObject::shedule_Update(DT);
+		return;
+	}
+
 	setSVU							(OnServer());
 
 	if (IsWorkerOwned())

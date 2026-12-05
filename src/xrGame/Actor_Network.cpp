@@ -561,7 +561,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	{
 		return false;
 	}
-	if (!IsWorkerOwned())
+	if (!IsWorkerOwned() && !IsCoopReplica())
 	{
 		BindLegacyActorView(*E);
 	}
@@ -598,16 +598,19 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	mstate_wishful=0;
 	mstate_wishful = E->mstate&(mcCrouch|mcAccel);
 	mstate_old=mstate_real = mstate_wishful;	 
-	set_state_box( mstate_real );
-	m_pPhysics_support->in_NetSpawn	(e);
-
-	//set_state_box( mstate_real );
-	//character_physics_support()->movement()->ActivateBox	(0);
-	if(E->m_holderID!=u16(-1))
-	{ 
-		character_physics_support()->movement()->DestroyCharacter();
+	if (!IsCoopReplica())
+	{
+		set_state_box(mstate_real);
+		m_pPhysics_support->in_NetSpawn(e);
+		if (E->m_holderID != u16(-1))
+		{
+			character_physics_support()->movement()->DestroyCharacter();
+		}
+		if (m_bOutBorder)
+		{
+			character_physics_support()->movement()->setOutBorder();
+		}
 	}
-	if(m_bOutBorder)character_physics_support()->movement()->setOutBorder();
 	r_torso_tgt_roll		= 0;
 
 	r_model_yaw				= E->o_torso.yaw;
@@ -626,7 +629,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	unaffected_r_torso.roll	= r_torso.roll;
 
 	cam_Active()->Set(-E->o_torso.yaw,
-		(WorkerOwned || cam_active != eacFirstEye) ? E->o_torso.pitch : cameras[eacFirstEye]->pitch,
+		(WorkerOwned || IsCoopReplica() || cam_active != eacFirstEye) ? E->o_torso.pitch : cameras[eacFirstEye]->pitch,
 		r_torso.roll);
 
 	// *** movement state - respawn
@@ -727,7 +730,7 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	m_bWasHitted = false;
 	m_dwILastUpdateTime		= 0;
 
-	if (!IsWorkerOwned() && IsGameTypeSingleCompatible())
+	if (!IsWorkerOwned() && !IsCoopReplica() && IsGameTypeSingleCompatible())
 	{
 
 		Level().MapManager().AddMapLocation("actor_location",ID());
@@ -745,7 +748,11 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 
 	SpatialComponent->type |= ESPATIAL_TYPE::REACTTOSOUND;
 
-	if (IsWorkerOwned())
+	if (IsCoopReplica())
+	{
+		SpatialComponent->type &= ~ESPATIAL_TYPE::PHYSIC_MOVEMENT;
+	}
+	if (IsWorkerOwned() || IsCoopReplica())
 	{
 		setVisible(true);
 	}
@@ -764,8 +771,12 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 
 void CActor::net_Destroy	()
 {
+	if (IsCoopReplica())
+	{
+		Level().ForgetCoopReplica(*this);
+	}
 	ResetCameraFocus();
-	if (!IsWorkerOwned())
+	if (!IsWorkerOwned() && !IsCoopReplica())
 	{
 		CActorAuraPostEffectsBalancer::clear_all();
 	}
@@ -813,7 +824,7 @@ void CActor::net_Destroy	()
 
 	m_ArtefactsOnBelt.clear();
 
-	if (!g_dedicated_server)
+	if (!g_dedicated_server && !IsCoopReplica())
 	{
 		if (CurrentGameUI()->UIMainIngameWnd->m_artefactPanel && Level().CurrentViewEntity() == this)
 		{
@@ -863,7 +874,7 @@ void CActor::net_Relcase(CObject* O)
 		memory().remove_links(O);
 
 	m_pPhysics_support->in_NetRelcase(O);
-	if (!IsWorkerOwned())
+	if (!IsWorkerOwned() && !IsCoopReplica())
 	{
 		HUD().net_Relcase(O);
 	}
@@ -872,7 +883,11 @@ void CActor::net_Relcase(CObject* O)
 }
 
 bool	CActor::net_Relevant		()				// relevant for export to server
-{ 
+{
+	if (IsCoopReplica())
+	{
+		return false;
+	}
 	if (OnServer())
 	{
 		return getSVU() | getLocal(); 

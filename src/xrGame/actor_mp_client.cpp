@@ -117,7 +117,7 @@ void CActorMP::fill_state(actor_mp_state& state)
 
 bool CActorMP::net_Relevant()
 {
-	if (Holder())
+	if (IsCoopReplica() || Holder())
 	{
 		return false;
 	}

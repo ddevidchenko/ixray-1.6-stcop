@@ -15,6 +15,7 @@
 #include "Level_network_map_sync.h"
 #include "Multiplayer/LegacyClientStartup.h"
 #include "Multiplayer/ClientMapLifecycle.h"
+#include "Multiplayer/CoopActorInput.h"
 
 #include <limits>
 #include "secure_messaging.h"
@@ -43,6 +44,9 @@ class	CSE_Abstract;
 class	CSpaceRestrictionManager;
 class	CSeniorityHierarchyHolder;
 class	CClientSpawnManager;
+namespace Multiplayer::Wire { struct PublicCombatantState; }
+
+class CActor;
 class	CGameObject;
 class	CAutosaveManager;
 class	CLevelDebug;
@@ -301,6 +305,11 @@ protected:
 	bool LegacyClientProcessing = false;
 	bool RunRenderedMapProbe();
 	bool RunActorPresentationProbe();
+	Multiplayer::Coop::ActorControls CoopControls;
+	Multiplayer::Coop::ActorInputReceiver CoopInput;
+	bool CoopInputAttached = false;
+	void DetachCoopActorInput();
+	[[nodiscard]] CActor* FindCoopReplica(Multiplayer::EntityRef Body);
 	bool RenderedMapProbe = false;
 	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();
@@ -398,6 +407,17 @@ public:
 	// Worker operations run on the simulation lane. Drain scheduled removals
 	// before releasing physics and navigation or reusing an object's ID.
 	[[nodiscard]] bool SpawnAuthoritativeObject(CSE_Abstract& Record, bool WorkerActor = false);
+	[[nodiscard]] bool SpawnCoopActorReplica(CSE_Abstract& Record, Multiplayer::EntityRef Body);
+	[[nodiscard]] bool RemoveCoopActorReplica(Multiplayer::EntityRef Body);
+	[[nodiscard]] bool ApplyCoopActorPose(const Multiplayer::Wire::PublicCombatantState& State);
+	// The rendered session owns the catch-up tracker. Call on the same lane as replica application.
+	[[nodiscard]] bool SelectCoopActor(Multiplayer::Coop::ActorAssignment Assignment, u32 BaselineId);
+	[[nodiscard]] bool BindCoopActor(Multiplayer::Coop::ActorAssignment Assignment, Multiplayer::JoinBarrier Barrier,
+		const Multiplayer::ClientCatchUp& CatchUp);
+	[[nodiscard]] std::optional<Multiplayer::Coop::CapturedActorInput> CaptureCoopActorInput(
+		const Multiplayer::ClientCatchUp& CatchUp, u32 Tick);
+	void ClearCoopActorControl();
+	void ForgetCoopReplica(CActor& Actor);
 	[[nodiscard]] bool AttachAuthoritativeObject(u16 ChildId, u16 ParentId);
 	[[nodiscard]] bool RemoveAuthoritativeObject(u16 Id);
 	[[nodiscard]] bool DetachAuthoritativeObject(u16 Id, bool Removing = false);

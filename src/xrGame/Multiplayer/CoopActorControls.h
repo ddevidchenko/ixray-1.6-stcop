@@ -36,11 +36,13 @@ struct CapturedActorInput
 class ActorControls
 {
 public:
-	[[nodiscard]] bool Select(ActorAssignment Assignment) noexcept;
+	[[nodiscard]] bool Select(ActorAssignment Assignment, u32 BaselineId) noexcept;
 	[[nodiscard]] bool CanBind(ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) const noexcept;
 	[[nodiscard]] bool Bind(ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept;
 	[[nodiscard]] std::optional<ActorAssignment> Selected() const noexcept { return Target; }
 	[[nodiscard]] bool IsBound() const noexcept { return AppliedBarrier.has_value(); }
+	[[nodiscard]] bool IsReady(const ClientCatchUp& CatchUp) const noexcept;
+	void RetireBody(EntityRef Body) noexcept;
 	void Clear() noexcept;
 	[[nodiscard]] std::optional<CapturedActorInput> Capture(const ClientCatchUp& CatchUp, u32 Tick, ActorIntent Intent,
 		f32 Yaw, f32 Pitch) noexcept;
@@ -48,6 +50,8 @@ public:
 private:
 	std::optional<ActorAssignment> Target;
 	std::optional<JoinBarrier> AppliedBarrier;
+	u32 SelectedBaseline = 0;
 	u32 NextSequence = 0;
+	bool TargetRetired = false;
 };
 }

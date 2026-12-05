@@ -32,10 +32,8 @@ static bool HasValidCounts(std::size_t CommandCount, std::size_t ActionCount) no
 static bool IsValidCommand(const UserCommand& Command) noexcept
 {
 	constexpr s16 MaxPitch = 16384;
-	constexpr u16 KnownButtons = static_cast<u16>(HeldButton::Fire) | static_cast<u16>(HeldButton::Aim) |
-								 static_cast<u16>(HeldButton::Sprint) | static_cast<u16>(HeldButton::Crouch) | static_cast<u16>(HeldButton::Walk);
 	return Command.Forward >= -MaxMoveAxis && Command.Right >= -MaxMoveAxis &&
-		   Command.Pitch >= -MaxPitch && Command.Pitch <= MaxPitch && (Command.HeldButtons & ~KnownButtons) == 0;
+		   Command.Pitch >= -MaxPitch && Command.Pitch <= MaxPitch && (Command.HeldButtons & ~PlayerHeldButtonMask) == 0;
 }
 
 static bool IsValidAction(const InputAction& Action) noexcept

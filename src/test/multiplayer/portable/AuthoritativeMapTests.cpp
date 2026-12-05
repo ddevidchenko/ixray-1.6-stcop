@@ -7,6 +7,7 @@
 
 namespace FixedTickPlayerInputTests { bool Run(); }
 namespace FixedTickPlayerActionTests { bool Run(); }
+namespace ActionResultDeliveryTests { bool Run(); }
 
 namespace AuthoritativeMapTests
 {
@@ -461,6 +462,7 @@ bool Run()
 	Passed &= CheckFixedTickStopsInPublish();
 	Passed &= FixedTickPlayerInputTests::Run();
 	Passed &= FixedTickPlayerActionTests::Run();
+	Passed &= ActionResultDeliveryTests::Run();
 	if (Passed)
 	{
 		std::puts("Authoritative map lifecycle checks passed");

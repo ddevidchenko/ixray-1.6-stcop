@@ -20,6 +20,7 @@ add_executable(TestMultiplayerUnit
     AuthoritativeMapTests.cpp
     FixedTickPlayerInputTests.cpp
     FixedTickPlayerActionTests.cpp
+    ActionResultDeliveryTests.cpp
     LiveObjectLifecycleTests.cpp
     WorkerObjectPlanTests.cpp
     WorkerLocalEventTests.cpp

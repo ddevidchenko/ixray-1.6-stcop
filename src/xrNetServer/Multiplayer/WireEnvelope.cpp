@@ -42,6 +42,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CoopAdmissionGrant:
 	case MessageType::CoopMapAssignment:
 	case MessageType::CoopControlReady:
+	case MessageType::ActionResult:
 		return true;
 	}
 	return false;

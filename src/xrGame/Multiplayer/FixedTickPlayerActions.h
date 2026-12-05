@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AuthoritativeMap.h"
+#include "../../xrNetServer/Multiplayer/ActionResult.h"
 #include "../../xrNetServer/Multiplayer/CoopWorkerMapGameplay.h"
 #include "../../xrNetServer/Multiplayer/SerialSequence.h"
 
@@ -15,24 +16,11 @@ struct PlayerActionInput
 	InputAction Action;
 };
 
-enum class ActionOutcome { Accepted, Rejected, Expired };
-
 struct ActionDecision
 {
 	bool Accepted;
 	u16 Reason = 0;
 	std::optional<u64> ShotId;
-};
-
-struct FixedTickActionResult
-{
-	u32 Id;
-	u64 Tick;
-	ActionOutcome Outcome;
-	u16 Reason = 0;
-	std::optional<u64> ShotId;
-
-	bool operator==(const FixedTickActionResult&) const = default;
 };
 
 enum class ActionReceiptStatus { Queued, Retry, OutsideWindow, Invalid };
@@ -68,9 +56,14 @@ public:
 		auto& Slot = Slots[Index(Id)];
 		if (Slot)
 		{
-			return {ActionReceiptStatus::Retry, CommittedResult(*Slot)};
+			const auto Result = CommittedResult(*Slot);
+			if (Result && !Slot->SubmissionOrder)
+			{
+				Slot->SubmissionOrder = NextSubmissionOrder++;
+			}
+			return {ActionReceiptStatus::Retry, Result};
 		}
-		Slot.emplace(Entry{Input.Action, Authority.CompletedFixedTick(), {}});
+		Slot.emplace(Entry{Input.Action, Authority.CompletedFixedTick(), {}, {}});
 		return {ActionReceiptStatus::Queued, {}};
 	}
 
@@ -87,7 +80,38 @@ public:
 		return {};
 	}
 
-	// The owner advances the floor once it can release the committed results
+	// A refused submission leaves the oldest demand at the head. A retry of an
+	// already submitted result waits behind other queued results.
+	[[nodiscard]] std::optional<ActionResultSubmission> PeekSubmission() const noexcept
+	{
+		const Entry* Next = nullptr;
+		for (const auto& Slot : Slots)
+		{
+			if (Slot && Slot->SubmissionOrder && (!Next || *Slot->SubmissionOrder < *Next->SubmissionOrder) &&
+				CommittedResult(*Slot))
+			{
+				Next = &*Slot;
+			}
+		}
+		if (Next)
+		{
+			return ActionResultSubmission{Actor.Body, ConnectionEpoch, *Next->SubmissionOrder, *Next->Resolution};
+		}
+		return {};
+	}
+
+	// Confirm the exact demand after the reliable transport accepts it.
+	[[nodiscard]] bool ConfirmSubmission(const ActionResultSubmission& Submitted) noexcept
+	{
+		if (PeekSubmission() != Submitted)
+		{
+			return false;
+		}
+		Slots[Index(Submitted.Result.Id)]->SubmissionOrder.reset();
+		return true;
+	}
+
+	// The owner advances the floor once it can release the submitted results
 	// and abandon any never-received serials in the retired prefix.
 	[[nodiscard]] bool RetireBefore(u32 First) noexcept
 	{
@@ -99,7 +123,7 @@ public:
 		for (u32 Offset = 0; Offset < Retiring; ++Offset)
 		{
 			const auto& Slot = Slots[Index(FirstAction + Offset)];
-			if (Slot && !CommittedResult(*Slot))
+			if (Slot && (Slot->SubmissionOrder || !CommittedResult(*Slot)))
 			{
 				return false;
 			}
@@ -133,7 +157,7 @@ public:
 			}
 			if (*Tick - Slot->ReceivedAt > LifetimeTicks)
 			{
-				Slot->Resolution = FixedTickActionResult{Slot->Action.Id, *Tick, ActionOutcome::Expired, 0, {}};
+				Resolve(*Slot, {Slot->Action.Id, *Tick, ActionOutcome::Expired, 0, {}});
 			}
 			else if (!Next)
 			{
@@ -146,8 +170,8 @@ public:
 		}
 		const auto Action = Next->Action;
 		const ActionDecision Decision = ExecuteAction(*Tick, Action);
-		Next->Resolution = FixedTickActionResult{Action.Id, *Tick, Decision.Accepted ? ActionOutcome::Accepted : ActionOutcome::Rejected,
-			Decision.Reason, Decision.Accepted ? Decision.ShotId : std::nullopt};
+		Resolve(*Next, {Action.Id, *Tick, Decision.Accepted ? ActionOutcome::Accepted : ActionOutcome::Rejected,
+			Decision.Reason, Decision.Accepted ? Decision.ShotId : std::nullopt});
 		return true;
 	}
 
@@ -177,7 +201,14 @@ private:
 		InputAction Action;
 		u64 ReceivedAt;
 		std::optional<FixedTickActionResult> Resolution;
+		std::optional<u64> SubmissionOrder;
 	};
+
+	void Resolve(Entry& Slot, FixedTickActionResult Result) noexcept
+	{
+		Slot.Resolution = Result;
+		Slot.SubmissionOrder = NextSubmissionOrder++;
+	}
 
 	[[nodiscard]] bool InWindow(u32 Id) const noexcept { return Id - FirstAction < InputSerialWindowSize; }
 	[[nodiscard]] static std::size_t Index(u32 Id) noexcept { return Id % InputSerialWindowSize; }
@@ -197,6 +228,7 @@ private:
 	u32 LifetimeTicks;
 	u32 FirstAction;
 	u64 ServedTick = 0;
+	u64 NextSubmissionOrder = 0;
 	xr_array<std::optional<Entry>, InputSerialWindowSize> Slots;
 };
 }

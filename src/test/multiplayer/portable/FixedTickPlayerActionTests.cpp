@@ -29,6 +29,19 @@ PlayerActionInput Edge(u32 Id, InputActionKind Kind = InputActionKind::Jump, u8 
 	return {Actor, Epoch, {Id, 120, Kind, Parameter}};
 }
 
+bool ConfirmSubmittedResults(FixedTickPlayerActions& Actions, std::size_t Expected)
+{
+	for (std::size_t Index = 0; Index < Expected; ++Index)
+	{
+		const auto Submission = Actions.PeekSubmission();
+		if (!Submission || !Actions.ConfirmSubmission(*Submission))
+		{
+			return false;
+		}
+	}
+	return !Actions.PeekSubmission();
+}
+
 bool CheckRetryAndPublication()
 {
 	AuthoritativeMap Map(AuthoritativeMap::TickMode::FixedStep);
@@ -213,7 +226,8 @@ bool CheckScopeAndRetirement()
 		LateGap && Executed == std::vector<u32>{Floor, 0, u32(-1)} &&
 		Actions.Result(u32(-1)) == FixedTickActionResult{u32(-1), 3, ActionOutcome::Accepted, 0, {}});
 	Passed &= Expect("retirement across pending work is atomic and retired retries remain outside the advanced window",
-		!Actions.RetireBefore(62) && Actions.Result(Floor).has_value() && Actions.RetireBefore(0) &&
+		!Actions.RetireBefore(0) && ConfirmSubmittedResults(Actions, 3) && !Actions.RetireBefore(62) &&
+		Actions.Result(Floor).has_value() && Actions.RetireBefore(0) &&
 		Actions.Stage(Edge(Floor)).Status == ActionReceiptStatus::OutsideWindow &&
 		Actions.Stage(Edge(62)).Status == ActionReceiptStatus::Queued && Actions.Result(0).has_value() &&
 		!Actions.RetireBefore(Floor) && !Actions.RetireBefore(0x80000000u));
@@ -258,6 +272,7 @@ bool CheckFullWindow()
 		Update == FixedStepClock::Update{4, 4, 80ms, 240ms} && Executed == 1 && InOrder &&
 		Published.front() == FixedTickActionResult{0, 1, ActionOutcome::Accepted, 0, {}});
 	Passed &= Expect("a retired window can be reused without replaying expired or executed serials",
+		!Actions.RetireBefore(64) && ConfirmSubmittedResults(Actions, 64) &&
 		Actions.RetireBefore(64) && Actions.Stage(Edge(63)).Status == ActionReceiptStatus::OutsideWindow &&
 		Actions.Stage(Edge(64)).Status == ActionReceiptStatus::Queued);
 	return Passed;

@@ -384,6 +384,20 @@ Select the receive window using the admitted transport connection and active bod
 
 The weapon state machine owns semi-auto versus held automatic fire and cadence. Repeated press records plus a held button cannot produce two first shots. A request too old for the execution policy expires explicitly; retry is not unlimited retroactive firing. Final timeout/window values are measured configuration at MP-032/053, not implicit network-library defaults.
 
+### Discrete action results
+
+An action result uses bound envelope tag `0x11` in the reliable control class. The receiver checks the envelope identity and exact active body before applying the result. The 34-byte little-endian payload follows the 30-byte envelope.
+
+| Payload field in order | Encoding |
+| --- | --- |
+| Body | `u16 ObjectId`, `u32 Generation`, `u32 LifeId`. |
+| Action result | `u32 ActionId`, `u64` completed tick, `u8` outcome, `u16` reason. Outcomes 1, 2 and 3 mean accepted, rejected and expired. |
+| Shot | `u8` presence flag, then `u64 ShotId`. A flag of 1 carries a shot on an accepted action. A flag of 0 carries eight zero bytes. |
+
+The producer stages delivery from committed results and offers one result per pump after queued control traffic drains. Native refusal keeps the same result pending. The sender advances the shared envelope sequence on native acceptance and confirms the exact delivery demand. The wait deadline uses the same monotonic time as the control queue and starts when the sender first sees the head. Backpressure and duplicate requests keep that deadline. Timeout and terminal failure preserve the producer's pending result for diagnostics.
+
+A completed action retains its outcome until its serial window is retired. A retry of a pending result shares its delivery demand. A retry of a submitted result stages one new demand behind the existing backlog. A local demand ID distinguishes that resend from earlier transport confirmations. Advancing the action floor requires every received outcome in the retired prefix to have passed to the reliable transport, with any pending resend also accepted. [Sender](../../src/xrNetServer/Multiplayer/ActionResultSend.h) [Portable delivery tests](../../src/test/multiplayer/portable/ActionResultDeliveryTests.cpp)
+
 ### Human and native-NPC state
 
 Use distinct typed human and stalker records under a common combatant envelope; do not serialize either class's memory layout or call the actor importer on a stalker. A first record contains:

@@ -12,6 +12,7 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 		case Wire::MessageType::CoopAdmissionGrant:
 		case Wire::MessageType::CoopMapAssignment:
 		case Wire::MessageType::CoopControlReady:
+		case Wire::MessageType::ActionResult:
 		case Wire::MessageType::ClientMapLoaded:
 		case Wire::MessageType::ReadyAcknowledgement:
 		case Wire::MessageType::BaselineBegin:

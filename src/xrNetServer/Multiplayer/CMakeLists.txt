@@ -3,6 +3,7 @@ add_library(xrNetServerMultiplayer OBJECT
     WireEndian.h
     WireEnvelope.cpp WireEnvelope.h
     ReliableSendQueue.h
+    ActionResult.cpp ActionResult.h ActionResultSend.h
     OutgoingTraffic.cpp OutgoingTraffic.h
     WirePayload.cpp WirePayload.h
     CompatibilityId.h

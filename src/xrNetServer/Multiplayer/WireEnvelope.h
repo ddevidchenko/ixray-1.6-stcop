@@ -30,6 +30,7 @@ enum class MessageType : u8
 	CoopAdmissionGrant = 0x0e,
 	CoopMapAssignment = 0x0f,
 	CoopControlReady = 0x10,
+	ActionResult = 0x11,
 };
 
 enum class EnvelopeError

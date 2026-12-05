@@ -300,6 +300,7 @@ protected:
 	void StopLegacyClientProcessing();
 	bool LegacyClientProcessing = false;
 	bool RunRenderedMapProbe();
+	bool RunActorPresentationProbe();
 	bool RenderedMapProbe = false;
 	bool MapWorkerStartup = false;
 	const char* ProbeLiveObjects();

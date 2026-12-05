@@ -87,6 +87,15 @@ function Initialize-W0Runtime {
         }
     }
 
+    if ($RuntimeCase -ceq 'ActorPresentation') {
+        $WalkGrid = Join-Path $MapDirectory 'level.ai'
+        if (!(Test-Path -LiteralPath $WalkGrid -PathType Leaf) -or
+            (Test-Path -LiteralPath (Join-Path $MapDirectory 'alife.spawn'))) {
+            throw 'The actor presentation checkpoint needs a loose W1 walk grid and no alife.spawn.'
+        }
+        $MapFiles += $WalkGrid
+    }
+
     $Runtime = (New-Item -ItemType Directory -Path (Join-Path $Workspace 'runtime')).FullName
     Copy-W0RuntimeAssets $Install $Runtime $Config
 
@@ -282,24 +291,37 @@ function Complete-W0Processes {
     if (@($Children | Where-Object { $_.entry.Contains('cleanupError') }).Count) { throw 'Process cleanup or engine log collection failed. See the process records.' }
 }
 
-function Invoke-W0RenderedMapLifecycle {
-    param([string] $Executable, [string] $Runtime, [string] $Map, [int] $Timeout)
+function Invoke-W0StandaloneClientProbe {
+    param([string] $Executable, [string] $Runtime, [string] $Map, [int] $Timeout, [string] $Case)
     $Report.workItems = @('COOP-003')
-    $Report.runtime.stage = 'standalone rendered map lifecycle'
-    $Child = Start-W0Process 'rendered-map' $Executable @('-r2', '-coop_rendered_map_probe', '-start', "client($Map)") $Runtime @('rs_fullscreen 0')
+    if ($Case -ceq 'ActorPresentation') {
+        $Report.runtime.stage = 'standalone actor presentation'
+        $Probe = '-coop_actor_presentation_probe'
+        $OutcomeField = 'actorPresentation'
+        $ReadOutcome = ${function:Get-W0ActorPresentationOutcome}
+        $Success = 'coop_actor_presentation_passed'
+    }
+    else {
+        $Report.runtime.stage = 'standalone rendered map lifecycle'
+        $Probe = '-coop_rendered_map_probe'
+        $OutcomeField = 'renderedMapLifecycle'
+        $ReadOutcome = ${function:Get-W0RenderedMapOutcome}
+        $Success = 'coop_rendered_map_lifecycle_passed'
+    }
+    $Child = Start-W0Process 'rendered-map' $Executable @('-r2', $Probe, '-start', "client($Map)") $Runtime @('rs_fullscreen 0')
     try {
         $Report.runtime.timedOut = !$Child.process.WaitForExit($Timeout * 1000)
     }
     finally { Complete-W0Processes @($Child) $Runtime }
 
     $Log = if ($Child.entry.engineLog) { Get-W0Log (Join-Path $Bundle $Child.entry.engineLog) } else { '' }
-    $Result = Get-W0RenderedMapOutcome $Log $Map
-    $Report.runtime.renderedMapLifecycle = $Result
+    $Result = & $ReadOutcome $Log $Map
+    $Report.runtime[$OutcomeField] = $Result
     if ($Report.runtime.timedOut -or $Child.entry.exitCode -ne 0 -or $Result -cne 'ready') {
-        throw 'The standalone rendered map lifecycle did not pass. See runtime.renderedMapLifecycle and the engine log.'
+        throw "$Case did not pass. See runtime.$OutcomeField and the engine log."
     }
     $Report.runtime.startupPassed = $true
-    return 'coop_rendered_map_lifecycle_passed'
+    return $Success
 }
 
 function Invoke-W0Runtime {
@@ -307,8 +329,8 @@ function Invoke-W0Runtime {
 
     $ServerExecutable = Join-Path $BinaryDirectory 'xrServerCLI.exe'
     $ClientExecutable = Join-Path $BinaryDirectory 'xrEngine.exe'
-    if ($Case -eq 'RenderedMapLifecycle') {
-        return Invoke-W0RenderedMapLifecycle $ClientExecutable $Runtime $Map $Config.clientTimeoutSeconds
+    if ($Case -in @('RenderedMapLifecycle', 'ActorPresentation')) {
+        return Invoke-W0StandaloneClientProbe $ClientExecutable $Runtime $Map $Config.clientTimeoutSeconds $Case
     }
     $Children = @()
     $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot')

@@ -28,6 +28,24 @@ foreach ($Invalid in @(
     Assert-Result ((Get-W0RenderedMapOutcome $Invalid 'mp_atp') -ceq 'failed') 'Missing, duplicated, misrouted or network-dependent evidence fails the standalone map probe.'
 }
 
+$ActorProbeLog = @'
+COOP-003 actor presentation: map=mp_atp phase=staged first=11 second=12
+COOP-003 actor presentation: map=mp_atp phase=bound body=11
+COOP-003 actor presentation: map=mp_atp phase=pose-applied body=11
+COOP-003 actor presentation: map=mp_atp phase=cleared
+'@
+Assert-Result ((Get-W0ActorPresentationOutcome $ActorProbeLog 'mp_atp') -ceq 'ready') 'Two rendered replicas precede one gated input binding and pose update.'
+Assert-Result ((Get-W0ActorPresentationOutcome 'COOP-003 actor presentation: map=mp_atp phase=missing' 'mp_atp') -ceq 'missing') 'The test-only build identifies the absent presentation path.'
+foreach ($InvalidActorLog in @(
+    $ActorProbeLog.Replace('body=11', 'body=12'),
+    $ActorProbeLog.Replace('second=12', 'second=11'),
+    $ActorProbeLog.Replace('phase=pose-applied', 'phase=bound'),
+    $ActorProbeLog.Replace('mp_atp', 'wrong_map'),
+    ($ActorProbeLog + "`n[SteamNetClient] Connecting to server at 127.0.0.1:5445")
+)) {
+    Assert-Result ((Get-W0ActorPresentationOutcome $InvalidActorLog 'mp_atp') -ceq 'failed') 'A wrong map, actor, order or legacy connection fails the presentation checkpoint.'
+}
+
 & {
     $Bundle = 'bundle'
     $Report = @{ runtime = @{} }

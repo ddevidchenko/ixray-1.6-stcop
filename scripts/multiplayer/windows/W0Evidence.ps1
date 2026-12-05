@@ -35,6 +35,25 @@ function Get-W0RenderedMapOutcome {
     return 'failed'
 }
 
+function Get-W0ActorPresentationOutcome {
+    param([string] $Log, [string] $Map)
+    $Trace = [regex]::Matches($Log, '(?m)^COOP-003 actor presentation: map=([a-z0-9_-]+) phase=([a-z-]+)([^\r\n]*)\r?$')
+    if ($Log -cmatch '\[SteamNet(Server|Client)\] (Connecting|created on port)' -or
+        @($Trace | Where-Object { $_.Groups[1].Value -cne $Map }).Count) {
+        return 'failed'
+    }
+    $Phases = @($Trace | ForEach-Object { $_.Groups[2].Value }) -join '|'
+    if ($Phases -ceq 'missing') { return 'missing' }
+    if ($Phases -cne 'staged|bound|pose-applied|cleared') { return 'failed' }
+    $Bodies = [regex]::Match($Trace[0].Groups[3].Value, '^ first=([1-9]\d*) second=([1-9]\d*)$')
+    if (!$Bodies.Success -or $Bodies.Groups[1].Value -ceq $Bodies.Groups[2].Value) { return 'failed' }
+    $First = ' body=' + $Bodies.Groups[1].Value
+    if ($Trace[1].Groups[3].Value -cne $First -or $Trace[2].Groups[3].Value -cne $First -or $Trace[3].Groups[3].Value) {
+        return 'failed'
+    }
+    return 'ready'
+}
+
 function Get-W0MapAuthorityOutcome {
     param([string] $Output, [string] $Map, [int] $Port, [int] $Ticks)
 

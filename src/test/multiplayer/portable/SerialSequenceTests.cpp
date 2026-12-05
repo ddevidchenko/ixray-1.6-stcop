@@ -65,6 +65,11 @@ namespace LegacyMultipacketTests
 bool Run();
 }
 
+namespace CoopActorControlsTests
+{
+bool Run();
+}
+
 namespace ClientMapLifecycleTests
 {
 bool Run();
@@ -395,6 +400,10 @@ int main(int ArgumentCount, char** Arguments)
 		}
 		std::puts("Legacy multipacket checks passed");
 		return EXIT_SUCCESS;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-actor-controls") == 0)
+	{
+		return CoopActorControlsTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--client-map-lifecycle") == 0)
 	{

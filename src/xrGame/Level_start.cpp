@@ -46,12 +46,13 @@ bool CLevel::net_Start	( const char* op_server, const char* op_client )
 
 	pApp->LoadBegin				();
 
-	RenderedMapProbe = !g_dedicated_server && (!op_server || !*op_server) && op_client && *op_client &&
-		strstr(Core.Params, "-coop_rendered_map_probe");
+	const bool IndependentClient = !g_dedicated_server && (!op_server || !*op_server) && op_client && *op_client;
+	const bool ActorProbe = IndependentClient && strstr(Core.Params, "-coop_actor_presentation_probe");
+	RenderedMapProbe = IndependentClient && (ActorProbe || strstr(Core.Params, "-coop_rendered_map_probe"));
 	if (RenderedMapProbe)
 	{
 		m_caClientOptions = op_client;
-		g_loading_events.emplace_back(this, &CLevel::RunRenderedMapProbe);
+		g_loading_events.emplace_back(this, ActorProbe ? &CLevel::RunActorPresentationProbe : &CLevel::RunRenderedMapProbe);
 		return true;
 	}
 

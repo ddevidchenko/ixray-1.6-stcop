@@ -471,6 +471,12 @@ void   CAI_Bloodsucker::set_visibility_state (visibility_t new_state)
 		return;
 	}
 
+	// Map workers keep the bloodsucker visible, and clients follow the visibility it syncs.
+	if ( new_state != full_visibility && !CanUseAbility(Multiplayer::MonsterAbility::Invisibility) )
+	{
+		new_state			=	full_visibility;
+	}
+
 	if ( m_visibility_state == new_state )
 	{
 		return;
@@ -775,6 +781,11 @@ void CAI_Bloodsucker::animation_end_jump(CBlend* B)
 
 void CAI_Bloodsucker::predator_start()
 {
+	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
+	{
+		return;
+	}
+
 	//if m_predator==false  is_invisible
 	if( m_vis_state!=0 )
 	{
@@ -957,6 +968,11 @@ void CAI_Bloodsucker::Hit(SHit* pHDS)
 
 void CAI_Bloodsucker::start_invisible_predator()
 {
+	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
+	{
+		return;
+	}
+
 	state_invisible	= true;
 	predator_start();
 }
@@ -968,6 +984,11 @@ void CAI_Bloodsucker::stop_invisible_predator()
 
 void CAI_Bloodsucker::manual_activate()
 {
+	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
+	{
+		return;
+	}
+
 	state_invisible = true;
 	setVisible		(false);
 }

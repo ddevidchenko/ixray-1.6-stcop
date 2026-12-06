@@ -54,6 +54,10 @@ void CControlJump::load(const char* section)
 bool CControlJump::check_start_conditions()
 {
 	if (is_active())				return false;	
+	if (!m_object->CanUseAbility(Multiplayer::MonsterAbility::Jump))
+	{
+		return false;
+	}
 	if (m_man->is_captured_pure())	return false;
 
 

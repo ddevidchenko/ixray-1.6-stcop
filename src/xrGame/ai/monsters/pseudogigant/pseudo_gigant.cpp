@@ -216,6 +216,11 @@ bool CPseudoGigant::check_start_conditions(ControlCom::EControlType type)
 
 	if (type == ControlCom::eControlThreaten) 
 	{
+		if (!CanUseAbility(Multiplayer::MonsterAbility::Stomp))
+		{
+			return false;
+		}
+
 		if (m_time_next_threaten > time()) 
 			return false;
 

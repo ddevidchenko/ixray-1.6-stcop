@@ -433,6 +433,16 @@ void CBaseMonster::PublishWorkerPose(u64 Tick)
 	eye_pp_s0();
 }
 
+bool CBaseMonster::CanUseAbility(Multiplayer::MonsterAbility Ability)
+{
+	const auto Decision = WorkerAbilities.Check(UsesWorkerSteering(), Ability);
+	if (Decision.Report)
+	{
+		Msg("* Map worker monster %s (%u) skips %s", cName().c_str(), u32(ID()), Multiplayer::MonsterAbilityName(Ability));
+	}
+	return Decision.Allowed;
+}
+
 void CBaseMonster::FireWorkerAnimationEvents()
 {
 	if (!CanRunWorkerTick())
@@ -477,10 +487,13 @@ void CBaseMonster::shedule_Update(u32 dt)
 		if (m_anti_aim)
 			m_anti_aim->update_schedule();
 
-		m_psy_aura.update_schedule();
-		m_fire_aura.update_schedule();
-		m_base_aura.update_schedule();
-		m_radiation_aura.update_schedule();
+		if (CanUseAbility(Multiplayer::MonsterAbility::Aura))
+		{
+			m_psy_aura.update_schedule();
+			m_fire_aura.update_schedule();
+			m_base_aura.update_schedule();
+			m_radiation_aura.update_schedule();
+		}
 
 		control().update_schedule();
 

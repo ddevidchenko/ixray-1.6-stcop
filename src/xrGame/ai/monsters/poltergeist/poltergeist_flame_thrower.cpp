@@ -142,6 +142,10 @@ struct remove_predicate {
 void CFlamePoltergeist::update_schedule()
 {
 	inherited::update_schedule();
+	if (!poltergeist->CanUseAbility(Multiplayer::MonsterAbility::Flame))
+	{
+		return;
+	}
 
 	// check all flames
 	for (FLAME_ELEMS_IT it = m_flames.begin();it != m_flames.end();it++) {

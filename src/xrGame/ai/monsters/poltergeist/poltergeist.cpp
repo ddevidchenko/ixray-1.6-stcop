@@ -273,7 +273,7 @@ CBaseMonster* CPoltergeist::get_self()
 
 void CPoltergeist::Hide()
 {
-	if (state_invisible)
+	if (state_invisible || !CanUseAbility(Multiplayer::MonsterAbility::HiddenFlight))
 	{
 		return;
 	}
@@ -372,6 +372,12 @@ bool CPoltergeist::net_Spawn(CSE_Abstract* DC)
 	setVisible(false);
 	ability()->on_hide();
 	tele_objects.reserve(64);
+
+	// Without hidden flight the poltergeist walks with a physics body.
+	if (g_Alive() && !CanUseAbility(Multiplayer::MonsterAbility::HiddenFlight))
+	{
+		Show();
+	}
 
 	return true;
 }

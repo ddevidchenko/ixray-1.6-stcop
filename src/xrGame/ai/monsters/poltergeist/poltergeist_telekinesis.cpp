@@ -128,6 +128,10 @@ void CTelekineticPoltergeist::load(LPCSTR section)
 void CTelekineticPoltergeist::update_schedule()
 {
 	inherited::update_schedule();
+	if (!poltergeist->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis))
+	{
+		return;
+	}
 	
 	const CEntityAlive* enemy = poltergeist->EnemyMan.get_enemy();
 

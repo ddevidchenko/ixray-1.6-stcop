@@ -102,6 +102,11 @@ void CPsyDog::unregister_phantom(CPsyDogPhantom *phantom)
 
 bool CPsyDog::spawn_phantom()
 {
+	if (!CanUseAbility(Multiplayer::MonsterAbility::Phantoms))
+	{
+		return false;
+	}
+
 	u32 node;
 	if (!control().path_builder().get_node_in_radius(ai_location().level_vertex_id(), 4,8,5,node)) return false;
 	
@@ -138,7 +143,10 @@ void CPsyDog::Think()
 	inherited::Think();
 	if (!g_Alive()) return;
 	
-	m_aura->update_schedule();
+	if (CanUseAbility(Multiplayer::MonsterAbility::Aura))
+	{
+		m_aura->update_schedule();
+	}
 
 	// check spawn / destroy phantoms
 	if ( EnemyMan.get_enemy() && get_phantoms_count() < m_max_phantoms_count )

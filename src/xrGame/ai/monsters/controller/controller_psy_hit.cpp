@@ -163,6 +163,11 @@ bool CControllerPsyHit::TryFeelActor(CActor* Actor)
 
 bool CControllerPsyHit::check_start_conditions()
 {
+	if (!m_object->CanUseAbility(Multiplayer::MonsterAbility::PsyControl))
+	{
+		return false;
+	}
+
 	CActor* pActor = Actor();
 
 	if (!IsGameTypeSingle())

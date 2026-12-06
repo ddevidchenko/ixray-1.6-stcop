@@ -129,7 +129,7 @@ void CStateBurerAttackTele<Object>::critical_finalize()
 template <typename Object>
 bool CStateBurerAttackTele<Object>::check_start_conditions()
 {
-	return CheckTeleStart();
+	return this->object->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis) && CheckTeleStart();
 }
 
 template <typename Object>

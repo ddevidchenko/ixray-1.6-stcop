@@ -253,6 +253,11 @@ namespace WorkerMonsterTicksTests
 bool Run();
 }
 
+namespace WorkerMonsterAbilitiesTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -661,6 +666,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-monster-ticks") == 0)
 	{
 		return WorkerMonsterTicksTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-monster-abilities") == 0)
+	{
+		return WorkerMonsterAbilitiesTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

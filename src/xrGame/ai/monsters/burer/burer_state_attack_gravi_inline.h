@@ -78,6 +78,11 @@ void CStateBurerAttackGravi<Object>::critical_finalize()
 template <typename Object>
 bool CStateBurerAttackGravi<Object>::check_start_conditions()
 {
+	if (!this->object->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis))
+	{
+		return false;
+	}
+
 	// обработать объекты
 	if (this->object->get_force_gravi_attack())
 	{

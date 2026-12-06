@@ -1,0 +1,96 @@
+#include "../../../xrGame/Multiplayer/WorkerMonsterAbilities.h"
+
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+
+namespace WorkerMonsterAbilitiesTests
+{
+namespace
+{
+using namespace Multiplayer;
+using enum MonsterAbility;
+
+constexpr MonsterAbility Abilities[]{Telekinesis, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
+constexpr MonsterAbilityDecision Run{true, false};
+constexpr MonsterAbilityDecision Skip{false, false};
+constexpr MonsterAbilityDecision SkipAndReport{false, true};
+
+bool Expect(const char* Detail, bool Passed)
+{
+	if (!Passed)
+	{
+		std::fprintf(stderr, "%s\n", Detail);
+	}
+	return Passed;
+}
+
+bool CheckOrdinaryLevels()
+{
+	WorkerMonsterAbilityFence Fence;
+	bool Correct = true;
+	for (const auto Ability : Abilities)
+	{
+		Correct &= Fence.Check(false, Ability) == Run && Fence.Check(false, Ability) == Run;
+	}
+	return Expect("monsters that a map worker does not own use every ability without a report", Correct);
+}
+
+bool CheckWorkerFence()
+{
+	WorkerMonsterAbilityFence Fence;
+	bool Correct = true;
+	for (const auto Ability : Abilities)
+	{
+		Correct &= Fence.Check(true, Ability) == SkipAndReport;
+	}
+	// Abilities are retried on later ticks, and the log names each skipped ability once.
+	for (const auto Ability : Abilities)
+	{
+		Correct &= Fence.Check(true, Ability) == Skip;
+	}
+
+	WorkerMonsterAbilityFence Interleaved;
+	const bool Independent = Interleaved.Check(true, Jump) == SkipAndReport && Interleaved.Check(true, Jump) == Skip &&
+		Interleaved.Check(true, Aura) == SkipAndReport && Interleaved.Check(true, Jump) == Skip &&
+		Interleaved.Check(true, Aura) == Skip;
+	return Expect("a worker-owned monster skips every fenced ability and reports each one once",
+		Correct && Independent);
+}
+
+bool CheckNewLife()
+{
+	WorkerMonsterAbilityFence Fence;
+	bool Correct = Fence.Check(true, Vampire) == SkipAndReport && Fence.Check(true, Vampire) == Skip;
+	Fence.Reset();
+	Correct &= Fence.Check(true, Vampire) == SkipAndReport && Fence.Check(true, Invisibility) == SkipAndReport;
+	return Expect("a new life of the monster reports its skipped abilities again", Correct);
+}
+
+bool CheckNames()
+{
+	std::set<std::string> Names;
+	bool Correct = true;
+	for (const auto Ability : Abilities)
+	{
+		const char* Name = MonsterAbilityName(Ability);
+		Correct &= Name && std::strlen(Name) > 0 && Names.insert(Name).second;
+	}
+	return Expect("every fenced ability has its own name for the worker log", Correct);
+}
+}
+
+bool Run()
+{
+	bool Passed = CheckOrdinaryLevels();
+	Passed &= CheckWorkerFence();
+	Passed &= CheckNewLife();
+	Passed &= CheckNames();
+	if (Passed)
+	{
+		std::puts("Worker monster ability checks passed");
+	}
+	return Passed;
+}
+}

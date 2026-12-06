@@ -965,13 +965,13 @@ bool CheckWeaponDecisionOwnership()
 	Passed &= Expect("legacy initialization and running plans keep their distinct owners",
 		ResolveStalkerWeaponPlannerPass(false, false) == Scheduler &&
 		ResolveStalkerWeaponPlannerPass(false, true) == Frame);
-	Passed &= Expect("only a ready, living authority that is still in the world can plan worker weapon actions",
-		CanRunWorkerStalkerTick(StalkerRole::Authority, true, true, false) &&
-		!CanRunWorkerStalkerTick(StalkerRole::Replica, true, true, false) &&
-		!CanRunWorkerStalkerTick(StalkerRole::Inactive, true, true, false) &&
-		!CanRunWorkerStalkerTick(StalkerRole::Authority, false, true, false) &&
-		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, false, false) &&
-		!CanRunWorkerStalkerTick(StalkerRole::Authority, true, true, true));
+	Passed &= Expect("only a ready, living authority that is still in the world can run a worker creature tick",
+		CanRunWorkerCreatureTick(StalkerRole::Authority, true, true, false) &&
+		!CanRunWorkerCreatureTick(StalkerRole::Replica, true, true, false) &&
+		!CanRunWorkerCreatureTick(StalkerRole::Inactive, true, true, false) &&
+		!CanRunWorkerCreatureTick(StalkerRole::Authority, false, true, false) &&
+		!CanRunWorkerCreatureTick(StalkerRole::Authority, true, false, false) &&
+		!CanRunWorkerCreatureTick(StalkerRole::Authority, true, true, true));
 	return Passed;
 }
 

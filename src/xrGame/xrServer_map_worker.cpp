@@ -12,6 +12,7 @@
 #include "Multiplayer/WorkerAnomalyRegistration.h"
 #include "xrServer_Objects_ALife_All.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/basemonster/base_monster.h"
 #include "agent_manager.h"
 #include "agent_enemy_manager.h"
 #include "dynamic_obstacles_avoider.h"
@@ -373,6 +374,63 @@ void xrServer::PrepareWorkerStalkerMovement() noexcept
 				Stalker->FinishWorkerSteering(*Authority, &Candidates);
 			}
 		});
+}
+
+CBaseMonster* xrServer::FindWorkerMonster(Multiplayer::WorkerCombatant Life) noexcept
+{
+	if (WorkerCombatantAt(Life.Id, u64(-1)) != Life)
+	{
+		return nullptr;
+	}
+	auto* Object = Level().Objects.net_Find(Life.Id);
+	return Object ? Object->cast_base_monster() : nullptr;
+}
+
+void xrServer::PrepareWorkerMonsterMovement() noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	(void)WorkerMonsterTicks.Prepare(*Authority, WorkerMonsters,
+		[this](auto& Lives) {
+			auto& Objects = Level().Objects;
+			for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+			{
+				auto* Monster = Objects.o_get_by_iterator(Index)->cast_base_monster();
+				if (Monster && Monster->CanRunWorkerTick())
+				{
+					if (const auto Life = WorkerCombatantAt(Monster->ID(), u64(-1)))
+					{
+						Lives.push_back(*Life);
+					}
+				}
+			}
+		},
+		// Monsters do not take part in the stalkers' dynamic obstacle decisions.
+		[this, Authority](Multiplayer::WorkerCombatant Life) {
+			if (auto* Monster = FindWorkerMonster(Life))
+			{
+				(void)Monster->StageWorkerSteering(*Authority);
+				Monster->FinishWorkerSteering(*Authority, nullptr);
+			}
+		});
+}
+
+void xrServer::PublishWorkerMonsterPoses(u64 Tick) noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	(void)WorkerMonsterTicks.Publish(*Authority, Tick, WorkerMonsters, [this](Multiplayer::WorkerCombatant Life) {
+		if (auto* Monster = FindWorkerMonster(Life))
+		{
+			Monster->PublishWorkerPose();
+		}
+	});
 }
 
 namespace

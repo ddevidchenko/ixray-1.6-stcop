@@ -185,6 +185,16 @@ bool RunAuthority()
 	Passed &= Expect("remote stalker on a client can apply replicas", ResolveStalkerRole(false, false) == StalkerRole::Replica);
 	Passed &= Expect("client-local ownership does not grant stalker authority", ResolveStalkerRole(false, true) == StalkerRole::Inactive);
 	Passed &= Expect("remote stalker on the server is not a client replica", ResolveStalkerRole(true, false) == StalkerRole::Inactive);
+
+	using Multiplayer::OwnsWorkerCreature;
+	using enum Multiplayer::WorkerCreatureKind;
+	Passed &= Expect("a map worker owns the movement of its authoritative stalkers and mutants",
+		OwnsWorkerCreature(true, Stalker, StalkerRole::Authority) && OwnsWorkerCreature(true, Monster, StalkerRole::Authority));
+	Passed &= Expect("rats and other creatures keep their frame drivers on a map worker",
+		!OwnsWorkerCreature(true, Other, StalkerRole::Authority));
+	Passed &= Expect("replicas, inactive creatures and ordinary levels keep their frame drivers",
+		!OwnsWorkerCreature(true, Monster, StalkerRole::Replica) && !OwnsWorkerCreature(true, Stalker, StalkerRole::Inactive) &&
+		!OwnsWorkerCreature(false, Monster, StalkerRole::Authority) && !OwnsWorkerCreature(false, Stalker, StalkerRole::Authority));
 	if (Passed)
 	{
 		std::puts("Stalker authority checks passed");

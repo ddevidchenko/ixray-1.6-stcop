@@ -9,19 +9,19 @@
 
 namespace Multiplayer
 {
-struct StalkerSteeringPoint
+struct CreatureSteeringPoint
 {
 	f32 X = 0.f;
 	f32 Y = 0.f;
 	f32 Z = 0.f;
 
-	bool operator==(const StalkerSteeringPoint&) const = default;
+	bool operator==(const CreatureSteeringPoint&) const = default;
 };
 
-struct StalkerRouteStep
+struct CreatureRouteStep
 {
 	u32 LastReached;
-	StalkerSteeringPoint Velocity{};
+	CreatureSteeringPoint Velocity{};
 };
 
 namespace Detail
@@ -33,7 +33,7 @@ inline bool FiniteSteeringValue(f32 Value) noexcept
 	return (Bits & 0x7f800000u) != 0x7f800000u;
 }
 
-inline bool FiniteSteeringPoint(StalkerSteeringPoint Point) noexcept
+inline bool FiniteSteeringPoint(CreatureSteeringPoint Point) noexcept
 {
 	return FiniteSteeringValue(Point.X) && FiniteSteeringValue(Point.Y) && FiniteSteeringValue(Point.Z);
 }
@@ -42,7 +42,7 @@ inline bool FiniteSteeringPoint(StalkerSteeringPoint Point) noexcept
 // The route cursor describes reached waypoints. This calculation never
 // projects future displacement into the cursor or the physics body.
 template <class Waypoint>
-[[nodiscard]] StalkerRouteStep FollowStalkerRoute(StalkerSteeringPoint Feet, bool Grounded, u32 LastReached,
+[[nodiscard]] CreatureRouteStep FollowCreatureRoute(CreatureSteeringPoint Feet, bool Grounded, u32 LastReached,
 	u32 Count, f32 RequestedSpeed, f32 FootRadius, f32 PhysicsStep, Waypoint PointAt) noexcept
 {
 	if (LastReached >= Count || !Detail::FiniteSteeringPoint(Feet) ||
@@ -79,35 +79,35 @@ template <class Waypoint>
 	return {LastReached};
 }
 
-enum class StalkerSteeringMode { Unavailable, Scripted, PhysicsOnly, Route };
+enum class CreatureSteeringMode { Unavailable, Scripted, PhysicsOnly, Route };
 
-[[nodiscard]] constexpr StalkerSteeringMode SelectStalkerSteeringMode(bool HasBody, bool Interactive,
+[[nodiscard]] constexpr CreatureSteeringMode SelectCreatureSteeringMode(bool HasBody, bool Interactive,
 	bool Scripted, bool PhysicsOnly) noexcept
 {
 	if (!HasBody)
 	{
-		return StalkerSteeringMode::Unavailable;
+		return CreatureSteeringMode::Unavailable;
 	}
 	if (Scripted)
 	{
-		return StalkerSteeringMode::Scripted;
+		return CreatureSteeringMode::Scripted;
 	}
 	if (!Interactive)
 	{
-		return StalkerSteeringMode::Unavailable;
+		return CreatureSteeringMode::Unavailable;
 	}
-	return PhysicsOnly ? StalkerSteeringMode::PhysicsOnly : StalkerSteeringMode::Route;
+	return PhysicsOnly ? CreatureSteeringMode::PhysicsOnly : CreatureSteeringMode::Route;
 }
 
-struct StalkerSteeringPlan
+struct CreatureSteeringPlan
 {
-	StalkerSteeringMode Mode;
+	CreatureSteeringMode Mode;
 	bool SyncScriptedPose = false;
 
-	bool operator==(const StalkerSteeringPlan&) const = default;
+	bool operator==(const CreatureSteeringPlan&) const = default;
 };
 
-class WorkerStalkerSteering
+class WorkerCreatureSteering
 {
 public:
 	template <class Work>
@@ -126,20 +126,20 @@ public:
 
 	void FinishScriptedMotion() noexcept { ScriptedPosePending = true; }
 
-	[[nodiscard]] StalkerSteeringPlan Plan(bool HasBody, bool Interactive, bool Scripted, bool PhysicsOnly) noexcept
+	[[nodiscard]] CreatureSteeringPlan Plan(bool HasBody, bool Interactive, bool Scripted, bool PhysicsOnly) noexcept
 	{
-		const auto Mode = SelectStalkerSteeringMode(HasBody, Interactive, Scripted, PhysicsOnly);
-		if (Mode == StalkerSteeringMode::Scripted)
+		const auto Mode = SelectCreatureSteeringMode(HasBody, Interactive, Scripted, PhysicsOnly);
+		if (Mode == CreatureSteeringMode::Scripted)
 		{
 			ScriptedPosePending = true;
 			return {Mode, true};
 		}
-		return {Mode, Mode != StalkerSteeringMode::Unavailable && std::exchange(ScriptedPosePending, false)};
+		return {Mode, Mode != CreatureSteeringMode::Unavailable && std::exchange(ScriptedPosePending, false)};
 	}
 
-	[[nodiscard]] bool CanPublishSolved(StalkerSteeringMode Mode) const noexcept
+	[[nodiscard]] bool CanPublishSolved(CreatureSteeringMode Mode) const noexcept
 	{
-		return !ScriptedPosePending && (Mode == StalkerSteeringMode::Route || Mode == StalkerSteeringMode::PhysicsOnly);
+		return !ScriptedPosePending && (Mode == CreatureSteeringMode::Route || Mode == CreatureSteeringMode::PhysicsOnly);
 	}
 
 private:

@@ -29,7 +29,15 @@ enum class StalkerWeaponPlannerPass { Frame, Scheduler, FixedTick };
 	return HasAction ? StalkerWeaponPlannerPass::Frame : StalkerWeaponPlannerPass::Scheduler;
 }
 
-[[nodiscard]] constexpr bool CanRunWorkerStalkerTick(StalkerRole Role, bool Ready, bool Alive, bool Retiring) noexcept
+enum class WorkerCreatureKind { Other, Stalker, Monster };
+
+// A map worker owns the movement of its authoritative stalkers and mutants. Rats keep their frame drivers.
+[[nodiscard]] constexpr bool OwnsWorkerCreature(bool StandaloneWorker, WorkerCreatureKind Kind, StalkerRole Role) noexcept
+{
+	return StandaloneWorker && Kind != WorkerCreatureKind::Other && Role == StalkerRole::Authority;
+}
+
+[[nodiscard]] constexpr bool CanRunWorkerCreatureTick(StalkerRole Role, bool Ready, bool Alive, bool Retiring) noexcept
 {
 	return Role == StalkerRole::Authority && Ready && Alive && !Retiring;
 }

@@ -217,10 +217,11 @@ void CAI_Dog::reinit()
 }
 
 
-void CAI_Dog::UpdateCL()
+void CAI_Dog::UpdateControl()
 {
-	inherited::UpdateCL();
+	inherited::UpdateControl();
 
+	// A finished animation re-evaluates the behaviour on the pass that ended it.
 	if ( !::detail::object_exists_in_alife_registry (ID()) )
 	{
 		return;

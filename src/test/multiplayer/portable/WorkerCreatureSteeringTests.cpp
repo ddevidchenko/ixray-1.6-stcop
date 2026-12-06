@@ -1,5 +1,5 @@
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
-#include "../../../xrGame/Multiplayer/WorkerStalkerSteering.h"
+#include "../../../xrGame/Multiplayer/WorkerCreatureSteering.h"
 #include "../../../xrGame/Multiplayer/WorkerDynamicObstacleDecisions.h"
 #include "../../../xrGame/Multiplayer/WorkerDoorTransitions.h"
 #include "../../../xrGame/Multiplayer/ObstacleRefresh.h"
@@ -12,7 +12,7 @@
 #include <limits>
 #include <vector>
 
-namespace WorkerStalkerSteeringTests
+namespace WorkerCreatureSteeringTests
 {
 namespace
 {
@@ -178,6 +178,40 @@ bool CheckRoutePublicationLifetime()
 	const bool Advanced = Advance(20ms) && Advance(40ms);
 	return Expect("a route result belongs to its Prepare attempt and a stale result cannot consume the replacement",
 		Valid && Advanced && !Retry.Preparing());
+}
+
+bool CheckRouteRequestsInsideAttempt()
+{
+	using Driver = WorkerFixedTickDriver;
+	constexpr Driver::TimePoint Start{};
+	constexpr auto NoOp = [](u64) { return true; };
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerRouteRetry Retry;
+	std::vector<u64> Admitted;
+	bool Valid = true;
+	for (u64 Index = 1; Index <= 3; ++Index)
+	{
+		Valid &= TickDriver.Advance(Start + std::chrono::milliseconds(Index * 20), false, NoOp, NoOp, [&](u64 Tick) {
+			// The attack builds a special path inside the attempt, so the request moves to revision 2.
+			const u64 Revision = Tick == 3 ? 3 : 2;
+			const auto Begun = Retry.TryBegin(Authority, PerceptionClock::Worker(5000, &Authority), Tick == 1 ? 1 : Revision);
+			if (!Begun)
+			{
+				Valid &= !Retry.Adopt(Revision);
+				return true;
+			}
+			Admitted.push_back(Tick);
+			const auto Adopted = Retry.Adopt(Revision);
+			Valid &= Adopted && Adopted->Tick == Tick && Adopted->Revision == Revision && Retry.ActiveAttempt() == Adopted;
+			Retry.RecordFailure(false);
+			Valid &= Begun == Adopted || !Retry.Publish(Authority, *Begun, Revision, false);
+			Valid &= Adopted && Retry.Publish(Authority, *Adopted, Revision, false) && !Retry.Adopt(Revision);
+			return true;
+		}, [](u64, u32) { return true; }, NoOp, NoOp, NoOp, [](u64) {}).has_value();
+	}
+	return Expect("a request changed inside an attempt belongs to it, including the retry delay after its failure",
+		Valid && Admitted == std::vector<u64>{1, 3});
 }
 
 bool CheckArenaRetryOwnership()
@@ -908,69 +942,69 @@ bool CheckFrameObstacleRefreshRadius()
 bool CheckSolvedRoute()
 {
 	constexpr std::array Path{
-		StalkerSteeringPoint{0.f, 0.f, 0.f},
-		StalkerSteeringPoint{1.f, 0.f, 0.f},
-		StalkerSteeringPoint{1.f, 0.f, 0.f},
-		StalkerSteeringPoint{1.f, 0.f, 2.f}};
-	const auto Sample = [&](StalkerSteeringPoint Feet, bool Grounded, u32 LastReached, f32 Speed = 3.f) {
-		return FollowStalkerRoute(Feet, Grounded, LastReached, static_cast<u32>(Path.size()), Speed, .3f,
+		CreatureSteeringPoint{0.f, 0.f, 0.f},
+		CreatureSteeringPoint{1.f, 0.f, 0.f},
+		CreatureSteeringPoint{1.f, 0.f, 0.f},
+		CreatureSteeringPoint{1.f, 0.f, 2.f}};
+	const auto Sample = [&](CreatureSteeringPoint Feet, bool Grounded, u32 LastReached, f32 Speed = 3.f) {
+		return FollowCreatureRoute(Feet, Grounded, LastReached, static_cast<u32>(Path.size()), Speed, .3f,
 			WorkerFixedTickDriver::PhysicsSubstepSeconds, [&](u32 Index) { return Path[Index]; });
 	};
 
 	const auto Approach = Sample({.75f, 0.f, 0.f}, true, 0);
 	bool Passed = Expect("steering slows toward a waypoint and cannot advance the route before the solver reaches it",
-		Approach.LastReached == 0 && Approach.Velocity == StalkerSteeringPoint{1.5f, 0.f, 0.f});
+		Approach.LastReached == 0 && Approach.Velocity == CreatureSteeringPoint{1.5f, 0.f, 0.f});
 	const auto Turn = Sample({1.f, 0.f, 0.f}, true, 0);
 	Passed &= Expect("the solved arrival consumes coincident waypoints and steers toward the next turn",
-		Turn.LastReached == 2 && Turn.Velocity == StalkerSteeringPoint{0.f, 0.f, 3.f});
+		Turn.LastReached == 2 && Turn.Velocity == CreatureSteeringPoint{0.f, 0.f, 3.f});
 	Passed &= Expect("airborne samples and another floor cannot confirm arrival",
 		Sample({1.f, 0.f, 0.f}, false, 0).LastReached == 0 && Sample({1.f, 2.f, 0.f}, true, 0).LastReached == 0);
 
 	const auto Finished = Sample({1.f, 0.f, 2.f}, true, 2);
 	Passed &= Expect("the final solved waypoint releases the motor",
-		Finished.LastReached == 3 && Finished.Velocity == StalkerSteeringPoint{});
+		Finished.LastReached == 3 && Finished.Velocity == CreatureSteeringPoint{});
 	Passed &= Expect("stops and invalid paths do not submit motion or advance the cursor",
-		Sample({.5f, 0.f, 0.f}, true, 0, 0.f).Velocity == StalkerSteeringPoint{} &&
+		Sample({.5f, 0.f, 0.f}, true, 0, 0.f).Velocity == CreatureSteeringPoint{} &&
 		Sample({1.f, 0.f, 0.f}, true, 0, 0.f).LastReached == 0 &&
-		Sample({}, true, 99).Velocity == StalkerSteeringPoint{} &&
-		Sample({std::numeric_limits<f32>::infinity(), 0.f, 0.f}, true, 0).Velocity == StalkerSteeringPoint{});
+		Sample({}, true, 99).Velocity == CreatureSteeringPoint{} &&
+		Sample({std::numeric_limits<f32>::infinity(), 0.f, 0.f}, true, 0).Velocity == CreatureSteeringPoint{});
 
 	bool ReadEmptyRoute = false;
-	const auto Empty = FollowStalkerRoute({}, true, 0, 0, 3.f, .3f, .01f, [&](u32) {
+	const auto Empty = FollowCreatureRoute({}, true, 0, 0, 3.f, .3f, .01f, [&](u32) {
 		ReadEmptyRoute = true;
-		return StalkerSteeringPoint{};
+		return CreatureSteeringPoint{};
 	});
 	Passed &= Expect("an empty or rebuilding route holds position without reading a waypoint",
-		!ReadEmptyRoute && Empty.LastReached == 0 && Empty.Velocity == StalkerSteeringPoint{});
+		!ReadEmptyRoute && Empty.LastReached == 0 && Empty.Velocity == CreatureSteeringPoint{});
 
-	const auto Limited = FollowStalkerRoute({}, true, 0, 2, 100.f, .25f, .125f,
-		[](u32) { return StalkerSteeringPoint{100.f, 0.f, 0.f}; });
+	const auto Limited = FollowCreatureRoute({}, true, 0, 2, 100.f, .25f, .125f,
+		[](u32) { return CreatureSteeringPoint{100.f, 0.f, 0.f}; });
 	Passed &= Expect("the motor caps travel to half a foot radius per physics substep",
-		Limited.Velocity == StalkerSteeringPoint{1.f, 0.f, 0.f});
+		Limited.Velocity == CreatureSteeringPoint{1.f, 0.f, 0.f});
 	return Passed;
 }
 
 bool CheckMotionHandoff()
 {
-	using enum StalkerSteeringMode;
-	WorkerStalkerSteering Steering;
+	using enum CreatureSteeringMode;
+	WorkerCreatureSteering Steering;
 	bool Passed = Expect("interactive bodies can steer and externally controlled bodies keep physics ownership",
-		Steering.Plan(true, true, false, false) == StalkerSteeringPlan{Route} &&
-		Steering.Plan(true, true, false, true) == StalkerSteeringPlan{PhysicsOnly});
+		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route} &&
+		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly});
 	Passed &= Expect("scripted transforms synchronize the body and bypass the route motor",
-		Steering.Plan(true, false, true, false) == StalkerSteeringPlan{Scripted, true});
+		Steering.Plan(true, false, true, false) == CreatureSteeringPlan{Scripted, true});
 	Steering.FinishScriptedMotion();
 	Passed &= Expect("a missing or noninteractive body keeps the pending handoff",
-		Steering.Plan(false, false, false, false) == StalkerSteeringPlan{Unavailable} &&
-		Steering.Plan(true, false, false, false) == StalkerSteeringPlan{Unavailable} &&
+		Steering.Plan(false, false, false, false) == CreatureSteeringPlan{Unavailable} &&
+		Steering.Plan(true, false, false, false) == CreatureSteeringPlan{Unavailable} &&
 		!Steering.CanPublishSolved(Route));
 	Passed &= Expect("the next solver pass starts from the final scripted transform once",
-		Steering.Plan(true, true, false, false) == StalkerSteeringPlan{Route, true} &&
+		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route, true} &&
 		Steering.CanPublishSolved(Route) &&
-		Steering.Plan(true, true, false, false) == StalkerSteeringPlan{Route});
+		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route});
 	Steering.FinishScriptedMotion();
 	Passed &= Expect("a script that finishes between ticks still hands its pose to the physics controller",
-		Steering.Plan(true, true, false, true) == StalkerSteeringPlan{PhysicsOnly, true});
+		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, true});
 	return Passed;
 }
 
@@ -980,7 +1014,7 @@ bool CheckPreparePhase()
 	constexpr Driver::TimePoint Start{};
 	constexpr auto NoOp = [](u64) { return true; };
 	Driver TickDriver(Start);
-	WorkerStalkerSteering Steering;
+	WorkerCreatureSteering Steering;
 	std::vector<u64> Prepared;
 	std::vector<u64> Solved;
 	bool Ordered = true;
@@ -1021,15 +1055,15 @@ bool CheckPartitionedFrames()
 	constexpr auto NoOp = [](u64) { return true; };
 	const auto Simulate = [&](bool CatchUp) {
 		Driver TickDriver(Start);
-		WorkerStalkerSteering Steering;
-		StalkerSteeringPoint Feet{};
-		StalkerRouteStep Step{0};
-		std::vector<StalkerSteeringPoint> Solved;
+		WorkerCreatureSteering Steering;
+		CreatureSteeringPoint Feet{};
+		CreatureRouteStep Step{0};
+		std::vector<CreatureSteeringPoint> Solved;
 		const auto Advance = [&](Driver::TimePoint At) {
 			return TickDriver.Advance(At, false, NoOp, NoOp, [&](u64) {
 				return Steering.Prepare(TickDriver.Authority(), [&](u64) {
-					Step = FollowStalkerRoute(Feet, true, Step.LastReached, 2, 3.f, .3f, Driver::PhysicsSubstepSeconds,
-						[](u32 Index) { return StalkerSteeringPoint{static_cast<f32>(Index), 0.f, 0.f}; });
+					Step = FollowCreatureRoute(Feet, true, Step.LastReached, 2, 3.f, .3f, Driver::PhysicsSubstepSeconds,
+						[](u32 Index) { return CreatureSteeringPoint{static_cast<f32>(Index), 0.f, 0.f}; });
 				});
 			}, [&](u64, u32) {
 				Feet.X += Step.Velocity.X * Driver::PhysicsSubstepSeconds;
@@ -1078,6 +1112,7 @@ bool Run()
 	Passed &= CheckRouteRetryCadence();
 	Passed &= CheckRouteRequestOwnership();
 	Passed &= CheckRoutePublicationLifetime();
+	Passed &= CheckRouteRequestsInsideAttempt();
 	Passed &= CheckArenaRetryOwnership();
 	Passed &= CheckMotionHandoff();
 	Passed &= CheckPreparePhase();

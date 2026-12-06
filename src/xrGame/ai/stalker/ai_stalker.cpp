@@ -120,8 +120,6 @@ CAI_Stalker::~CAI_Stalker			()
 
 void CAI_Stalker::reinit			()
 {
-	WorkerSteering = {};
-	WorkerRouteSteeringStaged = false;
 	WorkerPlanningClock = {};
 	CObjectHandler::reinit			(this);
 	sight().reinit					();
@@ -683,7 +681,7 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 		sound().SetWorkerPlayback(false);
 		return false;
 	}
-	const bool WorkerOwnsStalker = UsesWorkerStalkerSteering();
+	const bool WorkerOwnsStalker = UsesWorkerSteering();
 	SetWorkerAnimationTrackPlayback(WorkerOwnsStalker && g_Alive());
 	sound().SetWorkerPlayback(WorkerOwnsStalker);
 	
@@ -863,95 +861,11 @@ bool CAI_Stalker::WeaponPlannerInitialized() const
 #endif
 }
 
-bool CAI_Stalker::CanRunWorkerTick()
-{
-	return Level().IsStandaloneMapWorker() &&
-		Multiplayer::CanRunWorkerStalkerTick(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
-			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed());
-}
-
 void CAI_Stalker::DecideWorkerWeapons()
 {
 	if (CanRunWorkerTick())
 	{
 		update_object_handler();
-	}
-}
-
-bool CAI_Stalker::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority)
-{
-	if (!CanRunWorkerTick())
-	{
-		return false;
-	}
-
-	bool RouteEligible = false;
-	(void)WorkerSteering.Prepare(Authority, [this, &Authority, &RouteEligible](u64) {
-		auto& Physics = *character_physics_support()->movement();
-		using enum Multiplayer::StalkerSteeringMode;
-		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
-			animation_movement_controlled(), Physics.PhysicsOnlyMode());
-		if (Plan.SyncScriptedPose)
-		{
-			Physics.SetPosition(Position());
-			if (Plan.Mode == Route)
-			{
-				Physics.SetVelocity(Fvector().set(0.f, 0.f, 0.f));
-			}
-		}
-		WorkerRouteSteeringStaged = Plan.Mode == Route;
-		if (WorkerRouteSteeringStaged)
-		{
-			RouteEligible = movement().StageWorkerRoute(Authority);
-		}
-	});
-	return RouteEligible;
-}
-
-void CAI_Stalker::FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates)
-{
-	if (!std::exchange(WorkerRouteSteeringStaged, false))
-	{
-		return;
-	}
-
-	auto& Physics = *character_physics_support()->movement();
-	const auto CanSteer = [this, &Physics] {
-		return CanRunWorkerTick() && Physics.CanDriveArenaCharacter() && !animation_movement_controlled() && !Physics.PhysicsOnlyMode();
-	};
-	if (!CanSteer())
-	{
-		movement().CancelWorkerRouteAttempt();
-		return;
-	}
-
-	const bool Follow = movement().FinishWorkerRoute(Physics, Authority, DynamicCandidates);
-	// Obstacle processing can rebuild the path before steering reads the body.
-	if (CanSteer())
-	{
-		const Fvector Velocity = Follow ? movement().WorkerRouteVelocity(Physics) : Fvector().set(0.f, 0.f, 0.f);
-		movement().ApplyWorkerSteering(Physics, Velocity);
-	}
-}
-
-void CAI_Stalker::SyncWorkerSteeringPose()
-{
-	auto& Physics = *character_physics_support()->movement();
-	const auto Mode = Multiplayer::SelectStalkerSteeringMode(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
-		animation_movement_controlled(), Physics.PhysicsOnlyMode());
-	if (!WorkerSteering.CanPublishSolved(Mode))
-	{
-		return;
-	}
-
-	Fvector Feet;
-	Physics.GetCharacterPosition(Feet);
-	const bool Moved = !Position().similar(Feet, EPS_S);
-	Position().set(Feet);
-	NET_Last.p_pos.set(Feet);
-	if (Moved)
-	{
-		spatial_move();
 	}
 }
 
@@ -1107,10 +1021,6 @@ void CAI_Stalker::create_anim_mov_ctrl	( CBlend *b, Fmatrix *start_pose, bool lo
 void CAI_Stalker::destroy_anim_mov_ctrl	()
 {
 	inherited::destroy_anim_mov_ctrl();
-	if (UsesWorkerStalkerSteering())
-	{
-		WorkerSteering.FinishScriptedMotion();
-	}
 
 	if (!g_Alive())
 		return;
@@ -1159,7 +1069,7 @@ void CAI_Stalker::UpdateCL()
 		}
 
 
-		if (!UsesWorkerStalkerSteering())
+		if (!UsesWorkerSteering())
 		{
 			PlayMovementSound();
 		}

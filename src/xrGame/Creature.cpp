@@ -139,6 +139,8 @@ void CCreature::Load(const char* section)
 
 void CCreature::reinit		()
 {
+	WorkerSteering = {};
+	WorkerRouteSteeringStaged = false;
 	CScriptEntity::reinit		();
 	CEntityAlive::reinit		();
 
@@ -356,6 +358,7 @@ void CCreature::update_sound_player()
 void CCreature::UpdateCL	()
 { 
 	PROF_EVENT("CustomMonster/client_update");
+	// Frame updates read the frame delta. The worker's control pass sets the tick delta before it runs.
 	m_client_update_delta		= (u32)std::min(Device.dwTimeGlobal - m_last_client_update_time, u32(100) );
 	m_last_client_update_time	= Device.dwTimeGlobal;
 
@@ -371,8 +374,9 @@ void CCreature::UpdateCL	()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-	const bool WorkerOwnsMovement = UsesWorkerStalkerSteering();
-	if (!WorkerOwnsMovement)
+	const bool WorkerOwnsMovement = UsesWorkerSteering();
+	// Worker stalkers play sounds on ticks. Other creatures keep frame playback.
+	if (!m_sound_player || !m_sound_player->UsesWorkerPlayback())
 	{
 		update_sound_player();
 	}
@@ -441,20 +445,13 @@ void CCreature::UpdateCL	()
 		UpdatePositionAnimation();
 	}
 
-	// Use interpolated/last state
-	if (g_Alive()) {
-		if (!animation_movement_controlled() && m_update_rotation_on_frame)
-			XFORM().rotateY			(NET_Last.o_model);
-		if (!WorkerOwnsMovement && !animation_movement_controlled())
+	// Use interpolated/last state. The worker publishes the solved transform of the creatures it steers.
+	if (g_Alive() && !WorkerOwnsMovement && !animation_movement_controlled()) {
+		if (m_update_rotation_on_frame)
 		{
-			XFORM().translate_over(NET_Last.p_pos);
+			ApplyBodyRotation(NET_Last.o_model, NET_Last.o_torso.pitch);
 		}
-
-		if (!animation_movement_controlled() && m_update_rotation_on_frame) {
-			Fmatrix					M;
-			M.setHPB				(0.0f, -NET_Last.o_torso.pitch, 0.0f);
-			XFORM().mulB_43			(M);
-		}
+		XFORM().translate_over(NET_Last.p_pos);
 	}
 
 #ifdef DEBUG
@@ -478,10 +475,117 @@ void CCreature::UpdateCL	()
 #endif
 }
 
-bool CCreature::UsesWorkerStalkerSteering()
+bool CCreature::UsesWorkerSteering()
 {
-	return Level().IsStandaloneMapWorker() && cast_stalker() &&
-		Multiplayer::ResolveStalkerRole(OnServer(), Local()) == Multiplayer::StalkerRole::Authority;
+	using enum Multiplayer::WorkerCreatureKind;
+	const auto Kind = cast_stalker() ? Stalker : cast_base_monster() ? Monster : Other;
+	return Multiplayer::OwnsWorkerCreature(Level().IsStandaloneMapWorker(), Kind,
+		Multiplayer::ResolveStalkerRole(OnServer(), Local()));
+}
+
+bool CCreature::CanRunWorkerTick()
+{
+	return UsesWorkerSteering() &&
+		Multiplayer::CanRunWorkerCreatureTick(Multiplayer::ResolveStalkerRole(OnServer(), Local()),
+			Ready() && processing_enabled(), g_Alive(), getDestroy() || object_removed());
+}
+
+bool CCreature::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority)
+{
+	if (!CanRunWorkerTick())
+	{
+		return false;
+	}
+
+	bool RouteEligible = false;
+	(void)WorkerSteering.Prepare(Authority, [this, &Authority, &RouteEligible](u64) {
+		auto& Physics = *character_physics_support()->movement();
+		using enum Multiplayer::CreatureSteeringMode;
+		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
+			animation_movement_controlled(), Physics.PhysicsOnlyMode());
+		if (Plan.SyncScriptedPose)
+		{
+			Physics.SetPosition(Position());
+			if (Plan.Mode == Route)
+			{
+				Physics.SetVelocity(Fvector().set(0.f, 0.f, 0.f));
+			}
+		}
+
+		// Paths requested by the control pass build within this tick's attempt.
+		WorkerRouteSteeringStaged = Plan.Mode == Route;
+		if (WorkerRouteSteeringStaged)
+		{
+			movement().BeginWorkerRoute(Authority);
+		}
+		m_client_update_delta = Multiplayer::WorkerFixedTickDriver::TickMilliseconds;
+		RunWorkerControl();
+		if (WorkerRouteSteeringStaged && CanRunWorkerTick())
+		{
+			RouteEligible = movement().StageWorkerRoute(Authority);
+		}
+	});
+	return RouteEligible;
+}
+
+void CCreature::FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates)
+{
+	if (!std::exchange(WorkerRouteSteeringStaged, false))
+	{
+		return;
+	}
+
+	auto& Physics = *character_physics_support()->movement();
+	const auto CanSteer = [this, &Physics] {
+		return CanRunWorkerTick() && Physics.CanDriveArenaCharacter() && !animation_movement_controlled() && !Physics.PhysicsOnlyMode();
+	};
+	if (!CanSteer())
+	{
+		movement().CancelWorkerRouteAttempt();
+		return;
+	}
+
+	const bool Follow = movement().FinishWorkerRoute(Physics, Authority, DynamicCandidates);
+	// Obstacle processing can rebuild the path before steering reads the body.
+	if (CanSteer())
+	{
+		const Fvector Velocity = Follow ? movement().WorkerRouteVelocity(Physics) : Fvector().set(0.f, 0.f, 0.f);
+		movement().ApplyWorkerSteering(Physics, Velocity);
+	}
+}
+
+void CCreature::SyncWorkerSteeringPose()
+{
+	auto& Physics = *character_physics_support()->movement();
+	const auto Mode = Multiplayer::SelectCreatureSteeringMode(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
+		animation_movement_controlled(), Physics.PhysicsOnlyMode());
+	if (!WorkerSteering.CanPublishSolved(Mode))
+	{
+		return;
+	}
+
+	Fvector Feet;
+	Physics.GetCharacterPosition(Feet);
+	const bool Moved = !Position().similar(Feet, EPS_S);
+	if (m_update_rotation_on_frame)
+	{
+		ApplyBodyRotation(movement().m_body.current.yaw, movement().m_body.current.pitch);
+	}
+	Position().set(Feet);
+	NET_Last.p_pos.set(Feet);
+	if (Moved)
+	{
+		spatial_move();
+	}
+}
+
+// Replaces the whole transform, so the caller restores the position afterwards.
+void CCreature::ApplyBodyRotation(f32 Yaw, f32 Pitch)
+{
+	XFORM().rotateY(Yaw);
+	Fmatrix Tilt;
+	Tilt.setHPB(0.f, -Pitch, 0.f);
+	XFORM().mulB_43(Tilt);
 }
 
 void CCreature::UpdatePositionAnimation()
@@ -1215,6 +1319,10 @@ void CCreature::create_anim_mov_ctrl	( CBlend *b, Fmatrix *start_pose, bool loca
 void CCreature::destroy_anim_mov_ctrl	()
 {
 	inherited::destroy_anim_mov_ctrl();
+	if (UsesWorkerSteering())
+	{
+		WorkerSteering.FinishScriptedMotion();
+	}
 	
 	movement().enable_movement		(m_movement_enabled_before_animation_controller);
 

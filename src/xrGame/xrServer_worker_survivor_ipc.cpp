@@ -38,11 +38,14 @@ void xrServer::PrepareWorkerMovement() noexcept
 {
 	WorkerIpcSurvivors.PrepareMovement();
 	PrepareWorkerStalkerMovement();
+	PrepareWorkerMonsterMovement();
 }
 
 void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 {
 	WorkerIpcSurvivors.CapturePoses(Tick);
+	// Stalkers sense and aim at the monster poses solved on this tick.
+	PublishWorkerMonsterPoses(Tick);
 	CaptureWorkerStalkerPoses(Tick);
 	UpdateWorkerStalkerSounds(Tick);
 }

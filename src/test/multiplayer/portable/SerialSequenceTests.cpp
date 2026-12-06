@@ -248,7 +248,12 @@ namespace WorkerStalkerSightTests
 bool Run();
 }
 
-namespace WorkerStalkerSteeringTests
+namespace WorkerMonsterTicksTests
+{
+bool Run();
+}
+
+namespace WorkerCreatureSteeringTests
 {
 bool Run();
 }
@@ -653,9 +658,13 @@ int main(int ArgumentCount, char** Arguments)
 	{
 		return WorkerStalkerSightTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
-	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-steering") == 0)
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-monster-ticks") == 0)
 	{
-		return WorkerStalkerSteeringTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+		return WorkerMonsterTicksTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
+	{
+		return WorkerCreatureSteeringTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-stalker-firearm") == 0)
 	{

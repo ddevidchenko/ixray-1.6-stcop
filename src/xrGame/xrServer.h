@@ -11,6 +11,7 @@
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerStalkerSight.h"
+#include "Multiplayer/WorkerMonsterTicks.h"
 #include "Multiplayer/WorkerTargetHistory.h"
 #include "Multiplayer/WorkerDynamicObstacleDecisions.h"
 #include "Multiplayer/WorkerObjectRole.h"
@@ -27,6 +28,7 @@ class CSE_Abstract;
 class CSE_ALifeCreatureActor;
 class CActor;
 class CAI_Stalker;
+class CBaseMonster;
 class CGameObject;
 class CWeaponMagazined;
 class CExplosiveRocket;
@@ -184,6 +186,11 @@ private:
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerStalkerMovement() noexcept;
 	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
+	xr_vector<Multiplayer::WorkerCombatant> WorkerMonsters;
+	Multiplayer::WorkerMonsterTicks WorkerMonsterTicks;
+	[[nodiscard]] CBaseMonster* FindWorkerMonster(Multiplayer::WorkerCombatant Life) noexcept;
+	void PrepareWorkerMonsterMovement() noexcept;
+	void PublishWorkerMonsterPoses(u64 Tick) noexcept;
 	void UpdateWorkerStalkerSounds(u64 Tick) noexcept;
 	void CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;

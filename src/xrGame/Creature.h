@@ -12,6 +12,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrCore/Containers/associative_vector.h"
 #include "trajectories.h"
+#include "Multiplayer/WorkerCreatureSteering.h"
 
 
 namespace MonsterSpace {
@@ -29,6 +30,7 @@ class CSoundPlayer;
 class CAI_Stalker;
 class CDangerObject;
 class moving_object;
+class obstacles_query;
 
 class CCreature : 
 	public CEntityAlive, 
@@ -210,8 +212,25 @@ protected:
 	void UpdateMovementAnimation();
 
 public:
-	// True when the map worker owns this stalker's steering and route preparation.
-	[[nodiscard]] bool UsesWorkerStalkerSteering();
+	// True when the map worker owns this creature's steering and route preparation.
+	[[nodiscard]] bool UsesWorkerSteering();
+	[[nodiscard]] bool CanRunWorkerTick();
+	// Opens this tick's route attempt, runs the creature's own control pass, then stages the route.
+	[[nodiscard]] bool StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
+	void FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates);
+	// Publishes the solved body position, and the body orientation for creatures that turn on frames elsewhere.
+	void SyncWorkerSteeringPose();
+
+protected:
+	// The worker's per-tick control pass, run inside the route attempt. Stalkers decide in Decisions instead.
+	virtual void RunWorkerControl() {}
+
+private:
+	void ApplyBodyRotation(f32 Yaw, f32 Pitch);
+	Multiplayer::WorkerCreatureSteering WorkerSteering;
+	bool WorkerRouteSteeringStaged = false;
+
+public:
 	virtual void				UpdatePositionAnimation	();
 	virtual void				set_ready_to_save		();
 	virtual CPhysicsShellHolder*cast_physics_shell_holder	()	{return this;}

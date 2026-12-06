@@ -246,6 +246,9 @@ public:
 	virtual bool	net_Spawn				(CSE_Abstract* data);
 	virtual void	net_Destroy				();
 	void CancelArenaLadder(CPHMovementControl* Physics);
+	// Opens this tick's route attempt unless a failed request is waiting out its retry delay. Paths requested inside it build at once.
+	void BeginWorkerRoute(const Multiplayer::AuthoritativeMap& Authority);
+	// Builds the route of this tick's attempt, beginning it if needed. Requests made since it began belong to it.
 	[[nodiscard]] bool StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority);
 	[[nodiscard]] bool FinishWorkerRoute(CPHMovementControl& Physics, const Multiplayer::AuthoritativeMap& Authority,
 		const obstacles_query* DynamicCandidates);

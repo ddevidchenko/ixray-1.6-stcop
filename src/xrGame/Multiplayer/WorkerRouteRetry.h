@@ -71,6 +71,15 @@ public:
 		}
 	}
 
+	// A request changed inside the active attempt belongs to it, including the retry delay after its failure.
+	[[nodiscard]] std::optional<WorkerRouteAttempt> Adopt(u64 Revision) noexcept
+	{
+		if (Active)
+		{
+			Active->Revision = Revision;
+		}
+		return Active;
+	}
 	void Cancel() noexcept { Active.reset(); }
 	[[nodiscard]] bool Preparing() const noexcept { return Active.has_value(); }
 	[[nodiscard]] std::optional<WorkerRouteAttempt> ActiveAttempt() const noexcept { return Active; }

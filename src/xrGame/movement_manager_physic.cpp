@@ -10,7 +10,7 @@
 #include "movement_manager.h"
 #include "movement_manager_space.h"
 #include "Multiplayer/WorkerFixedTickDriver.h"
-#include "Multiplayer/WorkerStalkerSteering.h"
+#include "Multiplayer/WorkerCreatureSteering.h"
 #include "ai_space.h"
 #include "PHMovementControl.h"
 #include "detail_path_manager.h"
@@ -81,7 +81,7 @@ void CMovementManager::apply_collision_hit	(CPHMovementControl *movement_control
 		di->HitDir(dir);
 
 		auto* Source = di->DamageInitiator();
-		const bool Worker = Level().IsStandaloneMapWorker() && object().cast_stalker() && OnServer() && object().Local();
+		const bool Worker = object().UsesWorkerSteering();
 		const u16 Bone = Worker && !Source ? BI_NONE : movement_control->ContactBone();
 		SHit Hit(movement_control->gcontact_HealthLost, dir, Source, Bone, di->HitPos(), 0.f, di->HitType(), 0.f, false);
 		if (Worker)
@@ -254,15 +254,23 @@ bool CMovementManager::WorkerRouteReady() const
 	return m_path_type != MovementManager::ePathTypeNoPath && actual_all() && !level_path().failed() && !detail().failed() && !path().empty();
 }
 
-bool CMovementManager::StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority)
+void CMovementManager::BeginWorkerRoute(const Multiplayer::AuthoritativeMap& Authority)
 {
 	ObserveWorkerPatrolRequest();
-	const auto Attempt = WorkerRoute.TryBegin(Authority, Level().WorkerPerceptionClock(), WorkerRouteRevision);
-	if (!Attempt)
+	(void)WorkerRoute.TryBegin(Authority, Level().WorkerPerceptionClock(), WorkerRouteRevision);
+}
+
+bool CMovementManager::StageWorkerRoute(const Multiplayer::AuthoritativeMap& Authority)
+{
+	BeginWorkerRoute(Authority);
+	const auto Begun = WorkerRoute.ActiveAttempt();
+	if (!Begun || Authority.ActiveTickPhase() != Multiplayer::TickPhaseContext{Multiplayer::TickPhase::Prepare, Begun->Tick})
 	{
 		return false;
 	}
 
+	ObserveWorkerPatrolRequest();
+	const auto Attempt = WorkerRoute.Adopt(WorkerRouteRevision);
 	update_path();
 	ObserveWorkerPatrolRequest();
 	WorkerRouteDoorReady = Attempt->Revision == WorkerRouteRevision && WorkerRouteReady() &&
@@ -313,11 +321,11 @@ Fvector CMovementManager::WorkerRouteVelocity(CPHMovementControl& Physics)
 	Physics.GetCharacterPosition(Feet);
 	const auto& Path = detail().path();
 	const u32 Previous = detail().curr_travel_point_index();
-	const auto Step = Multiplayer::FollowStalkerRoute({Feet.x, Feet.y, Feet.z},
+	const auto Step = Multiplayer::FollowCreatureRoute({Feet.x, Feet.y, Feet.z},
 		Physics.PHCharacter()->HasGroundSupport(), Previous, static_cast<u32>(Path.size()), old_desirable_speed(),
 		Physics.FootRadius(), Multiplayer::WorkerFixedTickDriver::PhysicsSubstepSeconds, [&](u32 Index) {
 			const auto& Position = Path[Index].position;
-			return Multiplayer::StalkerSteeringPoint{Position.x, Position.y, Position.z};
+			return Multiplayer::CreatureSteeringPoint{Position.x, Position.y, Position.z};
 		});
 	if (Step.LastReached != Previous)
 	{

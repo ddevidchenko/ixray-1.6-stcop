@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "../../Multiplayer/WorkerStalkerSteering.h"
 #include "../../Multiplayer/WorkerStalkerPlanningClock.h"
 
 #include "../../Multiplayer/ArenaStalkerPose.h"
@@ -205,8 +204,6 @@ public:
 	CCharacterPhysicsSupport		*m_pPhysics_support;
 
 private:
-	Multiplayer::WorkerStalkerSteering WorkerSteering;
-	bool WorkerRouteSteeringStaged = false;
 	Multiplayer::WorkerStalkerPlanningClock WorkerPlanningClock;
 	bool WorkerOwnsAnimationTracks = false;
 	void SetWorkerAnimationTrackPlayback(bool Enabled);
@@ -273,10 +270,6 @@ public:
 
 	virtual void						g_WeaponBones						(u16 &L, u16 &R1, u16 &R2) final override;
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
-	[[nodiscard]] bool CanRunWorkerTick();
-	[[nodiscard]] bool StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authority);
-	void FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates);
-	void SyncWorkerSteeringPose();
 	[[nodiscard]] bool AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step);
 	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);
 	void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);

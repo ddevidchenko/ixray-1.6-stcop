@@ -433,7 +433,7 @@ bool CMovementManager::can_use_distributed_computations() const
 
 bool CMovementManager::UsesWorkerRoutePreparation() const
 {
-	return g_pGameLevel && object().UsesWorkerStalkerSteering();
+	return g_pGameLevel && object().UsesWorkerSteering();
 }
 
 void CMovementManager::InvalidateWorkerRouteRequest()

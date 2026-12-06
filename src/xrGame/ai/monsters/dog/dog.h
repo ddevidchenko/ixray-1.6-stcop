@@ -17,7 +17,11 @@ public:
 	virtual void	Load				(const char* section);
 	virtual void	reinit				();
 	virtual void    reload              (const char* section);
-	virtual	void	UpdateCL			();	
+
+protected:
+	void UpdateControl() override;
+
+public:
 
 	virtual void	CheckSpecParams		(u32 spec_params);
 	virtual void    HitEntityInJump     (const CEntity *pEntity);

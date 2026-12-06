@@ -126,6 +126,7 @@ public:
 			void		play						(u32 internal_type, u32 max_start_time = 0, u32 min_start_time = 0, u32 max_stop_time = 0, u32 min_stop_time = 0, u32 id = u32(-1));
 			void		update						(float time_delta);
 	void SetWorkerPlayback(bool Enabled);
+	[[nodiscard]] bool UsesWorkerPlayback() const noexcept { return WorkerPlayback; }
 	void UpdateWorkerPlayback(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);
 	IC		void		set_sound_mask				(u32 sound_mask);
 	IC		void		remove_active_sounds		(u32 sound_mask);

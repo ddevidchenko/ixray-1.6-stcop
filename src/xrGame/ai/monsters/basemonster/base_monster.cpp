@@ -360,13 +360,13 @@ void CBaseMonster::UpdateCL()
 
 	if ( g_Alive() ) 
 	{
-		update_enemy_accessible_and_at_home_info();
 		CStepManager::update(false);
-
-		update_pos_by_grouping_behaviour();
 	}
 
-	control().update_frame();
+	if (!UsesWorkerSteering())
+	{
+		UpdateControl();
+	}
 
 	m_pPhysics_support->in_UpdateCL();
 
@@ -374,6 +374,49 @@ void CBaseMonster::UpdateCL()
 	{
 		character_physics_support()->movement()->CollisionEnable(false);
 	}
+}
+
+void CBaseMonster::UpdateControl()
+{
+	if (g_Alive())
+	{
+		update_enemy_accessible_and_at_home_info();
+		// Squad separation moves the body outside the physics step, so map workers leave spacing to collisions.
+		if (!UsesWorkerSteering())
+		{
+			update_pos_by_grouping_behaviour();
+		}
+	}
+
+	control().update_frame();
+}
+
+void CBaseMonster::RunWorkerControl()
+{
+	UpdateControl();
+}
+
+void CBaseMonster::PublishWorkerPose()
+{
+	if (!CanRunWorkerTick())
+	{
+		return;
+	}
+
+	// Scripted root motion moves the body from the animation instead of the solver.
+	update_animation_movement_controller();
+	SyncWorkerSteeringPose();
+	auto* Model = Visual();
+	if (!Model || !CanRunWorkerTick())
+	{
+		return;
+	}
+
+	// Catch-up ticks can share a frame, so the eye reads bones from this tick's transform.
+	auto* Bones = PKinematics(Model);
+	Bones->CalculateBones_Invalidate();
+	Bones->CalculateBones(true);
+	eye_pp_s0();
 }
 
 void CBaseMonster::shedule_Update(u32 dt)

@@ -141,6 +141,16 @@ public:
 
 	virtual void			UpdateCL						();
 	virtual void			shedule_Update					(u32 dt);
+	// Publishes the pose the worker solved on this tick before stalkers sense it.
+	void PublishWorkerPose();
+
+protected:
+	// Path, speed, turning, animation selection and attack events. Frames drive it on ordinary levels and fixed
+	// ticks on map workers.
+	virtual void UpdateControl();
+	void RunWorkerControl() override;
+
+public:
 
 	virtual void			InitThink						() {}
 	virtual void			Think							();

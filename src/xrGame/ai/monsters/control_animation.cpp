@@ -39,9 +39,27 @@ void CControlAnimation::update_frame()
 	// move to schedule update
 	m_skeleton_animated->UpdateTracks();
 
-	check_callbacks();
+	PlaySelection();
+	CheckEvents();
+}
 
+void CControlAnimation::PlaySelection()
+{
+	if (m_freeze)
+	{
+		return;
+	}
+
+	check_callbacks();
 	play();
+}
+
+void CControlAnimation::CheckEvents()
+{
+	if (m_freeze)
+	{
+		return;
+	}
 
 	check_events(m_data.global);
 	check_events(m_data.torso);

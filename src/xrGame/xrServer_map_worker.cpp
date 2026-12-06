@@ -425,10 +425,25 @@ void xrServer::PublishWorkerMonsterPoses(u64 Tick) noexcept
 	{
 		return;
 	}
-	(void)WorkerMonsterTicks.Publish(*Authority, Tick, WorkerMonsters, [this](Multiplayer::WorkerCombatant Life) {
+	(void)WorkerMonsterTicks.Publish(*Authority, Tick, WorkerMonsters, [this, Tick](Multiplayer::WorkerCombatant Life) {
 		if (auto* Monster = FindWorkerMonster(Life))
 		{
-			Monster->PublishWorkerPose();
+			Monster->PublishWorkerPose(Tick);
+		}
+	});
+}
+
+void xrServer::FireWorkerMonsterEvents(u64 Tick) noexcept
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+	(void)WorkerMonsterTicks.FireEvents(*Authority, Tick, WorkerMonsters, [this](Multiplayer::WorkerCombatant Life) {
+		if (auto* Monster = FindWorkerMonster(Life))
+		{
+			Monster->FireWorkerAnimationEvents();
 		}
 	});
 }

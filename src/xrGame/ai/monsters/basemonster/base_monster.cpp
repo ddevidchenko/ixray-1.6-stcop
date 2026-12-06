@@ -396,9 +396,24 @@ void CBaseMonster::RunWorkerControl()
 	UpdateControl();
 }
 
-void CBaseMonster::PublishWorkerPose()
+void CBaseMonster::PublishWorkerPose(u64 Tick)
 {
-	if (!CanRunWorkerTick())
+	auto* Model = Visual();
+	const auto Current = [this, Model] { return Visual() == Model && CanRunWorkerTick(); };
+	if (!Model || !Current())
+	{
+		return;
+	}
+
+	// Physics-driven tracks do not advance here, but the body still publishes its solved pose.
+	(void)AdvanceWorkerAnimationTracks(Tick, Multiplayer::WorkerFixedTickDriver::TickSeconds);
+	// As on frames, the parts the control pass selected start after the tracks advance, so their events count
+	// playback from this tick.
+	if (Current() && !bfScriptAnimation())
+	{
+		control().animation().PlaySelection();
+	}
+	if (!Current())
 	{
 		return;
 	}
@@ -406,8 +421,7 @@ void CBaseMonster::PublishWorkerPose()
 	// Scripted root motion moves the body from the animation instead of the solver.
 	update_animation_movement_controller();
 	SyncWorkerSteeringPose();
-	auto* Model = Visual();
-	if (!Model || !CanRunWorkerTick())
+	if (!Current())
 	{
 		return;
 	}
@@ -417,6 +431,31 @@ void CBaseMonster::PublishWorkerPose()
 	Bones->CalculateBones_Invalidate();
 	Bones->CalculateBones(true);
 	eye_pp_s0();
+}
+
+void CBaseMonster::FireWorkerAnimationEvents()
+{
+	if (!CanRunWorkerTick())
+	{
+		return;
+	}
+
+	// Melee hits read where the targets stand on this tick and join its combat batch.
+	if (!bfScriptAnimation())
+	{
+		control().animation().CheckEvents();
+	}
+	ProcessWorkerFootsteps();
+}
+
+void CBaseMonster::OnChangeVisual()
+{
+	// A new model starts on the frame clock, so the worker takes its tracks again.
+	if (OwnsWorkerAnimationTracks())
+	{
+		SetWorkerAnimationTrackPlayback(true);
+	}
+	inherited::OnChangeVisual();
 }
 
 void CBaseMonster::shedule_Update(u32 dt)
@@ -465,6 +504,8 @@ void CBaseMonster::shedule_Update(u32 dt)
 
 void CBaseMonster::Die(CObject* who)
 {
+	// The corpse animates on frames.
+	SetWorkerAnimationTrackPlayback(false);
 	SpatialComponent->type &= ~ESPATIAL_TYPE::MONSTER_ALIVE;
 	SpatialComponent->type |= ESPATIAL_TYPE::MONSTER_DEAD;
 

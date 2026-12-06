@@ -2230,7 +2230,7 @@ void CActor::On_B_NotCurrentEntity()
 
 void CAI_Stalker::OnChangeVisual()
 {
-	if (WorkerOwnsAnimationTracks)
+	if (OwnsWorkerAnimationTracks())
 	{
 		SetWorkerAnimationTrackPlayback(true);
 	}

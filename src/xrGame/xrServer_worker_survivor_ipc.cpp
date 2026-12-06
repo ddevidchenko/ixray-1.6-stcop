@@ -44,9 +44,10 @@ void xrServer::PrepareWorkerMovement() noexcept
 void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 {
 	WorkerIpcSurvivors.CapturePoses(Tick);
-	// Stalkers sense and aim at the monster poses solved on this tick.
+	// Stalkers sense and aim at the monster poses solved on this tick, and monster attacks hit the stalker poses.
 	PublishWorkerMonsterPoses(Tick);
 	CaptureWorkerStalkerPoses(Tick);
+	FireWorkerMonsterEvents(Tick);
 	UpdateWorkerStalkerSounds(Tick);
 }
 

@@ -217,6 +217,7 @@ void CStepManager::update(bool b_hud_view)
 {
 	PROF_EVENT("Step Manager")
 
+	if (WorkerOwnsAnimationTracks)	return;
 	if (m_step_info.disable)	return;
 	if (!m_blend)				return;
 
@@ -281,6 +282,35 @@ void CStepManager::update(bool b_hud_view)
 			m_step_info.activity[i].cycle	= m_step_info.cur_cycle;
 		}
 	}
+}
+
+void CStepManager::SetWorkerAnimationTrackPlayback(bool Enabled)
+{
+	if (!Enabled && !WorkerOwnsAnimationTracks)
+	{
+		return;
+	}
+
+	ClearWorkerFootsteps();
+	WorkerOwnsAnimationTracks = Enabled;
+	if (auto* Tracks = m_object->Visual() ? m_object->Visual()->dcast_PKinematicsAnimated() : nullptr)
+	{
+		Tracks->SetFixedTrackPlayback(Enabled, Device.dwTimeGlobal);
+	}
+}
+
+bool CStepManager::AdvanceWorkerAnimationTracks(u64 Tick, float Seconds)
+{
+	auto* Model = m_object->Visual();
+	auto* Tracks = Model ? Model->dcast_PKinematicsAnimated() : nullptr;
+	const auto Before = SampleWorkerStepTrack();
+	if (!Tracks || !Tracks->AdvanceFixedTracks(Tick, Seconds) || m_object->Visual() != Model)
+	{
+		return false;
+	}
+
+	CaptureWorkerFootsteps(Before);
+	return true;
 }
 
 CStepManager::WorkerStepSample CStepManager::SampleWorkerStepTrack() const

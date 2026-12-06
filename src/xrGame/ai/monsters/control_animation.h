@@ -75,6 +75,12 @@ public:
 public:
 	virtual void	reinit					();
 	virtual void	update_frame			();
+	// Reports the animation ends of the advanced tracks and plays the parts the control pass selected. A map worker
+	// runs it after advancing the tracks on its tick.
+	void PlaySelection();
+	// Signals the events the playing parts crossed, such as melee hits. A map worker runs it once every pose of the
+	// tick is solved.
+	void CheckEvents();
 	virtual	void	reset_data				();
 				
 			void	add_anim_event			(MotionID, float, u32);

@@ -116,6 +116,7 @@ public:
 
 	virtual bool			net_Spawn						(CSE_Abstract* DC);
 	virtual void			net_Destroy						();
+	void OnChangeVisual() override;
 	virtual void			net_Save						(NET_Packet& P);
 	virtual	bool			net_SaveRelevant				();
 	virtual void			net_Export						(NET_Packet& P);
@@ -141,12 +142,13 @@ public:
 
 	virtual void			UpdateCL						();
 	virtual void			shedule_Update					(u32 dt);
-	// Publishes the pose the worker solved on this tick before stalkers sense it.
-	void PublishWorkerPose();
+	// Advances the animation by the tick and publishes the pose the worker solved before stalkers sense it.
+	void PublishWorkerPose(u64 Tick);
+	// Signals attack and other animation events, and plays footsteps, once every pose of the tick is solved.
+	void FireWorkerAnimationEvents();
 
 protected:
-	// Path, speed, turning, animation selection and attack events. Frames drive it on ordinary levels and fixed
-	// ticks on map workers.
+	// Path, speed, turning and animation selection. Frames drive it on ordinary levels and fixed ticks on map workers.
 	virtual void UpdateControl();
 	void RunWorkerControl() override;
 

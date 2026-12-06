@@ -205,8 +205,6 @@ public:
 
 private:
 	Multiplayer::WorkerStalkerPlanningClock WorkerPlanningClock;
-	bool WorkerOwnsAnimationTracks = false;
-	void SetWorkerAnimationTrackPlayback(bool Enabled);
 	void PlayMovementSound();
 
 public:

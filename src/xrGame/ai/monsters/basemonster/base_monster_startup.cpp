@@ -333,6 +333,7 @@ bool CBaseMonster::net_Spawn (CSE_Abstract* DC)
 	if (!inherited::net_Spawn(DC))
 		return(false);
 
+	SetWorkerAnimationTrackPlayback(UsesWorkerSteering() && g_Alive());
 	CSE_Abstract* e = (CSE_Abstract*)(DC);
 
 	R_ASSERT2(ai().get_level_graph() && ai().get_cross_table() && (ai().level_graph().level_id() != u32(-1)),
@@ -373,6 +374,7 @@ void CBaseMonster::net_Destroy()
 	// функция должена быть вызвана перед inherited
 	if (m_controlled) m_controlled->on_destroy	();
 	if (StateMan) StateMan->critical_finalize	();
+	SetWorkerAnimationTrackPlayback(false);
 
 	inherited::net_Destroy				();
 	CInventoryOwner::net_Destroy		();

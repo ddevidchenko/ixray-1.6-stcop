@@ -19,6 +19,7 @@ class CStepManager {
 	const IRenderVisual* StepVisual = nullptr;
 	u32 StepPlaybackGeneration = 0;
 	xr_vector<Multiplayer::WorkerFootstepMarker> PendingWorkerFootsteps;
+	bool WorkerOwnsAnimationTracks = false;
 	struct material_sound
 	{
 		u8				m_last_step_sound_played;
@@ -49,6 +50,16 @@ public:
 	void PlayExoStep(const bool bHudView);
 	void CheckExo();
 protected:
+	// A map worker advances the tracks on its fixed ticks and owns the footsteps they cross, so frame updates leave both.
+	void SetWorkerAnimationTrackPlayback(bool Enabled);
+	[[nodiscard]] bool OwnsWorkerAnimationTracks() const noexcept { return WorkerOwnsAnimationTracks; }
+	// Advances the tracks by one tick and captures the footsteps they crossed. False if the tracks did not advance.
+	[[nodiscard]] bool AdvanceWorkerAnimationTracks(u64 Tick, float Seconds);
+	void ProcessWorkerFootsteps();
+
+			Fvector		get_foot_position		(ELegType leg_type);
+	virtual bool		is_on_ground			()						{return true;}
+private:
 	struct WorkerStepSample
 	{
 		const CBlend* Blend = nullptr;
@@ -57,12 +68,8 @@ protected:
 
 	[[nodiscard]] WorkerStepSample SampleWorkerStepTrack() const;
 	void CaptureWorkerFootsteps(WorkerStepSample Before);
-	void ProcessWorkerFootsteps();
 	void ClearWorkerFootsteps();
 
-			Fvector		get_foot_position		(ELegType leg_type);
-	virtual bool		is_on_ground			()						{return true;}
-private:
 	enum class StepFeedback { Silent, Sound, SoundAndParticles };
 	void EmitFootstep(SGameMtlPair& Material, u32 Foot, float Power, bool HudView, StepFeedback Feedback);
 

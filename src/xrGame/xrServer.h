@@ -191,6 +191,7 @@ private:
 	[[nodiscard]] CBaseMonster* FindWorkerMonster(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerMonsterMovement() noexcept;
 	void PublishWorkerMonsterPoses(u64 Tick) noexcept;
+	void FireWorkerMonsterEvents(u64 Tick) noexcept;
 	void UpdateWorkerStalkerSounds(u64 Tick) noexcept;
 	void CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;

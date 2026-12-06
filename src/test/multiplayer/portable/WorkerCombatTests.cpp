@@ -1,6 +1,7 @@
 #include "../../../xrGame/Multiplayer/WorkerCombatScores.h"
 #include "../../../xrGame/Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../xrGame/Multiplayer/WorkerLocalEvents.h"
+#include "../../../xrGame/Multiplayer/WorkerMonsterTicks.h"
 #include "../../../xrEngine/AI/HitType.h"
 
 #include <bit>
@@ -210,9 +211,17 @@ public:
 	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused, Weapons Emit)
 	{
 		const auto NoOp = [](u64) { return true; };
-		return Driver.Advance(Now, Paused, NoOp, NoOp, NoOp, [this](u64 Tick, u32 Substep) {
+		return Advance(Now, Paused, NoOp, NoOp, Emit);
+	}
+
+	template <class Prepare, class Poses, class Weapons>
+	std::optional<FixedStepClock::Update> Advance(WorkerFixedTickDriver::TimePoint Now, bool Paused, Prepare PrepareMovement,
+		Poses CapturePoses, Weapons Emit)
+	{
+		const auto NoOp = [](u64) { return true; };
+		return Driver.Advance(Now, Paused, NoOp, NoOp, PrepareMovement, [this](u64 Tick, u32 Substep) {
 			return Tick != FailPhysicsAt || Substep != 2;
-		}, NoOp, Emit, [this](u64 Tick) {
+		}, CapturePoses, Emit, [this](u64 Tick) {
 			ResolveTicks.push_back(Tick);
 			ResolvedInPhase &= Driver.Authority().ActiveTickPhase() == TickPhaseContext{TickPhase::ResolveAndCommit, Tick} &&
 				Driver.CompletedTick() == Tick - 1;
@@ -351,6 +360,41 @@ bool CheckCatchUpAndRetirement()
 			{3, 0.f, 0.f, {1, 1, 0}, {1, 1, 0}}} && Combined.Published == Partitioned.Published);
 }
 
+bool CheckMonsterMelee()
+{
+	// The attacker is a monster whose attack animation signals a hit on every tick.
+	const auto RunTicks = [](CombatFixture& Host, const std::vector<std::chrono::milliseconds>& Frames) {
+		WorkerMonsterTicks Monsters;
+		std::vector<WorkerCombatant> Roster;
+		bool Correct = true;
+		const auto Prepare = [&](u64) {
+			return Monsters.Prepare(Host.Driver.Authority(), Roster, [&](auto& Lives) { Lives.push_back(Host.Attacker); },
+				[](WorkerCombatant) {});
+		};
+		const auto Poses = [&](u64 Tick) {
+			// Survivor and stalker poses are solved between the two monster stages.
+			return Monsters.Publish(Host.Driver.Authority(), Tick, Roster, [](WorkerCombatant) {}) &&
+				Monsters.FireEvents(Host.Driver.Authority(), Tick, Roster, [&](WorkerCombatant Life) {
+					Correct &= Host.Queue.Push(HitPacket(GE_HIT, ALife::eHitTypeWound, .25f, VictimId, Life.Id)).has_value();
+				});
+		};
+		const auto NoWeapons = [](u64) { return true; };
+		for (const auto Frame : Frames)
+		{
+			Correct &= Host.Advance(Start + Frame, false, Prepare, Poses, NoWeapons).has_value();
+		}
+		return Correct;
+	};
+
+	CombatFixture Partitioned, Combined;
+	const bool Ran = RunTicks(Partitioned, {20ms, 40ms, 60ms, 80ms}) && RunTicks(Combined, {80ms});
+	const std::vector<Capture> Expected{{1, .75f, 1.f, {}, {}}, {2, .5f, 1.f, {}, {}}, {3, .25f, 1.f, {}, {}},
+		{4, 0.f, 1.f, {0, 1, 0}, {1, 0, 0}}};
+	return Expect("a melee hit from a monster's animation event resolves before the same tick publishes and credits the kill",
+		Ran && Partitioned.ResolvedInPhase && Combined.ResolvedInPhase && Partitioned.Published == Expected &&
+		Combined.Published == Expected && Partitioned.FinalizedDeaths == 1 && Combined.FinalizedDeaths == 1);
+}
+
 bool CheckAborts()
 {
 	const auto NoWeapons = [](u64) { return true; };
@@ -389,6 +433,7 @@ bool Run()
 	Passed &= CheckSharedBudget();
 	Passed &= CheckCombatPhase();
 	Passed &= CheckCatchUpAndRetirement();
+	Passed &= CheckMonsterMelee();
 	Passed &= CheckAborts();
 	if (Passed)
 	{

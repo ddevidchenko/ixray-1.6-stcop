@@ -30,15 +30,15 @@ void CFlamePoltergeist::load(const char* section)
 	m_particles_fire	= pSettings->r_string(section,"flame_particles_fire");
 	m_particles_stop	= pSettings->r_string(section,"flame_particles_stop");
 
-	m_time_fire_delay	= pSettings->r_u32(section,"flame_fire_time_delay");
-	m_time_fire_play	= pSettings->r_u32(section,"flame_fire_time_play");
+	FlameParams.FireDelay	= pSettings->r_u32(section,"flame_fire_time_delay");
+	FlameParams.FirePlay	= pSettings->r_u32(section,"flame_fire_time_play");
 
 	m_length			= pSettings->r_float(section,"flame_length");
 	m_hit_value			= pSettings->r_float(section,"flame_hit_value");
-	m_hit_delay			= pSettings->r_u32(section,"flame_hit_delay");
+	FlameParams.HitDelay	= pSettings->r_u32(section,"flame_hit_delay");
 
-	m_count				= pSettings->r_u32(section,"flames_count");
-	m_delay				= pSettings->r_u32(section,"flames_delay");
+	FlameParams.Count	= pSettings->r_u32(section,"flames_count");
+	FlameParams.Delay	= pSettings->r_u32(section,"flames_delay");
 
 	m_min_flame_dist	= pSettings->r_float(section,"flame_min_dist");
 	m_max_flame_dist	= pSettings->r_float(section,"flame_max_dist");
@@ -73,71 +73,88 @@ void CFlamePoltergeist::load(const char* section)
 	m_scan_effector_time_release	= pSettings->r_float(ppi_section,"time_release");
 
 	m_scan_sound.create		(pSettings->r_string(section,"flame_scan_sound"), st_Effect,SOUND_TYPE_WORLD);
-	//-----------------------------------------------------------------------------------------
-
-	m_state_scanning	= false;
-	m_scan_next_time	= 0;
-
-
-	m_time_flame_started	= 0;
 }
 
-void CFlamePoltergeist::create_flame(const CObject *target_object)
+const CEntityAlive* CFlamePoltergeist::FlameTarget() const
 {
-	Fvector position;
-	if (!get_valid_flame_position(target_object, position)) return;
-
-	SFlameElement *element			= new SFlameElement();
-	
-	element->position				= position;
-	element->target_object			= target_object;
-	element->time_started			= time();
-	element->sound.clone			(m_sound, st_Effect,SOUND_TYPE_WORLD);
-	element->sound.play_at_pos		(poltergeist,element->position);
-	element->particles_object		= 0;
-	element->time_last_hit			= 0;
-
-	Fvector target_point			= get_head_position(const_cast<CObject*>(target_object));
-	element->target_dir.sub			(target_point, element->position);
-	element->target_dir.normalize	();
-	
-	m_flames.push_back				(element);
-	select_state					(element, ePrepare);
-
-	m_time_flame_started			= time();
+	return poltergeist->UsesWorkerSteering() ? poltergeist->EnemyMan.get_enemy() : Actor();
 }
 
-void CFlamePoltergeist::select_state(SFlameElement *elem, EFlameState state)
+void CFlamePoltergeist::TryStartFlame()
 {
-	elem->state			= state;
-	elem->time_started	= time();
-	
-	switch(elem->state) {
-	case ePrepare:	
-		// start prepare particles
-		poltergeist->PlayParticles(m_particles_prepare,elem->position,elem->target_dir,true);
-		break;
-	case eFire:		
-		// start fire particles
-		elem->particles_object = poltergeist->PlayParticles(m_particles_fire,elem->position,elem->target_dir,false);
-		break;
-	case eStop:		
-		// stop fire particles
-		if (elem->particles_object) Particles::Details::Destroy(elem->particles_object);
-		
-		// start finish particles
-		poltergeist->PlayParticles(m_particles_stop,elem->position,elem->target_dir,true);
-
-		break;
+	const CEntityAlive* Target = FlameTarget();
+	if (!poltergeist->g_Alive() || !Target || poltergeist->get_actor_ignore() || !Flames.CanStart(time(), FlameParams) ||
+		poltergeist->DetectionLevel(*Target) < poltergeist->get_detection_success_level())
+	{
+		return;
 	}
+
+	// The flame burns near a target within the aura that the poltergeist can reach.
+	if (!(Target->Position().distance_to(poltergeist->Position()) < m_pmt_aura_radius) ||
+		!poltergeist->control().path_builder().accessible(Target->Position()))
+	{
+		return;
+	}
+
+	FlameEffect Flame;
+	if (!get_valid_flame_position(Target, Flame.Position))
+	{
+		return;
+	}
+
+	const Fvector Head = get_head_position(const_cast<CEntityAlive*>(Target));
+	Flame.Direction.sub(Head, Flame.Position).normalize();
+	Flame.Sound.clone(m_sound, st_Effect, SOUND_TYPE_WORLD);
+	Flame.Sound.play_at_pos(poltergeist, Flame.Position);
+	poltergeist->PlayParticles(m_particles_prepare, Flame.Position, Flame.Direction, true);
+	Flames.Start(time(), Target->ID(), std::move(Flame));
 }
 
-struct remove_predicate {
-	bool	operator() (CFlamePoltergeist::SFlameElement *element)	{
-		return (!element);
-	}
-};
+void CFlamePoltergeist::AdvanceFlames()
+{
+	Flames.Advance(
+		time(), FlameParams,
+		[this](FlameEffect& Flame)
+		{ Flame.Fire = poltergeist->PlayParticles(m_particles_fire, Flame.Position, Flame.Direction, false); },
+		[this](FlameEffect& Flame, u16 Target) { return HitTarget(Flame, Target); },
+		[this](FlameEffect& Flame) { EndFlame(Flame); });
+}
 
+bool CFlamePoltergeist::HitTarget(const FlameEffect& Flame, u16 Target)
+{
+	collide::rq_result Result;
+	if (!Level().ObjectSpace.RayPick(Flame.Position, Flame.Direction, m_length, collide::rqtBoth, Result, nullptr) ||
+		!Result.O || Result.O->ID() != Target || !(Result.range < m_length))
+	{
+		return false;
+	}
+
+	// The burn weakens with the distance along the flame.
+	SHit Hit;
+	Hit.GenHeader(GE_HIT, Target);
+	Hit.whoID = poltergeist->ID();
+	Hit.weaponID = poltergeist->ID();
+	Hit.dir = Flame.Direction;
+	Hit.power = m_hit_value - m_hit_value * Result.range / m_length;
+	Hit.boneID = BI_NONE;
+	Hit.p_in_bone_space.set(0.f, 0.f, 0.f);
+	Hit.impulse = 0.f;
+	Hit.hit_type = ALife::eHitTypeBurn;
+
+	NET_Packet Packet;
+	Hit.Write_Packet(Packet);
+	poltergeist->u_EventSend(Packet);
+	return true;
+}
+
+void CFlamePoltergeist::EndFlame(FlameEffect& Flame)
+{
+	if (Flame.Fire)
+	{
+		Particles::Details::Destroy(Flame.Fire);
+	}
+	poltergeist->PlayParticles(m_particles_stop, Flame.Position, Flame.Direction, true);
+}
 
 void CFlamePoltergeist::update_schedule()
 {
@@ -147,103 +164,38 @@ void CFlamePoltergeist::update_schedule()
 		return;
 	}
 
-	// check all flames
-	for (FLAME_ELEMS_IT it = m_flames.begin();it != m_flames.end();it++) {
-		SFlameElement *elem = *it;
-	
-		// test switches to states
-		switch(elem->state) {
-		case ePrepare:	
-			// check if time_out
-			if (elem->time_started + m_time_fire_delay < time()) select_state(elem,eFire);
-			break;
-		case eFire:		
-			if (elem->time_started + m_time_fire_play < time()) select_state(elem,eStop);
-			else {
-				
-				// check if we need test hit to enemy
-				if (elem->time_last_hit + m_hit_delay < time()) {
-					// test hit
-					collide::rq_result rq;
-					if (Level().ObjectSpace.RayPick(elem->position, elem->target_dir, m_length, collide::rqtBoth, rq, nullptr)) {
-						if ((rq.O == elem->target_object) && (rq.range < m_length)) {
-							float		hit_value;
-							hit_value	= m_hit_value - m_hit_value * rq.range / m_length;
-
-							NET_Packet			P;
-							SHit				HS;
-							HS.GenHeader		(GE_HIT, elem->target_object->ID());	//					u_EventGen		(P,GE_HIT, element->target_object->ID());
-							HS.whoID			= (poltergeist->ID());						//					P.w_u16			(ID());
-							HS.weaponID			= (poltergeist->ID());						//					P.w_u16			(ID());
-							HS.dir				= (elem->target_dir);					//					P.w_dir			(element->target_dir);
-							HS.power			= (hit_value);							//					P.w_float		(m_flame_hit_value);
-							HS.boneID			= (BI_NONE);							//					P.w_s16			(BI_NONE);
-							HS.p_in_bone_space	= (Fvector().set(0.f,0.f,0.f));			//					P.w_vec3		(Fvector().set(0.f,0.f,0.f));
-							HS.impulse			= (0.f);								//					P.w_float		(0.f);
-							HS.hit_type			= (ALife::eHitTypeBurn);				//					P.w_u16			(u16(ALife::eHitTypeBurn));
-
-							HS.Write_Packet			(P);
-							poltergeist->u_EventSend	(P);
-
-							elem->time_last_hit	= time();
-						}
-					}
-				}
-			}
-			break;
-		case eStop:
-			xr_delete(*it);
-			break;
-		}
+	if (!poltergeist->UsesWorkerSteering())
+	{
+		AdvanceFlames();
 	}
+	TryStartFlame();
+}
 
-	// remove all flames in state stop
-	
-	// удалить все элементы, выполнение которых закончено
-	m_flames.erase	(
-		std::remove_if(
-			m_flames.begin(),
-			m_flames.end(),
-			remove_predicate()
-		),
-		m_flames.end()
-	);
-	
-	CEntityAlive const* enemy	=	Actor();
-	bool const detected	=	enemy && poltergeist->DetectionLevel(*enemy) >= poltergeist->get_detection_success_level();
-	// check if we can create another flame
-	if ( poltergeist->g_Alive() && 
-		 enemy && 
-		 m_flames.size() < m_count &&
-		 !poltergeist->get_actor_ignore() && 
-		 detected ) {
-		// check aura radius and accessibility
-		float dist = enemy->Position().distance_to(poltergeist->Position());
-		if ((dist < m_pmt_aura_radius) && poltergeist->control().path_builder().accessible(enemy->Position())) {
-			// check timing
-			if (m_time_flame_started + m_delay < time()) {
-				create_flame(enemy);
-			}
-		}
-	}
+void CFlamePoltergeist::RunWorkerAttacks()
+{
+	AdvanceFlames();
+}
+
+void CFlamePoltergeist::OnObjectReleased(u16 Id)
+{
+	Flames.Forget(Id);
 }
 
 void CFlamePoltergeist::on_destroy()
 {
 	inherited::on_destroy();
 
-	FLAME_ELEMS_IT I = m_flames.begin();
-	FLAME_ELEMS_IT E = m_flames.end();
-
-	// Пройти по всем объектам и проверить на хит врага
-	for ( ;I != E; ++I) {
-		if ((*I)->sound.is_playing()) (*I)->sound.stop();
-		if ((*I)->particles_object) Particles::Details::Destroy((*I)->particles_object);
-
-		xr_delete((*I));
-	}
-	
-	m_flames.clear();
+	Flames.Clear([](FlameEffect& Flame)
+		{
+			if (Flame.Sound.is_playing())
+			{
+				Flame.Sound.stop();
+			}
+			if (Flame.Fire)
+			{
+				Particles::Details::Destroy(Flame.Fire);
+			}
+		});
 
 	if (m_scan_sound.is_playing()) m_scan_sound.stop();
 }
@@ -251,11 +203,9 @@ void CFlamePoltergeist::on_destroy()
 void CFlamePoltergeist::on_die()
 {
 	inherited::on_die();
+	// A dead poltergeist no longer advances its flames, so they burn out at once.
+	Flames.Clear([this](FlameEffect& Flame) { EndFlame(Flame); });
 	if (m_scan_sound.is_playing()) m_scan_sound.stop();
-}
-
-void CFlamePoltergeist::UpdateCL()
-{
 }
 
 #define FIND_POINT_ATTEMPT_COUNT	5
@@ -264,7 +214,8 @@ bool CFlamePoltergeist::get_valid_flame_position(const CObject *target_object, F
 {
 	CObject* cast_target = const_cast<CObject*>(target_object);
 	const CGameObject *Obj = cast_target != nullptr ? cast_target->cast_game_object() : nullptr;
-	if (!Obj) return (false);
+	// A target off the AI mesh, such as a survivor on a map worker, has no place for a flame.
+	if (!Obj || !ai().level_graph().valid_vertex_id(Obj->ai_location().level_vertex_id())) return (false);
 
 	Fvector dir;
 	float h,p;

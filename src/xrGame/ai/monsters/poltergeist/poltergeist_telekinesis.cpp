@@ -224,11 +224,6 @@ void CTelekineticPoltergeist::update_frame()
 	inherited::update_frame();
 }
 
-void CTelekineticPoltergeist::UpdateCL()
-{
-
-}
-
 void CTelekineticPoltergeist::tele_find_objects(xr_vector<CObject*>& objects, const Fvector& pos)
 {
 	objects.clear();

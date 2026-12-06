@@ -147,7 +147,8 @@ public:
 	void PublishWorkerPose(u64 Tick);
 	// False for an ability the map worker fences. The worker logs the first skip of each ability in a life.
 	[[nodiscard]] bool CanUseAbility(Multiplayer::MonsterAbility Ability);
-	// Signals attack and other animation events, and plays footsteps, once every pose of the tick is solved.
+	// Signals attack and other animation events, plays footsteps and runs ability attacks, once every pose of the tick
+	// is solved.
 	void FireWorkerAnimationEvents();
 
 private:
@@ -157,6 +158,10 @@ protected:
 	// Path, speed, turning and animation selection. Frames drive it on ordinary levels and fixed ticks on map workers.
 	virtual void UpdateControl();
 	void RunWorkerControl() override;
+	// Ability attacks that read where their targets stand on this tick.
+	virtual void RunWorkerAttacks()
+	{
+	}
 
 public:
 

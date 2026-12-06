@@ -341,6 +341,11 @@ void CPoltergeist::RunWorkerControl()
 	UpdateDetection();
 }
 
+void CPoltergeist::RunWorkerAttacks()
+{
+	ability()->RunWorkerAttacks();
+}
+
 bool CPoltergeist::AlwaysTheCrow()
 {
 	if (state_invisible)
@@ -364,7 +369,6 @@ void CPoltergeist::shedule_Update(u32 dt)
 	inherited::shedule_Update(dt);
 
 	Energy::schedule_update();
-	m_poltergeist->update_schedule();
 
 	UpdateHeight();
 	ability()->update_schedule();
@@ -503,6 +507,7 @@ void CPoltergeist::net_Relcase(CObject* O)
 	inherited::net_Relcase(O);
 	remove_links(O);
 	Detection.Forget(O->ID());
+	ability()->OnObjectReleased(O->ID());
 }
 
 float CPoltergeist::get_detection_near_range_factor()

@@ -456,6 +456,8 @@ void CBaseMonster::FireWorkerAnimationEvents()
 		control().animation().CheckEvents();
 	}
 	ProcessWorkerFootsteps();
+	// Their hits join the same combat batch as melee hits.
+	RunWorkerAttacks();
 }
 
 void CBaseMonster::OnChangeVisual()

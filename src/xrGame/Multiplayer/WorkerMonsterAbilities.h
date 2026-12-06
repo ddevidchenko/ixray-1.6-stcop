@@ -15,6 +15,7 @@ enum class MonsterAbility : u8
 	PoltergeistTelekinesis,
 	// Lifted weapons that fire at the enemy. Burer weapons fire on the worker firearm lane.
 	LiftedWeapons,
+	// Poltergeist flames, which burn on worker ticks.
 	Flame,
 	PsyControl,
 	Vampire,
@@ -55,7 +56,8 @@ enum class MonsterAbility : u8
 
 [[nodiscard]] constexpr bool RunsOnWorkers(MonsterAbility Ability) noexcept
 {
-	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons;
+	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
+		   Ability == MonsterAbility::Flame;
 }
 
 struct MonsterAbilityDecision

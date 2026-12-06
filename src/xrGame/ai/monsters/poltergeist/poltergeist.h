@@ -6,6 +6,7 @@
 #include "Grenade.h"
 #include "../../../CActorAuraPostEffectsBalancer.h"
 #include "../../../Multiplayer/PoltergeistDetection.h"
+#include "../../../Multiplayer/PoltergeistFlames.h"
 
 class CPhysicsShellHolder;
 class CStateManagerPoltergeist;
@@ -66,6 +67,7 @@ public:
 
 	void UpdateCL() override;
 	void RunWorkerControl() override;
+	void RunWorkerAttacks() override;
 	void shedule_Update(u32 dt) override;
 	bool AlwaysTheCrow() override;
 
@@ -195,7 +197,13 @@ public:
 	virtual void on_die();
 	virtual void on_hit(SHit* pHDS);
 
-	virtual void UpdateCL()
+	// Runs once per map worker tick after every pose is solved, so attacks read where their targets stand.
+	virtual void RunWorkerAttacks()
+	{
+	}
+
+	// The object left the level.
+	virtual void OnObjectReleased(u16 Id)
 	{
 	}
 
@@ -210,17 +218,9 @@ class CFlamePoltergeist final : public IPolter
 	const char* m_particles_prepare;
 	const char* m_particles_fire;
 	const char* m_particles_stop;
-	u32 m_time_fire_delay;
-	u32 m_time_fire_play;
 
 	float m_length;
 	float m_hit_value;
-	u32 m_hit_delay;
-
-	u32 m_count;
-	u32 m_delay; // between 2 flames
-
-	u32 m_time_flame_started;
 
 	float m_min_flame_dist;
 	float m_max_flame_dist;
@@ -228,7 +228,6 @@ class CFlamePoltergeist final : public IPolter
 	float m_max_flame_height;
 
 	float m_pmt_aura_radius;
-
 
 	// Scanner
 	float m_scan_radius;
@@ -241,34 +240,17 @@ class CFlamePoltergeist final : public IPolter
 	float m_scan_effector_time_release;
 	ref_sound m_scan_sound;
 
-	bool m_state_scanning;
-	u32 m_scan_next_time;
-
-	enum EFlameState
+	// Where a flame burns and what it shows.
+	struct FlameEffect
 	{
-		ePrepare,
-		eFire,
-		eStop
+		Fvector Position;
+		Fvector Direction;
+		ref_sound Sound;
+		CParticlesObject* Fire = nullptr;
 	};
 
-public:
-	struct SFlameElement
-	{
-		const CObject* target_object;
-		Fvector position;
-		Fvector target_dir;
-		u32 time_started;
-		ref_sound sound;
-		CParticlesObject* particles_object;
-		EFlameState state;
-		u32 time_last_hit;
-	};
-
-private:
-	using FLAME_ELEMS_VEC = xr_vector<SFlameElement*>;
-	using FLAME_ELEMS_IT = FLAME_ELEMS_VEC::iterator;
-
-	FLAME_ELEMS_VEC m_flames;
+	Multiplayer::PoltergeistFlameParams FlameParams;
+	Multiplayer::PoltergeistFlames<FlameEffect> Flames;
 
 public:
 	CFlamePoltergeist(CPoltergeist* polter);
@@ -278,12 +260,18 @@ public:
 	void update_schedule() override;
 	void on_destroy() override;
 	void on_die() override;
-	void UpdateCL() override;
+	void RunWorkerAttacks() override;
+	void OnObjectReleased(u16 Id) override;
 
 private:
-	void select_state(SFlameElement* elem, EFlameState state);
+	// The local actor on ordinary levels and the enemy on map workers, which have no local actor.
+	[[nodiscard]] const CEntityAlive* FlameTarget() const;
+	void TryStartFlame();
+	// Ordinary levels advance the flames on scheduled turns and map workers on ticks.
+	void AdvanceFlames();
+	[[nodiscard]] bool HitTarget(const FlameEffect& Flame, u16 Target);
+	void EndFlame(FlameEffect& Flame);
 	bool get_valid_flame_position(const CObject* target_object, Fvector& res_pos);
-	void create_flame(const CObject* target_object);
 };
 
 class CTelekineticPoltergeist final : public IPolter
@@ -364,7 +352,6 @@ public:
 	void load(const char* section) override;
 	void update_schedule() override;
 	void update_frame() override;
-	void UpdateCL() override;
 
 	CTelekineticPoltergeist* cast_to_polter_tele() override { return this; }
 

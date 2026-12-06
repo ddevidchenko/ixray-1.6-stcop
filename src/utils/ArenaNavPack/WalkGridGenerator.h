@@ -39,6 +39,9 @@ struct GenerateSettings
 	StepLimits Steps{};
 	// Optional nested body profile. Both stances share the slope and step limits.
 	std::optional<BodyDimensions> Crouching{};
+	// World units. Supporting faces may deviate this far from a node plane inside its footprint,
+	// and rough neighbors may change planes halfway between centers. Zero requires planar support.
+	f32 Roughness = 0.f;
 };
 
 enum class GenerateError

@@ -648,6 +648,7 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 	std::optional<WalkGrid::StandingProfile> Standing;
 	std::optional<WalkGrid::BodyDimensions> Crouch;
 	std::optional<WalkGrid::StepLimits> Steps;
+	std::optional<f32> Roughness;
 	std::vector<WalkGrid::Point> Seeds, Required;
 	std::vector<WalkGrid::WorldBox> Excluded;
 	while (!Options.empty())
@@ -690,6 +691,12 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 			Options = Options.subspan(2);
 			continue;
 		}
+		if (Flag == "--roughness" && !Roughness && !Options.empty())
+		{
+			Roughness = ReadNumber<f32>(Options[0]);
+			Options = Options.subspan(1);
+			continue;
+		}
 		if ((Flag == "--seed" || Flag == "--require") && Options.size() >= 3)
 		{
 			(Flag == "--seed" ? Seeds : Required).push_back(ReadPoint(Options));
@@ -709,7 +716,7 @@ void GenerateWalkGrid(const fs::path& Directory, const fs::path& MaterialsPath, 
 	}
 	const auto CollisionPath = Directory / "level.cform";
 	const auto Triangles = ReadCollision(Directory, ReadFile(CollisionPath));
-	const auto Nodes = WalkGrid::Generate(Triangles, *Materials, {*Bounds, *Standing, CellSize, HeightTolerance, Steps.value_or(WalkGrid::StepLimits{}), Crouch}, Seeds, Required, Excluded);
+	const auto Nodes = WalkGrid::Generate(Triangles, *Materials, {*Bounds, *Standing, CellSize, HeightTolerance, Steps.value_or(WalkGrid::StepLimits{}), Crouch, Roughness.value_or(0.f)}, Seeds, Required, Excluded);
 	if (!Nodes)
 	{
 		const auto& Issue = Nodes.error();
@@ -988,7 +995,7 @@ int main(int ArgumentCount, char** Arguments)
 	{
 		std::cerr << "Usage: ArenaNavPack <staged-map-directory> <gamemtl.xr> <map> <version> [ladder-source | --extract-ladders]\n"
 					 "       ArenaNavPack --check-walk-grid <level.ai> <height-tolerance> --seed x y z --require x y z [--exclude node]\n"
-					 "       ArenaNavPack --generate-walk-grid <map-directory> <gamemtl.xr> <baked-nodes> <cell-size> <height-tolerance> --bounds minX minY minZ maxX maxY maxZ --standing half-width height max-slope-degrees [--steps max-up max-down] [--crouch half-width height] --seed x y z [--require x y z] [--exclude-box minX minY minZ maxX maxY maxZ]\n"
+					 "       ArenaNavPack --generate-walk-grid <map-directory> <gamemtl.xr> <baked-nodes> <cell-size> <height-tolerance> --bounds minX minY minZ maxX maxY maxZ --standing half-width height max-slope-degrees [--steps max-up max-down] [--crouch half-width height] [--roughness height] --seed x y z [--require x y z] [--exclude-box minX minY minZ maxX maxY maxZ]\n"
 					 "       ArenaNavPack --check-annotations <staged-map-directory> <map> <version> <annotation-file>\n"
 					 "       ArenaNavPack --write-walk-grid <baked-nodes> <candidate-level.ai> <version> <cell-size> <guid-low-hex> <guid-high-hex> [--bake-cover <staged-map-directory> <gamemtl.xr>]\n"
 					 "       ArenaNavPack --bake-package <staged-map-directory> <gamemtl.xr> <map> <version> <baked-nodes> <native-version> <cell-size> <guid-low-hex> <guid-high-hex> [<original-level.ai> <annotation-file>]\n";

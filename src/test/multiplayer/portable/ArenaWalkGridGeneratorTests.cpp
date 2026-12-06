@@ -1,6 +1,7 @@
 #include "../../../utils/ArenaNavPack/WalkGridGenerator.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 
@@ -764,6 +765,88 @@ bool CheckCrouchSweeps()
 	return Passed;
 }
 
+// Corrugated ground on a half-meter lattice, with vertex heights alternating by the given amplitude.
+std::vector<Triangle> Bumps(f32 Height)
+{
+	std::vector<Triangle> Scene;
+	const auto At = [&](s32 I, s32 J)
+	{
+		return Point{f32(I) * .5f, (I + J) % 2 ? Height : -Height, f32(J) * .5f};
+	};
+	for (s32 X = -2; X < 8; ++X)
+	{
+		for (s32 Z = -2; Z < 2; ++Z)
+		{
+			Quad(Scene, At(X, Z), At(X, Z + 1), At(X + 1, Z + 1), At(X + 1, Z));
+		}
+	}
+	return Scene;
+}
+
+bool CheckRoughGround()
+{
+	auto Corridor = Settings;
+	Corridor.Arena.Maximum.Z = 1;
+	auto Rough = Corridor;
+	Rough.Roughness = .1f;
+	const auto Chained = [](const std::expected<std::vector<BakedNode>, GenerateIssue>& Nodes)
+	{
+		return Nodes && Nodes->size() == 4 && (*Nodes)[0].Links[2] == 1 && (*Nodes)[1].Links[2] == 2 && (*Nodes)[2].Links[2] == 3 &&
+			   (*Nodes)[3].Links[0] == 2;
+	};
+
+	const auto Uneven = Bumps(.04f);
+	const auto Planar = Generate(Uneven, Materials, Corridor, Origin, OtherEnd);
+	bool Passed = Expect(!Planar, "Corrugated ground has no planar support at the default roughness.");
+	const auto Fitted = Generate(Uneven, Materials, Rough, Origin, OtherEnd);
+	Passed &= Expect(Chained(Fitted) && std::ranges::all_of(*Fitted, [](const BakedNode& Node)
+															 { return std::abs(Node.Position.Y) <= .04f; }),
+					 "Ground within the roughness fits a plane per node and links every column.");
+	const auto Craggy = Generate(Bumps(.2f), Materials, Rough, Origin);
+	Passed &= Expect(!Craggy && Craggy.error().Code == GenerateError::InvalidSeed, "Ground beyond the roughness still has no standing layer.");
+
+	std::vector<Triangle> Ridge;
+	Floor(Ridge, -1, 4, 0, 0);
+	Floor(Ridge, 1.48f, 1.5f, 0, .05f);
+	Floor(Ridge, 1.5f, 1.52f, .05f, 0);
+	const auto Blocked = Generate(Ridge, Materials, Corridor, Origin, OtherEnd);
+	Passed &= Expect(!Blocked && Blocked.error().Code == GenerateError::UnreachableRequired, "A planar grid treats a low ridge as an obstruction.");
+	const auto Crossed = Generate(Ridge, Materials, Rough, Origin, OtherEnd);
+	Passed &= Expect(Chained(Crossed) && std::ranges::all_of(*Crossed, [](const BakedNode& Node)
+															  { return Node.Position.Y == 0.f && Node.Plane == 126; }),
+					 "Steep facets within the roughness support the sweep, and planar support keeps exact flat planes.");
+
+	std::vector<Triangle> Slab;
+	Floor(Slab, -1, 4, 0, 0);
+	Floor(Slab, 1.5f, 4, .08f, .08f);
+	const auto Separate = Generate(Slab, Materials, Corridor, Origin, OtherEnd);
+	Passed &= Expect(!Separate && Separate.error().Code == GenerateError::UnreachableRequired, "A planar grid does not blend a low slab into the ground.");
+	const auto Blended = Generate(Slab, Materials, Rough, Origin, OtherEnd);
+	Passed &= Expect(Chained(Blended) && (*Blended)[1].Position.Y == 0.f && (*Blended)[2].Position.Y == .08f && (*Blended)[3].Position.Y == .08f,
+					 "Rough neighbors change planes at the bisector and rest on the highest support.");
+	Slab.clear();
+	Floor(Slab, -1, 1.5f, 0, 0);
+	Floor(Slab, 1.5f, 4, .2f, .2f);
+	Quad(Slab, {1.5f, 0, -1}, {1.5f, .2f, -1}, {1.5f, .2f, 1}, {1.5f, 0, 1});
+	const auto Ledge = Generate(Slab, Materials, Rough, Origin, OtherEnd);
+	Passed &= Expect(!Ledge && Ledge.error().Code == GenerateError::UnreachableRequired, "A rise beyond the roughness does not blend without a step.");
+
+	std::vector<Triangle> Stair;
+	Floor(Stair, -1, 1.5f, 0, .05f);
+	Floor(Stair, 1.5f, 4, .3f, .3f);
+	Quad(Stair, {1.5f, .05f, -1}, {1.5f, .3f, -1}, {1.5f, .3f, 1}, {1.5f, .05f, 1});
+	auto Climb = Corridor;
+	Climb.Steps = {.3f, .3f};
+	constexpr Point Tread[]{{3, .3f, 0}};
+	const auto FlatOnly = Generate(Stair, Materials, Climb, Origin, Tread);
+	Passed &= Expect(!FlatOnly && FlatOnly.error().Code == GenerateError::UnreachableRequired, "Planar steps start only from flat floors.");
+	Climb.Roughness = .02f;
+	const auto Stepped = Generate(Stair, Materials, Climb, Origin, Tread);
+	Passed &= Expect(Chained(Stepped) && (*Stepped)[1].Plane != 126 && (*Stepped)[2].Position.Y == .3f,
+					 "Rough ground steps from a sloped plane using the rise between the centers.");
+	return Passed;
+}
+
 bool CheckLayersAndErrors()
 {
 	std::vector<Triangle> Scene;
@@ -795,6 +878,13 @@ bool CheckLayersAndErrors()
 		const auto BadStep = Generate(Scene, Materials, Bad, Origin);
 		Passed &= Expect(!BadStep && BadStep.error().Code == GenerateError::InvalidSettings, "Step limits must be finite and nonnegative.");
 	}
+	for (const f32 Invalid : {-.1f, std::numeric_limits<f32>::quiet_NaN(), std::numeric_limits<f32>::infinity()})
+	{
+		Bad = Settings;
+		Bad.Roughness = Invalid;
+		const auto BadRoughness = Generate(Scene, Materials, Bad, Origin);
+		Passed &= Expect(!BadRoughness && BadRoughness.error().Code == GenerateError::InvalidSettings, "Roughness must be finite and nonnegative.");
+	}
 	for (const u16 Material : {u16(11), u16(14)})
 	{
 		Scene.back().MaterialId = Material;
@@ -818,6 +908,7 @@ bool Run()
 	Passed &= CheckRampBendClearance();
 	Passed &= CheckCrouchRoutes();
 	Passed &= CheckCrouchSweeps();
+	Passed &= CheckRoughGround();
 	Passed &= CheckLayersAndErrors();
 	if (Passed)
 	{

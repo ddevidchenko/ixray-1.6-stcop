@@ -8,6 +8,7 @@
 
 class CCharacterPhysicsSupport;
 class CBurerFastGravi;
+class CActor;
 
 class CBurer final : public CBaseMonster, public CTelekinesis, public ITelekineticEnemy
 {
@@ -161,7 +162,7 @@ public:
 
 	bool m_force_gravi_attack;
 
-	void StaminaHit();
+	void StaminaHit(CActor& Target);
 
 	DECLARE_SCRIPT_REGISTER_FUNCTION
 

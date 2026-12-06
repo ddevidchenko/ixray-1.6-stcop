@@ -287,6 +287,11 @@ namespace GraviWaveTravelTests
 bool Run();
 }
 
+namespace AntiAimTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -723,6 +728,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--gravi-wave-travel") == 0)
 	{
 		return GraviWaveTravelTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--anti-aim") == 0)
+	{
+		return AntiAimTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

@@ -375,37 +375,33 @@ void CBurer::CheckSpecParams(u32 spec_params)
 {
 }
 
-void CBurer::StaminaHit()
+void CBurer::StaminaHit(CActor& Target)
 {
-	if (GodMode())
-	{
-		return;
-	}
-
-	CObject* current_entity = Level().CurrentControlEntity();
-	CActor* pActor = current_entity != nullptr ? current_entity->cast_actor() : nullptr;
-
-	if (pActor == nullptr)
-	{
-		return;
-	}
-
+	CActor* const pActor = &Target;
 	PIItem active_item = pActor->inventory().ActiveItem();
 	CWeapon* const active_weapon = active_item != nullptr ? active_item->cast_weapon() : nullptr;
 
-	if (active_weapon == nullptr)
+	Multiplayer::WeaponSnatchTarget Snatched;
+	Snatched.HoldsWeapon = active_weapon != nullptr;
+	if (active_weapon)
+	{
+		Snatched.PersistentSlot = pActor->inventory().SlotIsPersistent(active_weapon->BaseSlot());
+		Snatched.WeaponWeight = active_weapon->Weight();
+	}
+	Snatched.Stamina = pActor->conditions().GetPower();
+	Snatched.LocalActor = pActor == Actor();
+	Snatched.Worker = Level().IsStandaloneMapWorker();
+	Snatched.GodMode = GodMode();
+	const auto Snatch = Multiplayer::ResolveWeaponSnatch({weight_to_stamina_hit, weapon_drop_stamina_k}, Snatched);
+	if (Snatch == Multiplayer::WeaponSnatch{})
 	{
 		return;
 	}
 
-	float const weight = active_weapon->Weight();
-	float const stamina_hit = weight * weight_to_stamina_hit;
+	pActor->conditions().PowerHit(Snatch.StaminaLoss, false);
 
-	bool const do_weapon_drop = pActor->conditions().GetPower() < stamina_hit * weapon_drop_stamina_k && !pActor->inventory().SlotIsPersistent(active_weapon->BaseSlot());
-
-	pActor->conditions().PowerHit(stamina_hit, false);
-
-	if (!do_weapon_drop)
+	// Only the local player on an ordinary level drops the weapon and plays the kick.
+	if (!Snatch.Drop)
 	{
 		return;
 	}

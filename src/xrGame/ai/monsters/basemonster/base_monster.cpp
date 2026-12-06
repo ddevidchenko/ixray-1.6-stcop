@@ -928,6 +928,11 @@ void CBaseMonster::net_Relcase(CObject *O)
 	if (OnServer())
 		CorpseMemory.remove_links(O);
 
+	if (m_anti_aim)
+	{
+		m_anti_aim->Forget(O->ID());
+	}
+
 	m_pPhysics_support->in_NetRelcase(O);
 }
 	

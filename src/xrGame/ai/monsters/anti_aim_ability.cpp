@@ -22,10 +22,7 @@ namespace detail
 anti_aim_ability::anti_aim_ability (CBaseMonster* const object) : m_object(object)
 {
 	m_effector_id					=	0;
-	m_max_angle						=	0.5f;
 	m_last_activated_tick			=	0;
-	m_last_detection_tick			=	0;
-	m_last_angle					=	M_PI;
 	m_callback.clear					();
 }
 
@@ -40,9 +37,9 @@ void   anti_aim_ability::load_from_ini (CInifile const* ini, const char* const s
 
 	m_timeout						=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_timeout_string, 5.f);
 	m_freeze_time					=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_freeze_time_string, 1.f);
-	m_max_angle						=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_max_angle_string, 0.5f);
-	m_detection_gain_speed			=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_detection_gain_speed_string, 1.f);
-	m_detection_loose_speed			=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_detection_loose_speed_string, 0.1f);
+	DetectionParams.MaxAngle		=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_max_angle_string, 0.5f);
+	DetectionParams.GainSpeed		=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_detection_gain_speed_string, 1.f);
+	DetectionParams.LooseSpeed		=	READ_IF_EXISTS(ini, r_float, section, s_anti_aim_detection_loose_speed_string, 0.1f);
 	const char* effectors					=	READ_IF_EXISTS(ini, r_string, section, s_anti_aim_effectors_string, nullptr);
 
 	if ( effectors )
@@ -61,16 +58,30 @@ void   anti_aim_ability::load_from_ini (CInifile const* ini, const char* const s
 void   anti_aim_ability::on_monster_death ()
 {
 	do_deactivate						();
+	// A new life starts unseen.
+	Detection.Reset						();
 }
 
-bool   anti_aim_ability::can_detect ()
+CActor* anti_aim_ability::Target () const
 {
-	CEntityAlive const* enemy		=	m_object->EnemyMan.get_enemy();
-	Fvector	const	self2enemy		=	enemy->Position() - m_object->Position();
+	CEntityAlive const* const enemy	=	m_object->EnemyMan.get_enemy();
+	CActor* const actor				=	enemy ? const_cast<CEntityAlive*>(enemy)->cast_actor() : nullptr;
+	if ( !actor || !actor->g_Alive() )
+	{
+		return							nullptr;
+	}
+
+	// A map worker attacks the survivors it simulates. Other levels only see the local player's aim.
+	return actor->IsWorkerOwned() || actor == Actor() ? actor : nullptr;
+}
+
+bool   anti_aim_ability::can_detect (const CActor& Target) const
+{
+	Fvector	const	self2enemy		=	Target.Position() - m_object->Position();
 	Fvector	const	self_dir		=	m_object->Direction();
 	float			angle			=	angle_between_vectors(self2enemy, self_dir);
 
-	if (m_object->Position().distance_to(enemy->Position()) > 20) {
+	if (m_object->Position().distance_to(Target.Position()) > 20) {
 		return false;
 	}
 
@@ -119,7 +130,8 @@ bool   anti_aim_ability::check_start_condition ()
 		return							false;
 	}
 
-	if ( !check_update_condition() )
+	CActor const* const target		=	Target();
+	if ( !check_update_condition(target) )
 	{
 		return							false;
 	}
@@ -129,12 +141,12 @@ bool   anti_aim_ability::check_start_condition ()
 		return							false;
 	}
 
-	if ( m_detection_level < 1.f && !m_object->get_force_anti_aim() )
+	if ( Detection.LevelOf(target->ID()) < 1.f && !m_object->get_force_anti_aim() )
 	{
 		return							false;
 	}
 
-	if ( !can_detect () )
+	if ( !can_detect (*target) )
 	{
 		return							false;
 	}
@@ -169,6 +181,10 @@ void   anti_aim_ability::activate ()
 	ctrl_data->global.actual		=	false;
 
 	m_animation_end_tick			=	time() + (TTime)(anim_length*1000);
+	AttackEndTick					=	m_animation_end_tick;
+	Struck							=	false;
+	CActor const* const target		=	Target();
+	AttackTarget					=	target ? std::optional<u16>(target->ID()) : std::nullopt;
 
 	m_object->set_force_anti_aim		(false);
 }
@@ -193,14 +209,29 @@ void   anti_aim_ability::start_camera_effector ()
 	const char* fn = pSettings->r_string		(effector_name,"cam_eff_name");
 	cam_eff->Start						(fn);
 
-	m_camera_effector_end_tick		=	time() + (TTime)(cam_eff->GetAnimatorLength()*1000);
-	m_camera_effector_end_tick		= std::max(m_camera_effector_end_tick, m_animation_end_tick);
+	AttackEndTick					= std::max(AttackEndTick, time() + (TTime)(cam_eff->GetAnimatorLength()*1000));
 
 	Actor()->Cameras().AddCamEffector	(cam_eff);
-	
+}
+
+void   anti_aim_ability::Strike (CActor& Target)
+{
+	Struck							=	true;
+	// The enemy changed during the attack, so the new one was never detected.
+	if ( AttackTarget != Target.ID() )
+	{
+		return;
+	}
+
+	// Only the local player's camera shakes; a worker survivor's client does not see it yet.
+	if ( &Target == Actor() )
+	{
+		start_camera_effector			();
+	}
+
 	if ( m_callback )
 	{
-		m_callback						();
+		m_callback						(Target);
 	}
 }
 
@@ -230,33 +261,34 @@ void   anti_aim_ability::deactivate ()
 
 	m_man->unsubscribe					(this, ControlCom::eventAnimationEnd);
 
-	if ( Actor() )
+	if ( Actor() && m_effector_id )
 	{
 		Actor()->Cameras().RemoveCamEffector	((ECamEffectorType)m_effector_id);
 	}
 
 	m_effector_id					=	0;
-	m_last_detection_tick			=	time();
-	m_last_angle					=	M_PI;
-	m_detection_level				=	0.f;
+	Struck							=	false;
+	AttackTarget.reset					();
+	Detection.Restart					(time());
 }
 
-float   anti_aim_ability::calculate_angle () const
+float   anti_aim_ability::calculate_angle (const CActor& Target) const
 {
 	float const opposite_angle_return_value	=	M_PI;
 
-	if ( !m_object->EnemyMan.see_enemy_now(Actor()) )
+	if ( !m_object->EnemyMan.see_enemy_now(&Target) )
 	{
 		return							opposite_angle_return_value;
 	}
 
-	Fvector const self_dir			=	Actor()->Cameras().Direction();
+	// A worker survivor aims with its torso, as its shots do.
+	Fvector const self_dir			=	Target.IsWorkerOwned() ? Target.WorkerAimDirection() : const_cast<CActor&>(Target).Cameras().Direction();
 
 	Fvector monster_center;
 	m_object->Center					(monster_center);
 	Fvector monster_head			=	get_head_position(m_object);
 
-	Fvector const actor_head		=	get_head_position(Actor());
+	Fvector const actor_head		=	get_head_position(const_cast<CActor*>(&Target));
 	Fvector const to_monster_center	=	monster_center - actor_head;
 	Fvector const to_monster_head	=	monster_head   - actor_head;
 	float	const max_deviation		=	angle_between_vectors(to_monster_center, to_monster_head);
@@ -269,18 +301,12 @@ float   anti_aim_ability::calculate_angle () const
 #include "../../debug_text_tree.h"
 
 
-bool   anti_aim_ability::check_update_condition () const
+bool   anti_aim_ability::check_update_condition (const CActor* Target) const
 {
-	if ( !m_object->g_Alive() || !Actor() || !Actor()->g_Alive() )
-		return							false;
-	
-	CEntityAlive* get_enemy = const_cast<CEntityAlive*>((m_object->EnemyMan.get_enemy()));
-	const CActor* actor = get_enemy != nullptr ? get_enemy->cast_actor() : nullptr;
-
-	if ( !actor )
+	if ( !m_object->g_Alive() || !Target )
 		return							false;
 
-	PIItem active_item = Actor()->inventory().ActiveItem();
+	PIItem active_item = Target->inventory().ActiveItem();
 
 	if (active_item != nullptr && active_item->cast_weapon() == nullptr)
 		return							false;
@@ -293,10 +319,11 @@ void   anti_aim_ability::update_schedule ()
 #ifdef DEBUG_STATE
  	DBG().get_text_tree().clear			();
  	debug::text_tree& text_tree		=	DBG().get_text_tree().find_or_add("ActorView");
- 	text_tree.add_line					("detection_level", m_detection_level);
+ 	text_tree.add_line					("detection_level", Detection.Level());
 #endif // #ifdef DEBUG_STATE
 
-	if ( !check_update_condition() )
+	CActor* const target			=	Target();
+	if ( !check_update_condition(target) )
 	{
 		do_deactivate					();
 		return;
@@ -317,11 +344,11 @@ void   anti_aim_ability::update_schedule ()
 		{
 			return;
 		}
-		if ( m_effector_id == 0 )
+		if ( !Struck )
 		{
-			start_camera_effector		();
-		}		
-		if ( time() < m_camera_effector_end_tick )
+			Strike						(*target);
+		}
+		if ( time() < AttackEndTick )
 		{
 			return;
 		}
@@ -340,20 +367,5 @@ void   anti_aim_ability::update_schedule ()
 	text_tree.add_line					("state", "deactivated");
 #endif // #ifdef DEBUG_STATE
 
-	if ( m_last_detection_tick == 0 )
-	{
-		m_last_detection_tick		=	time();
-	}
-
-	float const detect_delta		=	(time()-m_last_detection_tick) / 1000.f;
-	m_last_detection_tick			=	time();
-
-	float const angle				=	calculate_angle();
-	float const average_angle		= std::min(m_max_angle, (angle + m_last_angle) / 2);
-	float const relative_angle		=	(m_max_angle-average_angle) / m_max_angle; 
-	float const detect_speed		=	can_detect() ? _sqr(relative_angle) * m_detection_gain_speed : 0;
-
-	m_detection_level				+=	(detect_speed-m_detection_loose_speed)*detect_delta;
-	clamp								(m_detection_level, 0.f, 1.f);
-	m_last_angle					=	angle;
+	Detection.Advance					(time(), target->ID(), calculate_angle(*target), can_detect(*target), DetectionParams);
 }

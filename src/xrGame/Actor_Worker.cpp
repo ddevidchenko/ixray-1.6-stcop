@@ -60,8 +60,15 @@ bool CActor::SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvect
 	{
 		return false;
 	}
-	Direction.setHP(r_torso.yaw, r_torso.pitch);
+	Direction = WorkerAimDirection();
 	return Weapon.SampleWorkerMuzzle(XFORM(), Origin);
+}
+
+Fvector CActor::WorkerAimDirection() const noexcept
+{
+	Fvector Direction;
+	Direction.setHP(r_torso.yaw, r_torso.pitch);
+	return Direction;
 }
 
 bool CActor::PrepareWorkerMovement(const std::optional<Multiplayer::UserCommand>& Input, f32 TickSeconds) noexcept

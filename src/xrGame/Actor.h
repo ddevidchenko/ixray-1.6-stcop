@@ -164,6 +164,8 @@ public:
 	void SyncWorkerPhysicsPose() noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::ActorSnapshot SampleWorkerActor(u32 Tick, std::optional<u32> LastAppliedInput) noexcept;
 	[[nodiscard]] bool SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept;
+	// Where a worker survivor aims: its torso, which its input turns.
+	[[nodiscard]] Fvector WorkerAimDirection() const noexcept;
 	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }
 	[[nodiscard]] bool IsWorkerOwned() const { return Role == RuntimeRole::WorkerAuthority; }
 	void SetCoopReplica(Multiplayer::EntityRef Body);

@@ -3,13 +3,15 @@
 
 #include "ai_monster_defs.h"
 #include "control_combase.h"
+#include "../../Multiplayer/AntiAim.h"
 
 class CBaseMonster;
+class CActor;
 
 class anti_aim_ability : public CControl_ComCustom<>
 {
 public:
-	typedef						xr_delegate< void () >	hit_callback;
+	typedef						xr_delegate< void (CActor&) >	hit_callback;
 
 private:
 	typedef CControl_ComCustom<> inherited;
@@ -21,20 +23,19 @@ private:
 	float						m_timeout;
 	xr_vector<shared_str>		m_effectors;
 	float						m_freeze_time;
-	float						m_max_angle;
-	float						m_detection_gain_speed;
-	float						m_detection_loose_speed;
+	Multiplayer::AntiAimDetectionParams DetectionParams;
 
 // state
 	TTime						m_last_activated_tick;
-	TTime						m_last_detection_tick;
 	TTime						m_animation_hit_tick;
 	TTime						m_animation_end_tick;
-	TTime						m_camera_effector_end_tick;
+	// The attack ends after its animation, and after the camera effector of a struck local player.
+	TTime						AttackEndTick = 0;
 	u32							m_effector_id;
-	float						m_last_angle;
-	float						m_detection_level;
-	//@bool						m_is_activated;
+	// The player the active attack was started at, and whether its hit tick has passed.
+	std::optional<u16>			AttackTarget;
+	bool						Struck = false;
+	Multiplayer::AntiAimDetection Detection;
 
 	hit_callback				m_callback;
 	
@@ -47,16 +48,20 @@ public:
 
 	void						set_callback			(hit_callback callback) { m_callback = callback; }
 	void						on_monster_death		();
+	// The object left the level, so a later object with its ID starts unseen.
+	void						Forget					(u16 Id) { Detection.Forget(Id); }
 	virtual bool				check_start_condition	(); 
-//@	bool						is_active				() const { return m_is_activated; }
 
 private:
-	bool						can_detect				();
+	// The player the monster attacks: its live enemy, which an ordinary level only takes when it is the local player.
+	CActor*						Target					() const;
+	bool						can_detect				(const CActor& Target) const;
 	void						do_deactivate			();
 	void						activate				();
 	void						deactivate				();
-	bool						check_update_condition	() const;
-	float						calculate_angle			() const;
+	bool						check_update_condition	(const CActor* Target) const;
+	float						calculate_angle			(const CActor& Target) const;
+	void						Strike					(CActor& Target);
 	void						start_camera_effector	();
 };
 

@@ -48,7 +48,7 @@ void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 	PublishWorkerMonsterPoses(Tick);
 	CaptureWorkerStalkerPoses(Tick);
 	FireWorkerMonsterEvents(Tick);
-	UpdateWorkerStalkerSounds(Tick);
+	UpdateWorkerCreatureSounds(Tick);
 }
 
 void xrServer::RunWorkerWeapons() noexcept

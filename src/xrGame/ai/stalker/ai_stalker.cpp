@@ -674,16 +674,12 @@ bool CAI_Stalker::net_Spawn(CSE_Abstract* DC)
 	const bool WorkerAuthority = Level().IsStandaloneMapWorker() && OnServer() &&
 		tpHuman->s_flags.test(M_SPAWN_OBJECT_LOCAL);
 	SetWorkerAnimationTrackPlayback(WorkerAuthority && tpHuman->g_Alive());
-	sound().SetWorkerPlayback(WorkerAuthority);
 	if (!CObjectHandler::net_Spawn(DC) || !inherited::net_Spawn(DC))
 	{
 		SetWorkerAnimationTrackPlayback(false);
-		sound().SetWorkerPlayback(false);
 		return false;
 	}
-	const bool WorkerOwnsStalker = UsesWorkerSteering();
-	SetWorkerAnimationTrackPlayback(WorkerOwnsStalker && g_Alive());
-	sound().SetWorkerPlayback(WorkerOwnsStalker);
+	SetWorkerAnimationTrackPlayback(UsesWorkerSteering() && g_Alive());
 	
 	set_money						(tpHuman->m_dwMoney, false);
 
@@ -839,7 +835,6 @@ void CAI_Stalker::net_Destroy()
 	ApplyArenaGroundStance(Multiplayer::ArenaStalkerPose::GroundStance::Unspecified);
 	ClearArenaClimbPose();
 	inherited::net_Destroy();
-	sound().SetWorkerPlayback(false);
 	CInventoryOwner::net_Destroy();
 	m_pPhysics_support->in_NetDestroy();
 
@@ -934,18 +929,11 @@ void CAI_Stalker::PlayMovementSound()
 
 void CAI_Stalker::UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick)
 {
-	const auto Role = Multiplayer::ResolveStalkerRole(OnServer(), Local());
-	if (!Level().IsStandaloneMapWorker() ||
-		!Multiplayer::CanServiceWorkerStalkerSound(Role, Ready(), getDestroy() || object_removed()))
-	{
-		return;
-	}
-
 	if (g_Alive() && processing_enabled())
 	{
 		PlayMovementSound();
 	}
-	sound().UpdateWorkerPlayback(Authority, Tick);
+	inherited::UpdateWorkerSound(Authority, Tick);
 }
 
 void CAI_Stalker::update_object_handler	()

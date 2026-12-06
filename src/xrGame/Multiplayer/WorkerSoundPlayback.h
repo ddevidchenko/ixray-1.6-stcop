@@ -52,5 +52,33 @@ struct SoundPlaybackTiming
 		return true;
 	}
 };
+
+// Plays the sounds of worker-owned stalkers and mutants once per fixed tick, in ID order. It runs in PoseHistory after
+// every pose and animation event of the tick, so cues queued by those events start on the same tick.
+class WorkerCreatureSoundPass
+{
+public:
+	template <class Roster, class Collect, class Update>
+	[[nodiscard]] bool Run(const AuthoritativeMap& Authority, u64 Tick, Roster& Lives, Collect CollectLives, Update UpdateLife)
+	{
+		if (Authority.ActiveTickPhase() != TickPhaseContext{TickPhase::PoseHistory, Tick} || Tick <= UpdatedTick)
+		{
+			return false;
+		}
+
+		UpdatedTick = Tick;
+		Lives.clear();
+		CollectLives(Lives);
+		std::ranges::sort(Lives, {}, [](const auto& Life) { return Life.Id; });
+		for (const auto& Life : Lives)
+		{
+			UpdateLife(Life);
+		}
+		return true;
+	}
+
+private:
+	u64 UpdatedTick = 0;
+};
 }
 

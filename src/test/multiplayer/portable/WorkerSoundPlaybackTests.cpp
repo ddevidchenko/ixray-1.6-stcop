@@ -1,4 +1,6 @@
 #include "../../../xrGame/Multiplayer/StalkerAuthority.h"
+#include "../../../xrGame/Multiplayer/WorkerCombatScores.h"
+#include "../../../xrGame/Multiplayer/WorkerMonsterTicks.h"
 #include "../../../xrGame/Multiplayer/WorkerSoundPlayback.h"
 #include "../../../xrSound/SoundEventQueue.h"
 #include "../../../xrSound/WorkerSoundTimeline.h"
@@ -219,12 +221,159 @@ bool CheckPausedDeathSound()
 
 bool CheckWorkerSoundSources()
 {
-	return Expect("ready authorities can service sounds for living stalkers and corpses until the life retires",
-		CanServiceWorkerStalkerSound(StalkerRole::Authority, true, false) &&
-		!CanServiceWorkerStalkerSound(StalkerRole::Authority, true, true) &&
-		!CanServiceWorkerStalkerSound(StalkerRole::Authority, false, false) &&
-		!CanServiceWorkerStalkerSound(StalkerRole::Replica, true, false) &&
-		!CanServiceWorkerStalkerSound(StalkerRole::Inactive, true, false));
+	return Expect("ready authorities service the sounds of living creatures and corpses until the life retires",
+		CanServiceWorkerCreatureSound(StalkerRole::Authority, true, false) &&
+		!CanServiceWorkerCreatureSound(StalkerRole::Authority, true, true) &&
+		!CanServiceWorkerCreatureSound(StalkerRole::Authority, false, false) &&
+		!CanServiceWorkerCreatureSound(StalkerRole::Replica, true, false) &&
+		!CanServiceWorkerCreatureSound(StalkerRole::Inactive, true, false));
+}
+
+struct SoundVisit
+{
+	u64 Tick;
+	u16 Id;
+
+	bool operator==(const SoundVisit&) const = default;
+};
+
+bool CheckCreatureSoundPass()
+{
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerCreatureSoundPass Pass;
+	std::vector<WorkerCombatant> Sources;
+	std::vector<SoundVisit> Visits;
+	bool Correct = true;
+	const auto Run = [&](u64 Tick, u64 Stamp) {
+		return Pass.Run(Authority, Tick, Sources, [Tick](auto& Lives) {
+			// Stalkers and mutants are collected out of order. The second tick adds one and the third retires one.
+			Lives.push_back({9, 3});
+			if (Tick < 3)
+			{
+				Lives.push_back({4, 2});
+			}
+			if (Tick >= 2)
+			{
+				Lives.push_back({6, 5});
+			}
+			Lives.push_back({2, 1});
+		}, [&, Stamp](WorkerCombatant Life) { Visits.push_back({Stamp, Life.Id}); });
+	};
+	const auto Outside = [&](u64 Tick) {
+		Correct &= !Run(Tick, Tick);
+		return true;
+	};
+
+	for (u64 Frame = 1; Frame <= 3; ++Frame)
+	{
+		Correct &= TickDriver.Advance(Start + std::chrono::milliseconds(Frame * 20), false, Outside, Outside, Outside,
+			[&](u64 Tick, u32) { return Outside(Tick); }, [&](u64 Tick) {
+				Correct &= !Run(Tick + 1, Tick);
+				Correct &= Run(Tick, Tick);
+				Correct &= !Run(Tick, Tick);
+				return true;
+			}, Outside, Outside, [](u64) {}).has_value();
+	}
+
+	const std::vector<SoundVisit> Expected{{1, 2}, {1, 4}, {1, 9}, {2, 2}, {2, 4}, {2, 6}, {2, 9}, {3, 2}, {3, 6}, {3, 9}};
+	return Expect("creature sounds play once per tick in PoseHistory, in ID order over the current roster",
+		Correct && Visits == Expected && TickDriver.CompletedTick() == 3);
+}
+
+struct VoiceEvent
+{
+	u64 Time;
+	u16 Id;
+	bool Start;
+
+	bool operator==(const VoiceEvent&) const = default;
+};
+
+// Runs two mutants through the given frames. A negative frame is paused at that wall time. Mutant 7 dies in the
+// weapons phase of the first tick. Mutant 5 queues an attack cue from an animation event of the second tick.
+std::vector<VoiceEvent> RunMutantVoices(const std::vector<std::chrono::milliseconds>& Frames, bool& Correct)
+{
+	struct Voice
+	{
+		WorkerSoundClock Clock;
+		std::optional<SoundPlaybackTiming> Cue;
+	};
+
+	Driver TickDriver(Start);
+	const auto& Authority = TickDriver.Authority();
+	WorkerMonsterTicks Ticks;
+	WorkerCreatureSoundPass Pass;
+	std::vector<WorkerCombatant> Steered;
+	std::vector<WorkerCombatant> Sources;
+	std::vector<VoiceEvent> Events;
+	Voice Voices[8];
+	bool Dead = false;
+	const auto Queue = [&](u16 Id, u64 Duration) {
+		const u64 Request = Voices[Id].Clock.Now(&Authority);
+		Voices[Id].Cue = SoundPlaybackTiming{Request, Request + Duration};
+	};
+
+	for (const auto Frame : Frames)
+	{
+		const bool Paused = Frame.count() < 0;
+		const auto Time = Paused ? -Frame : Frame;
+		Correct &= TickDriver.Advance(Start + Time, Paused, NoOp, NoOp, [&](u64) {
+			return Ticks.Prepare(Authority, Steered, [&](auto& Lives) {
+				Lives.push_back({7, 1});
+				Lives.push_back({5, 1});
+				std::erase_if(Lives, [&](WorkerCombatant Life) { return Dead && Life.Id == 7; });
+			}, [&](WorkerCombatant Life) { Correct &= !Dead || Life.Id != 7; });
+		}, [](u64, u32) { return true; }, [&](u64 Tick) {
+			return Ticks.Publish(Authority, Tick, Steered, [](WorkerCombatant) {}) &&
+				Ticks.FireEvents(Authority, Tick, Steered, [&](WorkerCombatant Life) {
+					if (Tick == 2 && Life.Id == 5)
+					{
+						Queue(5, 10);
+					}
+				}) &&
+				Pass.Run(Authority, Tick, Sources, [](auto& Lives) {
+					// The corpse keeps its voice after it leaves the steering roster.
+					Lives.push_back({7, 1});
+					Lives.push_back({5, 1});
+				}, [&](WorkerCombatant Life) {
+					auto& Source = Voices[Life.Id];
+					if (const auto Now = Source.Clock.AdvancePose(Authority, Tick))
+					{
+						if (Source.Cue && Source.Cue->WorkerExpired(*Now))
+						{
+							Events.push_back({*Now, Life.Id, false});
+							Source.Cue.reset();
+						}
+						if (Source.Cue && Source.Cue->StartOnWorker(*Now))
+						{
+							Events.push_back({*Now, Life.Id, true});
+						}
+					}
+				});
+		}, [&](u64 Tick) {
+			if (Tick == 1)
+			{
+				Dead = true;
+				Queue(7, 25);
+			}
+			return true;
+		}, NoOp, [](u64) {}).has_value();
+	}
+	Correct &= TickDriver.CompletedTick() == 4;
+	return Events;
+}
+
+bool CheckMutantVoices()
+{
+	bool Correct = true;
+	const auto Partitioned = RunMutantVoices({20ms, 40ms, 60ms, 80ms}, Correct);
+	const auto CatchUp = RunMutantVoices({80ms}, Correct);
+	const auto Paused = RunMutantVoices({20ms, 40ms, -3040ms, 3060ms, 3080ms, 3100ms}, Correct);
+	const std::vector<VoiceEvent> Expected{{40, 5, true}, {40, 7, true}, {60, 5, false}, {80, 7, false}};
+	return Expect("a mutant death cue plays out after the corpse leaves steering, and an animation-event cue starts in "
+		"the same tick, across partitioned, catch-up and paused frames",
+		Correct && Partitioned == Expected && CatchUp == Expected && Paused == Expected);
 }
 }
 
@@ -236,6 +385,8 @@ bool Run()
 	Passed &= CheckCatchUp();
 	Passed &= CheckPausedDeathSound();
 	Passed &= CheckWorkerSoundSources();
+	Passed &= CheckCreatureSoundPass();
+	Passed &= CheckMutantVoices();
 	return Voice && Registration && Passed;
 }
 }

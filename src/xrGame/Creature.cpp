@@ -375,7 +375,7 @@ void CCreature::UpdateCL	()
 #endif
 
 	const bool WorkerOwnsMovement = UsesWorkerSteering();
-	// Worker stalkers play sounds on ticks. Other creatures keep frame playback.
+	// Worker stalkers and mutants play sounds on ticks. Other creatures keep frame playback.
 	if (!m_sound_player || !m_sound_player->UsesWorkerPlayback())
 	{
 		update_sound_player();
@@ -475,12 +475,17 @@ void CCreature::UpdateCL	()
 #endif
 }
 
-bool CCreature::UsesWorkerSteering()
+bool CCreature::OwnsWorkerCreature(bool LocalLife)
 {
 	using enum Multiplayer::WorkerCreatureKind;
 	const auto Kind = cast_stalker() ? Stalker : cast_base_monster() ? Monster : Other;
 	return Multiplayer::OwnsWorkerCreature(Level().IsStandaloneMapWorker(), Kind,
-		Multiplayer::ResolveStalkerRole(OnServer(), Local()));
+		Multiplayer::ResolveStalkerRole(OnServer(), LocalLife));
+}
+
+bool CCreature::UsesWorkerSteering()
+{
+	return OwnsWorkerCreature(Local());
 }
 
 bool CCreature::CanRunWorkerTick()
@@ -552,6 +557,18 @@ void CCreature::FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Author
 		const Fvector Velocity = Follow ? movement().WorkerRouteVelocity(Physics) : Fvector().set(0.f, 0.f, 0.f);
 		movement().ApplyWorkerSteering(Physics, Velocity);
 	}
+}
+
+bool CCreature::CanServiceWorkerSound()
+{
+	return m_sound_player && m_sound_player->UsesWorkerPlayback() &&
+		Multiplayer::CanServiceWorkerCreatureSound(Multiplayer::ResolveStalkerRole(OnServer(), Local()), Ready(),
+			getDestroy() || object_removed());
+}
+
+void CCreature::UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick)
+{
+	sound().UpdateWorkerPlayback(Authority, Tick);
 }
 
 void CCreature::SyncWorkerSteeringPose()
@@ -721,8 +738,14 @@ bool CCreature::net_Spawn	(CSE_Abstract* DC)
 	memory().reload				(*cNameSect());
 	memory().reinit				();
 
+	// Sounds queued while spawning already follow the worker's fixed ticks.
+	sound().SetWorkerPlayback(OwnsWorkerCreature(DC->s_flags.test(M_SPAWN_OBJECT_LOCAL)));
 	if (!movement().net_Spawn(DC) || !inherited::net_Spawn(DC) || !CScriptEntity::net_Spawn(DC))
-		return					(false);
+	{
+		sound().SetWorkerPlayback(false);
+		return false;
+	}
+	sound().SetWorkerPlayback(UsesWorkerSteering());
 
 	SpatialComponent->type |= ESPATIAL_TYPE::VISIBLEFORAI;
 		// enable react to sound only if alive
@@ -833,6 +856,7 @@ void CCreature::net_Destroy()
 	inherited::net_Destroy		();
 	CScriptEntity::net_Destroy	();
 	sound().unload				();
+	sound().SetWorkerPlayback	(false);
 	movement().net_Destroy		();
 	
 #ifdef DEBUG

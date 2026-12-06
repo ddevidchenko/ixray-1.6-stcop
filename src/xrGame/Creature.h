@@ -220,6 +220,10 @@ public:
 	void FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates);
 	// Publishes the solved body position, and the body orientation for creatures that turn on frames elsewhere.
 	void SyncWorkerSteeringPose();
+	// True while the worker plays this creature's sounds on fixed ticks, including after death until the life retires.
+	[[nodiscard]] bool CanServiceWorkerSound();
+	// Plays this creature's worker sounds on a PoseHistory tick.
+	virtual void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);
 
 protected:
 	// The worker's per-tick control pass, run inside the route attempt. Stalkers decide in Decisions instead.
@@ -227,6 +231,8 @@ protected:
 
 private:
 	void ApplyBodyRotation(f32 Yaw, f32 Pitch);
+	// True when the map worker owns a stalker or mutant with this locality.
+	[[nodiscard]] bool OwnsWorkerCreature(bool LocalLife);
 	Multiplayer::WorkerCreatureSteering WorkerSteering;
 	bool WorkerRouteSteeringStaged = false;
 

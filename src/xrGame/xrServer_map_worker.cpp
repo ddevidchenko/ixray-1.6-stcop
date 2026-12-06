@@ -262,7 +262,7 @@ void xrServer::DecideWorkerStalkerWeapons()
 	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
 	{
 		auto* Stalker = Objects.o_get_by_iterator(Index)->cast_stalker();
-		if (Stalker && (Stalker->g_Alive() || !Stalker->sound().playing_sounds().empty()))
+		if (Stalker && Stalker->g_Alive())
 		{
 			if (const auto Life = WorkerCombatantAt(Stalker->ID(), u64(-1)))
 			{
@@ -271,7 +271,7 @@ void xrServer::DecideWorkerStalkerWeapons()
 		}
 	}
 
-	// Keep corpses with queued or playing sounds in the roster. Each phase rechecks the registered life.
+	// Planner actions may change the live object list. Each phase resolves the registered lives again.
 	std::ranges::sort(WorkerStalkers, {}, &Multiplayer::WorkerCombatant::Id);
 	for (const auto& Life : WorkerStalkers)
 	{
@@ -546,20 +546,45 @@ void xrServer::CaptureWorkerStalkerPoses(u64 Tick) noexcept
 		});
 }
 
-void xrServer::UpdateWorkerStalkerSounds(u64 Tick) noexcept
+CCreature* xrServer::FindWorkerCreature(Multiplayer::WorkerCombatant Life) noexcept
+{
+	if (WorkerCombatantAt(Life.Id, u64(-1)) != Life)
+	{
+		return nullptr;
+	}
+	auto* Object = Level().Objects.net_Find(Life.Id);
+	return Object ? Object->cast_creature() : nullptr;
+}
+
+void xrServer::UpdateWorkerCreatureSounds(u64 Tick) noexcept
 {
 	const auto* Authority = WorkerTickAuthority();
 	if (!Authority)
 	{
 		return;
 	}
-	for (const auto& Life : WorkerStalkers)
-	{
-		if (auto* Stalker = FindWorkerStalker(Life))
-		{
-			Stalker->UpdateWorkerSound(*Authority, Tick);
-		}
-	}
+	// Corpses stay in the pass, so death cues play out after the life leaves steering.
+	(void)WorkerCreatureSounds.Run(*Authority, Tick, WorkerSoundLives,
+		[this](auto& Lives) {
+			auto& Objects = Level().Objects;
+			for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+			{
+				auto* Creature = Objects.o_get_by_iterator(Index)->cast_creature();
+				if (Creature && Creature->CanServiceWorkerSound())
+				{
+					if (const auto Life = WorkerCombatantAt(Creature->ID(), u64(-1)))
+					{
+						Lives.push_back(*Life);
+					}
+				}
+			}
+		},
+		[this, Authority, Tick](Multiplayer::WorkerCombatant Life) {
+			if (auto* Creature = FindWorkerCreature(Life))
+			{
+				Creature->UpdateWorkerSound(*Authority, Tick);
+			}
+		});
 }
 
 void xrServer::RunWorkerStalkerWeapons() noexcept

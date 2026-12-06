@@ -12,6 +12,7 @@
 #include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerStalkerSight.h"
 #include "Multiplayer/WorkerMonsterTicks.h"
+#include "Multiplayer/WorkerSoundPlayback.h"
 #include "Multiplayer/WorkerTargetHistory.h"
 #include "Multiplayer/WorkerDynamicObstacleDecisions.h"
 #include "Multiplayer/WorkerObjectRole.h"
@@ -29,6 +30,7 @@ class CSE_ALifeCreatureActor;
 class CActor;
 class CAI_Stalker;
 class CBaseMonster;
+class CCreature;
 class CGameObject;
 class CWeaponMagazined;
 class CExplosiveRocket;
@@ -195,7 +197,10 @@ private:
 	void PrepareWorkerMonsterMovement() noexcept;
 	void PublishWorkerMonsterPoses(u64 Tick) noexcept;
 	void FireWorkerMonsterEvents(u64 Tick) noexcept;
-	void UpdateWorkerStalkerSounds(u64 Tick) noexcept;
+	xr_vector<Multiplayer::WorkerCombatant> WorkerSoundLives;
+	Multiplayer::WorkerCreatureSoundPass WorkerCreatureSounds;
+	[[nodiscard]] CCreature* FindWorkerCreature(Multiplayer::WorkerCombatant Life) noexcept;
+	void UpdateWorkerCreatureSounds(u64 Tick) noexcept;
 	void CaptureWorkerTargetPositions(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) noexcept;
 	void RunWorkerStalkerWeapons() noexcept;
 	class WorkerSurvivors final : public Multiplayer::Coop::Ipc::IWorkerSurvivors

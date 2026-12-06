@@ -270,7 +270,7 @@ public:
 	bool CanStartLocalBotFire() const { return BotFireReaction.AllowsFire(); }
 	[[nodiscard]] bool AdvanceWorkerAnimation(const Multiplayer::WorkerStalkerSightStep& Step);
 	[[nodiscard]] bool FinalizeWorkerPose(const Multiplayer::WorkerStalkerSightStep& Step);
-	void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick);
+	void UpdateWorkerSound(const Multiplayer::AuthoritativeMap& Authority, u64 Tick) override;
 	void DecideWorkerWeapons();
 	void BeginWorkerEnemySelection();
 	void FinishWorkerEnemySelection(u64 Tick);

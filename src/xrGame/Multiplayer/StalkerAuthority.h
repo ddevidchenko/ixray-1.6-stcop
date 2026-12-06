@@ -42,7 +42,8 @@ enum class WorkerCreatureKind { Other, Stalker, Monster };
 	return Role == StalkerRole::Authority && Ready && Alive && !Retiring;
 }
 
-[[nodiscard]] constexpr bool CanServiceWorkerStalkerSound(StalkerRole Role, bool Ready, bool Retiring) noexcept
+// Worker sounds keep playing on corpses until the life retires.
+[[nodiscard]] constexpr bool CanServiceWorkerCreatureSound(StalkerRole Role, bool Ready, bool Retiring) noexcept
 {
 	return Role == StalkerRole::Authority && Ready && !Retiring;
 }

@@ -1251,7 +1251,7 @@ void CWeaponMagazined::UpdateCL			()
 {
 	PROF_EVENT("CWeaponMagazined::UpdateCL")
 	inherited::UpdateCL	();
-	if (!HasWorkerFirearm() && !UsesWorkerStalkerFirearm())
+	if (!HasWorkerFirearm() && !UsesWorkerStalkerFirearm() && !UsesWorkerLiftedFirearm())
 	{
 		AdvanceCartridgeState(Device.fTimeDelta, nullptr);
 	}

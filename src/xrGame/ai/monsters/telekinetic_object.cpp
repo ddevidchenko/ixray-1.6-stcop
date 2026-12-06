@@ -457,37 +457,42 @@ STelekineticWeaponObject::STelekineticWeaponObject(const STelekineticWeaponParam
 
 void STelekineticWeaponObject::setup_local_weapon_things()
 {
-	const CEntityAlive* enemy = weapon_params.telekinetic_enemy->get_enemy();
-
-	if (enemy == nullptr)
+	// Single player and map workers own the monster's shots. Other clients leave the weapon alone.
+	const bool Worker = Level().IsStandaloneMapWorker();
+	if (weapon == nullptr || weapon_setup || (!IsGameTypeSingle() && !Worker))
 	{
 		return;
 	}
 
-	if (weapon == nullptr)
-	{
-		return;
-	}
-
-	if (IsGameTypeSingle() == false)
-	{
-		return;
-	}
-	
+	CBaseMonster* Monster = weapon_params.telekinetic_enemy->get_self();
 	backup_weapon_fire_mode = weapon->GetQueueSize();
-	weapon->SetInitiator(weapon_params.telekinetic_enemy->get_self()->ID());
+	weapon->SetInitiator(Monster->ID());
 	// WEAPON_ININITE_QUEUE (-1) = auto, 1 = single, 2 = burst
 	weapon->SetQueueSize(WEAPON_ININITE_QUEUE); // чтобы пистолетам задать режим стрельбы auto
+	if (Worker && Monster->UsesWorkerSteering())
+	{
+		weapon->LiftForWorker(Monster->ID());
+	}
+	weapon_setup = true;
 }
 
 void STelekineticWeaponObject::restore_global_weapon_things()
 {
-	if (weapon == nullptr)
+	if (weapon == nullptr || !weapon_setup)
 	{
 		return;
 	}
+	weapon->DropWorkerLift();
 	weapon->SetInitiator(-1);
 	weapon->SetQueueSize(backup_weapon_fire_mode);
+	weapon_setup = false;
+}
+
+void STelekineticWeaponObject::abandon()
+{
+	stop_object_particles();
+	weapon_end_shooting();
+	restore_global_weapon_things();
 }
 
 #ifdef DEBUG_DRAW
@@ -549,15 +554,15 @@ void STelekineticWeaponObject::debug_draw()
 		case true:
 		{
 			u32 shot_interval = static_cast<u32>(weapon->getRPM() * 1000.f);
-			u32 shot_time = weapon_next_phase_time - weapon_phase_start_time;
+			u32 shot_time = fire_cycle.NextPhase() - fire_cycle.PhaseStart();
 			u32 doing_shoots = shot_time / shot_interval;
 
-			time_to_shoot_end = shared_str().printf("Time to shoot end: %u, doing %u shots", weapon_next_phase_time - time(), doing_shoots);
+			time_to_shoot_end = shared_str().printf("Time to shoot end: %u, doing %u shots", fire_cycle.NextPhase() - time(), doing_shoots);
 		}
 		break;
 
 		case false:
-			time_to_shoot_end = shared_str().printf("Time to start shoot: %u", weapon_next_phase_time - time());
+			time_to_shoot_end = shared_str().printf("Time to start shoot: %u", fire_cycle.NextPhase() - time());
 			break;
 	}
 
@@ -684,7 +689,13 @@ bool STelekineticWeaponObject::can_shoot()
 		return false;
 	}
 
-	if (!enemy_->g_Alive())
+	if (!enemy_->g_Alive() || !weapon_params.telekinetic_enemy->get_self()->g_Alive())
+	{
+		return false;
+	}
+
+	// A map worker fires a lifted weapon only on its firearm lane, which takes primary cartridges.
+	if (Level().IsStandaloneMapWorker() && !weapon->UsesWorkerLiftedFirearm())
 	{
 		return false;
 	}
@@ -730,46 +741,35 @@ bool STelekineticWeaponObject::can_shoot()
 	return true;
 }
 
-void STelekineticWeaponObject::try_shoot()
+void STelekineticWeaponObject::update_fire()
 {
-	if (u32 now = time(); now >= weapon_next_phase_time)
+	if (weapon->UsesWorkerLiftedFirearm())
 	{
-		u32 shot_interval = static_cast<u32>(weapon->getRPM() * 1000.f);
-		u32 mag_size_third = weapon->GetAmmoMagSize() / 3;
-		mag_size_third = std::max(2u, mag_size_third);
+		// Trace from the pose the last physics step solved.
+		(void)weapon->RefreshLiftedFireDependencies();
+	}
 
-		if (weapon->IsWorking())
+	const Multiplayer::TelekineticFireStep Step{time(), can_shoot(), weapon->IsWorking(), static_cast<u32>(weapon->getRPM() * 1000.f), static_cast<u32>(std::max(0, weapon->GetAmmoMagSize()))};
+	const auto Command = fire_cycle.Advance(Step, [](u32 Limit)
+											{ return static_cast<u32>(Random.randI(1, static_cast<int>(Limit))); });
+	if (Command == Multiplayer::TelekineticFireCommand::Stop)
+	{
+		weapon->FireEnd();
+	}
+	else if (Command == Multiplayer::TelekineticFireCommand::Start)
+	{
+		if (weapon->IsGrenadeMode())
 		{
-			u32 shots_skip = Random.randI(1, mag_size_third);
-			u32 pause_time = time() + shot_interval * shots_skip;
-			weapon_end_shooting(pause_time);
+			weapon->cast_weapon_magazined_w_grenade()->state_Fire(Device.fTimeDelta, nullptr);
+			weapon->FireEnd();
+			return;
 		}
-		else
-		{
-			if (weapon->IsGrenadeMode())
-			{
-				weapon->cast_weapon_magazined_w_grenade()->state_Fire(Device.fTimeDelta, nullptr);
-				weapon_end_shooting();
-				return;
-			}
-			u32 do_shots = Random.randI(1, mag_size_third);
-			u32 end_shoot_time = time() + shot_interval * do_shots;
-			weapon_start_shooting(end_shoot_time);
-		}
+		weapon->FireStart();
 	}
 }
 
-void STelekineticWeaponObject::weapon_start_shooting(u32 shoot_time)
+void STelekineticWeaponObject::weapon_end_shooting()
 {
-	weapon_next_phase_time = shoot_time;
-	weapon_phase_start_time = time();
-	weapon->FireStart();
-}
-
-void STelekineticWeaponObject::weapon_end_shooting(u32 pause_time)
-{
-	weapon_phase_start_time = time();
-	weapon_next_phase_time = pause_time;
 	weapon->FireEnd();
 }
 
@@ -805,21 +805,24 @@ bool STelekineticWeaponObject::is_enemy_tracing(float threshold)
 void STelekineticWeaponObject::perform_keep_object(float ph_step)
 {
 	inherited::perform_keep_object(ph_step);
+	update_auto_aim();
+}
 
+void STelekineticWeaponObject::keep_update()
+{
+	inherited::keep_update();
+	if (get_state() != ETelekineticState::TS_KEEP)
+	{
+		return;
+	}
+
+	// A hit drops the weapon.
 	if (weapon->GetCondition() < initial_weapon_condition)
 	{
 		release();
 		return;
 	}
-
-	update_auto_aim();
-
-	if (!can_shoot())
-	{
-		weapon_end_shooting();
-		return;
-	}
-	try_shoot();
+	update_fire();
 }
 
 bool STelekineticWeaponObject::can_be_thrown()

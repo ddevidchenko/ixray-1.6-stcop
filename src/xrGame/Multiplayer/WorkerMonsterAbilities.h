@@ -13,7 +13,7 @@ enum class MonsterAbility : u8
 	GraviWave,
 	WeaponSnatch,
 	PoltergeistTelekinesis,
-	// Lifted weapons that fire at the enemy.
+	// Lifted weapons that fire at the enemy. Burer weapons fire on the worker firearm lane.
 	LiftedWeapons,
 	Flame,
 	PsyControl,
@@ -55,7 +55,7 @@ enum class MonsterAbility : u8
 
 [[nodiscard]] constexpr bool RunsOnWorkers(MonsterAbility Ability) noexcept
 {
-	return Ability == MonsterAbility::Telekinesis;
+	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::LiftedWeapons;
 }
 
 struct MonsterAbilityDecision

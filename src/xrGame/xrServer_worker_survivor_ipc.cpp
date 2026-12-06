@@ -47,6 +47,7 @@ void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 	// Stalkers sense and aim at the monster poses solved on this tick, and monster attacks hit the stalker poses.
 	PublishWorkerMonsterPoses(Tick);
 	CaptureWorkerStalkerPoses(Tick);
+	CaptureWorkerLiftedMuzzles(Tick);
 	FireWorkerMonsterEvents(Tick);
 	UpdateWorkerCreatureSounds(Tick);
 }
@@ -55,6 +56,7 @@ void xrServer::RunWorkerWeapons() noexcept
 {
 	WorkerIpcSurvivors.RunWeapons();
 	RunWorkerStalkerWeapons();
+	RunWorkerLiftedWeapons();
 }
 
 bool xrServer::IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding& Binding) noexcept
@@ -71,7 +73,23 @@ bool xrServer::IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFire
 	}
 	xrCriticalSectionGuard Guard(WorkerEventLock);
 	return WorkerEvents.Birth(Binding.Shooter.ObjectId, u64(-1)) == Binding.Shooter.Generation &&
-		WorkerEvents.Birth(Binding.WeaponId, u64(-1)) == Binding.WeaponBirth;
+		   WorkerEvents.Birth(Binding.WeaponId, u64(-1)) == Binding.WeaponBirth;
+}
+
+bool xrServer::IsWorkerLiftBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding& Binding) noexcept
+{
+	if (!StandaloneMapWorker || !Binding.IsBound())
+	{
+		return false;
+	}
+	const auto* Weapon = ID_to_entity(Binding.WeaponId);
+	if (!Weapon || Weapon->ID_Parent != Multiplayer::InvalidObjectId)
+	{
+		return false;
+	}
+	xrCriticalSectionGuard Guard(WorkerEventLock);
+	return WorkerEvents.Birth(Binding.Shooter.ObjectId, u64(-1)) == Binding.Shooter.Generation &&
+		   WorkerEvents.Birth(Binding.WeaponId, u64(-1)) == Binding.WeaponBirth;
 }
 
 bool xrServer::WorkerSurvivors::HasBody(Multiplayer::EntityRef Body) const noexcept

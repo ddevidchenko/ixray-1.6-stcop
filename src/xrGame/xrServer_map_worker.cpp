@@ -13,6 +13,8 @@
 #include "xrServer_Objects_ALife_All.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/basemonster/base_monster.h"
+#include "ai/monsters/telekinesis.h"
+#include "ai/monsters/telekinetic_object.h"
 #include "agent_manager.h"
 #include "agent_enemy_manager.h"
 #include "dynamic_obstacles_avoider.h"
@@ -446,6 +448,59 @@ void xrServer::FireWorkerMonsterEvents(u64 Tick) noexcept
 			Monster->FireWorkerAnimationEvents();
 		}
 	});
+}
+
+xr_vector<xrServer::WorkerLiftedWeapon> xrServer::FindWorkerLiftedWeapons() noexcept
+{
+	xr_vector<WorkerLiftedWeapon> Lifted;
+	for (const auto& Life : WorkerMonsters)
+	{
+		auto* Monster = FindWorkerMonster(Life);
+		auto* Holder = Monster ? smart_cast<CTelekinesis*>(Monster) : nullptr;
+		if (!Holder || Life.Birth > std::numeric_limits<u32>::max())
+		{
+			continue;
+		}
+
+		// A native monster has one life per registry birth.
+		const auto Birth = static_cast<u32>(Life.Birth);
+		for (auto* Hold : Holder->get_tele_objects())
+		{
+			auto* Lift = Hold->cast_telekinetic_weapon_object();
+			auto* Weapon = Lift ? Lift->weapon : nullptr;
+			if (!Weapon || Weapon->object_removed() || !Weapon->IsLiftedBy(Life.Id))
+			{
+				continue;
+			}
+			if (const auto WeaponLife = WorkerCombatantAt(Weapon->ID(), u64(-1)))
+			{
+				Lifted.push_back({*Weapon, {{Life.Id, Birth, Birth}, WeaponLife->Id, WeaponLife->Birth}});
+			}
+		}
+	}
+	return Lifted;
+}
+
+void xrServer::CaptureWorkerLiftedMuzzles(u64 Tick) noexcept
+{
+	if (const auto* Authority = WorkerTickAuthority())
+	{
+		for (const auto& Lifted : FindWorkerLiftedWeapons())
+		{
+			Lifted.Weapon.CaptureWorkerLiftedMuzzle(*Authority, Lifted.Binding, Tick);
+		}
+	}
+}
+
+void xrServer::RunWorkerLiftedWeapons() noexcept
+{
+	if (const auto* Authority = WorkerTickAuthority())
+	{
+		for (const auto& Lifted : FindWorkerLiftedWeapons())
+		{
+			Lifted.Weapon.RunWorkerLiftedFirearm(*Authority, Lifted.Binding);
+		}
+	}
 }
 
 namespace

@@ -11,6 +11,12 @@ namespace Multiplayer::Coop
 	return Standalone && ShooterRole == StalkerRole::Authority && LocalServerWeapon && SupportedFirearm;
 }
 
+// A weapon that a worker-owned monster holds by telekinesis fires on the fixed tick until a body picks it up.
+[[nodiscard]] constexpr bool UsesWorkerLiftedFirearm(bool Standalone, bool LiftedByWorkerMonster, bool Parented, bool LocalServerWeapon, bool SupportedCartridge) noexcept
+{
+	return Standalone && LiftedByWorkerMonster && !Parented && LocalServerWeapon && SupportedCartridge;
+}
+
 [[nodiscard]] inline bool WorkerStalkerRechargeReady(const AuthoritativeMap& Authority, std::optional<u64> LastShot,
 	FixedStepClock::Duration Recharge) noexcept
 {
@@ -24,8 +30,8 @@ namespace Multiplayer::Coop
 	return Tick >= *LastShot && Tick - *LastShot >= static_cast<u64>(Delay);
 }
 
-// Kept on the native weapon. The caller re-resolves the equipped life and weapon
-// birth in Weapons before supplying Current.
+// Kept on the native weapon. The shooter is the stalker that equips the weapon or the monster that lifts it. The caller
+// re-resolves the shooter life and weapon birth in Weapons before supplying Current.
 class WorkerStalkerFirearm
 {
 public:

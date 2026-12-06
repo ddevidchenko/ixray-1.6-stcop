@@ -1,6 +1,7 @@
 #pragma once
 #include "../xrPhysics/ExtendedGeom.h"
 #include "PhysicsShellHolder.h"
+#include "Multiplayer/TelekineticFireCycle.h"
 #include "Multiplayer/TelekineticImpact.h"
 
 class CGameObject;
@@ -157,10 +158,11 @@ struct STelekineticWeaponObject : STelekineticObject
 	CWeaponMagazined* weapon;
 	float initial_weapon_condition;
 
-	u32 weapon_phase_start_time;
-	u32 weapon_next_phase_time;
+	Multiplayer::TelekineticFireCycle fire_cycle;
 
 	s8 backup_weapon_fire_mode = s8(-1);
+	// The hold changed the weapon's initiator and fire mode.
+	bool weapon_setup = false;
 
 	STelekineticWeaponObject(const STelekineticWeaponParams& weapon_params, const STelekineticObjectParams& tele_params);
 
@@ -172,9 +174,11 @@ struct STelekineticWeaponObject : STelekineticObject
 #endif
 	void update_auto_aim();
 	bool can_shoot();
-	void try_shoot();
-	void weapon_start_shooting(u32 shoot_time);
-	void weapon_end_shooting(u32 pause_time = 0);
+	// Starts or ends a burst once per telekinesis update: per frame on ordinary levels, per tick on map workers.
+	void update_fire();
+	void weapon_end_shooting();
+	// The record leaves without a release, so the weapon stops and gets its own settings back.
+	void abandon();
 
 	/**
 	 * @param threshold погрешность наведения в градусах, после которой можно стрелять. Указывается в градусах.
@@ -182,6 +186,7 @@ struct STelekineticWeaponObject : STelekineticObject
 	 */
 	bool is_enemy_tracing(float threshold = 10.f);
 	void perform_keep_object(float ph_step) override;
+	void keep_update() override;
 	bool can_be_thrown() override;
 	void release() override;
 	void switch_state(ETelekineticState new_state) override;

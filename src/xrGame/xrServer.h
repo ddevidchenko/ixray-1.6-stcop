@@ -197,6 +197,15 @@ private:
 	void PrepareWorkerMonsterMovement() noexcept;
 	void PublishWorkerMonsterPoses(u64 Tick) noexcept;
 	void FireWorkerMonsterEvents(u64 Tick) noexcept;
+	struct WorkerLiftedWeapon
+	{
+		CWeaponMagazined& Weapon;
+		Multiplayer::Coop::WorkerFirearmBinding Binding;
+	};
+	// Weapons that worker-owned monsters hold by telekinesis, in monster ID order and then hold order.
+	[[nodiscard]] xr_vector<WorkerLiftedWeapon> FindWorkerLiftedWeapons() noexcept;
+	void CaptureWorkerLiftedMuzzles(u64 Tick) noexcept;
+	void RunWorkerLiftedWeapons() noexcept;
 	xr_vector<Multiplayer::WorkerCombatant> WorkerSoundLives;
 	Multiplayer::WorkerCreatureSoundPass WorkerCreatureSounds;
 	[[nodiscard]] CCreature* FindWorkerCreature(Multiplayer::WorkerCombatant Life) noexcept;
@@ -530,6 +539,8 @@ public:
 		const Fvector& Origin, const Fvector& Direction);
 	void PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	// A lifted weapon has no parent, and its binding names the lifting monster.
+	[[nodiscard]] bool IsWorkerLiftBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] Multiplayer::Coop::Ipc::WorkerPoll PollWorkerIpc() noexcept;
 	// On success the worker registry takes ownership of the supplied actor record.
 	[[nodiscard]] bool RegisterWorkerActor(CSE_ALifeCreatureActor& Record);

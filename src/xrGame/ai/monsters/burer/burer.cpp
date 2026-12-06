@@ -806,7 +806,8 @@ void CBurer::Die(CObject* who)
 		com_man().ta_deactivate();
 	}
 
-	CTelekinesis::Deactivate();
+	// A dead burer no longer updates its holds, so it drops every object and weapon it holds.
+	CTelekinesis::deactivate();
 }
 
 void CBurer::net_Relcase(CObject* O)

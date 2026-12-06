@@ -33,6 +33,12 @@ class CWeaponMagazined : public CWeapon, public Multiplayer::Coop::IWorkerFirear
 	[[nodiscard]] Multiplayer::Coop::ActionDecision AdvanceWorkerLauncher(const Multiplayer::Coop::WorkerFirearmStep&);
 	std::optional<u64> WorkerBulletTick;
 	std::optional<u64> PreviousWorkerBulletTick;
+	// The worker-owned monster that holds the weapon by telekinesis.
+	std::optional<u16> WorkerLifter;
+	[[nodiscard]] bool IsWorkerLiftCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	[[nodiscard]] Multiplayer::Coop::ActionDecision AdvanceWorkerLiftedFirearm(
+		const Multiplayer::Coop::WorkerFirearmStep&
+	) noexcept;
 
 	void ReleaseWorkerFirearm() noexcept;
 	[[nodiscard]] bool IsWorkerFirearmCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
@@ -149,6 +155,16 @@ public:
 	void CaptureWorkerStalkerMuzzle(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&,
 		u64 Tick, const Fmatrix& SolvedOwnerPose, CAI_Stalker& Shooter) noexcept;
 	void RunWorkerStalkerFirearm(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
+	// A worker-owned monster lifts the weapon by telekinesis. Its primary cartridges then fire on the worker firearm
+	// lane with the monster as the shooter until the lift ends or a body picks the weapon up.
+	void LiftForWorker(u16 MonsterId) noexcept;
+	void DropWorkerLift() noexcept;
+	[[nodiscard]] bool IsLiftedBy(u16 MonsterId) const noexcept { return WorkerLifter == MonsterId; }
+	[[nodiscard]] bool UsesWorkerLiftedFirearm() noexcept;
+	// Places the fire point at the pose the physics step solved.
+	[[nodiscard]] bool RefreshLiftedFireDependencies() noexcept;
+	void CaptureWorkerLiftedMuzzle(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&, u64 Tick) noexcept;
+	void RunWorkerLiftedFirearm(const Multiplayer::AuthoritativeMap&, const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	[[nodiscard]] bool SampleWorkerMuzzle(const Fmatrix& SolvedOwnerPose, Fvector& Origin) noexcept;
 	[[nodiscard]] Multiplayer::Coop::ActionDecision Advance(const Multiplayer::Coop::WorkerFirearmStep&) noexcept override;
 

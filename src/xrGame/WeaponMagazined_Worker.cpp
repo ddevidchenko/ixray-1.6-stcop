@@ -52,9 +52,87 @@ bool CWeaponMagazined::UsesWorkerStalkerFirearm() noexcept
 		SupportsPrimaryWorkerCartridge() || IsWorkerLauncherMode());
 }
 
+bool CWeaponMagazined::UsesWorkerLiftedFirearm() noexcept
+{
+	return Multiplayer::Coop::UsesWorkerLiftedFirearm(Level().IsStandaloneMapWorker(), WorkerLifter.has_value(), H_Parent() != nullptr, OnServer() && Local(), SupportsWorkerCartridge());
+}
+
+bool CWeaponMagazined::IsWorkerLiftCurrent(const WorkerFirearmBinding& Binding) noexcept
+{
+	auto* Server = Level().Server;
+	return UsesWorkerLiftedFirearm() && Server && !getDestroy() && PPhysicsShell() && ID() == Binding.WeaponId &&
+		   IsLiftedBy(Binding.Shooter.ObjectId) && Server->IsWorkerLiftBindingCurrent(Binding);
+}
+
+void CWeaponMagazined::LiftForWorker(u16 MonsterId) noexcept
+{
+	WorkerStalkerFirearm.Reset();
+	PreviousWorkerBulletTick.reset();
+	WorkerLifter = MonsterId;
+}
+
+void CWeaponMagazined::DropWorkerLift() noexcept
+{
+	if (!WorkerLifter)
+	{
+		return;
+	}
+	WorkerStalkerFirearm.Reset();
+	PreviousWorkerBulletTick.reset();
+	WorkerLifter.reset();
+}
+
+bool CWeaponMagazined::RefreshLiftedFireDependencies() noexcept
+{
+	auto* Shell = PPhysicsShell();
+	if (!Shell)
+	{
+		return false;
+	}
+	Fmatrix Pose;
+	Shell->GetGlobalTransformDynamic(&Pose);
+	UpdateWorldFireDependencies(Pose);
+	return true;
+}
+
+void CWeaponMagazined::CaptureWorkerLiftedMuzzle(const Multiplayer::AuthoritativeMap& Authority, const WorkerFirearmBinding& Binding, u64 Tick) noexcept
+{
+	if (!IsWorkerLiftCurrent(Binding) || !RefreshLiftedFireDependencies())
+	{
+		return;
+	}
+	const Fvector& Origin = get_LastFP();
+	const Fvector& Direction = get_LastFD();
+	(void)WorkerStalkerFirearm.CapturePose(Authority, {Tick, Binding, {Origin.x, Origin.y, Origin.z}, {Direction.x, Direction.y, Direction.z}}, *this);
+}
+
+void CWeaponMagazined::RunWorkerLiftedFirearm(const Multiplayer::AuthoritativeMap& Authority, const WorkerFirearmBinding& Binding) noexcept
+{
+	(void)WorkerStalkerFirearm.RunWeapons(Authority, Binding, IsWorking());
+}
+
+ActionDecision CWeaponMagazined::AdvanceWorkerLiftedFirearm(const WorkerFirearmStep& Step) noexcept
+{
+	if (WorkerBulletTick || !IsWorkerLiftCurrent(Step.Intent.Binding))
+	{
+		return RejectMagazineFire(WorkerMagazineFireError::Unavailable);
+	}
+
+	const auto& Pose = Step.Pose;
+	WorkerBulletTick = Pose.Tick;
+	const xr_scope_exit FinishPass([&]
+								   { WorkerBulletTick.reset(); });
+	const CartridgeAim Aim{
+		Fvector().set(Pose.Origin[0], Pose.Origin[1], Pose.Origin[2]),
+		Fvector().set(Pose.Direction[0], Pose.Direction[1], Pose.Direction[2])
+	};
+	AdvanceCartridgeState(std::chrono::duration<f32>(Step.TickDuration).count(), &Aim);
+	return {true};
+}
+
 bool CWeaponMagazined::ReadyAfterRecharge() noexcept
 {
-	if (!UsesWorkerStalkerFirearm())
+	if (!UsesWorkerStalkerFirearm() && !UsesWorkerLiftedFirearm())
 	{
 		return Device.GetTimeDeltaSafe(m_iLastShotTime) >= std::floor(m_fLastRechargeTime * 1000.0f);
 	}
@@ -278,6 +356,10 @@ ActionDecision CWeaponMagazined::Advance(const WorkerFirearmStep& Step) noexcept
 	if (UsesWorkerStalkerFirearm())
 	{
 		return AdvanceWorkerStalkerFirearm(Step);
+	}
+	if (UsesWorkerLiftedFirearm())
+	{
+		return AdvanceWorkerLiftedFirearm(Step);
 	}
 	if (!WorkerFirearm || WorkerBulletTick || !IsWorkerFirearmCurrent(WorkerFirearm->GetBinding()))
 	{

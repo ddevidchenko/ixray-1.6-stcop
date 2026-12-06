@@ -282,6 +282,11 @@ namespace PoltergeistFlamesTests
 bool Run();
 }
 
+namespace GraviWaveTravelTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -714,6 +719,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--poltergeist-flames") == 0)
 	{
 		return PoltergeistFlamesTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--gravi-wave-travel") == 0)
+	{
+		return GraviWaveTravelTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

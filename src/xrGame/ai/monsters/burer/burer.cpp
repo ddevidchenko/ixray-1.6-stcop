@@ -438,220 +438,115 @@ void CBurer::StaminaHit()
 	}
 }
 
-void CBurer::UpdateGraviObject()
+void CBurer::LaunchGravi(const CEntityAlive& Target)
 {
-	if (!gravi_object.active)
+	GraviFrom = Position();
+	GraviFrom.y += 0.5f;
+	GraviAim = Target.Position();
+	GraviAim.y += 0.5f;
+	GraviTravel.Launch(time(), GraviFrom.distance_to(GraviAim), Target.ID());
+}
+
+void CBurer::UpdateGraviWave(bool Authority)
+{
+	if (!GraviTravel.Active())
 	{
 		return;
 	}
 
-	if (!gravi_object.enemy || (gravi_object.enemy && gravi_object.enemy->getDestroy()))
+	CObject* Target = Level().Objects.net_Find(*GraviTravel.Target());
+	const CEntityAlive* Enemy = Target ? Target->cast_entity_alive() : nullptr;
+	if (!Enemy || Enemy->getDestroy())
 	{
-		gravi_object.deactivate();
+		GraviTravel.Stop();
 		return;
 	}
 
-	if (gravi_object.from_pos.distance_to(gravi_object.cur_pos) >
-		gravi_object.from_pos.distance_to(gravi_object.target_pos))
+	Fvector Line;
+	Line.sub(GraviAim, GraviFrom).normalize_safe();
+	const auto At = [&](float Travelled) { return Fvector().mad(GraviFrom, Line, Travelled); };
+	const auto ToEnemy = [&](const Fvector& Point)
 	{
-		gravi_object.deactivate();
-		return;
-	}
+		Fvector Center;
+		Enemy->Center(Center);
+		return Fvector().sub(Center, Point).normalize_safe();
+	};
 
-	float dt = float(time() - gravi_object.time_last_update);
-	float dist = dt * float(gravi.speed) / 1000.f;
-
-	if (dist < gravi.step)
+	const auto Strike = [&](float Travelled)
 	{
-		return;
-	}
-
-	Fvector new_pos;
-	Fvector dir;
-	dir.sub(gravi_object.target_pos, gravi_object.cur_pos);
-	dir.normalize();
-
-	new_pos.mad(gravi_object.cur_pos, dir, dist);
-
-	// Trace to enemy
-	Fvector enemy_center;
-	gravi_object.enemy->Center(enemy_center);
-	dir.sub(enemy_center, new_pos);
-	dir.normalize();
-
-	float trace_dist = float(gravi.step);
-
-	collide::rq_result l_rq;
-	if (Level().ObjectSpace.RayPick(new_pos, dir, trace_dist, collide::rqtBoth, l_rq, nullptr))
-	{
-		CEntityAlive* casted_enemy = const_cast<CEntityAlive*>(gravi_object.enemy);
-		const CObject* enemy = casted_enemy->dcast_CObject();
-		if ((l_rq.O == enemy) && (l_rq.range < trace_dist))
+		if (!Authority)
 		{
-			// check for visibility
-			bool b_enemy_visible = false;
-			xr_vector<CObject*> visible_objects;
-			feel_vision_get(visible_objects);
+			return false;
+		}
 
-			// find object
-			for (u32 i = 0; i < visible_objects.size(); i++)
+		// The wave reaches the target within a step of its next position and must see it.
+		const Fvector Next = At(Travelled);
+		const Fvector Direction = ToEnemy(Next);
+		collide::rq_result Result;
+		if (!Level().ObjectSpace.RayPick(Next, Direction, gravi.step, collide::rqtBoth, Result, nullptr) ||
+			Result.O != Target || !(Result.range < gravi.step))
+		{
+			return false;
+		}
+
+		xr_vector<CObject*> Visible;
+		feel_vision_get(Visible);
+		if (std::find(Visible.begin(), Visible.end(), Target) == Visible.end())
+		{
+			return false;
+		}
+
+		Fvector ImpulseDirection{0.0f, 0.0f, 1.0f};
+		HitEntity(Enemy, gravi.hit_power, gravi.impulse_to_enemy, ImpulseDirection, ALife::eHitTypeStrike, false);
+		return true;
+	};
+
+	const auto Pulse = [&](float Travelled)
+	{
+		const Fvector Current = At(Travelled);
+
+		Fmatrix Transform;
+		Transform.identity();
+		Transform.k.set(ToEnemy(Current));
+		Fvector::generate_orthonormal_basis_normalized(Transform.k, Transform.j, Transform.i);
+		Transform.translate_over(Current);
+		CParticlesObject* Particles = Particles::Details::Create(particle_gravi_wave, true).get();
+		Particles->UpdateParent(Transform, zero_vel);
+		Particles->Play(false);
+
+		if (Authority)
+		{
+			g_SpatialSpace->q_sphere(nearest_objects, 0, ESPATIAL_TYPE::COLLIDEABLE, Current, gravi.radius);
+			for (ISpatialShared& Shared : nearest_objects)
 			{
-				if (visible_objects[i] == enemy)
+				ISpatial* Spatial = Shared.get();
+				CObject* Object = Spatial ? Spatial->dcast_CObject() : nullptr;
+				CPhysicsShellHolder* Holder = Object && !Object->getDestroy() ? Object->cast_physics_shell_holder() : nullptr;
+				if (!Holder || !Holder->m_pPhysicsShell)
 				{
-					b_enemy_visible = true;
-					break;
+					continue;
 				}
-			}
 
-			if (b_enemy_visible)
-			{
-				Fvector impulse_dir;
-
-				impulse_dir.set(0.0f, 0.0f, 1.0f);
-				impulse_dir.normalize();
-
-				HitEntity(gravi_object.enemy, gravi.hit_power, gravi.impulse_to_enemy, impulse_dir, ALife::eHitTypeStrike, false);
-				gravi_object.deactivate();
-				return;
+				Fvector Push;
+				Push.sub(Holder->Position(), Current).normalize();
+				Holder->m_pPhysicsShell->applyImpulse(Push, gravi.impulse_to_objects * Holder->m_pPhysicsShell->getMass());
 			}
 		}
-	}
 
-	gravi_object.cur_pos = new_pos;
-	gravi_object.time_last_update = time();
-
-	// ---------------------------------------------------------------------
-	// draw particle
-	CParticlesObject* ps = Particles::Details::Create(particle_gravi_wave, true).get();
-
-	// вычислить позицию и направленность партикла
-	Fmatrix pos;
-	pos.identity();
-	pos.k.set(dir);
-	Fvector::generate_orthonormal_basis_normalized(pos.k, pos.j, pos.i);
-	// установить позицию
-	pos.translate_over(gravi_object.cur_pos);
-
-	ps->UpdateParent(pos, zero_vel);
-	ps->Play(false);
-
-	// hit objects
-	g_SpatialSpace->q_sphere(nearest_objects, 0, ESPATIAL_TYPE::COLLIDEABLE, gravi_object.cur_pos, gravi.radius);
-	// xr_vector<CObject*> &m_nearest = Level().ObjectSpace.q_nearest;
-
-	for (ISpatialShared& SS : nearest_objects)
-	{
-		ISpatial* S = SS.get();
-		if (!S)
+		Fvector SoundPosition = Current;
+		SoundPosition.y += 0.5f;
+		if (sound_gravi_wave.is_playing())
 		{
-			continue;
+			sound_gravi_wave.set_position(SoundPosition);
 		}
-		CObject* O = S->dcast_CObject();
-		if (!O || O->getDestroy())
+		else
 		{
-			continue;
+			::Sound->play_at_pos(sound_gravi_wave, 0, SoundPosition);
 		}
+	};
 
-		CPhysicsShellHolder* obj = O->cast_physics_shell_holder();
-		if (!obj || !obj->m_pPhysicsShell)
-		{
-			continue;
-		}
-
-		Fvector dir_;
-		dir_.sub(obj->Position(), gravi_object.cur_pos);
-		dir_.normalize();
-		obj->m_pPhysicsShell->applyImpulse(dir_, gravi.impulse_to_objects * obj->m_pPhysicsShell->getMass());
-	}
-
-	// играть звук
-	Fvector snd_pos = gravi_object.cur_pos;
-	snd_pos.y += 0.5f;
-	if (sound_gravi_wave.is_playing())
-	{
-		sound_gravi_wave.set_position(snd_pos);
-	}
-	else
-	{
-		::Sound->play_at_pos(sound_gravi_wave, 0, snd_pos);
-	}
+	GraviTravel.Advance(time(), {gravi.speed, gravi.step}, Strike, Pulse);
 }
-
-void CBurer::UpdateGraviObjectCL()
-{
-	if (!gravi_object.active)
-	{
-		return;
-	}
-
-	if (!gravi_object.enemy || (gravi_object.enemy && gravi_object.enemy->getDestroy()))
-	{
-		gravi_object.deactivate();
-		return;
-	}
-
-	if (gravi_object.from_pos.distance_to(gravi_object.cur_pos) >
-		gravi_object.from_pos.distance_to(gravi_object.target_pos))
-	{
-		gravi_object.deactivate();
-		return;
-	}
-
-	float dt = float(time() - gravi_object.time_last_update);
-	float dist = dt * float(gravi.speed) / 1000.f;
-
-	if (dist < gravi.step)
-	{
-		return;
-	}
-
-	Fvector new_pos;
-	Fvector dir;
-	dir.sub(gravi_object.target_pos, gravi_object.cur_pos);
-	dir.normalize();
-
-	new_pos.mad(gravi_object.cur_pos, dir, dist);
-
-	// Trace to enemy
-	Fvector enemy_center;
-	gravi_object.enemy->Center(enemy_center);
-	dir.sub(enemy_center, new_pos);
-	dir.normalize();
-
-	float trace_dist = float(gravi.step);
-
-	gravi_object.cur_pos = new_pos;
-	gravi_object.time_last_update = time();
-
-	// ---------------------------------------------------------------------
-	// draw particle
-	CParticlesObject* ps = Particles::Details::Create(particle_gravi_wave, true).get();
-
-	// вычислить позицию и направленность партикла
-	Fmatrix pos;
-	pos.identity();
-	pos.k.set(dir);
-	Fvector::generate_orthonormal_basis_normalized(pos.k, pos.j, pos.i);
-	// установить позицию
-	pos.translate_over(gravi_object.cur_pos);
-
-	ps->UpdateParent(pos, zero_vel);
-	ps->Play(false);
-
-
-	// играть звук
-	Fvector snd_pos = gravi_object.cur_pos;
-	snd_pos.y += 0.5f;
-	if (sound_gravi_wave.is_playing())
-	{
-		sound_gravi_wave.set_position(snd_pos);
-	}
-	else
-	{
-		::Sound->play_at_pos(sound_gravi_wave, 0, snd_pos);
-	}
-}
-
 
 void CBurer::UpdateCL()
 {
@@ -659,16 +554,7 @@ void CBurer::UpdateCL()
 	if (!UsesWorkerSteering())
 	{
 		UpdateTelekinesis();
-	}
-
-	const bool process_server_logic = IsGameTypeSingle() || OnServer();
-	if (process_server_logic)
-	{
-		UpdateGraviObject();
-	}
-	else
-	{
-		UpdateGraviObjectCL();
+		UpdateGraviWave(IsGameTypeSingle() || OnServer());
 	}
 	// if (m_fast_gravi->check_start_conditions())
 	//	control().activate(ControlCom::eComCustom1);
@@ -678,6 +564,7 @@ void CBurer::RunWorkerControl()
 {
 	inherited::RunWorkerControl();
 	UpdateTelekinesis();
+	UpdateGraviWave(true);
 }
 
 void CBurer::UpdateTelekinesis()
@@ -736,15 +623,13 @@ void CBurer::StopGraviPrepare()
 	}
 	else
 	{
-		const CEntityAlive* enemy = gravi_object.enemy;
+		CObject* enemy = GraviTravel.Target() ? Level().Objects.net_Find(*GraviTravel.Target()) : nullptr;
 		if (!enemy)
 		{
 			return;
 		}
 
-		CEntityAlive* cast_enemy = const_cast<CEntityAlive*>(enemy);
-
-		CActor* pA = cast_enemy->cast_actor();
+		CActor* pA = enemy->cast_actor();
 		if (!pA)
 		{
 			return;
@@ -806,8 +691,10 @@ void CBurer::Die(CObject* who)
 		com_man().ta_deactivate();
 	}
 
-	// A dead burer no longer updates its holds, so it drops every object and weapon it holds.
+	// A dead burer no longer updates its holds or its wave, so it drops every object and weapon it holds and the wave
+	// ends.
 	CTelekinesis::deactivate();
+	GraviTravel.Stop();
 }
 
 void CBurer::net_Relcase(CObject* O)
@@ -815,6 +702,7 @@ void CBurer::net_Relcase(CObject* O)
 	inherited::net_Relcase(O);
 
 	TTelekinesis::remove_links(O);
+	GraviTravel.Forget(O->ID());
 }
 
 void CBurer::OnEvent(NET_Packet& P, u16 type)
@@ -880,13 +768,7 @@ void CBurer::OnEvent(NET_Packet& P, u16 type)
 				break;
 			}
 
-			Fvector from_pos;
-			Fvector target_pos;
-			from_pos = Position();
-			from_pos.y += 0.5f;
-			target_pos = entity->Position();
-			target_pos.y += 0.5f;
-			gravi_object.activate(entity, from_pos, target_pos);
+			LaunchGravi(*entity);
 			break;
 		}
 		case GE_BURER_SHIELD:
@@ -938,13 +820,7 @@ CBaseMonster::SDebugInfo CBurer::show_debug_info()
 
 void CBurer::StartGraviMP()
 {
-	Fvector from_pos;
-	Fvector target_pos;
-	from_pos = Position();
-	from_pos.y += 0.5f;
-	target_pos = EnemyMan.get_enemy()->Position();
-	target_pos.y += 0.5f;
-	gravi_object.activate(EnemyMan.get_enemy(), from_pos, target_pos);
+	LaunchGravi(*EnemyMan.get_enemy());
 
 	NET_Packet tmp_packet;
 	CGameObject::u_EventGen(tmp_packet, GE_BURER_GRAVI_WAVE, ID());

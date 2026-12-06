@@ -10,6 +10,7 @@ enum class MonsterAbility : u8
 {
 	// Burer object and grenade telekinesis, which runs on worker ticks.
 	Telekinesis,
+	// The burer's gravi wave, which travels on worker ticks.
 	GraviWave,
 	WeaponSnatch,
 	PoltergeistTelekinesis,
@@ -57,7 +58,7 @@ enum class MonsterAbility : u8
 [[nodiscard]] constexpr bool RunsOnWorkers(MonsterAbility Ability) noexcept
 {
 	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
-		   Ability == MonsterAbility::Flame;
+		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave;
 }
 
 struct MonsterAbilityDecision

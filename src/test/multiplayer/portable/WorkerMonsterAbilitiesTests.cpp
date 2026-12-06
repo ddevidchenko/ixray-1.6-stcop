@@ -12,8 +12,9 @@ namespace
 using namespace Multiplayer;
 using enum MonsterAbility;
 
-// Object telekinesis, lifted weapons and the poltergeist flame run on ticks. Every other ability stays fenced on workers.
-constexpr MonsterAbility Fenced[]{GraviWave, WeaponSnatch, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
+// Object telekinesis, lifted weapons, the poltergeist flame and the gravi wave run on ticks. Every other ability stays
+// fenced on workers.
+constexpr MonsterAbility Fenced[]{WeaponSnatch, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
 constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
 constexpr MonsterAbilityDecision Run{true, false};
 constexpr MonsterAbilityDecision Skip{false, false};
@@ -64,14 +65,16 @@ bool CheckWorkerFence()
 bool CheckTickAbilities()
 {
 	WorkerMonsterAbilityFence Fence;
-	bool Correct = RunsOnWorkers(Telekinesis) && RunsOnWorkers(LiftedWeapons) && RunsOnWorkers(PoltergeistTelekinesis) && RunsOnWorkers(Flame);
+	bool Correct = RunsOnWorkers(Telekinesis) && RunsOnWorkers(LiftedWeapons) && RunsOnWorkers(PoltergeistTelekinesis) && RunsOnWorkers(Flame) &&
+				   RunsOnWorkers(GraviWave);
 	Correct &= Fence.Check(true, Telekinesis) == Run && Fence.Check(true, Telekinesis) == Run;
 	Correct &= Fence.Check(true, LiftedWeapons) == Run && Fence.Check(true, LiftedWeapons) == Run;
 	Correct &= Fence.Check(true, PoltergeistTelekinesis) == Run && Fence.Check(true, PoltergeistTelekinesis) == Run;
 	Correct &= Fence.Check(true, Flame) == Run && Fence.Check(true, Flame) == Run;
-	// The abilities that run on ticks do not unfence the burer's gravi wave or the poltergeist's hidden flight.
-	Correct &= Fence.Check(true, GraviWave) == SkipAndReport && Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, Flame) == Run;
-	return Expect("object telekinesis of both monsters, lifted weapons and the poltergeist flame run on a worker without a report, apart from the abilities still fenced", Correct);
+	Correct &= Fence.Check(true, GraviWave) == Run && Fence.Check(true, GraviWave) == Run;
+	// The abilities that run on ticks do not unfence the burer's weapon snatch or the poltergeist's hidden flight.
+	Correct &= Fence.Check(true, WeaponSnatch) == SkipAndReport && Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, Flame) == Run;
+	return Expect("object telekinesis of both monsters, lifted weapons, the poltergeist flame and the gravi wave run on a worker without a report, apart from the abilities still fenced", Correct);
 }
 
 bool CheckNewLife()

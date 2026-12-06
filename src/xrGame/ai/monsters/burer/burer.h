@@ -4,6 +4,7 @@
 #include "../anim_triple.h"
 #include "../scanning_ability.h"
 #include "../../../../xrScripts/script_export_space.h"
+#include "../../../Multiplayer/GraviWaveTravel.h"
 
 class CCharacterPhysicsSupport;
 class CBurerFastGravi;
@@ -19,37 +20,10 @@ public:
 	u32 last_hit_frame;
 	u32 time_last_scan;
 
-	struct GraviObject
-	{
-		bool active;
-		Fvector cur_pos;
-		Fvector target_pos;
-		Fvector from_pos;
-
-		u32 time_last_update;
-		const CEntityAlive* enemy;
-
-		GraviObject()
-		{
-			active = false;
-			enemy = nullptr;
-		}
-
-		void activate(const CEntityAlive* e, const Fvector& cp, const Fvector& tp)
-		{
-			active = true;
-			from_pos = cp;
-			cur_pos = cp;
-			target_pos = tp;
-			time_last_update = time();
-			enemy = e;
-		}
-
-		void deactivate()
-		{
-			active = false;
-		}
-	} gravi_object;
+	// The gravi wave in flight runs from GraviFrom towards GraviAim.
+	Fvector GraviFrom;
+	Fvector GraviAim;
+	Multiplayer::GraviWaveTravel GraviTravel;
 
 	const char* particle_gravi_wave;
 	const char* particle_gravi_prepare;
@@ -156,8 +130,11 @@ public:
 	void StartGraviMP();
 	void shieldParticlesMP();
 
-	void UpdateGraviObject();
-	void UpdateGraviObjectCL();
+	// Sends a gravi wave from the burer towards where the target stands.
+	void LaunchGravi(const CEntityAlive& Target);
+	// The authority strikes the target and pushes objects. Ordinary levels update the wave per frame and map workers in
+	// the Prepare control pass, so its impulses join that tick's physics.
+	void UpdateGraviWave(bool Authority);
 
 	void StartGraviPrepare();
 	void StopGraviPrepare();

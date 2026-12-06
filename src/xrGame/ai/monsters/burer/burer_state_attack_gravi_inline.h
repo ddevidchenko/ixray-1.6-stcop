@@ -176,13 +176,7 @@ void CStateBurerAttackGravi<Object>::ExecuteGraviFire()
 	const u32 anim_idx = this->object->use_three_gravi_anims ? 2 : 0;
 	this->object->anim().set_override_animation(eAnimGraviFire, anim_idx);
 
-	Fvector from_pos = this->object->Position();
-	from_pos.y += 0.5f;
-
-	Fvector target_pos = this->object->EnemyMan.get_enemy()->Position();
-	target_pos.y += 0.5f;
-
-	this->object->gravi_object.activate(this->object->EnemyMan.get_enemy(), from_pos, target_pos);
+	this->object->LaunchGravi(*this->object->EnemyMan.get_enemy());
 
 	this->object->StopGraviPrepare();
 	this->object->sound().play(CBurer::eMonsterSoundGraviAttack);

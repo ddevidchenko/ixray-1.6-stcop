@@ -384,6 +384,7 @@ bool CPoltergeist::net_Spawn(CSE_Abstract* DC)
 
 void CPoltergeist::net_Destroy()
 {
+	CTelekinesis::DisarmImpacts();
 	inherited::net_Destroy();
 	Energy::disable();
 

@@ -128,7 +128,7 @@ void CTelekineticPoltergeist::load(LPCSTR section)
 void CTelekineticPoltergeist::update_schedule()
 {
 	inherited::update_schedule();
-	if (!poltergeist->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis))
+	if (!poltergeist->CanUseAbility(Multiplayer::MonsterAbility::PoltergeistTelekinesis))
 	{
 		return;
 	}
@@ -323,10 +323,8 @@ bool CTelekineticPoltergeist::tele_raise_objects()
 		.target_height = object_height,
 		.time_to_keep = time_object_keep,
 		.rotate_object = rotate,
-		.novice_difficulty_object_hit_factor = novice_difficulty_object_hit_factor,
-		.stalker_difficulty_object_hit_factor = stalker_difficulty_object_hit_factor,
-		.veteran_difficulty_object_hit_factor = veteran_difficulty_object_hit_factor,
-		.master_difficulty_object_hit_factor = master_difficulty_object_hit_factor,
+		.hit_factors = {novice_difficulty_object_hit_factor, stalker_difficulty_object_hit_factor,
+			veteran_difficulty_object_hit_factor, master_difficulty_object_hit_factor},
 	};
 
 	if (physics_object->cast_weapon_magazined() && shooting_from_weapon_enable)

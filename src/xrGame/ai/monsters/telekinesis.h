@@ -70,7 +70,11 @@ public:
 	void schedule_update();
 	// объект был удален - удалить все связи на объект
 	void remove_links(CObject* O);
-	
+	// Arms the impact of a thrown object until its first contact.
+	void ArmImpact(CPhysicsShellHolder& Object, const Multiplayer::TelekineticHitFactors& Factors);
+	// Detaches every armed object. The owner calls it before it leaves the level.
+	void DisarmImpacts();
+
 	virtual CTelekinesis* telekinesis()
 	{
 		return this;
@@ -80,6 +84,12 @@ public:
 	virtual CTeleWhirlwind* cast_telekinesis_telewhirlwind() { return nullptr; }
 
 private:
+	static void ImpactContact(bool& Collides, bool First, dContact& Contact, SGameMtl* Material1, SGameMtl* Material2);
+	void DetachImpact(CPhysicsShellHolder& Object);
+
+	// Thrown objects keep their impact here, so it outlives the hold that threw them.
+	Multiplayer::TelekineticImpactLedger Impacts;
+
 	// обновление на шагах физики
 	void PhDataUpdate(float step) override;
 	void PhTune(float step) override;

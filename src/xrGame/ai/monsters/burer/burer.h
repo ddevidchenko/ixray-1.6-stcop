@@ -189,6 +189,14 @@ public:
 	DECLARE_SCRIPT_REGISTER_FUNCTION
 
 	void face_enemy();
+
+protected:
+	void RunWorkerControl() override;
+
+private:
+	// Holds, raises and throws objects, and ends an expired shield. Frames drive it on ordinary levels and fixed ticks
+	// on map workers.
+	void UpdateTelekinesis();
 };
 
 bool actor_is_reloading_weapon();

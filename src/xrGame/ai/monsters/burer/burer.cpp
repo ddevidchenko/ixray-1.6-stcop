@@ -56,6 +56,7 @@ void CBurer::reinit()
 
 void CBurer::net_Destroy()
 {
+	CTelekinesis::DisarmImpacts();
 	inherited::net_Destroy();
 }
 
@@ -655,11 +656,9 @@ void CBurer::UpdateGraviObjectCL()
 void CBurer::UpdateCL()
 {
 	inherited::UpdateCL();
-	CTelekinesis::schedule_update();
-
-	if (OnServer() && m_shield_active && m_shield_expire_time && time() >= m_shield_expire_time)
+	if (!UsesWorkerSteering())
 	{
-		DeactivateShield();
+		UpdateTelekinesis();
 	}
 
 	const bool process_server_logic = IsGameTypeSingle() || OnServer();
@@ -673,6 +672,22 @@ void CBurer::UpdateCL()
 	}
 	// if (m_fast_gravi->check_start_conditions())
 	//	control().activate(ControlCom::eComCustom1);
+}
+
+void CBurer::RunWorkerControl()
+{
+	inherited::RunWorkerControl();
+	UpdateTelekinesis();
+}
+
+void CBurer::UpdateTelekinesis()
+{
+	CTelekinesis::schedule_update();
+
+	if (OnServer() && m_shield_active && m_shield_expire_time && time() >= m_shield_expire_time)
+	{
+		DeactivateShield();
+	}
 }
 
 void CBurer::StartGraviPrepare()

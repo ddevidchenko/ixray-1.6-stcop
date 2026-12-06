@@ -4,11 +4,17 @@
 
 namespace Multiplayer
 {
-// Monster abilities that still read the local actor or camera, or move bodies outside the physics step. Map workers
-// fence them until each moves to tick time with its presentation on clients.
+// Monster abilities that map workers check before use. Abilities that still read the local actor or camera, or move
+// bodies outside the physics step, stay fenced until each moves to tick time with its presentation on clients.
 enum class MonsterAbility : u8
 {
+	// Burer object and grenade telekinesis, which runs on worker ticks.
 	Telekinesis,
+	GraviWave,
+	WeaponSnatch,
+	PoltergeistTelekinesis,
+	// Lifted weapons that fire at the enemy.
+	LiftedWeapons,
 	Flame,
 	PsyControl,
 	Vampire,
@@ -26,6 +32,14 @@ enum class MonsterAbility : u8
 	switch (Ability)
 	{
 		case MonsterAbility::Telekinesis: return "telekinesis";
+		case MonsterAbility::GraviWave:
+			return "gravi wave";
+		case MonsterAbility::WeaponSnatch:
+			return "weapon snatch";
+		case MonsterAbility::PoltergeistTelekinesis:
+			return "poltergeist telekinesis";
+		case MonsterAbility::LiftedWeapons:
+			return "lifted weapons";
 		case MonsterAbility::Flame: return "flame";
 		case MonsterAbility::PsyControl: return "psy control";
 		case MonsterAbility::Vampire: return "vampire";
@@ -39,6 +53,11 @@ enum class MonsterAbility : u8
 	return "unknown";
 }
 
+[[nodiscard]] constexpr bool RunsOnWorkers(MonsterAbility Ability) noexcept
+{
+	return Ability == MonsterAbility::Telekinesis;
+}
+
 struct MonsterAbilityDecision
 {
 	bool Allowed;
@@ -47,13 +66,14 @@ struct MonsterAbilityDecision
 	bool operator==(const MonsterAbilityDecision&) const = default;
 };
 
-// One monster life's fence. A worker-owned monster skips every fenced ability and reports the first skip of each.
+// One monster life's fence. A worker-owned monster skips every ability that does not run on workers and reports the
+// first skip of each.
 class WorkerMonsterAbilityFence
 {
 public:
 	[[nodiscard]] MonsterAbilityDecision Check(bool WorkerOwned, MonsterAbility Ability) noexcept
 	{
-		if (!WorkerOwned)
+		if (!WorkerOwned || RunsOnWorkers(Ability))
 		{
 			return {true, false};
 		}

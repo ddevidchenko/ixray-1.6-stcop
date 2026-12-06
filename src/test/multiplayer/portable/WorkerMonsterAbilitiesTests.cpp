@@ -12,7 +12,9 @@ namespace
 using namespace Multiplayer;
 using enum MonsterAbility;
 
-constexpr MonsterAbility Abilities[]{Telekinesis, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
+// Burer object telekinesis runs on ticks. Every other ability stays fenced on workers.
+constexpr MonsterAbility Fenced[]{GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
+constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
 constexpr MonsterAbilityDecision Run{true, false};
 constexpr MonsterAbilityDecision Skip{false, false};
 constexpr MonsterAbilityDecision SkipAndReport{false, true};
@@ -41,12 +43,12 @@ bool CheckWorkerFence()
 {
 	WorkerMonsterAbilityFence Fence;
 	bool Correct = true;
-	for (const auto Ability : Abilities)
+	for (const auto Ability : Fenced)
 	{
-		Correct &= Fence.Check(true, Ability) == SkipAndReport;
+		Correct &= !RunsOnWorkers(Ability) && Fence.Check(true, Ability) == SkipAndReport;
 	}
 	// Abilities are retried on later ticks, and the log names each skipped ability once.
-	for (const auto Ability : Abilities)
+	for (const auto Ability : Fenced)
 	{
 		Correct &= Fence.Check(true, Ability) == Skip;
 	}
@@ -57,6 +59,17 @@ bool CheckWorkerFence()
 		Interleaved.Check(true, Aura) == Skip;
 	return Expect("a worker-owned monster skips every fenced ability and reports each one once",
 		Correct && Independent);
+}
+
+bool CheckTickAbilities()
+{
+	WorkerMonsterAbilityFence Fence;
+	bool Correct = RunsOnWorkers(Telekinesis);
+	Correct &= Fence.Check(true, Telekinesis) == Run && Fence.Check(true, Telekinesis) == Run;
+	// Lifting objects does not unfence the burer's weapon fire or the poltergeist's telekinesis.
+	Correct &= Fence.Check(true, LiftedWeapons) == SkipAndReport && Fence.Check(true, Telekinesis) == Run &&
+			   Fence.Check(true, PoltergeistTelekinesis) == SkipAndReport;
+	return Expect("burer object telekinesis runs on a worker without a report, apart from the abilities still fenced", Correct);
 }
 
 bool CheckNewLife()
@@ -77,7 +90,7 @@ bool CheckNames()
 		const char* Name = MonsterAbilityName(Ability);
 		Correct &= Name && std::strlen(Name) > 0 && Names.insert(Name).second;
 	}
-	return Expect("every fenced ability has its own name for the worker log", Correct);
+	return Expect("every ability has its own name for the worker log", Correct);
 }
 }
 
@@ -85,6 +98,7 @@ bool Run()
 {
 	bool Passed = CheckOrdinaryLevels();
 	Passed &= CheckWorkerFence();
+	Passed &= CheckTickAbilities();
 	Passed &= CheckNewLife();
 	Passed &= CheckNames();
 	if (Passed)

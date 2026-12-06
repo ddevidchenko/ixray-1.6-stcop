@@ -2,6 +2,7 @@
 #include "telekinesis.h"
 #include "../../entity_alive.h"
 #include "../../../xrPhysics/PhysicsShell.h"
+#include "../../Level.h"
 
 struct SFindPred
 {
@@ -20,6 +21,11 @@ struct SFindPred
 
 static bool RemovePred(STelekineticObject* tele_object)
 {
+	if (!tele_object->get_object())
+	{
+		return true;
+	}
+
 	if (auto ptr = tele_object->cast_telekinetic_weapon_object())
 	{
 		if (ptr->params.object->H_Parent())
@@ -29,8 +35,7 @@ static bool RemovePred(STelekineticObject* tele_object)
 		}
 	}
 
-	return !tele_object->get_object() ||
-		   tele_object->get_object()->getDestroy() ||
+	return tele_object->get_object()->getDestroy() ||
 		   !tele_object->get_object()->PPhysicsShell() ||
 		   !tele_object->get_object()->PPhysicsShell()->isActive();
 }
@@ -235,14 +240,14 @@ void CTelekinesis::PhDataUpdate(float step)
 
 void CTelekinesis::clear_notrelevant()
 {
-	telekinetic_objects.erase(
-		std::remove_if(
-			telekinetic_objects.begin(),
-			telekinetic_objects.end(),
-			&RemovePred
-		),
-		telekinetic_objects.end()
-	);
+	std::erase_if(telekinetic_objects, [](STelekineticObject* Object)
+				  {
+		if (!RemovePred(Object))
+		{
+			return false;
+		}
+		xr_delete(Object);
+		return true; });
 }
 
 void CTelekinesis::PhTune(float step)
@@ -288,4 +293,74 @@ u32 CTelekinesis::get_controlled_objects_count() const
 void CTelekinesis::remove_links(CObject* O)
 {
 	remove_object(O->cast_physics_shell_holder());
+	(void)Impacts.Retire(O->ID());
+}
+
+void CTelekinesis::ArmImpact(CPhysicsShellHolder& Object, const Multiplayer::TelekineticHitFactors& Factors)
+{
+	auto* Shell = Object.PPhysicsShell();
+	if (!Shell)
+	{
+		return;
+	}
+
+	// The impact replaces physics collision damage. Objects without their own hit callback keep that damage.
+	auto* Suppress = new SCollisionHitCallback(&Object);
+	Object.set_collision_hit_callback(Suppress);
+	if (Object.get_collision_hit_callback() != Suppress)
+	{
+		xr_delete(Suppress);
+	}
+
+	Impacts.Arm(Object.ID(), Factors);
+	Shell->set_CallbackData(this);
+	// A second throw before the first contact keeps one registration.
+	Shell->remove_ObjectContactCallback(ImpactContact);
+	Shell->add_ObjectContactCallback(ImpactContact);
+}
+
+void CTelekinesis::DisarmImpacts()
+{
+	Impacts.Clear([this](u16 Id)
+				  {
+		auto* Object = Level().Objects.net_Find(Id);
+		if (auto* Holder = Object ? Object->cast_physics_shell_holder() : nullptr)
+		{
+			DetachImpact(*Holder);
+		} });
+}
+
+void CTelekinesis::DetachImpact(CPhysicsShellHolder& Object)
+{
+	auto* Shell = Object.PPhysicsShell();
+	// Another owner may have thrown the object since.
+	if (!Shell || (Shell->isActive() && Shell->get_CallbackData() != this))
+	{
+		return;
+	}
+	Shell->remove_ObjectContactCallback(ImpactContact);
+	Shell->set_CallbackData(nullptr);
+}
+
+void CTelekinesis::ImpactContact(bool& Collides, bool First, dContact& Contact, SGameMtl*, SGameMtl*)
+{
+	auto* Self = PHRetrieveGeomUserData(First ? Contact.geom.g1 : Contact.geom.g2);
+	auto* Struck = PHRetrieveGeomUserData(First ? Contact.geom.g2 : Contact.geom.g1);
+	auto* Owner = Self ? static_cast<CTelekinesis*>(Self->callback_data) : nullptr;
+	auto* Thrown = Self ? smart_cast<CPhysicsShellHolder*>(Self->ph_ref_object) : nullptr;
+	if (!Owner || !Thrown || !Thrown->PPhysicsShell())
+	{
+		return;
+	}
+
+	// Only the first contact counts, whatever the object touches.
+	Owner->DetachImpact(*Thrown);
+	const auto Factors = Owner->Impacts.Resolve(Thrown->ID());
+	auto* Target = Factors && Struck ? smart_cast<CPhysicsShellHolder*>(Struck->ph_ref_object) : nullptr;
+	if (Target)
+	{
+		Telekinesis::ApplyImpact(
+			*Thrown, *Target, Fvector().set(Self->last_pos), Fvector().set(Struck->last_pos), *Factors, Collides
+		);
+	}
 }

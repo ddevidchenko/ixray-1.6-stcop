@@ -84,7 +84,7 @@ bool   anti_aim_ability::check_start_condition ()
 		return							false;
 	}
 
-	if ( !m_object->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis) )
+	if ( !m_object->CanUseAbility(Multiplayer::MonsterAbility::WeaponSnatch) )
 	{
 		return							false;
 	}

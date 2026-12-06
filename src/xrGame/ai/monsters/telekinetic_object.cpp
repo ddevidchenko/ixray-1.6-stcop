@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "../../PhysicsShellHolder.h"
 #include "telekinetic_object.h"
+#include "telekinesis.h"
 
 #include "CharacterPhysicsSupport.h"
 #include "../../../xrPhysics/PhysicsShell.h"
@@ -99,180 +100,124 @@ void STelekineticObject::update_state()
 	}
 }
 
-void STelekineticObject::collision_callback(bool& do_colide, bool bo1, dContact& c, SGameMtl* material_1, SGameMtl* material_2)
+namespace
 {
-	dxGeomUserData* self = bo1 ? PHRetrieveGeomUserData(c.geom.g1) : PHRetrieveGeomUserData(c.geom.g2);
-	dxGeomUserData* damage_receiver = bo1 ? PHRetrieveGeomUserData(c.geom.g2) : PHRetrieveGeomUserData(c.geom.g1);
-
-	if (self == nullptr || self->ph_ref_object == nullptr)
+Multiplayer::TelekineticTarget TargetOf(CEntityAlive& Struck)
+{
+	if (Struck.cast_actor())
 	{
-		return;
+		return Multiplayer::TelekineticTarget::Actor;
 	}
+	return Struck.cast_stalker() ? Multiplayer::TelekineticTarget::Stalker : Multiplayer::TelekineticTarget::Other;
+}
 
-	auto tele = static_cast<STelekineticObject*>(self->callback_data);
-
-	if (tele == nullptr)
+// The native single-player reaction: the local player may drop the active item or device and plays a kick animation.
+void ReactLocally(CActor& Player, float HealthLoss, float Stamina, const Fvector& ThrownPosition, const Fvector& StruckPosition)
+{
+	bool Kick = false;
+	PIItem ActiveItem = Player.inventory().ActiveItem();
+	CCustomDevice* HeldDevice = Player.GetDevice();
+	if (ActiveItem || HeldDevice)
 	{
-		return;
-	}
-
-	CPhysicsShellHolder* ph_self_object = smart_cast<CPhysicsShellHolder*>(self->ph_ref_object);
-	if (ph_self_object == nullptr || ph_self_object->m_pPhysicsShell == nullptr)
-	{
-		return;
-	}
-
-	ph_self_object->m_pPhysicsShell->remove_ObjectContactCallback(collision_callback);
-
-	CPhysicsShellHolder* ph_damage_receiver = damage_receiver ? smart_cast<CPhysicsShellHolder*>(damage_receiver->ph_ref_object) : nullptr;
-	if (ph_damage_receiver == nullptr)
-	{
-		return;
-	}
-
-	CEntityAlive* entity_alive = ph_damage_receiver->cast_entity_alive();
-	if (entity_alive == nullptr)
-	{
-		return;
-	}
-
-	CActor* actor = ph_damage_receiver->cast_actor();
-	CAI_Stalker* ai_stalker = ph_damage_receiver->cast_stalker();
-
-	if (do_colide && (actor && !GodMode() || ai_stalker) && (entity_alive->g_Alive() && (!entity_alive->cast_creature() || !entity_alive->cast_creature()->invulnerable())))
-	{
-		Fvector linear_vel;
-		ph_self_object->PHGetLinearVell(linear_vel);
-
-		float health_loss = 0.f;
-
-		if (actor)
+		if (::Random.randF(0.0f, 1.0f) < HealthLoss - Stamina)
 		{
-			switch (g_SingleGameDifficulty)
+			if (ActiveItem && !Player.inventory().SlotIsPersistent(ActiveItem->BaseSlot()) &&
+				!Player.inventory().Action(kDROP, CMD_STOP))
 			{
-				case egdNovice:
-					health_loss = tele->params.novice_difficulty_object_hit_factor;
-					break;
+				Player.g_PerformDrop();
+				Kick = true;
+			}
 
-				case egdStalker:
-					health_loss = tele->params.stalker_difficulty_object_hit_factor;
-					break;
-
-				case egdVeteran:
-					health_loss = tele->params.veteran_difficulty_object_hit_factor;
-					break;
-
-				case egdMaster:
-					health_loss = tele->params.master_difficulty_object_hit_factor;
-					break;
+			if (HeldDevice)
+			{
+				HeldDevice->SetDropManual(TRUE);
+				Kick = true;
 			}
 		}
-		else if (ai_stalker)
-		{
-			health_loss = tele->params.stalker_difficulty_object_hit_factor;
-		}
-
-		health_loss *= entity_alive->conditions().GetMaxHealth();
-
-		// Для тестов оно пока что не под экстерналом
-		if (!GodMode())
-		{
-			const float stamina = Actor()->conditions().GetPower();
-
-			bool need_kick_animator = false;
-
-			PIItem active_item = Actor()->inventory().ActiveItem();
-			CCustomDevice* device = Actor()->GetDevice();
-
-			if (stamina > health_loss)
-			{
-				Actor()->conditions().SetPower(stamina - health_loss);
-			}
-			else if (active_item != nullptr || device != nullptr)
-			{
-				if (::Random.randF(0.0f, 1.0f) < health_loss - stamina)
-				{
-					if (active_item != nullptr)
-					{
-						u16 slot = active_item->BaseSlot();
-						if (!Actor()->inventory().SlotIsPersistent(slot) && !Actor()->inventory().Action(kDROP, CMD_STOP))
-						{
-							Actor()->g_PerformDrop();
-							need_kick_animator = true;
-						}
-					}
-
-					if (device != nullptr)
-					{
-						device->SetDropManual(TRUE);
-						need_kick_animator = true;
-					}
-				}
-			}
-			else
-			{
-				need_kick_animator = true;
-			}
-
-			if (need_kick_animator && !Actor()->HudAnimator()->IsAnyAnimatorActive())
-			{
-				auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
-				{
-					return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
-				};
-
-				Fvector object_pos = Fvector().set(self->last_pos);
-				Fvector damage_receiver_pos = Fvector().set(damage_receiver->last_pos);
-
-				Fvector hit_dir;
-				hit_dir.sub(damage_receiver_pos, object_pos);
-				hit_dir.normalize();
-
-				bool is_actor_see_monster = GetAngleCos(hit_dir, Device.vCameraDirection) < 0.0f;
-
-				Actor()->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-
-				const shared_str& front_kick_animator = Actor()->m_sFrontKickAnimator;
-				const shared_str& back_kick_animator = Actor()->m_sBackKickAnimator;
-
-				if (hit_dir.dotproduct(Device.vCameraDirection) < 0.0f)
-				{
-					if (front_kick_animator.size() > 0)
-					{
-						Actor()->HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
-					}
-				}
-				else
-				{
-					if (back_kick_animator.size() > 0)
-					{
-						Actor()->HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
-					}
-				}
-			}
-		}
-
-		SHit HDS = 
-		{
-			health_loss,
-			linear_vel.GetNormalizedCopy(),
-			ph_self_object,
-			entity_alive->character_physics_support()->movement()->ContactBone(),
-			ph_self_object->Position(),
-			0.f,
-			ALife::EHitType::eHitTypeStrike,
-			0.0f,
-			false
-		};
-
-		NET_Packet l_P;
-		HDS.GenHeader(GE_HIT, entity_alive->ID());
-		HDS.whoID = ph_self_object->ID();
-		HDS.weaponID = ph_self_object->ID();
-		HDS.Write_Packet(l_P);
-
-		CEntityAlive::u_EventSend(l_P);
 	}
+	else
+	{
+		Kick = true;
+	}
+
+	if (!Kick || Player.HudAnimator()->IsAnyAnimatorActive())
+	{
+		return;
+	}
+
+	Fvector HitDirection;
+	HitDirection.sub(StruckPosition, ThrownPosition);
+	HitDirection.normalize();
+	Player.inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+	const shared_str& Animator =
+		HitDirection.dotproduct(Device.vCameraDirection) < 0.0f ? Player.m_sFrontKickAnimator : Player.m_sBackKickAnimator;
+	if (Animator.size() > 0)
+	{
+		Player.HudAnimator()->ItemAnimator()->StartAnimator(Animator);
+	}
+}
+} // namespace
+
+void Telekinesis::ApplyImpact(CPhysicsShellHolder& Thrown, CPhysicsShellHolder& Struck, const Fvector& ThrownPosition, const Fvector& StruckPosition, const Multiplayer::TelekineticHitFactors& Factors, bool Collides)
+{
+	CEntityAlive* Target = Struck.cast_entity_alive();
+	if (!Target)
+	{
+		return;
+	}
+
+	CActor* StruckActor = Struck.cast_actor();
+	Multiplayer::TelekineticContact Contact;
+	Contact.Target = TargetOf(*Target);
+	Contact.Collides = Collides;
+	Contact.Alive = Target->g_Alive();
+	Contact.Invulnerable = Target->cast_creature() && Target->cast_creature()->invulnerable();
+	Contact.Worker = Level().IsStandaloneMapWorker();
+	Contact.LocalActor = StruckActor && StruckActor == Actor();
+	Contact.GodMode = GodMode();
+	Contact.Difficulty = u32(g_SingleGameDifficulty);
+
+	const auto Impact = Multiplayer::ResolveTelekineticImpact(Factors, Contact);
+	if (!Impact.Hits())
+	{
+		return;
+	}
+
+	const float HealthLoss = Impact.HealthFactor * Target->conditions().GetMaxHealth();
+	if (Impact.DrainsStamina && StruckActor)
+	{
+		const float Stamina = StruckActor->conditions().GetPower();
+		if (const auto Drained = Multiplayer::DrainedStamina(Stamina, HealthLoss))
+		{
+			StruckActor->conditions().SetPower(*Drained);
+		}
+		else if (Impact.LocalReaction)
+		{
+			ReactLocally(*StruckActor, HealthLoss, Stamina, ThrownPosition, StruckPosition);
+		}
+	}
+
+	Fvector Velocity;
+	Thrown.PHGetLinearVell(Velocity);
+	SHit Hit = {
+		HealthLoss,
+		Velocity.GetNormalizedCopy(),
+		&Thrown,
+		Target->character_physics_support()->movement()->ContactBone(),
+		Thrown.Position(),
+		0.f,
+		ALife::EHitType::eHitTypeStrike,
+		0.0f,
+		false
+	};
+
+	NET_Packet Packet;
+	Hit.GenHeader(GE_HIT, Target->ID());
+	Hit.whoID = Thrown.ID();
+	Hit.weaponID = Thrown.ID();
+	Hit.Write_Packet(Packet);
+	CEntityAlive::u_EventSend(Packet);
 }
 
 void STelekineticObject::switch_state(ETelekineticState new_state)
@@ -404,11 +349,10 @@ void STelekineticObject::throw_object_time(const Fvector& target, float time)
 	transference.sub(target, params.object->Position());
 	TransferenceToThrowVel(transference, time, params.object->EffectiveGravity());
 
-	// Aphile: хак, задаём new SCollisionHitCallback, чтобы физика не считала урон от столкновения, 
-	// а все рассчёт проходили в кастомном collide_callback.
-	params.object->set_collision_hit_callback(new SCollisionHitCallback(params.object));
-	params.object->m_pPhysicsShell->set_CallbackData(this);
-	params.object->m_pPhysicsShell->add_ObjectContactCallback(collision_callback);
+	if (params.telekinesis)
+	{
+		params.telekinesis->ArmImpact(*params.object, params.hit_factors);
+	}
 
 	params.object->m_pPhysicsShell->applyImpulseTrace(params.object->Position(), transference, params.object->m_pPhysicsShell->getMass());
 

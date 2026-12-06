@@ -262,6 +262,11 @@ namespace WorkerMonsterAbilitiesTests
 bool Run();
 }
 
+namespace TelekineticImpactTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -678,6 +683,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-monster-abilities") == 0)
 	{
 		return WorkerMonsterAbilitiesTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--telekinetic-impact") == 0)
+	{
+		return TelekineticImpactTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

@@ -447,22 +447,20 @@ void CStateBurerAttackTele<Object>::SelectObjects()
 		}
 
 		STelekineticObject* tele_obj = nullptr;
-		
-		STelekineticObjectParams tele_object_params
-		{
+
+		STelekineticObjectParams tele_object_params{
 			.telekinesis = this->object->telekinesis(),
 			.object = object,
 			.strength = this->object->tele_raise_speed,
 			.target_height = height,
 			.time_to_keep = this->object->tele_time_to_hold,
 			.rotate_object = rotate,
-			.novice_difficulty_object_hit_factor = this->object->novice_difficulty_object_hit_factor,
-			.stalker_difficulty_object_hit_factor = this->object->stalker_difficulty_object_hit_factor,
-			.veteran_difficulty_object_hit_factor = this->object->veteran_difficulty_object_hit_factor,
-			.master_difficulty_object_hit_factor = this->object->master_difficulty_object_hit_factor,
+			.hit_factors = {this->object->novice_difficulty_object_hit_factor, this->object->stalker_difficulty_object_hit_factor, this->object->veteran_difficulty_object_hit_factor, this->object->master_difficulty_object_hit_factor},
 		};
-		
-		if (object->cast_weapon_magazined() && this->object->shooting_from_weapon_enable)
+
+		// A fenced burer lifts a weapon as a plain object.
+		if (object->cast_weapon_magazined() && this->object->shooting_from_weapon_enable &&
+			this->object->CanUseAbility(Multiplayer::MonsterAbility::LiftedWeapons))
 		{
 			size_t weapons_count = std::count_if(this->object->CTelekinesis::get_tele_objects().begin(), this->object->CTelekinesis::get_tele_objects().end(), [](STelekineticObject* tele_object)
 												 { return tele_object->cast_telekinetic_weapon_object(); });

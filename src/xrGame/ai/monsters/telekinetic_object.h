@@ -1,6 +1,7 @@
 #pragma once
 #include "../xrPhysics/ExtendedGeom.h"
 #include "PhysicsShellHolder.h"
+#include "Multiplayer/TelekineticImpact.h"
 
 class CGameObject;
 class CPhysicsShellHolder;
@@ -60,11 +61,8 @@ struct STelekineticObjectParams
 	float target_height; // Высота, на которую нужно поднять объект.
 	u32 time_to_keep; // Время удержания объекта.
 	bool rotate_object; // Крутить объект или нет. (преимущественно для CMincer)
-	
-	float novice_difficulty_object_hit_factor;
-	float stalker_difficulty_object_hit_factor;
-	float veteran_difficulty_object_hit_factor;
-	float master_difficulty_object_hit_factor;
+	// Health loss of a target struck by the thrown object.
+	Multiplayer::TelekineticHitFactors hit_factors;
 };
 
 struct SCollisionHitCallback : 
@@ -78,6 +76,13 @@ struct SCollisionHitCallback :
 
 	void call(IPhysicsShellHolder* ph_shell, float min_collision_speed, float max_collision_speed, float& collision_speed, float& health_loss, ICollisionDamageInfo* di) override;
 };
+
+namespace Telekinesis
+{
+// Hits the body a thrown object struck first. A struck player pays stamina first, and only the local player on an
+// ordinary level drops items or plays the kick animation.
+void ApplyImpact(CPhysicsShellHolder& Thrown, CPhysicsShellHolder& Struck, const Fvector& ThrownPosition, const Fvector& StruckPosition, const Multiplayer::TelekineticHitFactors& Factors, bool Collides);
+} // namespace Telekinesis
 
 struct STelekineticObject
 {
@@ -114,7 +119,6 @@ struct STelekineticObject
 	virtual void throw_object_time(const Fvector& target, float time);
 	virtual void throw_update();
 	virtual void update_state();
-	static  void collision_callback(bool& do_colide,bool bo1,dContact& c,SGameMtl* material_1,SGameMtl* material_2);
 	ICF virtual bool is_released() const { return state == ETelekineticState::TS_NONE; }
 	virtual void switch_state(ETelekineticState new_state);
 	ICF virtual ETelekineticState get_state() const { return state; }

@@ -209,9 +209,8 @@ void CFlamePoltergeist::update_schedule()
 		m_flames.end()
 	);
 	
-	bool const detected	=	poltergeist->get_current_detection_level() >= poltergeist->get_detection_success_level();
-
 	CEntityAlive const* enemy	=	Actor();
+	bool const detected	=	enemy && poltergeist->DetectionLevel(*enemy) >= poltergeist->get_detection_success_level();
 	// check if we can create another flame
 	if ( poltergeist->g_Alive() && 
 		 enemy && 

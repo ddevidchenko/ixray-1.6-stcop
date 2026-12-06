@@ -133,17 +133,14 @@ void CPoltergeist::Load(const char* section)
 	m_detection_success_level = READ_IF_EXISTS(pSettings, r_float, section, "detection_success_level", 4.f);
 	m_detection_max_level = READ_IF_EXISTS(pSettings, r_float, section, "detection_max_level", 100.f);
 
-	m_current_detection_level = 0;
-	m_last_detection_time = 0;
-
 	m_enable_corpse_on_death = READ_IF_EXISTS(pSettings, r_bool, section, "enable_corpse_on_death", false);
 
 	PostLoad(section);
 }
 
-float CPoltergeist::get_post_process_factor() const
+float CPoltergeist::get_post_process_factor(float Level) const
 {
-	float factor = m_current_detection_level / m_detection_success_level;
+	float factor = Level / m_detection_success_level;
 	clamp(factor, 0.f, 1.f);
 	return factor;
 }
@@ -159,7 +156,38 @@ void CPoltergeist::remove_pp_effector()
 		CActorAuraPostEffectsBalancer::UnregisterEffect(EAuraPostEffectType::Psi, ID(), m_detection_pp_effector_name);
 }
 
-void CPoltergeist::update_detection()
+void CPoltergeist::UpdateDetection()
+{
+	if (!g_Alive())
+	{
+		return;
+	}
+
+	const auto Point = [](const Fvector& Value)
+	{ return Multiplayer::PoltergeistPoint{Value.x, Value.y, Value.z}; };
+	xr_array<Multiplayer::PoltergeistSighting, 2> Sightings;
+	size_t Count = 0;
+	const auto Sight = [&](const CEntityAlive& Target)
+	{
+		Sightings[Count++] = {Target.ID(), Point(Target.Position()), Target.conditions().GetHitImmunity(ALife::eHitTypeTelepatic), IsDetectionIgnored(Target)};
+	};
+
+	const CEntityAlive* Enemy = EnemyMan.get_enemy();
+	if (Enemy)
+	{
+		Sight(*Enemy);
+	}
+	// Only the local actor sees the detection effects, and map workers have none.
+	const CActor* Viewer = UsesWorkerSteering() ? nullptr : Actor();
+	if (Viewer && Viewer != Enemy && Viewer->g_Alive())
+	{
+		Sight(*Viewer);
+	}
+
+	Detection.Advance(time(), Point(Position()), std::span(Sightings.data(), Count), DetectionParams());
+}
+
+void CPoltergeist::UpdateDetectionEffects()
 {
 	if (!check_work_condition())
 	{
@@ -167,49 +195,13 @@ void CPoltergeist::update_detection()
 		return;
 	}
 
-	//-------------------------------------------------------------------
-	// calculate detection level and turn on/off post processing effect
-	//-------------------------------------------------------------------
-	const Fvector actor_pos = Actor()->Position();
-	const float dist2actor = actor_pos.distance_to(Position());
+	const float Level = DetectionLevel(*Actor());
+	const float Factor = get_post_process_factor(Level);
+	SetActorVisibility(ID(), Factor);
 
-	const float time_passed_sec = float(time() - m_last_detection_time) / 1000.f;
-	m_last_detection_time = time();
-
-	if (!get_actor_ignore() &&
-		time_passed_sec > 0.f &&
-		time_passed_sec < 2.f &&
-		dist2actor < get_detection_far_range())
+	if (Level > 0.01f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
 	{
-		const float relative_range = dist2actor / get_detection_far_range();
-		const float range_factor = relative_range * get_detection_far_range_factor() +
-								   (1.f - relative_range) * get_detection_near_range_factor();
-
-		const float speed_factor = get_detection_speed_factor();
-		const float raw_speed = m_last_actor_pos.distance_to(actor_pos) / time_passed_sec;
-
-		const float speed = powf(1.f + raw_speed, speed_factor) - 1.f;
-
-		const float actor_psy_immunity = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
-		m_current_detection_level += time_passed_sec * 0.03f * actor_psy_immunity * range_factor * speed;
-	}
-
-	m_current_detection_level -= time_passed_sec * get_detection_loose_speed();
-	m_current_detection_level = (m_current_detection_level < 0) ? 0.f : m_current_detection_level;
-
-	m_current_detection_level = std::min(m_current_detection_level, m_detection_max_level);
-
-	if (time_passed_sec != 0.f)
-	{
-		m_last_actor_pos = actor_pos;
-	}
-
-	SetActorVisibility(ID(), get_post_process_factor());
-
-	if (m_current_detection_level > 0.01f && m_detection_pp_effector_name && m_detection_pp_effector_name[0])
-	{
-		CActorAuraPostEffectsBalancer::RegisterEffect(EAuraPostEffectType::Psi, get_post_process_factor(),
-													  ID(), get_detection_far_range(), m_detection_pp_effector_name);
+		CActorAuraPostEffectsBalancer::RegisterEffect(EAuraPostEffectType::Psi, Factor, ID(), get_detection_far_range(), m_detection_pp_effector_name);
 	}
 	else
 	{
@@ -217,9 +209,21 @@ void CPoltergeist::update_detection()
 	}
 }
 
+bool CPoltergeist::IsDetectionIgnored(const CEntityAlive& Target) const
+{
+	// The script cheat hides players from the poltergeist.
+	return get_actor_ignore() && smart_cast<const CActor*>(&Target);
+}
+
+Multiplayer::PoltergeistDetectionParams CPoltergeist::DetectionParams()
+{
+	return {get_detection_far_range(), get_detection_near_range_factor(), get_detection_far_range_factor(), get_detection_speed_factor(), get_detection_loose_speed(), m_detection_max_level};
+}
+
 bool CPoltergeist::detected_enemy()
 {
-	return get_current_detection_level() > m_fly_around_level;
+	const CEntityAlive* Enemy = EnemyMan.get_enemy();
+	return Enemy && DetectionLevel(*Enemy) > m_fly_around_level;
 }
 
 void CPoltergeist::reload(const char* section)
@@ -252,6 +256,7 @@ void CPoltergeist::reinit()
 	m_height = 0.3f;
 	time_height_updated = 0;
 	m_actor_ignore = false;
+	Detection.Reset();
 
 	DisableHide();
 }
@@ -317,15 +322,23 @@ void CPoltergeist::UpdateCL()
 {
 	inherited::UpdateCL();
 
-	if (!check_work_condition())
+	// A worker-owned poltergeist updates its holds and detection on ticks.
+	if (!UsesWorkerSteering())
 	{
-		remove_pp_effector();
+		CTelekinesis::schedule_update();
+		UpdateDetection();
+		UpdateDetectionEffects();
 	}
 
-	CTelekinesis::schedule_update();
-	update_detection();
 	def_lerp(m_height, target_height, m_height_change_velocity, client_update_fdelta());
 	ability()->update_frame();
+}
+
+void CPoltergeist::RunWorkerControl()
+{
+	inherited::RunWorkerControl();
+	CTelekinesis::schedule_update();
+	UpdateDetection();
 }
 
 bool CPoltergeist::AlwaysTheCrow()
@@ -417,15 +430,19 @@ void CPoltergeist::Die(CObject* who)
 	Energy::disable();
 
 	ability()->on_die();
+
+	// A dead poltergeist no longer updates its holds, so it drops every object and weapon it holds.
+	CTelekinesis::deactivate();
 }
 
 void CPoltergeist::Hit(SHit* pHDS)
 {
 	ability()->on_hit(pHDS);
 
-	if (pHDS->who == Actor())
+	// A hit reveals the attacker at once.
+	if (pHDS->who && smart_cast<const CEntityAlive*>(pHDS->who))
 	{
-		m_current_detection_level = m_detection_max_level;
+		Detection.Alarm(pHDS->who->ID(), m_detection_max_level);
 	}
 
 	inherited::Hit(pHDS);
@@ -485,6 +502,7 @@ void CPoltergeist::net_Relcase(CObject* O)
 {
 	inherited::net_Relcase(O);
 	remove_links(O);
+	Detection.Forget(O->ID());
 }
 
 float CPoltergeist::get_detection_near_range_factor()

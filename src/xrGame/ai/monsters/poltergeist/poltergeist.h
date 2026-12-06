@@ -5,6 +5,7 @@
 #include "../../../../xrScripts/script_export_space.h"
 #include "Grenade.h"
 #include "../../../CActorAuraPostEffectsBalancer.h"
+#include "../../../Multiplayer/PoltergeistDetection.h"
 
 class CPhysicsShellHolder;
 class CStateManagerPoltergeist;
@@ -36,15 +37,14 @@ class CPoltergeist final : public CBaseMonster, public CTelekinesis, public CEne
 	xr_vector<CObject*> tele_objects;
 	bool m_actor_ignore;
 
-	TTime m_last_detection_time;
-	Fvector m_last_actor_pos;
 	const char* m_detection_pp_effector_name;
 	float m_detection_near_range_factor;
 	float m_detection_far_range_factor;
 	float m_detection_far_range;
 	float m_detection_speed_factor;
 	float m_detection_loose_speed;
-	float m_current_detection_level;
+	// How well the poltergeist has made out its enemy and the local actor.
+	Multiplayer::PoltergeistDetection Detection;
 	float m_detection_success_level;
 	float m_detection_max_level;
 
@@ -65,6 +65,7 @@ public:
 	void net_Relcase(CObject* O) override;
 
 	void UpdateCL() override;
+	void RunWorkerControl() override;
 	void shedule_Update(u32 dt) override;
 	bool AlwaysTheCrow() override;
 
@@ -83,6 +84,7 @@ public:
 	char* get_monster_class_name() override { return (char*)"poltergeist"; }
 
 	bool detected_enemy();
+	[[nodiscard]] float DetectionLevel(const CObject& Target) const { return Detection.Level(Target.ID()); }
 	float get_fly_around_distance() const { return m_fly_around_distance; }
 	float get_fly_around_change_direction_time() const { return m_fly_around_change_direction_time; }
 	void renderable_Render() override;
@@ -135,10 +137,14 @@ private:
 	float m_fly_around_distance;
 	float m_fly_around_change_direction_time;
 
-	float get_current_detection_level() const { return m_current_detection_level; }
 	bool check_work_condition() const;
 	void remove_pp_effector();
-	void update_detection();
+	// Measures the movement of the enemy and, off map workers, of the local actor.
+	void UpdateDetection();
+	// The local actor's psi effect and visibility indicator.
+	void UpdateDetectionEffects();
+	[[nodiscard]] bool IsDetectionIgnored(const CEntityAlive& Target) const;
+	[[nodiscard]] Multiplayer::PoltergeistDetectionParams DetectionParams();
 
 	float get_detection_near_range_factor();
 	float get_detection_far_range_factor();
@@ -146,7 +152,7 @@ private:
 	float get_detection_far_range();
 	float get_detection_speed_factor();
 	float get_detection_success_level();
-	float get_post_process_factor() const;
+	float get_post_process_factor(float Level) const;
 
 public:
 #ifdef DEBUG

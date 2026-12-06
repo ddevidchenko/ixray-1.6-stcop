@@ -158,7 +158,7 @@ void CTelekineticPoltergeist::update_schedule()
 		return;
 	}
 
-	if (poltergeist->get_current_detection_level() < poltergeist->get_detection_success_level())
+	if (poltergeist->DetectionLevel(*enemy) < poltergeist->get_detection_success_level())
 	{
 		return;
 	}
@@ -327,7 +327,9 @@ bool CTelekineticPoltergeist::tele_raise_objects()
 			veteran_difficulty_object_hit_factor, master_difficulty_object_hit_factor},
 	};
 
-	if (physics_object->cast_weapon_magazined() && shooting_from_weapon_enable)
+	// A fenced poltergeist lifts a weapon as a plain object.
+	if (physics_object->cast_weapon_magazined() && shooting_from_weapon_enable &&
+		poltergeist->CanUseAbility(Multiplayer::MonsterAbility::LiftedWeapons))
 	{
 		size_t weapons_count = std::ranges::count_if(poltergeist->get_tele_objects(), [](STelekineticObject* tele_object)
 											 { return tele_object->cast_telekinetic_weapon_object(); });

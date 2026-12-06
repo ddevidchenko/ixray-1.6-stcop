@@ -9,6 +9,7 @@
 #include "PhysicsShellHolder.h"
 #include "Level.h"
 #include "xrServer.h"
+#include "Multiplayer/PerceptionClock.h"
 #include "../xrPhysics/PhysicsShell.h"
 
 DLL_Pure* CExplosiveRocket::_construct()
@@ -144,7 +145,7 @@ void CExplosiveRocket::ResolveWorkerFlight(const Multiplayer::AuthoritativeMap& 
 	}
 	if (WorkerFlight.HasResolved())
 	{
-		AdvanceExplosion(std::chrono::duration<f32>(Multiplayer::FixedStepClock::Period).count());
+		AdvanceExplosion(Multiplayer::WorkerFixedTickDriver::TickSeconds, Level().WorkerPerceptionClock().WrappedTime());
 	}
 }
 

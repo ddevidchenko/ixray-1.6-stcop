@@ -970,14 +970,9 @@ void STelekineticGrenadeObject::perform_keep_object(float ph_step)
 
 bool STelekineticGrenadeObject::can_be_thrown()
 {
-	// The grenade fuse runs on frame time.
-	u32 now = Device.dwTimeGlobal;
-	u32 explode_global_time = grenade->destroy_time();
-
-	u32 activation_time = explode_global_time - time_to_explode;
-	u32 elapsed_since_activation = now - activation_time;
-
-	return elapsed_since_activation > throw_threshold;
+	// An unarmed grenade can be thrown at once. Map workers measure the fuse in simulation ticks.
+	const auto SinceArming = grenade->FuseSinceArming();
+	return !SinceArming || *SinceArming > throw_threshold;
 }
 
 bool STelekineticGrenadeObject::can_be_picked_up()

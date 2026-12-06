@@ -222,6 +222,10 @@ namespace WorkerProjectileLifecycleTests
 {
 bool Run();
 }
+namespace WorkerGrenadeFuseTests
+{
+bool Run();
+}
 
 namespace WorkerTargetHistoryTests
 {
@@ -642,6 +646,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-projectile-lifecycle") == 0)
 	{
 		return WorkerProjectileLifecycleTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-grenade-fuse") == 0)
+	{
+		return WorkerGrenadeFuseTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-target-history") == 0)
 	{

@@ -38,7 +38,8 @@ public:
 	virtual void 				UpdateCL();
 
 protected:
-	void AdvanceExplosion(float Delta);
+	// Now drives the gas blast and particle cadence: frame time on ordinary levels, tick time on workers.
+	void AdvanceExplosion(float Delta, u32 Now);
 
 private:
 	virtual void 				Explode();

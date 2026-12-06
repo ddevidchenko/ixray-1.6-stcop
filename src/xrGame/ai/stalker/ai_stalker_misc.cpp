@@ -150,7 +150,7 @@ void CAI_Stalker::react_on_grenades()
 			}
 			else if (Missile->Position().distance_to(Position()) < FRIENDLY_GRENADE_ALARM_DIST)
 			{
-				if (const auto Delay = Reaction.Timing.FriendlyAlarm(Clock, Missile->destroy_time()))
+				if (const auto Delay = Multiplayer::GrenadeReactionTiming::FriendlyAlarm(Missile->FuseRemaining()))
 				{
 					sound().play(StalkerSpace::eStalkerSoundFriendlyGrenadeAlarm, Delay->Maximum, Delay->Minimum);
 				}

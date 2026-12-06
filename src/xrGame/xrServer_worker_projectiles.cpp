@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "xrServer.h"
 #include "ExplosiveRocket.h"
+#include "Grenade.h"
 #include "Inventory.h"
 #include "Level.h"
 #include "RocketLauncher.h"
@@ -103,4 +104,42 @@ void xrServer::ResolveWorkerProjectiles()
 		Rocket->ResolveWorkerFlight(*Authority, Life, Initiator);
 		return false;
 	});
+}
+
+void xrServer::ResolveWorkerGrenades()
+{
+	const auto* Authority = WorkerTickAuthority();
+	if (!Authority)
+	{
+		return;
+	}
+
+	auto& Objects = Level().Objects;
+	WorkerGrenades.clear();
+	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
+	{
+		auto* Grenade = smart_cast<CGrenade*>(Objects.o_get_by_iterator(Index));
+		if (Grenade && !Grenade->getDestroy())
+		{
+			if (const auto Life = WorkerCombatantAt(Grenade->ID(), u64(-1)))
+			{
+				WorkerGrenades.push_back(*Life);
+			}
+		}
+	}
+
+	// An explosion can destroy other grenades, so each one is found again by its registered life.
+	std::ranges::sort(WorkerGrenades, {}, &Multiplayer::WorkerCombatant::Id);
+	for (const auto& Life : WorkerGrenades)
+	{
+		if (WorkerCombatantAt(Life.Id, u64(-1)) != Life)
+		{
+			continue;
+		}
+		auto* Object = Level().Objects.net_Find(Life.Id);
+		if (auto* Grenade = Object && !Object->getDestroy() ? smart_cast<CGrenade*>(Object) : nullptr)
+		{
+			Grenade->AdvanceWorkerTick(*Authority);
+		}
+	}
 }

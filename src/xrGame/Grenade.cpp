@@ -11,6 +11,8 @@
 #include "../xrEngine/xr_level_controller.h"
 #include "game_cl_base.h"
 #include "xrServer_Objects_ALife.h"
+#include "xrServer.h"
+#include "Multiplayer/PerceptionClock.h"
 
 #define GRENADE_REMOVE_TIME		30000
 const float default_grenade_detonation_threshold_hit=100;
@@ -44,9 +46,9 @@ void CGrenade::Load(const char* section)
 
 	m_contact_grenade_params.SafeTime = READ_IF_EXISTS(pSettings, r_u32, section, "safe_time", 0);
 	m_contact_grenade_params.DelayTime = READ_IF_EXISTS(pSettings, r_u32, section, "delay_time", 0);
-	m_contact_grenade_params.ExplosionOnKick = READ_IF_EXISTS(pSettings, r_bool, section, "explosion_on_kick", false);
+	m_contact_grenade_params.ExplodeOnKick = READ_IF_EXISTS(pSettings, r_bool, section, "explosion_on_kick", false);
 	m_contact_grenade_params.MinExplosionSpeed = READ_IF_EXISTS(pSettings, r_float, section, "min_explosion_speed", 0.0f);
-	m_contact_grenade_params.DeactivateOnLowSpeedContact = READ_IF_EXISTS(pSettings, r_bool, section, "deactivate_on_minimal_speed_contact", false);
+	m_contact_grenade_params.DeactivateOnLowSpeed = READ_IF_EXISTS(pSettings, r_bool, section, "deactivate_on_minimal_speed_contact", false);
 
 	//////////////////////////////////////
 	//время убирания оружия с уровня
@@ -104,6 +106,7 @@ void CGrenade::Hit(SHit* pHDS)
 bool CGrenade::net_Spawn(CSE_Abstract* DC) 
 {
 	m_dwGrenadeIndependencyTime			= 0;
+	WorkerFuse							= {};
 	bool ret= inherited::net_Spawn		(DC);
 	Fvector box;BoundingBox().getsize	(box);
 	float max_size						= std::max(std::max(box.x,box.y),box.z);
@@ -140,7 +143,7 @@ void CGrenade::OnH_A_Independent()
 void CGrenade::OnH_A_Chield()
 {
 	m_dwGrenadeIndependencyTime			= 0;
-	m_dwDestroyTime						= 0xffffffff;
+	DisarmFuse							();
 	inherited::OnH_A_Chield				();
 }
 
@@ -173,7 +176,7 @@ void CGrenade::State(u8 state)
 				if (m_pPhysicsShell)
 					m_pPhysicsShell->Deactivate();
 				xr_delete	( m_pPhysicsShell );
-				m_dwDestroyTime			= 0xffffffff;
+				DisarmFuse				();
 				PutNextToSlot			();
 				if (Local())
 				{
@@ -256,7 +259,7 @@ void CGrenade::FastThrow()
 			m_pPhysicsShell->Deactivate();
 		}
 		xr_delete(m_pPhysicsShell);
-		m_dwDestroyTime = 0xffffffff;
+		DisarmFuse();
 
 		if (Local())
 		{
@@ -267,6 +270,13 @@ void CGrenade::FastThrow()
 
 void CGrenade::Destroy()
 {
+	// Workers detonate in the grenade pass. They do not route explosion events.
+	if (UsesWorkerFuse())
+	{
+		WorkerFuse.RequestDetonation();
+		return;
+	}
+
 	// Generate Expode event
 	Fvector normal;
 
@@ -384,7 +394,10 @@ void CGrenade::UpdateCL()
 {
 	PROF_EVENT("CGrenade::UpdateCL")
 	inherited::UpdateCL			();
-	CExplosive::UpdateCL		();
+	if (!UsesWorkerFuse())
+	{
+		CExplosive::UpdateCL	();
+	}
 
 	if(!IsGameTypeSingle())	make_Interpolation();
 }
@@ -496,4 +509,97 @@ bool CGrenade::GetBriefInfo( II_BriefInfo& info )
 	xr_sprintf( stmp, "%d", ThisGrenadeCount );
 	info.cur_ammo._set( stmp );
 	return true;
+}
+
+namespace
+{
+const Multiplayer::AuthoritativeMap* WorkerGrenadeAuthority()
+{
+	auto* Server = Level().Server;
+	return Server ? Server->WorkerTickAuthority() : nullptr;
+}
+}
+
+bool CGrenade::UsesWorkerFuse() const
+{
+	return Level().IsStandaloneMapWorker();
+}
+
+void CGrenade::set_destroy_time(u32 delta_destroy_time)
+{
+	if (!UsesWorkerFuse())
+	{
+		inherited::set_destroy_time(delta_destroy_time);
+		return;
+	}
+
+	const auto* Authority = WorkerGrenadeAuthority();
+	if (!Authority || !WorkerFuse.Arm(*Authority, delta_destroy_time))
+	{
+		Msg("! Could not arm grenade [%u] on the standalone map worker", ID());
+		return;
+	}
+	// The native deadline only marks the armed fuse for legacy readers. It uses the worker clock.
+	m_dwDestroyTime = Level().WorkerPerceptionClock().WrappedTime() + delta_destroy_time;
+	FuseDuration = delta_destroy_time;
+}
+
+void CGrenade::DisarmFuse()
+{
+	inherited::DisarmFuse();
+	WorkerFuse.Disarm();
+}
+
+std::optional<u32> CGrenade::FuseRemaining() const
+{
+	if (!UsesWorkerFuse())
+	{
+		return inherited::FuseRemaining();
+	}
+	const auto* Authority = WorkerGrenadeAuthority();
+	return Authority ? WorkerFuse.Remaining(*Authority) : std::nullopt;
+}
+
+std::optional<u64> CGrenade::FuseSinceArming() const
+{
+	if (!UsesWorkerFuse())
+	{
+		return inherited::FuseSinceArming();
+	}
+	const auto* Authority = WorkerGrenadeAuthority();
+	return Authority ? WorkerFuse.SinceArming(*Authority) : std::nullopt;
+}
+
+void CGrenade::RecordWorkerContact(float Speed)
+{
+	const auto* Authority = WorkerGrenadeAuthority();
+	if (Authority &&
+		WorkerFuse.RecordContact(*Authority, m_contact_grenade_params, Speed) != Multiplayer::Coop::GrenadeContactOutcome::Ignore)
+	{
+		inherited::DisarmFuse();
+	}
+}
+
+void CGrenade::AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority)
+{
+	if (WorkerFuse.Resolve(Authority))
+	{
+		inherited::DisarmFuse();
+		if (m_destroy_callback)
+		{
+			m_destroy_callback(this);
+			m_destroy_callback = destroy_callback(nullptr);
+		}
+
+		Fvector Normal;
+		FindNormal(Normal);
+		NET_Packet Packet;
+		Packet.write_start();
+		Packet.w_u16(CExplosive::Initiator());
+		Packet.w_vec3(Position());
+		Packet.w_vec3(Normal);
+		Packet.read_start();
+		CExplosive::OnEvent(Packet, GE_GRENADE_EXPLODE);
+	}
+	AdvanceExplosion(Multiplayer::WorkerFixedTickDriver::TickSeconds, Level().WorkerPerceptionClock().WrappedTime());
 }

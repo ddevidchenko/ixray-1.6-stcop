@@ -1045,7 +1045,7 @@ void CAnomalyZone::feel_touch_new(CObject* O)
 			const u32 DestroyTime = Device.dwTimeGlobal + 100;
 			if (Bolt->destroy_time() > DestroyTime)
 			{
-				Bolt->set_destroy_time_now(0xffffffff);
+				Bolt->DisarmFuse();
 				Bolt->Destroy();
 			}
 		}

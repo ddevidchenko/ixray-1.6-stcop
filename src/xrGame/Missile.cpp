@@ -333,9 +333,9 @@ void CMissile::shedule_Update(u32 dt)
 	inherited::shedule_Update(dt);
 	if(!H_Parent() && getVisible() && m_pPhysicsShell) 
 	{
-		if(m_dwDestroyTime <= Level().timeServer()) 
+		if(!UsesWorkerFuse() && m_dwDestroyTime <= Level().timeServer()) 
 		{
-			m_dwDestroyTime = 0xffffffff;
+			DisarmFuse();
 			VERIFY	(!m_pInventory);
 			Destroy	();
 			return;
@@ -506,7 +506,7 @@ void CMissile::OnAnimationEnd(u8 state)
 	if (SuicideThrow && Actor()->ControlledTimeRemains > 0)
 	{
 		Actor()->NotifySuicideShotCallbackIfNeeded();
-		m_dwDestroyTime = 0xffffffff;
+		DisarmFuse();
 		cast_grenade()->SetInitiator(H_Parent()->ID());
 		XFORM().set(HudItemData()->m_item_transform);
 		Destroy();
@@ -798,6 +798,36 @@ void CMissile::OnEvent(NET_Packet& P, u16 type)
 			break;
 		}
 	}
+}
+
+void CMissile::set_destroy_time(u32 delta_destroy_time)
+{
+	m_dwDestroyTime = delta_destroy_time + Device.dwTimeGlobal;
+	FuseDuration = delta_destroy_time;
+}
+
+void CMissile::DisarmFuse()
+{
+	m_dwDestroyTime = 0xffffffff;
+}
+
+std::optional<u32> CMissile::FuseRemaining() const
+{
+	if (m_dwDestroyTime == 0xffffffff)
+	{
+		return std::nullopt;
+	}
+	return m_dwDestroyTime - std::min(m_dwDestroyTime, Device.dwTimeGlobal);
+}
+
+std::optional<u64> CMissile::FuseSinceArming() const
+{
+	if (m_dwDestroyTime == 0xffffffff)
+	{
+		return std::nullopt;
+	}
+	const u32 Armed = m_dwDestroyTime - FuseDuration;
+	return Device.dwTimeGlobal - std::min(Device.dwTimeGlobal, Armed);
 }
 
 void CMissile::Destroy() 
@@ -1094,56 +1124,36 @@ void CMissile::ExitContactCallback_Patch(dGeomID dxGeom)
 		return;
 	}
 
-	auto& contact_params = grenade->ContactParams();
+	Fvector LinearVelocity = zero_vel;
+	if (grenade->m_pPhysicsShell)
+	{
+		grenade->m_pPhysicsShell->get_LinearVel(LinearVelocity);
+	}
+	const float Speed = LinearVelocity.magnitude();
 
-	u32 destroy_time = grenade->destroy_time();
-	u32 now = Device.dwTimeGlobal;
+	if (grenade->UsesWorkerFuse())
+	{
+		grenade->RecordWorkerContact(Speed);
+		return;
+	}
 
-	if (destroy_time == 0xffffffff || destroy_time <= now)
+	const auto SinceArming = grenade->FuseSinceArming();
+	if (!SinceArming || grenade->destroy_time() <= Device.dwTimeGlobal)
 	{
 		return;
 	}
 
-	u32 time_from_throw = grenade->destroy_time_max() - (destroy_time - now);
-
-	u32 safe_time = contact_params.SafeTime;
-	u32 delay_time = contact_params.DelayTime;
-
-	if (safe_time != 0 && safe_time > time_from_throw)
+	switch (Multiplayer::Coop::ResolveGrenadeContact(grenade->ContactParams(), *SinceArming, Speed))
 	{
-		grenade->set_destroy_time_now(0xffffffff);
-	}
-	else if (delay_time != 0 && delay_time > time_from_throw)
-	{
-		// Просто пропускаем контакт
-	}
-	else if (contact_params.ExplosionOnKick)
-	{
-		u32 new_destroy_time = now;
-		float min_speed = contact_params.MinExplosionSpeed;
-		if (min_speed > 0.0f)
-		{
-			CPhysicsShellHolder* cpsh = grenade->cast_physics_shell_holder();
-			if (cpsh)
-			{
-				Fvector linear_vel = zero_vel;
-				cpsh->m_pPhysicsShell->get_LinearVel(linear_vel);
-				float speed = linear_vel.magnitude();
-				if (speed < min_speed)
-				{
-					if (contact_params.DeactivateOnLowSpeedContact)
-					{
-						new_destroy_time = 0xffffffff;
-					}
-					else
-					{
-						new_destroy_time = destroy_time;
-					}
-				}
-			}
-		}
-		grenade->set_destroy_time_now(0xffffffff);
+	case Multiplayer::Coop::GrenadeContactOutcome::Ignore:
+		break;
+	case Multiplayer::Coop::GrenadeContactOutcome::Disarm:
+		grenade->DisarmFuse();
+		break;
+	case Multiplayer::Coop::GrenadeContactOutcome::Detonate:
+		grenade->DisarmFuse();
 		grenade->Destroy();
+		break;
 	}
 }
 

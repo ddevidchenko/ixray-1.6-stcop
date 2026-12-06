@@ -129,6 +129,9 @@ private:
 	xr_vector<Multiplayer::WorkerCombatant> WorkerFlights;
 	[[nodiscard]] std::optional<WorkerLoadedProjectile> FindWorkerLoadedProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	void ResolveWorkerProjectiles();
+	// Detonates due grenade fuses and advances their explosions, in object ID order.
+	void ResolveWorkerGrenades();
+	xr_vector<Multiplayer::WorkerCombatant> WorkerGrenades;
 	// Advances anomaly zones one tick in ID order, after poses are solved and before combat is applied.
 	void AdvanceWorkerZones();
 	xr_vector<Multiplayer::WorkerCombatant> WorkerZones;

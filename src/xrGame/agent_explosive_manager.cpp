@@ -60,15 +60,15 @@ void CAgentExplosiveManager::register_explosive(const CExplosive* explosive, con
 
 	auto* NativeExplosive = const_cast<CExplosive*>(explosive);
 	const auto* Missile = NativeExplosive ? NativeExplosive->cast_missile() : nullptr;
-	const u32 NativeDeadline = Missile ? Missile->destroy_time() : Multiplayer::GrenadeReactionTiming::NoFuseDeadline;
+	const auto RemainingFuse = Missile ? Missile->FuseRemaining() : std::nullopt;
 	m_explosives_to_remove.push_back(game_object->ID());
-	m_explosives.emplace_back(explosive, game_object, nullptr, Multiplayer::GrenadeReactionTiming(Clock, NativeDeadline));
+	m_explosives.emplace_back(explosive, game_object, nullptr, Multiplayer::GrenadeReactionTiming(Clock));
 
 	u32 CoverWarningInterval = AFTER_GRENADE_DESTROYED_INTERVAL;
-	const u32 FrameTime = Clock.Now().FrameTime;
-	if (Missile && NativeDeadline > FrameTime)
+	if (RemainingFuse && *RemainingFuse > 0)
 	{
-		CoverWarningInterval = NativeDeadline - FrameTime + AFTER_GRENADE_DESTROYED_INTERVAL;
+		CoverWarningInterval = std::min(*RemainingFuse, (std::numeric_limits<u32>::max)() - AFTER_GRENADE_DESTROYED_INTERVAL) +
+			AFTER_GRENADE_DESTROYED_INTERVAL;
 	}
 
 	object().location().add(new CDangerObjectLocation(game_object, CoverWarningInterval, GRENADE_RADIUS));

@@ -37,12 +37,7 @@ public:
 
 	[[nodiscard]] bool Due(const PerceptionClock& Clock, u32 Delay) const noexcept
 	{
-		return Elapsed(Clock) >= Delay;
-	}
-
-	[[nodiscard]] u64 Elapsed(const PerceptionClock& Clock) const noexcept
-	{
-		return Clock.Elapsed(ObservedAt);
+		return Clock.Elapsed(ObservedAt) >= Delay;
 	}
 
 private:
@@ -59,46 +54,28 @@ struct GrenadeAlarmDelay
 class GrenadeReactionTiming
 {
 public:
-	static constexpr u32 NoFuseDeadline = (std::numeric_limits<u32>::max)();
-
 	GrenadeReactionTiming() = default;
-	GrenadeReactionTiming(const PerceptionClock& Clock, u32 NativeDeadline) noexcept : Observation(Clock)
-	{
-		// The native fuse provides a duration at observation. The worker ages that estimate on its own clock.
-		if (Clock.SimulationTime() && NativeDeadline != NoFuseDeadline)
-		{
-			WorkerFuseAtObservation = NativeDeadline - std::min(NativeDeadline, Clock.Now().FrameTime);
-		}
-	}
+	explicit GrenadeReactionTiming(const PerceptionClock& Clock) noexcept : Observation(Clock) {}
 
 	[[nodiscard]] bool Due(const PerceptionClock& Clock, u32 Delay) const noexcept
 	{
 		return Observation.Due(Clock, Delay);
 	}
 
-	[[nodiscard]] std::optional<GrenadeAlarmDelay> FriendlyAlarm(const PerceptionClock& Clock, u32 NativeDeadline) const noexcept
+	// The alarm plays after the grenade's remaining fuse. A disarmed grenade raises no delayed alarm.
+	[[nodiscard]] static std::optional<GrenadeAlarmDelay> FriendlyAlarm(std::optional<u32> RemainingFuse) noexcept
 	{
 		constexpr u32 MinimumOffset = 1000;
 		constexpr u32 MaximumOffset = 1500;
-		if (!Clock.SimulationTime())
-		{
-			const u32 Remaining = NativeDeadline - std::min(NativeDeadline, Clock.Now().FrameTime);
-			return GrenadeAlarmDelay{Remaining + MinimumOffset, Remaining + MaximumOffset};
-		}
-
-		if (!WorkerFuseAtObservation || NativeDeadline == NoFuseDeadline)
+		if (!RemainingFuse)
 		{
 			return std::nullopt;
 		}
-
-		const u64 Elapsed = Observation.Elapsed(Clock);
-		const u32 Remaining = *WorkerFuseAtObservation - static_cast<u32>(std::min<u64>(*WorkerFuseAtObservation, Elapsed));
-		const u32 Delay = std::min(Remaining, (std::numeric_limits<u32>::max)() - MaximumOffset);
+		const u32 Delay = std::min(*RemainingFuse, (std::numeric_limits<u32>::max)() - MaximumOffset);
 		return GrenadeAlarmDelay{Delay + MinimumOffset, Delay + MaximumOffset};
 	}
 
 private:
 	SquadReactionTiming Observation;
-	std::optional<u32> WorkerFuseAtObservation;
 };
 }

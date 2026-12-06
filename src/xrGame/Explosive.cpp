@@ -474,10 +474,10 @@ void CExplosive::GetExplVelocity(Fvector &v)
 
 void CExplosive::UpdateCL()
 {
-	AdvanceExplosion(Device.fTimeDelta);
+	AdvanceExplosion(Device.fTimeDelta, Device.dwTimeGlobal);
 }
 
-void CExplosive::AdvanceExplosion(float Delta)
+void CExplosive::AdvanceExplosion(float Delta, u32 Now)
 {
 	//VERIFY(!this->getDestroy());
 	VERIFY(!physics_world()->Processing());
@@ -514,9 +514,9 @@ void CExplosive::AdvanceExplosion(float Delta)
 		}
 		else if (m_bIsGasExplosive)
 		{
-			if (m_uLastParticlesUpdateTime < Device.dwTimeGlobal)
+			if (m_uLastParticlesUpdateTime < Now)
 			{
-				m_uLastParticlesUpdateTime = Device.dwTimeGlobal + m_uParticlesUpdateTime;
+				m_uLastParticlesUpdateTime = Now + m_uParticlesUpdateTime;
 
 				if (!m_pExpParticle)
 				{
@@ -536,9 +536,9 @@ void CExplosive::AdvanceExplosion(float Delta)
 				}
 			}
 
-			if (m_uLastBlastUpdateTime < Device.dwTimeGlobal)
+			if (m_uLastBlastUpdateTime < Now)
 			{
-				m_uLastBlastUpdateTime = Device.dwTimeGlobal + m_uBlastUpdateTime;
+				m_uLastBlastUpdateTime = Now + m_uBlastUpdateTime;
 
 				xr_vector<ISpatialShared> ISpatialResult;
 				g_SpatialSpace->q_sphere(ISpatialResult, 0, ESPATIAL_TYPE::COLLIDEABLE, m_vExplodePos, m_fBlastRadius);

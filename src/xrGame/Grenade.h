@@ -2,6 +2,7 @@
 #include "Missile.h"
 #include "Explosive.h"
 #include "../xrEngine/Feel_Touch.h"
+#include "Multiplayer/WorkerGrenadeFuse.h"
 
 class CGrenade : public CMissile,
 	public CExplosive
@@ -55,6 +56,16 @@ public:
 
 	void FastThrow();
 
+	void					set_destroy_time					(u32 delta_destroy_time) override;
+	void					DisarmFuse							() override;
+	[[nodiscard]] std::optional<u32> FuseRemaining() const override;
+	[[nodiscard]] std::optional<u64> FuseSinceArming() const override;
+	[[nodiscard]] bool		UsesWorkerFuse						() const override;
+	// Physics substeps on map workers. A detonating contact resolves in the tick's grenade pass.
+	void					RecordWorkerContact					(float Speed);
+	// The worker grenade pass in ResolveAndCommit: detonates a due fuse and advances the explosion by one tick.
+	void					AdvanceWorkerTick					(const Multiplayer::AuthoritativeMap& Authority);
+
 protected:
 	ALife::_TIME_ID			m_dwGrenadeRemoveTime;
 	ALife::_TIME_ID			m_dwGrenadeIndependencyTime;
@@ -62,12 +73,8 @@ protected:
 	bool					m_bExplosionWhileNotActivated;
 	U32Vec					m_eExplosionHitTypes;
 
-	struct SContactGrenadeParams
-	{
-		u32 SafeTime = 0, DelayTime = 0;
-		bool ExplosionOnKick = false, DeactivateOnLowSpeedContact = false;
-		float MinExplosionSpeed = 0.0f;
-	} m_contact_grenade_params;
+	Multiplayer::Coop::GrenadeContactRules m_contact_grenade_params;
+	Multiplayer::Coop::WorkerGrenadeFuse WorkerFuse;
 
 protected:
 	ESoundTypes				m_eSoundCheckout;
@@ -87,7 +94,7 @@ public:
 	virtual CGameObject		*cast_game_object					()	{return this;}
 	virtual IDamageSource	*cast_IDamageSource					()	{return CExplosive::cast_IDamageSource();}
 
-	SContactGrenadeParams& ContactParams						() { return m_contact_grenade_params; }
+	const Multiplayer::Coop::GrenadeContactRules& ContactParams() const { return m_contact_grenade_params; }
 
 	typedef					xr_delegate< void (CGrenade*) >	destroy_callback;
 	void					set_destroy_callback				(destroy_callback callback) 

@@ -81,6 +81,8 @@ protected:
 	//время уничтожения
 	u32						m_dwDestroyTime;
 	u32						m_dwDestroyTimeMax;
+	// The duration the fuse was last armed with.
+	u32						FuseDuration = 0;
 
 	u32						dwUpdateSounds_Frame;
 
@@ -111,7 +113,14 @@ public:
 	virtual void			activate_physic_shell	();
 	virtual void			setup_physic_shell		();
 	virtual void			create_physic_shell		();
-	IC		void			set_destroy_time		(u32 delta_destroy_time) {m_dwDestroyTime = delta_destroy_time + Device.dwTimeGlobal;}
+	// Arms the fuse for the given duration. Map workers count it in simulation ticks.
+	virtual void			set_destroy_time		(u32 delta_destroy_time);
+	virtual void			DisarmFuse				();
+	// Armed fuses only. Ordinary levels read frame time.
+	[[nodiscard]] virtual std::optional<u32> FuseRemaining() const;
+	[[nodiscard]] virtual std::optional<u64> FuseSinceArming() const;
+	// Map workers own a grenade fuse and its detonation instead of the scheduler and frame updates.
+	[[nodiscard]] virtual bool UsesWorkerFuse() const { return false; }
 	virtual void			PH_A_CrPr				();
 
 	bool m_constpower;
@@ -132,7 +141,6 @@ public:
 			void			set_destroy_time_max		(u32 time) { m_dwDestroyTimeMax = time; }
 	void PrepareGrenadeForSuicideThrow(float force);
 	IC		int				time_from_begin_throw	() const { return (Device.dwTimeGlobal + m_dwDestroyTimeMax - m_dwDestroyTime); }
-	IC		void			set_destroy_time_now	(u32 time) { m_dwDestroyTime = time; }
 	static	void			ExitContactCallback		(bool& do_colide,bool bo1,dContact& c,SGameMtl * /*material_1*/,SGameMtl * /*material_2*/);
 	static	void			ExitContactCallback_Patch(dGeomID dxGeom);
 };

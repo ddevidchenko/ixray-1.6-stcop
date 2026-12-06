@@ -42,7 +42,6 @@ struct Plane
 	f64 SlopeX, SlopeZ, Offset;
 
 	f64 Height(f64 X, f64 Z) const { return SlopeX * X + SlopeZ * Z + Offset; }
-	bool IsFlat() const { return SlopeX == 0.0 && SlopeZ == 0.0; }
 
 	f64 Spread(const Footprint& Area) const
 	{
@@ -52,12 +51,6 @@ struct Plane
 	f64 Height(const Footprint& Area) const
 	{
 		return Height(std::midpoint(Area.MinX, Area.MaxX), std::midpoint(Area.MinZ, Area.MaxZ));
-	}
-
-	bool Matches(const Plane& Other, const Footprint& Area) const
-	{
-		const Plane Delta{SlopeX - Other.SlopeX, SlopeZ - Other.SlopeZ, Offset - Other.Offset};
-		return std::abs(Delta.Height(Area)) + Delta.Spread(Area) <= ContactTolerance;
 	}
 
 	// Native pvCompress encoding of the plane's normal.
@@ -149,12 +142,35 @@ struct Interval
 struct Rail
 {
 	f64 X0, Z0, X1, Z1;
-
-	Rail Reverse() const { return {X1, Z1, X0, Z0}; }
 };
 
 // The fraction of a rail whose XZ projection lies inside a face.
 std::optional<Interval> ProjectRail(const Triangle& Face, f64 X0, f64 Z0, f64 X1, f64 Z1);
+
+// Height changes the feet may make on the way: a step or a run up a steep face up to Up,
+// a drop or a run down a steep face up to Down.
+struct StepReach
+{
+	f64 Up, Down;
+};
+
+// The feet height and the height of the last walkable ground they stood on.
+struct Feet
+{
+	f64 Height, Level;
+};
+
+// A stretch of a rail, as fractions from its start, where the feet rest on one face.
+struct Piece
+{
+	f64 First, Last;
+	const Face* Support;
+};
+
+// Walk the feet along a rail. At every point they rest on the highest upward face they can
+// reach from the last walkable ground. Steep faces carry the feet only within the step reach.
+// Fails where no face is in reach. Appends the pieces walked and returns the feet at the end.
+std::optional<Feet> TraceRail(xr_span<const Face* const> Faces, const Rail& Path, Feet Start, StepReach Reach, std::vector<Piece>& Pieces);
 
 // The area a body of the given half-width covers while moving between two centers.
 Footprint Sweep(Point First, Point Last, f64 HalfWidth);

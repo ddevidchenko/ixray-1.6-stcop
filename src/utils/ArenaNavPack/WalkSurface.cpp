@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <numbers>
+#include <tuple>
 
 namespace Multiplayer::ArenaWalkGrid::Surface
 {
@@ -27,6 +28,79 @@ std::optional<Plane> FindSurface(Point Origin, Position Normal)
 	}
 	const f64 SlopeX = -Normal.X / Normal.Y, SlopeZ = -Normal.Z / Normal.Y;
 	return Plane{SlopeX, SlopeZ, Origin.Y - SlopeX * Origin.X - SlopeZ * Origin.Z};
+}
+
+// Heights within this distance are equal when comparing the feet against the step reach.
+constexpr f64 HeightEpsilon = 1e-7;
+
+// An upward face where a rail crosses it, with its height along the rail.
+struct Crossing
+{
+	Interval Range;
+	f64 Start, Rise;
+	const Face* Support;
+
+	f64 Height(f64 At) const { return Start + Rise * At; }
+	bool Walkable() const { return Support->Floor.has_value(); }
+};
+
+// A strict order for faces at the same height, independent of the input order.
+bool Precedes(const Crossing& First, const Crossing& Second)
+{
+	const auto Key = [](const Crossing& Item)
+	{
+		const auto& [A, B, C] = Item.Support->Geometry->Points;
+		return std::tuple(Item.Rise, A.X, A.Y, A.Z, B.X, B.Y, B.Z, C.X, C.Y, C.Z);
+	};
+	return Key(First) > Key(Second);
+}
+
+// The face the feet rest on just past a point, from the last walkable ground they left.
+const Crossing* Choose(xr_span<const Crossing> Crossings, f64 At, f64 Level, StepReach Reach)
+{
+	const f64 Highest = Level + Reach.Up, Lowest = Level - Reach.Down;
+	const Crossing* Best = nullptr;
+	for (const auto& Item : Crossings)
+	{
+		if (Item.Range.First > At + SeamTolerance || Item.Range.Last <= At + SeamTolerance)
+		{
+			continue;
+		}
+		const f64 Y = Item.Height(At);
+		if (Y > Highest + HeightEpsilon || Y < Lowest - HeightEpsilon)
+		{
+			continue;
+		}
+		// A steep face keeps the same level, so it must not leave the reach right away.
+		if (!Item.Walkable() && ((Y >= Highest - HeightEpsilon && Item.Rise > 0.0) || (Y <= Lowest + HeightEpsilon && Item.Rise < 0.0)))
+		{
+			continue;
+		}
+		if (!Best)
+		{
+			Best = &Item;
+			continue;
+		}
+		const f64 Top = Best->Height(At);
+		if (Y > Top + HeightEpsilon || (Y >= Top - HeightEpsilon && Precedes(Item, *Best)))
+		{
+			Best = &Item;
+		}
+	}
+	return Best;
+}
+
+// The first fraction after At where a line leaves (Gap - Closing * t) to zero, if before Limit.
+void Approach(f64& Limit, f64 At, f64 Gap, f64 Closing)
+{
+	if (Gap > 0.0 && Closing > 0.0)
+	{
+		const f64 Event = At + Gap / Closing;
+		if (Event > At + SeamTolerance && Event < Limit)
+		{
+			Limit = Event;
+		}
+	}
 }
 } // namespace
 
@@ -186,6 +260,64 @@ std::optional<Interval> ProjectRail(const Triangle& Face, f64 X0, f64 Z0, f64 X1
 		}
 	}
 	return Range.First <= Range.Last ? std::optional(Range) : std::nullopt;
+}
+
+std::optional<Feet> TraceRail(xr_span<const Face* const> Faces, const Rail& Path, Feet Start, StepReach Reach, std::vector<Piece>& Pieces)
+{
+	std::vector<Crossing> Crossings;
+	for (const auto* Item : Faces)
+	{
+		if (!Item->Surface)
+		{
+			continue;
+		}
+		if (const auto Range = ProjectRail(*Item->Geometry, Path.X0, Path.Z0, Path.X1, Path.Z1))
+		{
+			const f64 Begin = Item->Surface->Height(Path.X0, Path.Z0);
+			Crossings.push_back({*Range, Begin, Item->Surface->Height(Path.X1, Path.Z1) - Begin, Item});
+		}
+	}
+	Feet Current = Start;
+	f64 At = 0.0;
+	// Every event ends a face, starts one or crosses a pair of lines, so the walk is bounded.
+	for (std::size_t Remaining = 4 * (Crossings.size() + 1) * (Crossings.size() + 1); At < 1.0; --Remaining)
+	{
+		const auto* On = Remaining ? Choose(Crossings, At, Current.Level, Reach) : nullptr;
+		if (!On)
+		{
+			return {};
+		}
+		const f64 Level = On->Walkable() ? On->Height(At) : Current.Level;
+		f64 End = std::min(1.0, On->Range.Last);
+		if (!On->Walkable())
+		{
+			// A steep face carries the feet until it rises or falls out of reach.
+			Approach(End, At, Level + Reach.Up - On->Height(At), On->Rise);
+			Approach(End, At, On->Height(At) - (Level - Reach.Down), -On->Rise);
+		}
+		// The highest reachable face changes where another starts, rises through the current one
+		// or comes down into reach.
+		const f64 CapRise = On->Walkable() ? On->Rise : 0.0;
+		const f64 Cap = (On->Walkable() ? On->Height(At) : Level) + Reach.Up;
+		for (const auto& Other : Crossings)
+		{
+			if (&Other == On || Other.Range.Last <= At + SeamTolerance)
+			{
+				continue;
+			}
+			if (Other.Range.First > At + SeamTolerance)
+			{
+				End = std::min(End, Other.Range.First);
+				continue;
+			}
+			Approach(End, At, On->Height(At) - Other.Height(At), Other.Rise - On->Rise);
+			Approach(End, At, Other.Height(At) - Cap, CapRise - Other.Rise);
+		}
+		Pieces.push_back({At, End, On->Support});
+		Current = {On->Height(End), On->Walkable() ? On->Height(End) : Level};
+		At = End;
+	}
+	return Current;
 }
 
 Footprint Sweep(Point First, Point Last, f64 HalfWidth)

@@ -23,7 +23,8 @@ struct StandingProfile
 	f32 MaxSlopeDegrees;
 };
 
-// World units. Zero disables height changes in that direction.
+// World units. The feet may step or run up and down steep faces by these heights while moving.
+// Zero disables height changes in that direction. A body never steps onto a face above its head.
 struct StepLimits
 {
 	f32 MaxUp = 0.f;
@@ -39,8 +40,8 @@ struct GenerateSettings
 	StepLimits Steps{};
 	// Optional nested body profile. Both stances share the slope and step limits.
 	std::optional<BodyDimensions> Crouching{};
-	// World units. Supporting faces may deviate this far from a node plane inside its footprint,
-	// and rough neighbors may change planes halfway between centers. Zero requires planar support.
+	// World units. Faces up to this height above the feet touch the ground rather than block the
+	// body, and the feet may change height by this much in either direction without steps.
 	f32 Roughness = 0.f;
 };
 

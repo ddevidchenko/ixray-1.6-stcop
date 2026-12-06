@@ -41,6 +41,42 @@ void Wall(std::vector<Triangle>& Scene, f32 At, f32 MinZ, f32 MaxZ, u16 Surface)
 	Quad(Scene, {At, 0, MinZ}, {At, 3, MinZ}, {At, 3, MaxZ}, {At, 0, MaxZ}, Surface);
 }
 
+void Riser(std::vector<Triangle>& Scene, f32 At, f32 Low, f32 High)
+{
+	Quad(Scene, {At, Low, -1}, {At, High, -1}, {At, High, 3}, {At, Low, 3});
+}
+
+// A raised bar across the corridor, resting on the floor, with vertical sides.
+void Sill(std::vector<Triangle>& Scene, f32 First, f32 Last, f32 Height)
+{
+	Floor(Scene, First, Last, Height, Height);
+	Riser(Scene, First, 0, Height);
+	Riser(Scene, Last, 0, Height);
+}
+
+// Treads from X=1 to a landing at X=3, with vertical risers between them.
+std::vector<Triangle> Flight(f32 Depth, f32 Rise)
+{
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, 1, 0, 0);
+	const s32 Count = s32(std::lround(2.f / Depth));
+	for (s32 Index = 0; Index < Count; ++Index)
+	{
+		const f32 At = 1.f + f32(Index) * Depth;
+		const f32 Height = f32(Index + 1) * Rise;
+		Riser(Scene, At, Height - Rise, Height);
+		Floor(Scene, At, At + Depth, Height, Height);
+	}
+	const f32 Top = f32(Count) * Rise;
+	Floor(Scene, 3, 4, Top, Top);
+	return Scene;
+}
+
+bool Near(f32 Value, f32 Expected)
+{
+	return std::abs(Value - Expected) <= 1e-5f;
+}
+
 bool CheckFlat()
 {
 	std::vector<Triangle> Scene;
@@ -267,34 +303,19 @@ bool CheckStepSelection()
 	Corridor.Steps = {.5f, .5f};
 	std::vector<Triangle> Layers;
 	Floor(Layers, -1, 1.5f, 1, 1);
-	Floor(Layers, 1.5f, 4, .5f, .5f);
-	Floor(Layers, 1.5f, 4, 1.5f, 1.5f);
+	Floor(Layers, 1.5f, 4, .75f, .75f);
+	Floor(Layers, 1.5f, 4, 1.15f, 1.15f);
 	constexpr Point Middle[]{{1, 1, 0}};
-	constexpr Point Branches[]{Middle[0], {2, .5f, 0}, {2, 1.5f, 0}};
-	const auto Tied = Generate(Layers, Materials, Corridor, Branches);
-	Passed &= Expect(Tied && Tied->size() == 6 && (*Tied)[0].Links[2] == NoNode, "Two equally close swept step targets leave the single native direction unset.");
-	const auto Higher = Generate(Layers, Materials, Corridor, xr_span(Branches).last(1), Middle);
-	const auto Lower = Generate(Layers, Materials, Corridor, xr_span(Branches).subspan(1, 1), Middle);
-	Passed &= Expect(Higher && Lower, "Both competing branches have supported and clear sweeps.");
-	auto Unequal = Layers;
-	for (auto& Face : xr_span(Unequal).last(2))
-	{
-		for (auto& Vertex : Face.Points)
-		{
-			Vertex.Y = 1.25f;
-		}
-	}
-	constexpr Point Shallow[]{{2, 1.25f, 0}};
-	const auto Nearest = Generate(Unequal, Materials, Corridor, Middle, Shallow);
-	Passed &= Expect(Nearest.has_value(), "Competing clear steps prefer the smaller height change.");
-	Floor(Unequal, .9f, 1.1f, 1.3f, 1.3f);
-	const auto Fallback = Generate(Unequal, Materials, Corridor, Middle, xr_span(Branches).subspan(1, 1));
-	Passed &= Expect(Fallback.has_value(), "A blocked nearer step leaves the farther supported step eligible.");
-	Floor(Layers, 1.5f, 4, 1, 1);
-	constexpr Point Continue[]{{2, 1, 0}};
-	const auto Coplanar = Generate(Layers, Materials, Corridor, Middle, Continue);
-	const u32 East = Coplanar && !Coplanar->empty() ? Coplanar->front().Links[2] : NoNode;
-	Passed &= Expect(Coplanar && East < Coplanar->size() && (*Coplanar)[East].Position.Y == 1, "A clear same-plane continuation has precedence over a step to another layer.");
+	constexpr Point Branches[]{Middle[0], {2, .75f, 0}, {2, 1.15f, 0}};
+	const auto Highest = Generate(Layers, Materials, Corridor, Branches);
+	Passed &= Expect(Highest && Highest->size() == 6 && (*Highest)[0].Links[2] == 2, "The feet step onto the highest support within the step limits.");
+	Layers.resize(Layers.size() - 2);
+	const auto Lower = Generate(Layers, Materials, Corridor, xr_span(Branches).first(2));
+	Passed &= Expect(Lower && Lower->size() == 4 && (*Lower)[0].Links[2] == 1, "A lower support within the step limits is used when nothing higher is in reach.");
+	Floor(Layers, 1.5f, 4, 1.25f, 1.25f);
+	constexpr Point Overhead[]{{2, 1.25f, 0}};
+	const auto Under = Generate(Layers, Materials, Corridor, xr_span(Branches).first(2), Overhead);
+	Passed &= Expect(!Under && Under.error().Code == GenerateError::UnreachableRequired, "The feet do not step onto a face at or above the head.");
 	return Passed;
 }
 
@@ -314,8 +335,8 @@ bool CheckStepClearance()
 			   !Across && Across.error().Code == GenerateError::UnreachableRequired;
 	};
 	auto Scene = TwoTreads(.25f);
-	Floor(Scene, .85f, 1.15f, 1.9f, 1.9f);
-	bool Passed = Expect(DeniesCrossing(Scene), "A ceiling that clears both resting poses can block the lifted body.");
+	Floor(Scene, 1.35f, 1.65f, 1.9f, 1.9f);
+	bool Passed = Expect(DeniesCrossing(Scene), "A ceiling over the riser that clears both resting poses blocks the lifted body.");
 	Scene = TwoTreads(.25f);
 	Wall(Scene, 1.5f, -.19f, .19f, 9);
 	Passed &= Expect(DeniesCrossing(Scene), "The raised horizontal sweep still collides with invisible actor obstacles.");
@@ -330,16 +351,17 @@ bool CheckStepClearance()
 	Floor(Scene, 1.56f, 4, .25f, .25f, 0, .1f, 1);
 	Passed &= Expect(DeniesCrossing(Scene), "A seam that touches under the center still fails when a side rail crosses a gap.");
 
-	// Deliberately separate the source and raised body volumes to test the vertical sweep in isolation.
+	// A step almost as tall as the body isolates an obstruction that only the lifted body meets.
+	Corridor.Standing.Height = 2.5f;
 	Corridor.Steps = {2.25f, 2.25f};
 	constexpr Point TallUpper[]{{2, 2.25f, 0}};
 	constexpr Point TallBoth[]{Lower[0], TallUpper[0]};
 	Scene = TwoTreads(2.25f);
 	const auto Clear = Generate(Scene, Materials, Corridor, Lower, TallUpper);
 	Passed &= Expect(Clear.has_value(), "The test profile permits the clear vertical phase.");
-	Floor(Scene, .9f, 1.1f, 2.f, 2.f);
+	Floor(Scene, 1.3f, 1.45f, 3.25f, 3.25f);
 	const auto Tall = Generate(Scene, Materials, Corridor, TallBoth);
-	Passed &= Expect(Tall && Tall->size() == 4 && (*Tall)[0].Links[2] == NoNode && (*Tall)[1].Links[0] == NoNode, "An intervening obstruction in only the vertical phase blocks the lift and settle.");
+	Passed &= Expect(Tall && Tall->size() == 4 && (*Tall)[0].Links[2] == NoNode && (*Tall)[1].Links[0] == NoNode, "An obstruction above the riser in only the vertical phase blocks the lift and settle.");
 	return Passed;
 }
 
@@ -474,7 +496,7 @@ bool CheckRampSweep()
 	constexpr Point Lip[]{{2, .375f, 0}};
 	Corridor.Steps = {.5f, .5f};
 	const auto Raised = Generate(Scene, Materials, Corridor, Flat, Lip);
-	Passed &= Expect(!Raised && Raised.error().Code == GenerateError::UnreachableRequired, "A vertical lip at a flat-ramp boundary needs its own transition even with steps enabled.");
+	Passed &= Expect(Raised.has_value(), "A vertical lip at a flat-ramp boundary is a step within the step limits.");
 	Scene = LandingRamp();
 	Floor(Scene, 1.35f, 1.45f, 1.81f, 1.81f);
 	Passed &= Expect(Generate(Scene, Materials, Corridor, Flat, Slope).has_value(), "A ceiling over the flat portion is checked at the actual floor height.");
@@ -593,13 +615,15 @@ bool CheckRampBendClearance()
 	Floor(Scene, 1.5f, 6, .125f, 2.375f);
 	constexpr Point UpperLip[]{{2, .375f, 0}};
 	const auto Lip = Generate(Scene, Materials, Stepped, Before, UpperLip);
-	Passed &= Expect(!Lip && Lip.error().Code == GenerateError::UnreachableRequired, "A vertical lip between ramps stays disconnected with flat step limits enabled.");
+	Passed &= Expect(Lip.has_value(), "A vertical lip between ramps is a step within the step limits.");
 	Scene.clear();
 	Floor(Scene, -1, 1.5f, -.625f, 0);
 	Floor(Scene, 1.5f, 6, .125f, 1.25f);
 	constexpr Point ParallelUpper[]{{2, .25f, 0}};
 	const auto Parallel = Generate(Scene, Materials, Stepped, Before, ParallelUpper);
-	Passed &= Expect(!Parallel && Parallel.error().Code == GenerateError::UnreachableRequired, "Parallel offset ramps have no shared seam.");
+	Passed &= Expect(Parallel.has_value(), "A lip between parallel offset ramps is a step within the step limits.");
+	const auto Offset = Generate(Scene, Materials, Corridor, Before, ParallelUpper);
+	Passed &= Expect(!Offset && Offset.error().Code == GenerateError::UnreachableRequired, "Parallel offset ramps do not join without steps.");
 
 	Scene = TwoRamps(.25f, .5f);
 	Floor(Scene, 1.35f, 1.4f, 1.79f, 1.79f);
@@ -750,9 +774,9 @@ bool CheckCrouchSweeps()
 
 	Corridor.Steps = {.25f, 0.f};
 	Scene = TwoTreads(.25f);
-	Floor(Scene, .9f, 1.1f, 1.9f, 1.9f);
+	Floor(Scene, 1.35f, 1.65f, 1.9f, 1.9f);
 	const auto Step = Generate(Scene, Materials, Corridor, Flat, Slope);
-	Passed &= Expect(Step && Step->front().Crouch && Step->front().Crouch->Links[2] != NoNode && Step->front().Links[2] == NoNode, "The bounded step lift and horizontal sweep use the chosen stance.");
+	Passed &= Expect(Step && Step->front().Crouch && Step->front().Crouch->Links[2] != NoNode && Step->front().Links[2] == NoNode, "The room over a riser is checked for the chosen stance.");
 	const auto ReverseStep = Generate(Scene, Materials, Corridor, Slope, Flat);
 	Passed &= Expect(!ReverseStep && ReverseStep.error().Code == GenerateError::UnreachableRequired, "The crouch link respects the same directional step-down limit.");
 	for (const BodyDimensions Invalid : {BodyDimensions{-.1f, 1.f}, BodyDimensions{.35f, 1.f}, BodyDimensions{.15f, 2.f}, BodyDimensions{.15f, std::numeric_limits<f32>::quiet_NaN()}})
@@ -797,7 +821,7 @@ bool CheckRoughGround()
 
 	const auto Uneven = Bumps(.04f);
 	const auto Planar = Generate(Uneven, Materials, Corridor, Origin, OtherEnd);
-	bool Passed = Expect(!Planar, "Corrugated ground has no planar support at the default roughness.");
+	bool Passed = Expect(Chained(Planar), "Continuous corrugated ground within the slope limit is walkable without roughness.");
 	const auto Fitted = Generate(Uneven, Materials, Rough, Origin, OtherEnd);
 	Passed &= Expect(Chained(Fitted) && std::ranges::all_of(*Fitted, [](const BakedNode& Node)
 															 { return std::abs(Node.Position.Y) <= .04f; }),
@@ -839,11 +863,84 @@ bool CheckRoughGround()
 	Climb.Steps = {.3f, .3f};
 	constexpr Point Tread[]{{3, .3f, 0}};
 	const auto FlatOnly = Generate(Stair, Materials, Climb, Origin, Tread);
-	Passed &= Expect(!FlatOnly && FlatOnly.error().Code == GenerateError::UnreachableRequired, "Planar steps start only from flat floors.");
+	Passed &= Expect(Chained(FlatOnly) && (*FlatOnly)[2].Position.Y == .3f, "Steps start from sloped ground without roughness.");
 	Climb.Roughness = .02f;
 	const auto Stepped = Generate(Stair, Materials, Climb, Origin, Tread);
 	Passed &= Expect(Chained(Stepped) && (*Stepped)[1].Plane != 126 && (*Stepped)[2].Position.Y == .3f,
 					 "Rough ground steps from a sloped plane using the rise between the centers.");
+	return Passed;
+}
+
+bool CheckWalkSurface()
+{
+	auto Corridor = Settings;
+	Corridor.Arena.Maximum.Z = 1;
+	auto Stepping = Corridor;
+	Stepping.Steps = {.25f, .25f};
+	const auto Chained = [](const std::expected<std::vector<BakedNode>, GenerateIssue>& Nodes)
+	{
+		return Nodes && Nodes->size() == 4 && (*Nodes)[0].Links[2] == 1 && (*Nodes)[1].Links[2] == 2 && (*Nodes)[2].Links[2] == 3 &&
+			   (*Nodes)[3].Links[0] == 2 && (*Nodes)[2].Links[0] == 1 && (*Nodes)[1].Links[0] == 0;
+	};
+
+	std::vector<Triangle> Scene;
+	Floor(Scene, -1, 4, 0, 0);
+	Sill(Scene, 1.4f, 1.6f, .2f);
+	const auto Barred = Generate(Scene, Materials, Corridor, Origin, OtherEnd);
+	bool Passed = Expect(!Barred && Barred.error().Code == GenerateError::UnreachableRequired, "A sill above the contact height blocks a corridor without steps.");
+	const auto Over = Generate(Scene, Materials, Stepping, Origin, OtherEnd);
+	Passed &= Expect(Chained(Over) && std::ranges::all_of(*Over, [](const BakedNode& Node)
+														   { return Node.Position.Y == 0.f; }),
+					 "Steps cross a sill between floors at the same height in both directions.");
+	Scene.resize(2);
+	Sill(Scene, .9f, 1.1f, .2f);
+	const auto Straddle = Generate(Scene, Materials, Stepping, Origin, OtherEnd);
+	Passed &= Expect(Chained(Straddle) && (*Straddle)[1].Position.Y == .2f && (*Straddle)[2].Position.Y == 0.f,
+					 "A node over a sill narrower than the body rests on the sill when the floor beside it is within the step limits.");
+	auto Upper = Scene;
+	Floor(Upper, -1, 4, 1.95f, 1.95f);
+	const auto Headroom = Generate(Upper, Materials, Stepping, Origin, OtherEnd);
+	Passed &= Expect(!Headroom && Headroom.error().Code == GenerateError::UnreachableRequired, "Headroom is measured from the sill the feet rest on.");
+
+	const auto Stairs = Flight(.25f, .2f);
+	constexpr Point Landing[]{{3, 1.6f, 0}};
+	const auto Climb = Generate(Stairs, Materials, Stepping, Origin, Landing);
+	Passed &= Expect(Chained(Climb) && Near((*Climb)[1].Position.Y, .2f) && Near((*Climb)[2].Position.Y, 1.f) && Near((*Climb)[3].Position.Y, 1.6f),
+					 "A flight with several risers per cell connects both ways within the step limits.");
+	auto Reversed = Stairs;
+	std::ranges::reverse(Reversed);
+	const auto Shuffled = Generate(Reversed, Materials, Stepping, Origin, Landing);
+	Passed &= Expect(Climb && Shuffled && SerializeGeneratedNodes(*Climb) == SerializeGeneratedNodes(*Shuffled), "The flight is deterministic under face reordering.");
+	auto UpOnly = Stepping;
+	UpOnly.Steps = {.25f, 0.f};
+	const auto Ascent = Generate(Stairs, Materials, UpOnly, Origin, Landing);
+	const auto Descent = Generate(Stairs, Materials, UpOnly, Landing, Origin);
+	Passed &= Expect(Ascent && !Descent && Descent.error().Code == GenerateError::UnreachableRequired, "Every riser of a flight honors the directional step limits.");
+	auto Short = Stepping;
+	Short.Steps = {.15f, .15f};
+	const auto Tall = Generate(Stairs, Materials, Short, Origin, Landing);
+	Passed &= Expect(!Tall && Tall.error().Code == GenerateError::UnreachableRequired, "A riser above the step limit blocks the flight.");
+	auto Low = Stairs;
+	Floor(Low, 1.75f, 2.25f, 2.7f, 2.7f);
+	const auto Cramped = Generate(Low, Materials, Stepping, Origin, Landing);
+	Passed &= Expect(!Cramped && Cramped.error().Code == GenerateError::UnreachableRequired, "Headroom over a flight is measured from the treads beneath it.");
+
+	std::vector<Triangle> Chamfer;
+	Floor(Chamfer, -1, 1.5f, 0, 0);
+	Floor(Chamfer, 1.5f, 1.6f, 0, .2f);
+	Floor(Chamfer, 1.6f, 4, .2f, .2f);
+	constexpr Point Raised[]{{3, .2f, 0}};
+	const auto Sloped = Generate(Chamfer, Materials, Stepping, Origin, Raised);
+	Passed &= Expect(Chained(Sloped) && (*Sloped)[2].Position.Y == .2f, "A steep riser within the step limits is a step.");
+	const auto Flat = Generate(Chamfer, Materials, Corridor, Origin, Raised);
+	Passed &= Expect(!Flat && Flat.error().Code == GenerateError::UnreachableRequired, "A steep riser above the contact height needs steps.");
+	std::vector<Triangle> Cliff;
+	Floor(Cliff, -1, 1.5f, 0, 0);
+	Floor(Cliff, 1.5f, 2.f, 0, .9f);
+	Floor(Cliff, 2.f, 4, .9f, .9f);
+	constexpr Point Top[]{{3, .9f, 0}};
+	const auto Climbed = Generate(Cliff, Materials, Stepping, Origin, Top);
+	Passed &= Expect(!Climbed && Climbed.error().Code == GenerateError::UnreachableRequired, "A steep face that rises more than a step is not walkable.");
 	return Passed;
 }
 
@@ -909,6 +1006,7 @@ bool Run()
 	Passed &= CheckCrouchRoutes();
 	Passed &= CheckCrouchSweeps();
 	Passed &= CheckRoughGround();
+	Passed &= CheckWalkSurface();
 	Passed &= CheckLayersAndErrors();
 	if (Passed)
 	{

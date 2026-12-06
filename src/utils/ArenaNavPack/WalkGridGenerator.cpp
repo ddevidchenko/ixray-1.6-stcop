@@ -1,4 +1,5 @@
 #include "WalkGridGenerator.h"
+#include "WalkSurface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,7 +7,6 @@
 #include <limits>
 #include <locale>
 #include <map>
-#include <numbers>
 #include <numeric>
 #include <sstream>
 #include <tuple>
@@ -15,223 +15,7 @@ namespace Multiplayer::ArenaWalkGrid
 {
 namespace
 {
-using ArenaCollision::Triangle;
-
-constexpr f64 ContactTolerance = 0.0001;
-constexpr f64 SeamTolerance = 1e-9;
-constexpr std::size_t NoBranch = std::numeric_limits<std::size_t>::max();
-
-struct Footprint
-{
-	f64 MinX, MaxX, MinZ, MaxZ;
-
-	bool Overlaps(const Footprint& Other) const
-	{
-		return MinX <= Other.MaxX && MaxX >= Other.MinX && MinZ <= Other.MaxZ && MaxZ >= Other.MinZ;
-	}
-
-	void Add(const Footprint& Other)
-	{
-		MinX = std::min(MinX, Other.MinX);
-		MaxX = std::max(MaxX, Other.MaxX);
-		MinZ = std::min(MinZ, Other.MinZ);
-		MaxZ = std::max(MaxZ, Other.MaxZ);
-	}
-};
-
-struct Position
-{
-	f64 X, Y, Z;
-};
-
-struct Plane
-{
-	f64 SlopeX, SlopeZ, Offset;
-
-	f64 Height(f64 X, f64 Z) const { return SlopeX * X + SlopeZ * Z + Offset; }
-	bool IsFlat() const { return SlopeX == 0.0 && SlopeZ == 0.0; }
-
-	f64 Spread(const Footprint& Area) const
-	{
-		return (std::abs(SlopeX) * (Area.MaxX - Area.MinX) + std::abs(SlopeZ) * (Area.MaxZ - Area.MinZ)) * 0.5;
-	}
-
-	f64 Height(const Footprint& Area) const
-	{
-		return Height(std::midpoint(Area.MinX, Area.MaxX), std::midpoint(Area.MinZ, Area.MaxZ));
-	}
-
-	bool Matches(const Plane& Other, const Footprint& Area) const
-	{
-		const Plane Delta{SlopeX - Other.SlopeX, SlopeZ - Other.SlopeZ, Offset - Other.Offset};
-		return std::abs(Delta.Height(Area)) + Delta.Spread(Area) <= ContactTolerance;
-	}
-
-	u16 Pack() const
-	{
-		// Native pvCompress uses the ratios of the normal components on x+y+z=126.
-		const f64 AbsX = std::abs(SlopeX), AbsZ = std::abs(SlopeZ);
-		const f64 Scale = 126.0 / (1.0 + AbsX + AbsZ);
-		u32 XBits = u32(AbsX * Scale), YBits = u32(Scale);
-		if (XBits >= 64)
-		{
-			XBits = 127 - XBits;
-			YBits = 127 - YBits;
-		}
-		return u16((XBits << 7) | YBits | (SlopeX > 0.0 ? 0x8000 : 0) | (SlopeZ > 0.0 ? 0x2000 : 0));
-	}
-};
-
-Position FaceNormal(const Triangle& Face)
-{
-	const auto [A, B, C] = Face.Points;
-	const Position U{f64(B.X) - A.X, f64(B.Y) - A.Y, f64(B.Z) - A.Z};
-	const Position V{f64(C.X) - A.X, f64(C.Y) - A.Y, f64(C.Z) - A.Z};
-	return {U.Y * V.Z - U.Z * V.Y, U.Z * V.X - U.X * V.Z, U.X * V.Y - U.Y * V.X};
-}
-
-f64 SlopeLimit(const StandingProfile& Profile)
-{
-	return std::tan(f64(Profile.MaxSlopeDegrees) * std::numbers::pi_v<f64> / 180.0);
-}
-
-// An upward face can carry a body from below, whatever its slope.
-std::optional<Plane> FindSurface(Point Origin, Position Normal)
-{
-	if (Normal.Y <= 0.0)
-	{
-		return {};
-	}
-	const f64 SlopeX = -Normal.X / Normal.Y, SlopeZ = -Normal.Z / Normal.Y;
-	return Plane{SlopeX, SlopeZ, Origin.Y - SlopeX * Origin.X - SlopeZ * Origin.Z};
-}
-
-struct Face
-{
-	const Triangle* Geometry;
-	Footprint Area;
-	f64 MinY, MaxY;
-	// Supporting plane of an upward, non-obstacle face.
-	std::optional<Plane> Surface;
-	// The surface when it is shallow enough to stand on by itself.
-	std::optional<Plane> Floor;
-};
-
-struct Branch
-{
-	Footprint Area;
-	std::size_t First, End;
-	std::size_t Left = NoBranch, Right = NoBranch;
-};
-
-class CollisionMesh
-{
-public:
-	[[nodiscard]] static std::expected<CollisionMesh, GenerateIssue> Build(
-		xr_span<const Triangle> Triangles, const ArenaCollision::MaterialTable& Materials, const GenerateSettings& Settings
-	)
-	{
-		CollisionMesh Mesh;
-		const f64 MaxSlope = SlopeLimit(Settings.Standing);
-		const auto& [Min, Max] = Settings.Arena;
-		const Footprint Arena{Min.X, Max.X, Min.Z, Max.Z};
-		for (std::size_t Index = 0; Index < Triangles.size(); ++Index)
-		{
-			const auto& Surface = Triangles[Index];
-			const auto Material = Materials.find(Surface.MaterialId);
-			if (Material == Materials.end() || Material->second.Dynamic)
-			{
-				return std::unexpected(GenerateIssue{GenerateError::InvalidMaterial, Index, Surface.MaterialId});
-			}
-			if (!std::ranges::all_of(Surface.Points, ArenaLadders::Finite))
-			{
-				return std::unexpected(GenerateIssue{GenerateError::InvalidTriangle, Index});
-			}
-			if (Material->second.Passable && !Material->second.ActorObstacle)
-			{
-				continue;
-			}
-			const auto [A, B, C] = Surface.Points;
-			const Footprint Area{std::min({A.X, B.X, C.X}), std::max({A.X, B.X, C.X}), std::min({A.Z, B.Z, C.Z}), std::max({A.Z, B.Z, C.Z})};
-			const f64 MinY = std::min({A.Y, B.Y, C.Y}), MaxY = std::max({A.Y, B.Y, C.Y});
-			if (Area.Overlaps(Arena) && MinY <= Max.Y && MaxY >= Min.Y)
-			{
-				const auto Normal = FaceNormal(Surface);
-				if (Normal.X == 0.0 && Normal.Y == 0.0 && Normal.Z == 0.0)
-				{
-					continue;
-				}
-				const auto Support = Material->second.ActorObstacle ? std::nullopt : FindSurface(A, Normal);
-				const bool Shallow = Support && std::hypot(Support->SlopeX, Support->SlopeZ) <= MaxSlope;
-				Mesh.Faces.push_back({&Surface, Area, MinY, MaxY, Support, Shallow ? Support : std::nullopt});
-			}
-		}
-		if (!Mesh.Faces.empty())
-		{
-			Mesh.Partition(0, Mesh.Faces.size());
-		}
-		return Mesh;
-	}
-
-	std::vector<const Face*> Query(const Footprint& Area) const
-	{
-		std::vector<const Face*> Hits;
-		if (!Branches.empty())
-		{
-			Query(0, Area, Hits);
-		}
-		return Hits;
-	}
-
-private:
-	std::vector<Face> Faces;
-	std::vector<Branch> Branches;
-
-	std::size_t Partition(std::size_t First, std::size_t End)
-	{
-		auto Area = Faces[First].Area;
-		for (auto Index = First + 1; Index < End; ++Index)
-		{
-			Area.Add(Faces[Index].Area);
-		}
-		const auto Index = Branches.size();
-		Branches.push_back({Area, First, End});
-		if (End - First > 8)
-		{
-			const auto Middle = First + (End - First) / 2;
-			const bool SplitX = Area.MaxX - Area.MinX >= Area.MaxZ - Area.MinZ;
-			std::ranges::nth_element(Faces.begin() + First, Faces.begin() + Middle, Faces.begin() + End, {}, [SplitX](const Face& Item)
-									 { return SplitX ? Item.Area.MinX + Item.Area.MaxX : Item.Area.MinZ + Item.Area.MaxZ; });
-			const auto Left = Partition(First, Middle);
-			const auto Right = Partition(Middle, End);
-			Branches[Index].Left = Left;
-			Branches[Index].Right = Right;
-		}
-		return Index;
-	}
-
-	void Query(std::size_t Index, const Footprint& Area, std::vector<const Face*>& Hits) const
-	{
-		const auto& Branch = Branches[Index];
-		if (!Branch.Area.Overlaps(Area))
-		{
-			return;
-		}
-		if (Branch.Left != NoBranch)
-		{
-			Query(Branch.Left, Area, Hits);
-			Query(Branch.Right, Area, Hits);
-			return;
-		}
-		for (auto Item = Branch.First; Item < Branch.End; ++Item)
-		{
-			if (Faces[Item].Area.Overlaps(Area))
-			{
-				Hits.push_back(&Faces[Item]);
-			}
-		}
-	}
-};
+using namespace Surface;
 
 struct HalfPlane
 {
@@ -248,64 +32,11 @@ struct HalfPlane
 	}
 };
 
-struct Polygon
-{
-	xr_array<Position, 12> Points;
-	std::size_t Size;
-};
-
-template <class SignedDistance>
-Polygon Clip(const Polygon& Input, const SignedDistance& Distance)
-{
-	Polygon Output{{}, 0};
-	if (!Input.Size)
-	{
-		return Output;
-	}
-	Position Previous = Input.Points[Input.Size - 1];
-	f64 Before = Distance(Previous);
-	for (std::size_t Index = 0; Index < Input.Size; ++Index)
-	{
-		const Position Current = Input.Points[Index];
-		const f64 After = Distance(Current);
-		// A point exactly on the clip plane is already retained as a vertex.
-		if ((Before < 0.0 && After > 0.0) || (Before > 0.0 && After < 0.0))
-		{
-			const f64 Fraction = Before / (Before - After);
-			Output.Points[Output.Size++] = {std::lerp(Previous.X, Current.X, Fraction), std::lerp(Previous.Y, Current.Y, Fraction), std::lerp(Previous.Z, Current.Z, Fraction)};
-		}
-		if (After >= 0.0)
-		{
-			Output.Points[Output.Size++] = Current;
-		}
-		Previous = Current;
-		Before = After;
-	}
-	return Output;
-}
-
-Polygon ClipFootprint(Polygon Input, const Footprint& Area)
-{
-	Input = Clip(Input, [&](Position Value)
-				 { return Value.X - Area.MinX; });
-	Input = Clip(Input, [&](Position Value)
-				 { return Area.MaxX - Value.X; });
-	Input = Clip(Input, [&](Position Value)
-				 { return Value.Z - Area.MinZ; });
-	return Clip(Input, [&](Position Value)
-				{ return Area.MaxZ - Value.Z; });
-}
-
 Polygon ClipSide(const Polygon& Input, const HalfPlane& Side)
 {
 	return Clip(Input, [&](Position Value)
 				{ return Side.Distance(Value.X, Value.Z); });
 }
-
-struct Interval
-{
-	f64 First, Last;
-};
 
 std::optional<Interval> FloorHeights(const Footprint& Area, const Plane& Floor, const HalfPlane* Side)
 {
@@ -363,39 +94,6 @@ bool Obstructs(const Face& Item, const Footprint& Area, const Plane& Floor, f64 
 	const auto Range = RelativeHeights(Item, Area, Floor, Side);
 	return Range && Range->Last > Contact && Range->First <= Height;
 }
-
-std::optional<Interval> ProjectRail(const Triangle& Face, f64 X0, f64 Z0, f64 X1, f64 Z1)
-{
-	// Clip a footprint rail against the XZ half-planes of an upward face.
-	Interval Range{0.0, 1.0};
-	for (u32 Edge = 0; Edge < Face.Points.size(); ++Edge)
-	{
-		const auto A = Face.Points[Edge], B = Face.Points[(Edge + 1) % Face.Points.size()];
-		const f64 Dx = f64(B.X) - A.X, Dz = f64(B.Z) - A.Z;
-		const f64 Before = Dz * (X0 - A.X) - Dx * (Z0 - A.Z);
-		const f64 After = Dz * (X1 - A.X) - Dx * (Z1 - A.Z);
-		if (Before < 0.0 && After < 0.0)
-		{
-			return {};
-		}
-		if (Before < 0.0)
-		{
-			Range.First = std::max(Range.First, Before / (Before - After));
-		}
-		else if (After < 0.0)
-		{
-			Range.Last = std::min(Range.Last, Before / (Before - After));
-		}
-	}
-	return Range.First <= Range.Last ? std::optional(Range) : std::nullopt;
-}
-
-struct Rail
-{
-	f64 X0, Z0, X1, Z1;
-
-	Rail Reverse() const { return {X1, Z1, X0, Z0}; }
-};
 
 std::optional<Rail> ClipRail(Rail Path, const HalfPlane& Side)
 {
@@ -457,11 +155,6 @@ struct TraversalRules
 	// Faces within this height of a floor plane touch it rather than rise above it.
 	f64 Contact;
 };
-
-Footprint Sweep(Point First, Point Last, f64 HalfWidth)
-{
-	return {std::min(First.X, Last.X) - HalfWidth, std::max(First.X, Last.X) + HalfWidth, std::min(First.Z, Last.Z) - HalfWidth, std::max(First.Z, Last.Z) + HalfWidth};
-}
 
 enum class SweepAxis
 {

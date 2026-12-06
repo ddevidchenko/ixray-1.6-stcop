@@ -291,6 +291,7 @@ add_library(ArenaNavigationFormat STATIC
     ../../../utils/ArenaNavPack/CoverBake.cpp
     ../../../utils/ArenaNavPack/WalkGrid.cpp
     ../../../utils/ArenaNavPack/WalkGridGenerator.cpp
+    ../../../utils/ArenaNavPack/WalkSurface.cpp
     ../../../utils/ArenaNavPack/NativeGridWriter.cpp
     ../../../utils/ArenaNavPack/Annotations.cpp
     ${ArenaCryptoRoot}/src/sha256.c

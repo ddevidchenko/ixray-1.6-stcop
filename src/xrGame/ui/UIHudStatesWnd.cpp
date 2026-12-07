@@ -47,6 +47,17 @@ std::optional<Multiplayer::Coop::SurvivorConditions> DisplayedSurvivorConditions
 	return {};
 }
 
+std::optional<Multiplayer::Coop::SurvivorEquipment> DisplayedSurvivorEquipment([[maybe_unused]] const CActor& Actor)
+{
+#ifdef XR_MP_BUILD
+	if (Actor.IsCoopReplica())
+	{
+		return Level().CoopHudEquipment(Actor.CoopBody());
+	}
+#endif
+	return {};
+}
+
 int PickStaticWpnIconXmlIndex(CUIXml& xml)
 {
     XML_NODE* root = xml.GetLocalRoot() ? xml.GetLocalRoot() : xml.GetRoot();
@@ -820,7 +831,7 @@ void CUIHudStatesWnd::UpdateCaliberHudForItem(CInventoryItem* item)
 
 void CUIHudStatesWnd::UpdateActiveItemInfo(CActor* actor)
 {
-    PIItem item = actor->inventory().ActiveItem();
+	PIItem item = actor->IsCoopReplica() ? nullptr : actor->inventory().ActiveItem();
     if (item)
     {
         if (item->cast_bolt() || item->cast_custom_detector() || (m_use_adaptive_ammo_widget && (item->cast_weapon_knife() || item->cast_weapon_binoculars())))
@@ -1516,6 +1527,25 @@ void CUIHudStatesWnd::UpdateActiveItemInfo(CActor* actor)
         {
             m_ui_grenade->Show(false);
         }
+
+		const auto Equipment = DisplayedSurvivorEquipment(*actor);
+		if (Equipment && Equipment->Firearm)
+		{
+			const auto& Weapon = *Equipment->Firearm;
+			const auto Section = Weapon.Section.View().data();
+			if (m_static_weapon && g_pStringTable && pSettings->line_exist(Section, "inv_name_short"))
+			{
+				m_static_weapon->SetText(g_pStringTable->translate(pSettings->r_string(Section, "inv_name_short")).c_str());
+			}
+			auto* LoadedAmmo = m_use_adaptive_ammo_widget && m_ui_adaptive_clip ? m_ui_adaptive_clip : m_ui_weapon_cur_ammo;
+			if (LoadedAmmo)
+			{
+				string32 Ammo;
+				xr_sprintf(Ammo, "%u", Weapon.LoadedRounds());
+				LoadedAmmo->SetText(Ammo);
+				LoadedAmmo->Show(true);
+			}
+		}
     }
 }
 
@@ -2264,6 +2294,28 @@ void CUIHudStatesWnd::UpdateContextualTriggers(CActor* actor)
             m_context_stamina_for_track = curStamina;
         }
     }
+
+	if (actor->IsCoopReplica())
+	{
+		const auto Equipment = DisplayedSurvivorEquipment(*actor);
+		string64 Signature{};
+		if (Equipment && Equipment->Firearm)
+		{
+			const auto& Weapon = *Equipment->Firearm;
+			xr_sprintf(Signature, "%u:%llu:%u:%u:%u", static_cast<unsigned>(Equipment->ActiveSlot),
+				static_cast<unsigned long long>(Weapon.Birth), static_cast<unsigned>(Weapon.ObjectId),
+				static_cast<unsigned>(Weapon.Magazine), static_cast<unsigned>(Weapon.Chamber));
+		}
+		if (xr_strcmp(Signature, m_context_ammo_signature) != 0)
+		{
+			if (Signature[0])
+			{
+				TriggerWeaponContext();
+			}
+			xr_strcpy(m_context_ammo_signature, Signature);
+		}
+		return;
+	}
 
     PIItem activeItem = actor->inventory().ActiveItem();
     const shared_str activeSect = activeItem ? activeItem->m_section_id : shared_str();

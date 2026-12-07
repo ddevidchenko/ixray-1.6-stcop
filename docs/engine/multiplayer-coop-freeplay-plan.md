@@ -347,13 +347,19 @@ Use a nonzero SHA-256 digest of the local content manifest on each machine. Pass
 
 **COOP-005 owner condition readings implemented.** The worker samples normalized stamina, radiation, satiety and thirst together with the authoritative actor pose. The coordinator uses the existing owner and readiness checks and sends the four values together in a condition message. Health retains its existing message format. The client clears readings on map replacement and applies updates in worker-tick order. The existing stamina bar, self-radiation display, and hunger and thirst indicators read that sample when the owning actor has it. [Worker sampling](../../src/xrGame/Actor_Worker.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD reads](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
-The tests listed above cover the condition values, late join, dropped frames, and travel. Equipment and durable profile state remain open.
+The tests listed above cover the condition values, late join, dropped frames, and travel. Full inventory and durable profile state remain open.
 
 ### Worker survivor satiety
 
 Worker-owned survivors advance satiety on their scheduled condition turns using elapsed simulation time from the map's fixed-step clock. The first turn establishes a clock stamp. Pauses and hit processing consume no extra satiety time. Deathmatch retains its existing stamina boost and satiety behavior. The survival rule shares authored health and stamina effects with single-player and handles critical thresholds at zero and one without dividing by zero. Other condition timers keep their existing sources. [Satiety rules](../../src/xrGame/Multiplayer/SurvivorSatiety.h) [Scheduled actor conditions](../../src/xrGame/entity_alive.cpp)
 
 Version 3 survivor snapshots retain satiety across successful travel and rollback. Version 1 and 2 snapshots keep the original full-satiety default. `Multiplayer.SurvivorSatiety` covers the rule and worker-clock behavior. `Multiplayer.WorkerSurvivorSnapshot` covers version compatibility, and the GNS portal tests verify the restored value seen by the client after handoff. [Snapshot codec](../../src/xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp) [Worker capture and restore](../../src/xrGame/xrServer_worker_snapshots.cpp)
+
+### Co-op equipped firearm
+
+The worker samples the active slot and the current primary magazine-fed firearm after committed simulation. The owner receives the weapon's object ID and birth, config section, magazine and chamber counts through the same map readiness and body checks as condition readings. An empty or non-firearm slot clears the firearm display. The client hides old equipment while changing maps and accepts newer ticks only. The co-op HUD uses the received weapon label and loaded count. [Worker sampling](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
+
+The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Reserve ammo, full inventory and public weapon presentation remain open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
 
 ### NPC and world synchronization
 

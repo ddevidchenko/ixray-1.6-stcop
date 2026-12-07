@@ -29,6 +29,7 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 		case Wire::MessageType::ViewCues:
 		case Wire::MessageType::CoopPlayerHealth:
 		case Wire::MessageType::CoopPlayerConditions:
+		case Wire::MessageType::CoopPlayerEquipment:
 			return OutgoingTraffic::Snapshot;
 	}
 	return std::nullopt;

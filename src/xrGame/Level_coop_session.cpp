@@ -100,6 +100,11 @@ std::optional<Coop::SurvivorConditions> CoopLanClient::ConditionsFor(EntityRef B
 	return Body == OwnBody ? Session.OwnConditions() : std::nullopt;
 }
 
+std::optional<Coop::SurvivorEquipment> CoopLanClient::EquipmentFor(EntityRef Body) const noexcept
+{
+	return Body == OwnBody ? Session.OwnEquipment() : std::nullopt;
+}
+
 bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 {
 	if (MountedBefore)
@@ -437,6 +442,15 @@ std::optional<Coop::SurvivorConditions> CLevel::CoopHudConditions(EntityRef Body
 	if (CoopLanStartup && GamePersistent().CoopClient)
 	{
 		return GamePersistent().CoopClient->ConditionsFor(Body);
+	}
+	return {};
+}
+
+std::optional<Coop::SurvivorEquipment> CLevel::CoopHudEquipment(EntityRef Body) const noexcept
+{
+	if (CoopLanStartup && GamePersistent().CoopClient)
+	{
+		return GamePersistent().CoopClient->EquipmentFor(Body);
 	}
 	return {};
 }

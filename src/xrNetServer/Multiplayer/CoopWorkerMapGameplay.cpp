@@ -11,7 +11,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 3};
+constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 4};
 constexpr u8 MapRequestKind = 1;
 constexpr u8 MapReplyKind = 2;
 constexpr std::size_t MapActorSize = 26;
@@ -75,18 +75,6 @@ template <class Name>
 void WriteName(const Name& Value, xr_span<u8, Name::Capacity> Field) noexcept
 {
 	std::ranges::copy(Value.View(), Field.begin());
-}
-
-// A name field holds the name and then only zero bytes.
-template <class Name>
-std::optional<Name> ReadName(xr_span<const u8, Name::Capacity> Field) noexcept
-{
-	const auto Length = static_cast<std::size_t>(std::ranges::find(Field, u8(0)) - Field.begin());
-	if (!Zero(Field.subspan(Length)))
-	{
-		return {};
-	}
-	return Name::Parse({reinterpret_cast<const char*>(Field.data()), Length});
 }
 
 void WriteActor(const MapActor& Actor, xr_span<u8, MapActorSize> Fields) noexcept
@@ -439,7 +427,7 @@ std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, cons
 	for (u8 Index = 0; Index < Packet[PortalCountOffset]; ++Index)
 	{
 		const u8 Actor = Payload[0];
-		const auto Portal = ReadName<PortalName>(Payload.subspan<1, PortalName::Capacity>());
+		const auto Portal = PortalName::ParsePadded(Payload.subspan<1, PortalName::Capacity>());
 		if (Actor >= Capture.Count || !Capture.Roster[Actor].State.Alive || Capture.Roster[Actor].Portal || !Portal)
 		{
 			return {};
@@ -466,7 +454,7 @@ std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, cons
 	{
 		const auto Record = Payload.first<MapViewCueSize>();
 		const u8 Actor = Record[0];
-		const auto Effector = ReadName<EffectorSection>(Record.subspan<1, EffectorSection::Capacity>());
+		const auto Effector = EffectorSection::ParsePadded(Record.subspan<1, EffectorSection::Capacity>());
 		const auto Scale = std::bit_cast<f32>(ReadLittleEndian<u32>(Record.last<sizeof(u32)>()));
 		if (Actor >= Capture.Count || !Effector || !Capture.Roster[Actor].Cues.Record({*Effector, Scale}))
 		{

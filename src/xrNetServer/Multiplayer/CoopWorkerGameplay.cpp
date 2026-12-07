@@ -1,6 +1,7 @@
 #include "CoopWorkerGameplay.h"
 #include "CoopHealthMessage.h"
 #include "CoopConditionMessage.h"
+#include "CoopEquipmentMessage.h"
 #include "WireEndian.h"
 
 #include <bit>
@@ -12,15 +13,16 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 3};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 4};
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
 constexpr u8 AliveFlag = 1;
 constexpr u8 AppliedFlag = 2;
 constexpr u8 HealthFlag = 4;
 constexpr u8 ConditionsFlag = 8;
-constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag | ConditionsFlag;
-static_assert(ActorSnapshotSize == 40 + Coop::Detail::SurvivorConditionBytes);
+constexpr u8 EquipmentFlag = 16;
+constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag | ConditionsFlag | EquipmentFlag;
+static_assert(ActorSnapshotSize == 40 + Coop::Detail::SurvivorConditionBytes + Coop::Detail::SurvivorEquipmentBytes);
 
 bool ValidAddress(const GameplayAddress& Address) noexcept
 {
@@ -153,6 +155,11 @@ ActorSnapshotPayload EncodeActorSnapshot(const ActorSnapshot& State) noexcept
 	{
 		std::ranges::copy(Coop::Detail::EncodeSurvivorConditions(*State.Conditions), Fields.begin());
 	}
+	if (State.Equipment)
+	{
+		std::ranges::copy(Coop::Detail::EncodeSurvivorEquipment(*State.Equipment),
+			Fields.subspan<Coop::Detail::SurvivorConditionBytes>().begin());
+	}
 	return Bytes;
 }
 
@@ -216,7 +223,7 @@ std::optional<UserCommand> ReadGameplayInput(xr_span<const u8, GameplayInputSize
 u8 ActorSnapshotFlags(const ActorSnapshot& State) noexcept
 {
 	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0) |
-		(State.Health ? HealthFlag : 0) | (State.Conditions ? ConditionsFlag : 0);
+		(State.Health ? HealthFlag : 0) | (State.Conditions ? ConditionsFlag : 0) | (State.Equipment ? EquipmentFlag : 0);
 }
 
 std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const u8> Payload) noexcept
@@ -264,7 +271,7 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 		return {};
 	}
 
-	const auto ConditionBytes = Payload.last<Coop::Detail::SurvivorConditionBytes>();
+	const auto ConditionBytes = Payload.subspan<sizeof(u32), Coop::Detail::SurvivorConditionBytes>();
 	if (Flags & ConditionsFlag)
 	{
 		State.Conditions = Coop::Detail::DecodeSurvivorConditions(ConditionBytes);
@@ -274,6 +281,20 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 		}
 	}
 	else if (!Zero(ConditionBytes))
+	{
+		return {};
+	}
+
+	const auto EquipmentBytes = Payload.last<Coop::Detail::SurvivorEquipmentBytes>();
+	if (Flags & EquipmentFlag)
+	{
+		State.Equipment = Coop::Detail::DecodeSurvivorEquipment(EquipmentBytes);
+		if (!State.Equipment)
+		{
+			return {};
+		}
+	}
+	else if (!Zero(EquipmentBytes))
 	{
 		return {};
 	}

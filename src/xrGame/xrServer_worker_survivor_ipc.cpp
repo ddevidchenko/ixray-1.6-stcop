@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 {
@@ -302,9 +303,39 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 		return Actor->g_Alive() && Resident->Controls &&
 			Resident->Controls->Movement.Stage({Resident->Address(), Address.ConnectionEpoch, Request.Input});
 	case GameplayOperation::ReadActor:
+	{
+		using namespace Multiplayer::Coop;
+		static_assert(NO_ACTIVE_SLOT == 0 && LAST_SLOT <= MaxEquipmentSlot);
 		Reply.Snapshot = Actor->SampleWorkerActor(Tick,
 			Resident->Controls ? Resident->Controls->Movement.LastApplied() : std::nullopt);
+		auto& Equipment = Reply.Snapshot->Equipment.emplace();
+		if (!Reply.Snapshot->Alive)
+		{
+			return true;
+		}
+
+		const auto Slot = Actor->inventory().GetActiveSlot();
+		if (Slot > MaxEquipmentSlot)
+		{
+			return true;
+		}
+		Equipment.ActiveSlot = static_cast<u8>(Slot);
+		const auto Equipped = FindEquippedFirearm(*Resident);
+		if (Equipped && Equipped->Weapon.SupportsPrimaryWorkerCartridge() &&
+			Equipped->Weapon.IsWorkerFirearmCurrent(Equipped->Binding))
+		{
+			const auto& Name = Equipped->Weapon.cNameSect();
+			const auto Section = Name.size() ? EquipmentSection::Parse(Name.c_str()) : std::nullopt;
+			const auto Magazine = Equipped->Weapon.GetAmmoElapsed();
+			const auto Chamber = Equipped->Weapon.GetAmmoChamberElapsed();
+			if (Section && std::in_range<u16>(Magazine) && std::in_range<u16>(Chamber))
+			{
+				Equipment.Firearm = EquippedFirearmState{Equipped->Binding.WeaponId, Equipped->Binding.WeaponBirth, *Section,
+					static_cast<u16>(Magazine), static_cast<u16>(Chamber)};
+			}
+		}
 		return true;
+	}
 	}
 	return false;
 }

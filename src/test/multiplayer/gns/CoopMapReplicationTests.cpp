@@ -4,6 +4,7 @@
 #include "ViewCueMessage.h"
 #include "CoopHealthMessage.h"
 #include "CoopConditionMessage.h"
+#include "CoopEquipmentMessage.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -138,6 +139,24 @@ public:
 		xr_array<u8, Wire::MaxMessageSize> Bytes;
 		const auto Size = Wire::EncodeReadyAcknowledgement({Identity(Peer), 2, Barrier}, Bytes);
 		Session.Receive(Peer, xr_span(Bytes).first(*Size), Now);
+	}
+
+	bool CompleteJoin(TransportPeer Peer)
+	{
+		const auto Barrier = Wire::DecodeServerJoinBarrier(Network.Find(Peer, Wire::MessageType::ServerJoinBarrier));
+		if (!Barrier)
+		{
+			return false;
+		}
+		Ready(Peer, Barrier->Barrier);
+		const auto Binding = Session.BeginInputBind(static_cast<u32>(Now));
+		if (!Binding)
+		{
+			return false;
+		}
+		Session.CompleteInputBind({Binding->Address, true});
+		Pump();
+		return true;
 	}
 
 	void Input(TransportPeer Peer, JoinIdentity Source, EntityRef Body, u32 Sequence, s8 Forward = 127)
@@ -569,22 +588,6 @@ bool CheckOwnerHealthRelay()
 		Host.Pump();
 		return Published;
 	};
-	const auto Bind = [&](TransportPeer Peer) {
-		const auto Barrier = Wire::DecodeServerJoinBarrier(Network.Find(Peer, MessageType::ServerJoinBarrier));
-		if (!Barrier)
-		{
-			return false;
-		}
-		Host.Ready(Peer, Barrier->Barrier);
-		const auto Binding = Session.BeginInputBind(static_cast<u32>(Host.Now));
-		if (!Binding)
-		{
-			return false;
-		}
-		Session.CompleteInputBind({Binding->Address, true});
-		Host.Pump();
-		return true;
-	};
 	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
 	{
 		return false;
@@ -595,7 +598,7 @@ bool CheckOwnerHealthRelay()
 		Publish(9, .75f, .5f) && Network.Count(A, MessageType::CoopPlayerHealth) == 0 &&
 		Network.Count(B, MessageType::CoopPlayerHealth) == 0 &&
 		Network.Count(A, MessageType::CoopPlayerConditions) == 0 && Network.Count(B, MessageType::CoopPlayerConditions) == 0);
-	if (!Bind(A))
+	if (!Host.CompleteJoin(A))
 	{
 		return false;
 	}
@@ -615,7 +618,7 @@ bool CheckOwnerHealthRelay()
 		Publish(10, .25f, .5f) && !Network.DropNext && Network.Closed.empty() &&
 		Network.Count(A, MessageType::CoopPlayerHealth) == 1);
 	Host.Loaded(B);
-	if (!Publish(11, .25f, .5f) || !Bind(B))
+	if (!Publish(11, .25f, .5f) || !Host.CompleteJoin(B))
 	{
 		return false;
 	}
@@ -643,6 +646,59 @@ bool CheckOwnerHealthRelay()
 	Passed &= Expect("the next capture repeats unchanged conditions after the drop",
 		Network.Count(A, MessageType::CoopPlayerConditions) == 1 && Recovered && Recovered->Tick == 13 &&
 		Recovered->Value == SurvivorConditions{.5f, .125f, .25f, .5f});
+	return Passed;
+}
+
+bool CheckOwnerEquipmentRelay()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	using Wire::MessageType;
+	const SurvivorEquipment Rifle{3, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_ak74"), 20, 1}};
+	const SurvivorEquipment Pistol{2, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_pm"), 6, 0}};
+	const auto Publish = [&](u32 Tick, const SurvivorEquipment& FirstEquipment) {
+		auto Own = Sample(1, First, Tick, 1);
+		auto Other = Sample(2, Second, Tick, 2);
+		Own.State.Equipment = FirstEquipment;
+		Other.State.Equipment = Pistol;
+		const bool Published = Session.Publish(Capture(Tick, {Own, Other}), Host.Now);
+		Host.Pump();
+		return Published;
+	};
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	bool Passed = Expect("private gear waits for readiness",
+		Publish(9, Rifle) && Network.Count(A, MessageType::CoopPlayerEquipment) == 0 &&
+		Network.Count(B, MessageType::CoopPlayerEquipment) == 0);
+	if (!Host.CompleteJoin(A))
+	{
+		return false;
+	}
+	const auto ReadyA = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
+	Passed &= Expect("the ready owner receives one private sample from its own body on the barrier tick",
+		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Network.Count(B, MessageType::CoopPlayerEquipment) == 0 &&
+		ReadyA && ReadyA->Identity == Identity(A) && ReadyA->Body == First && ReadyA->Tick == 9 && ReadyA->Value == Rifle);
+
+	Network.Frames.clear();
+	Network.DropNext = std::pair(A, MessageType::CoopPlayerEquipment);
+	Passed &= Expect("a dropped holster update leaves the peer active",
+		Publish(10, {}) && !Network.DropNext && Network.Closed.empty() && Network.Count(A, MessageType::CoopPlayerEquipment) == 0);
+	Host.Loaded(B);
+	if (!Publish(11, {}) || !Host.CompleteJoin(B))
+	{
+		return false;
+	}
+	const auto Holstered = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
+	const auto ReadyB = Wire::DecodeCoopPlayerEquipment(Network.Find(B, MessageType::CoopPlayerEquipment));
+	Passed &= Expect("the next capture repeats the holster, and the late owner only receives their own firearm",
+		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Holstered && Holstered->Tick == 11 &&
+		Holstered->Value == SurvivorEquipment{} && Network.Count(B, MessageType::CoopPlayerEquipment) == 1 &&
+		ReadyB && ReadyB->Identity == Identity(B) && ReadyB->Body == Second && ReadyB->Value == Pistol);
 	return Passed;
 }
 
@@ -675,6 +731,7 @@ bool Run()
 	const bool Relayed = CheckActionRelay();
 	const bool Felt = CheckViewCueRelay();
 	const bool Health = CheckOwnerHealthRelay();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health;
+	const bool Equipment = CheckOwnerEquipmentRelay();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment;
 }
 }

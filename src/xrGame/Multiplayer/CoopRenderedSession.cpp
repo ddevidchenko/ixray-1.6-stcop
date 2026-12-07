@@ -222,6 +222,13 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 			Conditions = *Sample;
 		}
 		break;
+	case Wire::MessageType::CoopPlayerEquipment:
+		if (const auto Sample = Wire::DecodeCoopPlayerEquipment(Packet); Sample &&
+			IsCurrentOwnerSample(Sample->Body, Sample->Tick) && (!Equipment || IsSequenceNewer(Sample->Tick, Equipment->Tick)))
+		{
+			Equipment = *Sample;
+		}
+		break;
 	default:
 		break;
 	}
@@ -247,6 +254,11 @@ std::optional<f32> RenderedCoopSession::OwnHealth() const noexcept
 std::optional<SurvivorConditions> RenderedCoopSession::OwnConditions() const noexcept
 {
 	return Conditions && OwnBodyIsCurrent() ? std::optional(Conditions->Value) : std::nullopt;
+}
+
+std::optional<SurvivorEquipment> RenderedCoopSession::OwnEquipment() const noexcept
+{
+	return Equipment && OwnBodyIsCurrent() ? std::optional(Equipment->Value) : std::nullopt;
 }
 
 bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
@@ -545,6 +557,7 @@ void RenderedCoopSession::ReleaseMap() noexcept
 	SelectedBarrier.reset();
 	Health.reset();
 	Conditions.reset();
+	Equipment.reset();
 }
 
 void RenderedCoopSession::Close() noexcept

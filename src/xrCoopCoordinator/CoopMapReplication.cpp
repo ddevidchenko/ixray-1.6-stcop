@@ -2,6 +2,7 @@
 #include "ActionResultSend.h"
 #include "CoopHealthMessage.h"
 #include "CoopConditionMessage.h"
+#include "CoopEquipmentMessage.h"
 #include "BaselineSend.h"
 #include "CatchUpDespawn.h"
 #include "CatchUpEventQueue.h"
@@ -365,7 +366,7 @@ struct MapReplicationSession::Peer
 		LastOwnerStateTick = Image.Tick;
 		const auto& State = Image.PrivateStates[Found - Actors.begin()];
 		const auto Send = [&](auto Encode, const auto& Value) {
-			xr_array<u8, Wire::CoopPlayerConditionsFrameSize> Bytes;
+			xr_array<u8, Wire::CoopPlayerEquipmentFrameSize> Bytes;
 			const auto Size = Encode({Identity, NextSequence, Body, Image.Tick, Value}, Bytes);
 			if (!Size)
 			{
@@ -379,7 +380,8 @@ struct MapReplicationSession::Peer
 			return Sent != SnapshotSendAttempt::Failed;
 		};
 		return (!State.Health || Send(Wire::EncodeCoopPlayerHealth, *State.Health)) &&
-			(!State.Conditions || Send(Wire::EncodeCoopPlayerConditions, *State.Conditions));
+			(!State.Conditions || Send(Wire::EncodeCoopPlayerConditions, *State.Conditions)) &&
+			(!State.Equipment || Send(Wire::EncodeCoopPlayerEquipment, *State.Equipment));
 	}
 
 	bool SubmitSnapshots(IMapReplicationTransport& Network, const MapImage& Image, u32 Watermark, u64 Now) noexcept
@@ -615,13 +617,14 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		if (!Record || Sample.State.Tick != Next.Tick || ConflictingLease ||
 			(Sample.State.Health && !IsValidHealth(*Sample.State.Health)) ||
 			(Sample.State.Conditions && !Sample.State.Conditions->IsValid()) ||
+			(Sample.State.Equipment && !Sample.State.Equipment->IsValidFor(Sample.Actor.Body)) ||
 			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster().first(Index)))
 		{
 			return false;
 		}
 		Next.Actors[Index] = Sample.Actor;
 		Next.Records[Index] = *Record;
-		Next.PrivateStates[Index] = {Sample.State.Health, Sample.State.Conditions};
+		Next.PrivateStates[Index] = {Sample.State.Health, Sample.State.Conditions, Sample.State.Equipment};
 	}
 	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)

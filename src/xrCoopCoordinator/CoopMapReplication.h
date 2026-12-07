@@ -55,6 +55,7 @@ private:
 		{
 			std::optional<f32> Health;
 			std::optional<SurvivorConditions> Conditions;
+			std::optional<SurvivorEquipment> Equipment;
 		};
 		xr_array<OwnerState, Ipc::MaxWorkerSurvivors> PrivateStates{};
 

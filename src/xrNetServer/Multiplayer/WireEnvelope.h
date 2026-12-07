@@ -34,6 +34,7 @@ enum class MessageType : u8
 	ViewCues = 0x12,
 	CoopPlayerHealth = 0x13,
 	CoopPlayerConditions = 0x14,
+	CoopPlayerEquipment = 0x15,
 };
 
 enum class EnvelopeError

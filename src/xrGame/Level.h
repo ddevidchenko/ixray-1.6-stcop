@@ -4,6 +4,7 @@
 #include "../xrEngine/IGame_Persistent.h"
 #include "../xrNetServer/NET_Client.h"
 #include "../xrNetServer/Multiplayer/SurvivorConditions.h"
+#include "../xrNetServer/Multiplayer/SurvivorEquipment.h"
 #include "../xrScripts/script_export_space.h"
 #include "../xrEngine/StatGraph.h"
 #include "xrMessages.h"
@@ -371,6 +372,7 @@ public:
 #ifdef XR_MP_BUILD
 	[[nodiscard]] std::optional<f32> CoopHudHealth(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorConditions> CoopHudConditions(Multiplayer::EntityRef Body) const noexcept;
+	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorEquipment> CoopHudEquipment(Multiplayer::EntityRef Body) const noexcept;
 #endif
 	bool						IsChecksumsEqual		(u32 check_sum) const;
 

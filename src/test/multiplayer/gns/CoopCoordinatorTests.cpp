@@ -370,6 +370,15 @@ bool OpenControls(PlayablePeer& Actor, const Client& Peer, u32 Timeout)
 	});
 }
 
+SurvivorEquipment FixtureEquipment(std::size_t Index)
+{
+	if (Index == 0)
+	{
+		return {2, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_pm"), 6, 1}};
+	}
+	return {3, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_ak74"), 9, 0}};
+}
+
 bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, const Client& Observer)
 {
 	const InputAction Action{0, 0, InputActionKind::FirePress, 0};
@@ -404,8 +413,16 @@ bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, cons
 		return false;
 	}
 	const auto Replay = AwaitResult(First->MessageSequence);
+	auto AfterShot = FixtureEquipment(0);
+	--AfterShot.Firearm->Magazine;
 	return Expect("a peer retry returns the cached outcome through the coordinator and subprocess",
 		Replay && Replay->Result == First->Result) &&
+		Expect("loaded ammo reflects exactly one committed shot even after a retry",
+			ReceiveUntil(Sender, 1000, [&](xr_span<const u8> Frame) {
+				const auto Sample = Wire::DecodeCoopPlayerEquipment(Frame);
+				return Sample && Sample->Identity == Player.Identity && Sample->Body == Player.Body &&
+					Sample->MessageSequence > Replay->MessageSequence && Sample->Tick >= First->Result.Tick && Sample->Value == AfterShot;
+			})) &&
 		Expect("the other peer receives no action result",
 			!ReceiveUntil(Observer, 125, [](xr_span<const u8> Frame) { return Wire::DecodeActionResult(Frame).has_value(); }));
 }
@@ -514,6 +531,7 @@ public:
 
 	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept { return Session.OwnHealth(); }
 	[[nodiscard]] std::optional<SurvivorConditions> OwnConditions() const noexcept { return Session.OwnConditions(); }
+	[[nodiscard]] std::optional<SurvivorEquipment> OwnEquipment() const noexcept { return Session.OwnEquipment(); }
 
 	bool Move(s8 Forward)
 	{
@@ -665,10 +683,11 @@ bool CheckRenderedSessions(Client& A, Client& B)
 	{
 		return false;
 	}
-	if (!Expect("each owner receives its own worker health and conditions over the real GNS connection",
+	if (!Expect("each owner receives its own worker health, conditions and gear over the real GNS connection",
 		Until(1500, [&] {
 			return First.Pump() && Second.Pump() && First.OwnHealth() == .75f && Second.OwnHealth() == .5f &&
-				First.OwnConditions() == FirstConditions && Second.OwnConditions() == SecondConditions;
+				First.OwnConditions() == FirstConditions && Second.OwnConditions() == SecondConditions &&
+				First.OwnEquipment() == FixtureEquipment(0) && Second.OwnEquipment() == FixtureEquipment(1);
 		})))
 	{
 		return false;
@@ -794,6 +813,7 @@ public:
 		{
 			return false;
 		}
+		Equipment[RestoreCount] = FixtureEquipment(RestoreCount);
 		Survivors[RestoreCount++] = Command.Subject;
 		return true;
 	}
@@ -839,7 +859,7 @@ public:
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f,
-				.Conditions = Index == 0 ? FirstConditions : SecondConditions};
+				.Conditions = Index == 0 ? FirstConditions : SecondConditions, .Equipment = Equipment[Index]};
 			return true;
 		}
 		return false;
@@ -876,11 +896,18 @@ public:
 			}
 			if (Phase.Phase == TickPhase::Weapons)
 			{
-				for (auto& ActionWindow : Actions)
+				for (std::size_t Index = 0; Index < RestoreCount; ++Index)
 				{
-					if (ActionWindow)
+					if (Actions[Index])
 					{
-						(void)ActionWindow->RunNext([](u64, const InputAction&) { return ActionDecision{true, 0, 7}; });
+						(void)Actions[Index]->RunNext([&](u64, const InputAction& Action) {
+							auto& Firearm = Equipment[Index].Firearm;
+							if (Action.Kind == InputActionKind::FirePress && Firearm && Firearm->Magazine)
+							{
+								--Firearm->Magazine;
+							}
+							return ActionDecision{true, 0, 7};
+						});
 					}
 				}
 			}
@@ -901,6 +928,7 @@ private:
 	xr_array<u32, 2> ActionEpochs{};
 	xr_array<f32, 2> Positions{};
 	xr_array<f32, 2> Pitches{};
+	xr_array<SurvivorEquipment, 2> Equipment;
 };
 
 int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2)

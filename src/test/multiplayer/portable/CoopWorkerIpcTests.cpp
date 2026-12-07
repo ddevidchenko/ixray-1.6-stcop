@@ -415,7 +415,8 @@ bool CheckGameplayWire()
 	Read.Operation = GameplayOperation::ReadActor;
 	Read.ConnectionEpoch = 0;
 	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f,
-		SurvivorConditions{.875f, .125f, .5f, .25f}};
+		SurvivorConditions{.875f, .125f, .5f, .25f},
+		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1}}};
 	const GameplayReply Reply{Read, true, State};
 	const auto Header = EncodeGameplayReply(Reply);
 	const auto Bytes = EncodeActorSnapshot(State);
@@ -435,6 +436,19 @@ bool CheckGameplayWire()
 	InvalidConditions.Conditions->Radiation = std::numeric_limits<f32>::infinity();
 	Passed &= Expect("invalid condition values cannot reach the coordinator",
 		!DecodeGameplayReply(Header, Read, EncodeActorSnapshot(InvalidConditions)));
+	auto WithoutEquipment = Reply;
+	WithoutEquipment.Snapshot->Equipment.reset();
+	auto Holstered = Reply;
+	Holstered.Snapshot->Equipment = SurvivorEquipment{};
+	Passed &= Expect("a holstered survivor and a reply without equipment data have distinct wire meanings",
+		DecodeGameplayReply(EncodeGameplayReply(Holstered), Read, EncodeActorSnapshot(*Holstered.Snapshot)) == Holstered &&
+		DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, EncodeActorSnapshot(*WithoutEquipment.Snapshot)) == WithoutEquipment);
+	Passed &= Expect("equipment bytes require an explicit presence flag",
+		!DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, Bytes));
+	auto NonFirearm = Reply;
+	NonFirearm.Snapshot->Equipment = SurvivorEquipment{6};
+	Passed &= Expect("an active non-firearm slot can be reported without inventing a weapon",
+		DecodeGameplayReply(EncodeGameplayReply(NonFirearm), Read, EncodeActorSnapshot(*NonFirearm.Snapshot)) == NonFirearm);
 	auto WithoutHealth = Reply;
 	WithoutHealth.Snapshot->Health.reset();
 	auto Dead = Reply;
@@ -446,7 +460,7 @@ bool CheckGameplayWire()
 	Passed &= Expect("health bytes require the presence flag",
 		!DecodeGameplayReply(EncodeGameplayReply(WithoutHealth), Read, Bytes));
 	auto OldHeader = Header;
-	OldHeader[3] = 2;
+	OldHeader[3] = 3;
 	Passed &= Expect("an old pipe protocol cannot use the new fixed record length", !GameplayReplySize(OldHeader, Read));
 	auto WrongRead = Read;
 	++WrongRead.RequestId;
@@ -650,7 +664,8 @@ bool CheckPortalWire()
 	const MapGameplayRequest Request{Key, 0};
 	MapGameplayCapture Capture{7, 0, 2};
 	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true, .Health = .25f,
-		.Conditions = SurvivorConditions{.125f, .25f, .5f, .75f}}, PortalName::Parse("exit_A")};
+		.Conditions = SurvivorConditions{.125f, .25f, .5f, .75f},
+		.Equipment = SurvivorEquipment{2, EquippedFirearmState{27, 15, *EquipmentSection::Parse("wpn_pm"), 7, 0}}}, PortalName::Parse("exit_A")};
 	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true, .Health = .75f}};
 	const auto Frame = EncodeMapGameplayReply({Key, Capture});
 	const auto Decoded = Frame ? DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload()) : std::nullopt;

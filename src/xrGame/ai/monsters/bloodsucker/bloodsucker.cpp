@@ -42,7 +42,6 @@ namespace bloodsucker
 		  
 	float const default_full_visibility_radius						=	5;
 	float const default_partial_visibility_radius					=	10;
-	float const default_runaway_invisible_time						=	3000;
 
 	char  const * const full_visibility_radius_string				=	"full_visibility_radius";
 	char  const * const partial_visibility_radius_string			=	"partial_visibility_radius";
@@ -60,8 +59,6 @@ CAI_Bloodsucker::CAI_Bloodsucker()
 	m_drag_anim_jump				= 	false;
 	m_animated						= 	false;
 	collision_off					= 	false;
-	m_force_visibility_state		=	unset;
-	m_runaway_invisible_time		=	0;
 	using namespace ::detail::bloodsucker;
 	m_critical_hit_chance			=	default_critical_hit_chance;
 }
@@ -252,16 +249,12 @@ void CAI_Bloodsucker::Load(const char* section)
 	m_partial_visibility_radius		=	READ_IF_EXISTS(	pSettings, r_float, section, 
 														partial_visibility_radius_string, 
 														default_partial_visibility_radius);
-	m_visibility_state						=	unset;
-	m_visibility_state_last_changed_time	=	0;
 
 	PostLoad							(section);
 }
 
 void CAI_Bloodsucker::reinit()
 {
-	m_force_visibility_state	=	unset;
-
 	inherited::reinit			();
 	CControlledActor::reinit	();
 	m_visual_default			= cNameVisual();
@@ -273,8 +266,6 @@ void CAI_Bloodsucker::reinit()
 
 	m_alien_control.reinit();
 	
-	state_invisible				= false;
-
 	//com_man().add_rotation_jump_data("run_turn_r_0","run_turn_r_1","run_turn_r_0","run_turn_r_1", PI - 0.01f, SControlRotationJumpData::eStopAtOnce | SControlRotationJumpData::eRotateOnce);
 	com_man().add_rotation_jump_data("run_turn_l_0","run_turn_l_1","run_turn_r_0","run_turn_r_1", PI_DIV_2);
 	
@@ -285,8 +276,7 @@ void CAI_Bloodsucker::reinit()
 
 	VampireHunger				= {};
 	VampireTarget.reset();
-	m_predator					= false;
-	m_vis_state					= 0;
+	Cloak.Reset();
 
 	if  (g_Alive())
 	{
@@ -459,99 +449,80 @@ TTime   CAI_Bloodsucker::get_visibility_state_change_min_delay ()
 
 CAI_Bloodsucker::visibility_t   CAI_Bloodsucker::get_visibility_state () const
 {
-	return m_force_visibility_state != unset ? m_force_visibility_state : m_visibility_state;
+	return visibility_t(Cloak.Level());
 }
 
 void   CAI_Bloodsucker::set_visibility_state (visibility_t new_state)
 {
-	if ( m_force_visibility_state != unset )
-	{
-		new_state			=	m_force_visibility_state;
-	}
-
-	if ( new_state == unset )
-	{
-		return;
-	}
-
-	// Map workers keep the bloodsucker visible, and clients follow the visibility it syncs.
-	if ( new_state != full_visibility && !CanUseAbility(Multiplayer::MonsterAbility::Invisibility) )
-	{
-		new_state			=	full_visibility;
-	}
-
-	if ( m_visibility_state == new_state )
-	{
-		return;
-	}
-
-	if ( time() <	m_visibility_state_last_changed_time + 
-								get_visibility_state_change_min_delay() )
-	{
-		return;
-	}
-
-	m_visibility_state_last_changed_time	=	time();
-
-	m_visibility_state						=	new_state;
-
-	if ( m_visibility_state == full_visibility )
-	{
-		stop_invisible_predator		();
-	}
-	else if ( m_visibility_state == partial_visibility )
-	{
-		start_invisible_predator	();
-	}
-	else
-	{
-		sound().play				(CAI_Bloodsucker::eChangeVisibility);
-	}
+	ApplyCloak(Cloak.Request(Multiplayer::BloodsuckerVisibility(new_state), time(), get_visibility_state_change_min_delay()));
 }
 
 void   CAI_Bloodsucker::force_visibility_state (int state)
 {
-	m_force_visibility_state	=	(visibility_t)state;
-	set_visibility_state			((visibility_t)state);
+	ApplyCloak(Cloak.Force(Multiplayer::BloodsuckerVisibility(state), time(), get_visibility_state_change_min_delay()));
 }
 
 void   CAI_Bloodsucker::update_invisibility ()
 {
-	using namespace ::detail::bloodsucker;
+	std::optional<float> EnemyDistance;
+	if (CEntityAlive const* const Enemy = g_Alive() ? EnemyMan.get_enemy() : nullptr)
+	{
+		EnemyDistance = Enemy->Position().distance_to(Position());
+	}
+	const Multiplayer::BloodsuckerVisibilityRules Rules{get_full_visibility_radius(), get_partial_visibility_radius(),
+		get_visibility_state_change_min_delay()};
+	ApplyCloak(Cloak.Update(g_Alive(), EnemyDistance, time(), Rules));
+}
 
-	if ( !g_Alive() )
+void CAI_Bloodsucker::ApplyCloak(const Multiplayer::BloodsuckerCloakCues& Cues)
+{
+	// Creatures hear the change on every level; map workers leave the model to their clients.
+	if (Cues.Sound)
 	{
-		set_visibility_state				(full_visibility);
+		sound().play(CAI_Bloodsucker::eChangeVisibility);
 	}
-	else if ( time() < m_runaway_invisible_time + default_runaway_invisible_time/6 )
+	if (Cues.ShowPredator && !Level().IsStandaloneMapWorker())
 	{
-		set_visibility_state				(partial_visibility);
+		PresentCloakModel(*Cues.ShowPredator);
 	}
-	else if ( time() < m_runaway_invisible_time + default_runaway_invisible_time )
-	{
-		set_visibility_state				(no_visibility);
-	}
-	else if ( CEntityAlive const * const enemy = EnemyMan.get_enemy() )
-	{
-		float const dist2enemy			=	enemy->Position().distance_to(Position());
+}
 
-		if ( dist2enemy <= get_full_visibility_radius() )
-		{
-			set_visibility_state			(full_visibility);
-		}
-		else if ( dist2enemy <= get_partial_visibility_radius() )
-		{
-			set_visibility_state			(partial_visibility);
-		}
-		else
-		{
-			set_visibility_state			(no_visibility);
-		}
+void CAI_Bloodsucker::PresentCloakModel(bool Predator)
+{
+	cNameVisual_set(Predator ? m_visual_predator : *m_visual_default);
+	if (!Predator)
+	{
+		character_physics_support()->in_ChangeVisual();
+	}
+
+	TDamageManager* DmgManager = GetComponent<TDamageManager>();
+	DmgManager->reload(*cNameSect(),"damage",pSettings);
+
+	if (IsGameTypeSingle() || OnServer())
+	{
+		control().animation().restart();
 	}
 	else
 	{
-		set_visibility_state				(full_visibility);
+		// A legacy client replays the motion its server last sent on the new model.
+		MotionID motion;
+		motion.idx = u_last_motion_idx;
+		motion.slot = u_last_motion_slot;
+		if (motion.valid() && u_last_motion_idx != u16(-1) && u_last_motion_slot != u16(-1))
+		{
+			const u8 loop = u_last_motion_no_loop;
+			IKinematicsAnimated* ik_anim_obj = Visual()->dcast_PKinematicsAnimated();
+			u16 bone_or_part = ik_anim_obj->LL_GetMotionDef(motion)->bone_or_part;
+			if (bone_or_part == u16(-1)) bone_or_part = ik_anim_obj->LL_PartID("default");
+
+			CStepManager::on_animation_start(motion, ik_anim_obj->LL_PlayCycle(bone_or_part, motion, true,
+				ik_anim_obj->LL_GetMotionDef(motion)->Accrue(), ik_anim_obj->LL_GetMotionDef(motion)->Falloff(),
+				ik_anim_obj->LL_GetMotionDef(motion)->Speed(), loop, 0, 0, 0));
+		}
 	}
+
+	TParticlesPlayer* PPlayer = GetOrCreateComponent<TParticlesPlayer>();
+	PPlayer->StartParticles(invisible_particle_name,Fvector().set(0.0f,0.1f,0.0f),ID());
 }
 
 
@@ -606,30 +577,15 @@ void CAI_Bloodsucker::ProcessCustomSyncFlag_CL(u8 flags)
 		new_state = unset;
 	}
 
-	if (get_visibility_state() == new_state)
-		return;
-
-	m_visibility_state_last_changed_time = time();
-
-	m_visibility_state = new_state;
-
-	if (m_visibility_state == full_visibility)
-	{
-		stop_invisible_predator();
-	}
-	else if (m_visibility_state == partial_visibility)
-	{
-		start_invisible_predator();
-	}
-	else
-	{
-		sound().play(CAI_Bloodsucker::eChangeVisibility);
-	}
+	ApplyCloak(Cloak.Sync(Multiplayer::BloodsuckerVisibility(new_state), time()));
 }
 
 void CAI_Bloodsucker::UpdateCL()
 {
-	update_invisibility				();
+	if (!UsesWorkerSteering())
+	{
+		update_invisibility();
+	}
 	inherited::UpdateCL				();
 	CControlledActor::frame_update	();
 	character_physics_support()->movement()->CollisionDynamicEnable(!is_collision_off());
@@ -642,6 +598,8 @@ void CAI_Bloodsucker::UpdateCL()
 
 void CAI_Bloodsucker::RunWorkerControl()
 {
+	// As on frames, the cloak picks the gait before the control pass.
+	update_invisibility();
 	inherited::RunWorkerControl();
 	if (g_Alive())
 	{
@@ -655,11 +613,8 @@ void CAI_Bloodsucker::shedule_Update(u32 dt)
 	
 	if (!g_Alive())	
 	{
+		ApplyCloak(Cloak.ReleaseCorpse());
 		setVisible(true);
-		if ( state_invisible )
-		{
-			stop_invisible_predator();
-		}
 	}
 
 	if (m_alien_control.active())	sound().play(eAlien);
@@ -716,7 +671,7 @@ bool CAI_Bloodsucker::check_start_conditions(ControlCom::EControlType type)
 
 	if ( type == ControlCom::eControlRunAttack )
 	{
-		return !state_invisible;
+		return !Cloak.Cloaked();
 	}
 
 	return true;
@@ -729,14 +684,12 @@ void CAI_Bloodsucker::set_alien_control(bool val)
 
 void CAI_Bloodsucker::set_vis()
 {
-	m_vis_state = 1;
-	predator_stop();
+	ApplyCloak(Cloak.PinPredator(false));
 }
 
 void CAI_Bloodsucker::set_invis()
 {
-	m_vis_state = -1;
-	predator_start();
+	ApplyCloak(Cloak.PinPredator(true));
 }
 
 void CAI_Bloodsucker::set_collision_off(bool b_collision)
@@ -791,139 +744,12 @@ void CAI_Bloodsucker::animation_end_jump(CBlend* B)
 
 void CAI_Bloodsucker::predator_start()
 {
-	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
-	{
-		return;
-	}
-
-	//if m_predator==false  is_invisible
-	if( m_vis_state!=0 )
-	{
-		if( m_vis_state==1 )
-		{
-			return;
-		}
-		m_predator = false;
-	}
-	
-	if (m_predator)
-	{
-		return;
-	}
-
-	cNameVisual_set(m_visual_predator);
-
-	TDamageManager* DmgManager = GetComponent<TDamageManager>();
-	DmgManager->reload(*cNameSect(),"damage",pSettings);
-
-	if (IsGameTypeSingle() || OnServer())
-		control().animation().restart();
-	else
-	{
-		MotionID mid;
-		mid.idx = u_last_motion_idx;
-		mid.slot = u_last_motion_slot;
-		if (mid.valid() && u_last_motion_idx != u16(-1) && u_last_motion_slot != u16(-1)) {
-			u_last_motion_idx = NULL;
-			u_last_motion_slot = NULL;
-			u8 loop = u_last_motion_no_loop;
-
-			// 			ApplyAnimation(mid.idx, mid.slot, u_last_motion_no_loop); <---------- OMP
-			MotionID motion;
-			IKinematicsAnimated* ik_anim_obj = Visual()->dcast_PKinematicsAnimated();
-			if (u_last_motion_idx != mid.idx || u_last_motion_slot != mid.slot)
-			{
-				u_last_motion_idx = mid.idx;
-				u_last_motion_slot = mid.slot;
-				u_last_motion_no_loop = loop;
-				motion.idx = mid.idx;
-				motion.slot = mid.slot;
-				if (motion.valid())
-				{
-					u16 bone_or_part = ik_anim_obj->LL_GetMotionDef(motion)->bone_or_part;
-					if (bone_or_part == u16(-1)) bone_or_part = ik_anim_obj->LL_PartID("default");
-
-					CStepManager::on_animation_start(motion, ik_anim_obj->LL_PlayCycle(bone_or_part, motion, true,
-						ik_anim_obj->LL_GetMotionDef(motion)->Accrue(), ik_anim_obj->LL_GetMotionDef(motion)->Falloff(),
-						ik_anim_obj->LL_GetMotionDef(motion)->Speed(), loop, 0, 0, 0));
-				}
-			}
-
-
-
-		}
-	}
-
-	TParticlesPlayer* PPlayer = GetOrCreateComponent<TParticlesPlayer>();
-	PPlayer->StartParticles(invisible_particle_name,Fvector().set(0.0f,0.1f,0.0f),ID());
-
-	sound().play(CAI_Bloodsucker::eChangeVisibility);
-
-	m_predator = true;
+	ApplyCloak(Cloak.StartPredator());
 }
 
 void CAI_Bloodsucker::predator_stop()
 {
-	if( m_vis_state != 0 )
-	{
-		if( m_vis_state == -1)
-		{
-			return;
-		}
-
-		m_predator = true;
-	}
-	//if m_predator==true  is_visible
-	if ( !m_predator )
-	{
-		return;
-	}
-	
-	cNameVisual_set(*m_visual_default);
-	character_physics_support()->in_ChangeVisual();
-
-	TDamageManager* DmgManager = GetComponent<TDamageManager>();
-	DmgManager->reload(*cNameSect(),"damage",pSettings);
-
-	if (IsGameTypeSingle() || OnServer())
-		control().animation().restart();
-	else
-	{
-		MotionID mid;
-		mid.idx = u_last_motion_idx;
-		mid.slot = u_last_motion_slot;
-		if (mid.valid() && u_last_motion_idx != u16(-1) && u_last_motion_slot != u16(-1)) {
-			u_last_motion_idx = NULL;
-			u_last_motion_slot = NULL;
-			u8 loop = u_last_motion_no_loop;
-
-			// 			ApplyAnimation(mid.idx, mid.slot, u_last_motion_no_loop); <---------- OMP
-			MotionID motion;
-			IKinematicsAnimated* ik_anim_obj = Visual()->dcast_PKinematicsAnimated();
-			if (u_last_motion_idx != mid.idx || u_last_motion_slot != mid.slot)
-			{
-				u_last_motion_idx = mid.idx;
-				u_last_motion_slot = mid.slot;
-				u_last_motion_no_loop = loop;
-				motion.idx = mid.idx;
-				motion.slot = mid.slot;
-				if (motion.valid())
-				{
-					u16 bone_or_part = ik_anim_obj->LL_GetMotionDef(motion)->bone_or_part;
-					if (bone_or_part == u16(-1)) bone_or_part = ik_anim_obj->LL_PartID("default");
-
-					CStepManager::on_animation_start(motion, ik_anim_obj->LL_PlayCycle(bone_or_part, motion, true,
-						ik_anim_obj->LL_GetMotionDef(motion)->Accrue(), ik_anim_obj->LL_GetMotionDef(motion)->Falloff(),
-						ik_anim_obj->LL_GetMotionDef(motion)->Speed(), loop, 0, 0, 0));
-				}
-			}
-		}
-	}
-
-	TParticlesPlayer* PPlayer = GetOrCreateComponent<TParticlesPlayer>();
-	PPlayer->StartParticles(invisible_particle_name,Fvector().set(0.0f,0.1f,0.0f),ID());
-	sound().play(CAI_Bloodsucker::eChangeVisibility);
-	m_predator = false;
+	ApplyCloak(Cloak.StopPredator());
 }
 
 void CAI_Bloodsucker::predator_freeze()
@@ -964,8 +790,7 @@ bool CAI_Bloodsucker::in_solid_state ()
 		return true;
 	}
 
-	const bool IsInvisible = m_predator || m_visibility_state == no_visibility || (state_invisible && !getVisible());
-	return !IsInvisible;
+	return !Cloak.Invulnerable();
 }
 
 void CAI_Bloodsucker::Hit(SHit* pHDS)
@@ -978,40 +803,29 @@ void CAI_Bloodsucker::Hit(SHit* pHDS)
 
 void CAI_Bloodsucker::start_invisible_predator()
 {
-	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
-	{
-		return;
-	}
-
-	state_invisible	= true;
-	predator_start();
+	ApplyCloak(Cloak.EnterCloak());
 }
+
 void CAI_Bloodsucker::stop_invisible_predator()
 {
-	state_invisible	= false;
-	predator_stop();
+	ApplyCloak(Cloak.LeaveCloak());
 }
 
 void CAI_Bloodsucker::manual_activate()
 {
-	if (!CanUseAbility(Multiplayer::MonsterAbility::Invisibility))
-	{
-		return;
-	}
-
-	state_invisible = true;
+	Cloak.Conceal();
 	setVisible		(false);
 }
 
 void CAI_Bloodsucker::manual_deactivate()
 {
-	state_invisible = false;
+	Cloak.Reveal();
 	setVisible		(true);
 }
 
 bool CAI_Bloodsucker::AlwaysTheCrow()
 {
-	if (m_visibility_state == no_visibility)
+	if (Cloak.CurrentLevel() == Multiplayer::BloodsuckerVisibility::None)
 		return true;
 
 	return inherited::AlwaysTheCrow();
@@ -1019,7 +833,7 @@ bool CAI_Bloodsucker::AlwaysTheCrow()
 
 void   CAI_Bloodsucker::renderable_Render ()
 {
-	if ( m_visibility_state != no_visibility )
+	if ( Cloak.Rendered() )
 	{
 		inherited::renderable_Render();
 	}

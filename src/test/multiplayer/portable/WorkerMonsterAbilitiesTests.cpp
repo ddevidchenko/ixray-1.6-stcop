@@ -12,8 +12,8 @@ namespace
 using namespace Multiplayer;
 using enum MonsterAbility;
 
-// Bloodsucker invisibility and the poltergeist's hidden flight stay fenced on workers. Every other ability runs on ticks.
-constexpr MonsterAbility Fenced[]{Invisibility, HiddenFlight};
+// The poltergeist's hidden flight stays fenced on workers. Every other ability runs on ticks.
+constexpr MonsterAbility Fenced[]{HiddenFlight};
 constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, PsyTube, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, ControllerAura};
 constexpr MonsterAbilityDecision Run{true, false};
 constexpr MonsterAbilityDecision Skip{false, false};
@@ -54,9 +54,8 @@ bool CheckWorkerFence()
 	}
 
 	WorkerMonsterAbilityFence Interleaved;
-	const bool Independent = Interleaved.Check(true, HiddenFlight) == SkipAndReport && Interleaved.Check(true, HiddenFlight) == Skip &&
-		Interleaved.Check(true, Invisibility) == SkipAndReport && Interleaved.Check(true, HiddenFlight) == Skip &&
-		Interleaved.Check(true, Invisibility) == Skip;
+	const bool Independent = Interleaved.Check(true, HiddenFlight) == SkipAndReport && Interleaved.Check(true, Invisibility) == Run &&
+		Interleaved.Check(true, HiddenFlight) == Skip && Interleaved.Check(true, Invisibility) == Run;
 	return Expect("a worker-owned monster skips every fenced ability and reports each one once",
 		Correct && Independent);
 }
@@ -67,7 +66,7 @@ bool CheckTickAbilities()
 	bool Correct = RunsOnWorkers(Telekinesis) && RunsOnWorkers(LiftedWeapons) && RunsOnWorkers(PoltergeistTelekinesis) && RunsOnWorkers(Flame) &&
 				   RunsOnWorkers(GraviWave) && RunsOnWorkers(WeaponSnatch) && RunsOnWorkers(Stomp) &&
 				   RunsOnWorkers(Jump) && RunsOnWorkers(Phantoms) && RunsOnWorkers(PsyControl) &&
-				   RunsOnWorkers(PsyTube) && RunsOnWorkers(ControllerAura) && RunsOnWorkers(Vampire);
+				   RunsOnWorkers(PsyTube) && RunsOnWorkers(ControllerAura) && RunsOnWorkers(Vampire) && RunsOnWorkers(Invisibility);
 	Correct &= Fence.Check(true, Telekinesis) == Run && Fence.Check(true, Telekinesis) == Run;
 	Correct &= Fence.Check(true, LiftedWeapons) == Run && Fence.Check(true, LiftedWeapons) == Run;
 	Correct &= Fence.Check(true, PoltergeistTelekinesis) == Run && Fence.Check(true, PoltergeistTelekinesis) == Run;
@@ -81,17 +80,18 @@ bool CheckTickAbilities()
 	Correct &= Fence.Check(true, PsyTube) == Run && Fence.Check(true, PsyTube) == Run;
 	Correct &= Fence.Check(true, ControllerAura) == Run && Fence.Check(true, ControllerAura) == Run;
 	Correct &= Fence.Check(true, Vampire) == Run && Fence.Check(true, Vampire) == Run;
-	// The abilities that run on ticks do not unfence the poltergeist's hidden flight or the bloodsucker's invisibility.
-	Correct &= Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, Invisibility) == SkipAndReport && Fence.Check(true, Flame) == Run;
-	return Expect("object telekinesis of both monsters, lifted weapons, the poltergeist flame, the gravi wave, the weapon snatch, the stomp, jumps, psy dog phantoms, the controller's psy control, psy tube and aura and the bloodsucker's vampire run on a worker without a report, apart from the abilities still fenced", Correct);
+	Correct &= Fence.Check(true, Invisibility) == Run && Fence.Check(true, Invisibility) == Run;
+	// The abilities that run on ticks do not unfence the poltergeist's hidden flight.
+	Correct &= Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, Flame) == Run;
+	return Expect("object telekinesis of both monsters, lifted weapons, the poltergeist flame, the gravi wave, the weapon snatch, the stomp, jumps, psy dog phantoms, the controller's psy control, psy tube and aura and the bloodsucker's vampire and invisibility run on a worker without a report, apart from the abilities still fenced", Correct);
 }
 
 bool CheckNewLife()
 {
 	WorkerMonsterAbilityFence Fence;
-	bool Correct = Fence.Check(true, Invisibility) == SkipAndReport && Fence.Check(true, Invisibility) == Skip;
+	bool Correct = Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, HiddenFlight) == Skip;
 	Fence.Reset();
-	Correct &= Fence.Check(true, Invisibility) == SkipAndReport && Fence.Check(true, HiddenFlight) == SkipAndReport;
+	Correct &= Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, HiddenFlight) == Skip;
 	return Expect("a new life of the monster reports its skipped abilities again", Correct);
 }
 

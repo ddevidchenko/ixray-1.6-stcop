@@ -7,6 +7,7 @@
 #include "../anim_triple.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "bloodsucker_alien.h"
+#include "../../../Multiplayer/BloodsuckerCloak.h"
 #include "../../../Multiplayer/BloodsuckerVampire.h"
 
 #include <optional>
@@ -78,9 +79,15 @@ private:
 	const char*					invisible_particle_name;
 	bool InvulnerableWhileInvisible = false;
 
+	// Everything that hides this bloodsucker; the level presents its cues unless it is a map worker.
+	Multiplayer::BloodsuckerCloak Cloak;
+			void			ApplyCloak				(const Multiplayer::BloodsuckerCloakCues& Cues);
+			void			PresentCloakModel		(bool Predator);
+
 public:
 			void			start_invisible_predator ();
 			void			stop_invisible_predator	 ();
+	[[nodiscard]] bool MovesHidden() const override { return Cloak.Cloaked(); }
 
 			virtual bool    in_solid_state           ();
 
@@ -149,7 +156,6 @@ private:
 	float					m_vampire_wound;
 	float					m_vampire_gain_health;
 	float					m_vampire_distance;
-	float					m_vis_state;
 	bool					m_drag_anim_jump;
 	bool					m_animated;
 	static void				animation_end_jump		(CBlend* B);
@@ -175,7 +181,6 @@ public:
 public:
 	shared_str				m_visual_default;
 	const char*					m_visual_predator;
-	bool					m_predator;
 	CEntityAlive			*m_cob;
 	const char*					m_str_cel;
 	Fvector					j_position;
@@ -249,21 +254,15 @@ private:
 	float			m_full_visibility_radius;
 	float			m_partial_visibility_radius;
 
-	visibility_t	m_visibility_state;
-	visibility_t	m_force_visibility_state;
-	TTime			m_visibility_state_last_changed_time;
-
-	TTime			m_runaway_invisible_time;
-
 public:
 	float			get_full_visibility_radius ();
 	float			get_partial_visibility_radius ();
 	float			get_no_visibility_radius ();
 	TTime			get_visibility_state_change_min_delay ();
-	void			start_runaway_invisible () { m_runaway_invisible_time	=	time(); }
-	void			clear_runaway_invisible () { m_runaway_invisible_time	=	0; }
+	void			start_runaway_invisible () { Cloak.StartRunaway(time()); }
+	void			clear_runaway_invisible () { Cloak.ClearRunaway(); }
 
-	virtual bool	can_be_seen				() const { return get_visibility_state() == full_visibility; }
+	virtual bool	can_be_seen				() const { return Cloak.SeenByAI(); }
 	visibility_t	get_visibility_state	() const;
 	void			set_visibility_state	(visibility_t new_state);
 	void			force_visibility_state	(int state);

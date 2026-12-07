@@ -24,6 +24,7 @@ enum class MonsterAbility : u8
 	PsyTube,
 	// The bloodsucker's vampire attack, which restrains one survivor at a time and bites it on worker ticks.
 	Vampire,
+	// The bloodsucker's cloak, which hides it on worker ticks while presenting levels swap its model.
 	Invisibility,
 	HiddenFlight,
 	// Psy dog phantoms, which the worker spawns as monsters of its own.
@@ -68,7 +69,8 @@ enum class MonsterAbility : u8
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
 		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump ||
 		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl ||
-		   Ability == MonsterAbility::PsyTube || Ability == MonsterAbility::ControllerAura || Ability == MonsterAbility::Vampire;
+		   Ability == MonsterAbility::PsyTube || Ability == MonsterAbility::ControllerAura || Ability == MonsterAbility::Vampire ||
+		   Ability == MonsterAbility::Invisibility;
 }
 
 struct MonsterAbilityDecision

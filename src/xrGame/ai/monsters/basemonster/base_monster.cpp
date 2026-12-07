@@ -835,7 +835,7 @@ void CBaseMonster::TranslateActionToPathParams()
 		break;
 	}
 
-	if (state_invisible) {
+	if (MovesHidden()) {
 		vel_mask = MonsterMovement::eVelocityParamsInvisible;
 		des_mask = MonsterMovement::eVelocityParameterInvisible;
 	}

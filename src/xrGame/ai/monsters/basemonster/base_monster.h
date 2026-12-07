@@ -486,6 +486,8 @@ public:
 		virtual	void		TranslateActionToPathParams ();
 	
 	bool					state_invisible;
+	// The monster moves with its invisible gait: at path speed without matching animation speed.
+	[[nodiscard]] virtual bool MovesHidden() const { return state_invisible; }
 
 	void					set_action			(EAction action);
 	void					set_state_sound		(u32 type, bool once = false);

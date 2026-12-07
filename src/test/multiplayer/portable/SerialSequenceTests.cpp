@@ -332,6 +332,11 @@ namespace BloodsuckerVampireTests
 bool Run();
 }
 
+namespace BloodsuckerCloakTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -804,6 +809,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--bloodsucker-vampire") == 0)
 	{
 		return BloodsuckerVampireTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--bloodsucker-cloak") == 0)
+	{
+		return BloodsuckerCloakTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

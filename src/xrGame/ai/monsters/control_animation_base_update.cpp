@@ -274,7 +274,7 @@ void CControlAnimationBase::SelectVelocities()
 	//	R_ASSERT(fsimilar(path_vel.angular,	anim_vel.angular));
 	
 	// установка линейной скорости	
-	if (m_object->state_invisible) {
+	if (m_object->MovesHidden()) {
 		// если невидимый, то установить скорость из пути
 		m_object->move().set_velocity(std::abs(path_vel.linear));
 	} else {
@@ -295,7 +295,7 @@ void CControlAnimationBase::SelectVelocities()
 	// финальная корректировка скорости анимации по физической скорости
 
 
-	if (!m_object->state_invisible && !fis_zero(anim_vel.linear)) {
+	if (!m_object->MovesHidden() && !fis_zero(anim_vel.linear)) {
 			
 		EMotionAnim new_anim;
 		float		a_speed;
@@ -314,7 +314,7 @@ void CControlAnimationBase::SelectVelocities()
 	set_animation_speed	();
 
 	// установка угловой скорости
-	if (m_object->state_invisible) 
+	if (m_object->MovesHidden()) 
 		m_object->dir().set_heading_speed(path_vel.angular);
 	else { 
 		item_it = m_anim_storage[cur_anim_info().get_motion()];

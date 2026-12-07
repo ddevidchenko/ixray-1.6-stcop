@@ -92,6 +92,23 @@ bool xrServer::PublishWorkerGrenadeProbe(u64 Tick)
 	}
 	for (const auto Event : GrenadeProbe->Publish(*Authority, Tick))
 	{
+		if (Encounter && Event != Mark::WrongTick)
+		{
+			using EncounterMark = Multiplayer::WorkerEncounter::Mark;
+			EncounterMark Phase = EncounterMark::Missing;
+			switch (Event)
+			{
+			case Mark::Armed: Phase = EncounterMark::Armed; break;
+			case Mark::Exploded: Phase = EncounterMark::Exploded; break;
+			case Mark::Damage: Phase = EncounterMark::Grenade; break;
+			default: break;
+			}
+			if (!ReportWorkerEncounter(Tick, Phase))
+			{
+				return false;
+			}
+			continue;
+		}
 		const char* Phase = "";
 		switch (Event)
 		{

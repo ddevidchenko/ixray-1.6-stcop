@@ -367,6 +367,59 @@ try { & $ActorRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerA
 catch { $InvalidActorMode = $_.Exception.Message }
 Assert-Result ($InvalidActorMode -ceq '-RuntimeCase MapWorkerActors requires -Mode BaselineRuntime.') 'Actor runtime arguments reach the mode check with the optional native map list omitted.'
 
+$EncounterPrefix = 'COOP-004 worker encounter: map=mp_atp'
+$EncounterPhases = @('seeded tick=1', 'steered tick=40', 'melee tick=300', 'stalker tick=700', 'armed tick=702',
+    'exploded tick=752', 'grenade tick=753', 'anomaly tick=900')
+$Encounter = @($EncounterPhases | ForEach-Object { "$EncounterPrefix phase=$_ clients=0" })
+$EncounterLog = $Encounter -join "`r`n"
+$EncounterMissing = "$EncounterPrefix phase=missing tick=1200 clients=0"
+Assert-Result ((Get-W0WorkerEncounterOutcome $EncounterLog 'mp_atp') -ceq 'ready') 'A mutant, a stalker, a grenade and an anomaly each act on worker ticks.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($Encounter[0..6] -join "`n") 'mp_atp') -ceq 'pending') 'The anomaly stage is still required.'
+Assert-Result ((Get-W0WorkerEncounterReached ($Encounter[0..6] -join "`n") 'mp_atp') -ceq 'grenade') 'The report names the last completed stage.'
+Assert-Result ((Get-W0WorkerEncounterOutcome (($Encounter[0..2] + $EncounterMissing) -join "`n") 'mp_atp') -ceq 'missing') 'A stage that misses its deadline after seeding is missing evidence.'
+Assert-Result ((Get-W0WorkerEncounterReached (($Encounter[0..2] + $EncounterMissing) -join "`n") 'mp_atp') -ceq 'melee') 'A missing stage reports the stage before it.'
+Assert-Result ((Get-W0WorkerEncounterOutcome $EncounterMissing 'mp_atp') -ceq 'invalid') 'An encounter that never seeded cannot reproduce missing behaviour.'
+Assert-Result ($null -eq (Get-W0WorkerEncounterReached '' 'mp_atp')) 'No stage is reported before seeding.'
+Assert-Result ((Get-W0WorkerEncounterOutcome "$EncounterLog`n$EncounterMissing" 'mp_atp') -ceq 'invalid') 'Nothing may follow completed evidence.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('tick=752', 'tick=751')) 'mp_atp') -ceq 'invalid') 'A 1000 ms fuse may not detonate before its fiftieth tick.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('tick=752', 'tick=753').Replace('grenade tick=753', 'grenade tick=754')) 'mp_atp') -ceq 'invalid') 'A 1000 ms fuse may not detonate after its fiftieth tick.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($Encounter[0..4] -join "`n") 'mp_atp') -ceq 'pending') 'An armed fuse waits for its detonation.'
+Assert-Result ((Get-W0WorkerEncounterOutcome (($Encounter[0..3] + $Encounter[5]) -join "`n") 'mp_atp') -ceq 'invalid') 'A detonation needs a recorded arming.'
+Assert-Result ((Get-W0WorkerEncounterOutcome (($Encounter[0..5] + $Encounter[7] + $Encounter[6]) -join "`n") 'mp_atp') -ceq 'invalid') 'Stages run in order.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('tick=753', 'tick=752')) 'mp_atp') -ceq 'ready') 'The explosion and its blast can commit on the same tick.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('tick=300', 'tick=40')) 'mp_atp') -ceq 'ready') 'Steering and melee can commit on the same tick.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('tick=700', 'tick=300')) 'mp_atp') -ceq 'invalid') 'The stalker fixture starts at a later boundary than mutant damage.'
+Assert-Result ((Get-W0WorkerEncounterOutcome ($EncounterLog.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Each observation requires zero admitted clients.'
+Assert-Result ((Get-W0WorkerEncounterOutcome "$EncounterLog`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No client may take part in the encounter.'
+Assert-Result ((Get-W0WorkerEncounterOutcome $EncounterLog 'mp_other') -ceq 'invalid') 'Evidence must come from the requested map.'
+Assert-Result ((Get-W0WorkerEncounterOutcome "$EncounterLog`nCOOP-003 native worker: map=mp_atp phase=failed" 'mp_atp') -ceq 'failed') 'A worker failure cannot be hidden behind completed evidence.'
+$InvalidEncounterMode = $null
+try { & $ActorRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerEncounter }
+catch { $InvalidEncounterMode = $_.Exception.Message }
+Assert-Result ($InvalidEncounterMode -ceq '-RuntimeCase MapWorkerEncounter requires -Mode BaselineRuntime.') 'The encounter runs only as a baseline runtime case.'
+
+& {
+    $Bundle = $PSScriptRoot
+    $Report = @{ runtime = @{} }
+    $Settings = @{ serverTimeoutSeconds = 120; stalkerNavigation = [pscustomobject] @{ serverOption = 'bots=1' } }
+    function Start-W0Process($Name, $Executable, $Arguments, $Runtime) {
+        Assert-Result ($Name -ceq 'server' -and [IO.Path]::GetFileName($Executable) -ceq 'xrServerCLI.exe') 'The encounter starts one dedicated server.'
+        Assert-Result ($Arguments.Count -eq 3 -and $Arguments[0] -ceq '-coop_map_worker_encounter_probe' -and
+            $Arguments[1] -ceq '-start' -and $Arguments[2] -cmatch '^server\(mp_atp/deathmatch/.+/bots=1/coop_map_worker=1\)$') 'The encounter starts clientless with navigation.'
+        return @{ entry = @{ stdout = 'fixture.stdout.log' } }
+    }
+    function Get-W0Log($Path) { return "W1 navigation: status=ready map=mp_atp`n$EncounterLog" }
+    function Wait-W0Evidence($Description, $Timeout, $Check, $Children) {
+        Assert-Result ($Timeout -eq 120 -and (& $Check)) 'The collector requires navigation and complete encounter evidence.'
+    }
+    function Complete-W0Processes($Children, $Runtime, [switch] $CaptureClientScreenshots) {
+        Assert-Result ($Children.Count -eq 1 -and !$CaptureClientScreenshots) 'The runner cleans up its one encounter worker.'
+    }
+    $Status = Invoke-W0Runtime $PSScriptRoot 'mp_atp' $Settings 'MapWorkerEncounter' $PSScriptRoot
+    Assert-Result ($Status -ceq 'coop_worker_encounter_passed' -and $Report.runtime.startupPassed -and
+        $Report.runtime.workerEncounter -ceq 'ready' -and $Report.runtime.workerEncounterReached -ceq 'anomaly') 'The runner reports the last completed encounter stage.'
+}
+
 $SnapshotPrefix = 'COOP-003 survivor snapshot: map=mp_atp'
 $SnapshotReady = "$SnapshotPrefix phase=ready tick=3 clients=0"
 $SnapshotCaptured = "$SnapshotPrefix phase=captured tick=4 clients=0"

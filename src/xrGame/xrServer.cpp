@@ -280,7 +280,7 @@ bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 bool xrServer::PublishWorkerTick(u64 Completed) noexcept
 {
 	if (!PublishWorkerStalkerProbe(Completed) || !PublishWorkerMutantMeleeProbe(Completed) ||
-		!PublishWorkerGrenadeProbe(Completed) || !PublishWorkerAnomalyDamageProbe(Completed))
+		!PublishWorkerGrenadeProbe(Completed) || !PublishWorkerAnomalyDamageProbe(Completed) || !FinishWorkerEncounterTick(Completed))
 	{
 		return false;
 	}
@@ -2421,6 +2421,10 @@ bool xrServer::InitializeMapState(shared_str& Options)
 
 	// Direct-connect state is available to the default spawn before any client exists.
 	SetSessionOptions(Options.c_str());
+	if (StandaloneMapWorker && strstr(Core.Params, "-coop_map_worker_encounter_probe"))
+	{
+		Encounter.emplace();
+	}
 	if (!SLS_Default())
 	{
 		return false;
@@ -2600,20 +2604,42 @@ bool xrServer::SLS_Default()
 	CSE_ALifeCreatureActor* _actor = 0;
 #endif
 
-	string_path fn_spawn;
-	if (FS.exist(fn_spawn, "$level$", "level.spawn"))
+	if (const auto Spawn = FS.rg_open("$level$", "level.spawn"))
 	{
-		IReader* SP = FS.r_open(fn_spawn);
 		NET_Packet P;
-		u32 S_id;
-		for (IReader* S = SP->open_chunk_iterator(S_id); S; S = SP->open_chunk_iterator(S_id, S))
+		u32 S_id = 0;
+		auto* S = Spawn->open_chunk_iterator(S_id);
+		const xr_scope_exit CloseChunk([&] {
+			if (S)
+			{
+				S->close();
+			}
+		});
+		for (; S; S = Spawn->open_chunk_iterator(S_id, S))
 		{
 			if (LocalBots && !LocalBots->IncludesLevelChunk(S_id))
 			{
 				continue;
 			}
 			P.B.count = S->length();
+			if (Encounter && (P.B.count <= sizeof(u16) || P.B.count > sizeof(P.B.data)))
+			{
+				Msg("! Invalid spawn packet in combined encounter fixture");
+				return false;
+			}
 			S->r(P.B.data, P.B.count);
+			if (Encounter)
+			{
+				const auto Captured = CaptureWorkerEncounterSpawn({P.B.data, P.B.count});
+				if (!Captured)
+				{
+					return false;
+				}
+				if (*Captured)
+				{
+					continue;
+				}
+			}
 
 			u16 ID;
 			P.r_begin(ID);
@@ -2636,7 +2662,6 @@ bool xrServer::SLS_Default()
 			}
 #endif
 		}
-		FS.r_close(SP);
 	}
 
 	if (LocalBots)

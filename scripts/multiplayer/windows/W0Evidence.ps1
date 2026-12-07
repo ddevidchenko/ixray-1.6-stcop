@@ -169,6 +169,41 @@ function Get-W0WorkerActorOutcome {
         'registered', 'spawned', 'ticked', 'firsthit', 'secondhit', 'removed', 'continued', 'cleared') -AllowGaps
 }
 
+$W0EncounterPrefix = 'COOP-004 worker encounter: '
+$W0EncounterPhases = @('seeded', 'steered', 'melee', 'stalker', 'armed', 'exploded', 'grenade', 'anomaly')
+# The probe arms a 1000 ms fuse, which detonates on the fiftieth 20 ms tick.
+$W0EncounterFuseTicks = 50
+
+function Get-W0WorkerEncounterOutcome {
+    param([string] $Output, [string] $Map)
+    $Outcome = Get-W0WorkerPhasesOutcome $Output $Map $W0EncounterPrefix $W0EncounterPhases `
+        -AllowGaps -AllowSharedTick -MissingAfterAnyPhase
+    if ($Outcome -cnotin @('ready', 'pending', 'missing')) { return $Outcome }
+    $Pattern = '(?m)^' + [regex]::Escape("${W0EncounterPrefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0\r?$'
+    $Records = [regex]::Matches($Output, $Pattern)
+    for ($Index = 1; $Index -lt $Records.Count; ++$Index) {
+        $Previous = $Records[$Index - 1]
+        $Current = $Records[$Index]
+        if ([uint64] $Previous.Groups[2].Value -eq [uint64] $Current.Groups[2].Value) {
+            $Pair = "$($Previous.Groups[1].Value) $($Current.Groups[1].Value)"
+            if ($Pair -cnotin @('steered melee', 'exploded grenade')) { return 'invalid' }
+        }
+    }
+    $Fuse = @($Records | Where-Object { $_.Groups[1].Value -cin @('armed', 'exploded') })
+    if ($Fuse.Count -eq 2 -and [uint64] $Fuse[1].Groups[2].Value - [uint64] $Fuse[0].Groups[2].Value -ne $W0EncounterFuseTicks) {
+        return 'invalid'
+    }
+    return $Outcome
+}
+
+function Get-W0WorkerEncounterReached {
+    param([string] $Output, [string] $Map)
+    $Pattern = '(?m)^' + [regex]::Escape("${W0EncounterPrefix}map=$Map phase=") + '([a-z]+) tick='
+    $Reached = @([regex]::Matches($Output, $Pattern) | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -cne 'missing' })
+    if ($Reached.Count) { return $Reached[-1] }
+    return $null
+}
+
 function Get-W0SurvivorSnapshotOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 survivor snapshot: ' @(

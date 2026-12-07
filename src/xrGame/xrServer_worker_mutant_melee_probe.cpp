@@ -75,6 +75,14 @@ bool xrServer::PublishWorkerMutantMeleeProbe(u64 Tick)
 	}
 	if (Evidence)
 	{
+		if (Encounter)
+		{
+			using Mark = Multiplayer::WorkerEncounter::Mark;
+			return (!Evidence->Seeded || ReportWorkerEncounter(Tick, Mark::Seeded)) &&
+				(!Evidence->Steered || ReportWorkerEncounter(Tick, Mark::Steered)) &&
+				(!Evidence->Melee || ReportWorkerEncounter(Tick, Mark::Melee)) &&
+				(!Evidence->Missing || ReportWorkerEncounter(Tick, Mark::Missing));
+		}
 		const auto Trace = [&](const char* Phase) {
 			Msg("COOP-004 worker mutant melee: map=%s phase=%s tick=%llu clients=%u",
 				PreparedMapDescription.map_name, Phase, static_cast<unsigned long long>(Tick), GetClientsCount());

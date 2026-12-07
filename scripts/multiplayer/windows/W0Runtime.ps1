@@ -31,6 +31,11 @@ function Get-W0CoopDamageProbe {
             return @{ name = 'anomaly damage'; argument = '-coop_map_worker_anomaly_damage_probe'
                 readOutcome = 'Get-W0WorkerAnomalyDamageOutcome'; field = 'workerAnomalyDamage'; success = 'coop_worker_anomaly_damage_passed' }
         }
+        'MapWorkerEncounter' {
+            return @{ name = 'combined encounter'; argument = '-coop_map_worker_encounter_probe'
+                readOutcome = 'Get-W0WorkerEncounterOutcome'; field = 'workerEncounter'; success = 'coop_worker_encounter_passed'
+                readProgress = 'Get-W0WorkerEncounterReached' }
+        }
     }
 }
 
@@ -424,6 +429,9 @@ function Invoke-W0Runtime {
                 $Report.runtime.navigationStatus = Get-W1NavigationOutcome $Output $Map
                 $Outcome = & $DamageProbe.readOutcome $Output $Map
                 $Report.runtime[$DamageProbe.field] = $Outcome
+                if ($DamageProbe.ContainsKey('readProgress') -and $Outcome -cin @('ready', 'pending', 'missing')) {
+                    $Report.runtime.workerEncounterReached = & $DamageProbe.readProgress $Output $Map
+                }
                 if ($Report.runtime.navigationStatus -ceq 'failed') { throw "Native $($DamageProbe.name) navigation failed." }
                 if ($Outcome -cin @('missing', 'network_started', 'invalid', 'failed')) { throw "Native $($DamageProbe.name) evidence was $Outcome." }
                 return $Outcome -ceq 'ready' -and $Report.runtime.navigationStatus -ceq 'ready'

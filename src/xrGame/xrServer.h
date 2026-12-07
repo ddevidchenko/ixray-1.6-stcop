@@ -15,6 +15,7 @@
 #include "Multiplayer/WorkerMutantMeleeProbe.h"
 #include "Multiplayer/WorkerGrenadeProbe.h"
 #include "Multiplayer/WorkerAnomalyDamageProbe.h"
+#include "Multiplayer/WorkerEncounter.h"
 #include "Multiplayer/WorkerMonsterTicks.h"
 #include "Multiplayer/WorkerSoundPlayback.h"
 #include "Multiplayer/WorkerTargetHistory.h"
@@ -178,6 +179,10 @@ private:
 	bool PublishWorkerGrenadeProbe(u64 Tick);
 	bool SeedWorkerAnomalyDamageProbe();
 	bool PublishWorkerAnomalyDamageProbe(u64 Tick);
+	[[nodiscard]] std::optional<bool> CaptureWorkerEncounterSpawn(xr_span<const u8> Packet);
+	bool AdvanceWorkerEncounterBoundary();
+	bool ReportWorkerEncounter(u64 Tick, Multiplayer::WorkerEncounter::Mark Evidence);
+	bool FinishWorkerEncounterTick(u64 Tick);
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
@@ -305,6 +310,13 @@ private:
 	std::optional<Multiplayer::WorkerMutantMeleeProbe> WorkerMutantMeleeProbe;
 	std::optional<Multiplayer::WorkerGrenadeProbe> GrenadeProbe;
 	std::optional<Multiplayer::WorkerAnomalyDamageProbe> AnomalyDamageProbe;
+	struct EncounterFixture
+	{
+		Multiplayer::WorkerEncounter Progress;
+		xr_array<xr_vector<u8>, Multiplayer::WorkerEncounter::FixtureNames.size()> Spawns;
+		xr_array<std::optional<Multiplayer::WorkerCombatant>, Multiplayer::WorkerEncounter::ObjectsPerStage> Active;
+	};
+	std::optional<EncounterFixture> Encounter;
 
 	enum class ActorProbePhase { Inactive, Registered, Spawned, Ticked, FirstHit, SecondHit, Removed, Surviving, Continued, Complete };
 	struct

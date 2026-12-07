@@ -105,6 +105,11 @@ set_target_properties(TestWorkerAnomalyDamageProbe PROPERTIES CXX_STANDARD 23 CX
 add_test(NAME Multiplayer.WorkerAnomalyDamageProbe COMMAND TestWorkerAnomalyDamageProbe)
 set_tests_properties(Multiplayer.WorkerAnomalyDamageProbe PROPERTIES LABELS multiplayer)
 
+add_executable(TestWorkerEncounter WorkerEncounterTests.cpp)
+set_target_properties(TestWorkerEncounter PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerEncounter COMMAND TestWorkerEncounter)
+set_tests_properties(Multiplayer.WorkerEncounter PROPERTIES LABELS multiplayer)
+
 add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp

@@ -76,6 +76,19 @@ bool xrServer::PublishWorkerAnomalyDamageProbe(u64 Tick)
 	}
 	for (const auto Event : Evidence)
 	{
+		if (Encounter && Event != Mark::WrongStep)
+		{
+			using EncounterMark = Multiplayer::WorkerEncounter::Mark;
+			if (Event == Mark::Damage && !ReportWorkerEncounter(Tick, EncounterMark::Anomaly))
+			{
+				return false;
+			}
+			if (Event == Mark::Missing && !ReportWorkerEncounter(Tick, EncounterMark::Missing))
+			{
+				return false;
+			}
+			continue;
+		}
 		const char* Phase = "";
 		switch (Event)
 		{

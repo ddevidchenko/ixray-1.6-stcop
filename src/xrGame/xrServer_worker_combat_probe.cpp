@@ -176,6 +176,19 @@ bool xrServer::PublishWorkerStalkerProbe(u64 Tick)
 	}
 	for (const auto Mark : *Evidence)
 	{
+		if (Encounter)
+		{
+			using EncounterMark = Multiplayer::WorkerEncounter::Mark;
+			if (Mark == Probe::Mark::Death && !ReportWorkerEncounter(Tick, EncounterMark::Stalker))
+			{
+				return false;
+			}
+			if (Mark == Probe::Mark::Missing && !ReportWorkerEncounter(Tick, EncounterMark::Missing))
+			{
+				return false;
+			}
+			continue;
+		}
 		const char* Phase = "";
 		switch (Mark)
 		{

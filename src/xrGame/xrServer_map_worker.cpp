@@ -669,6 +669,15 @@ void xrServer::RunWorkerStalkerWeapons() noexcept
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (Encounter)
+	{
+		if (!std::ranges::all_of(Encounter->Spawns, [](const auto& Spawn) { return !Spawn.empty(); }))
+		{
+			Msg("! Combined encounter fixture is missing a named participant");
+			return false;
+		}
+		return true;
+	}
 	if (strstr(Core.Params, "-coop_map_worker_anomaly_damage_probe"))
 	{
 		return SeedWorkerAnomalyDamageProbe();
@@ -754,6 +763,10 @@ bool xrServer::SeedWorkerProbe()
 
 bool xrServer::PrepareWorkerProbeTick()
 {
+	if (Encounter && !AdvanceWorkerEncounterBoundary())
+	{
+		return false;
+	}
 	if (WorkerProbe.Phase != WorkerProbePhase::Physics || physics_world()->StepsNum() <= WorkerProbe.FirstPhysicsStep)
 	{
 		return true;

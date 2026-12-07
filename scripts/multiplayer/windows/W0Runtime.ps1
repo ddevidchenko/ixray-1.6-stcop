@@ -21,7 +21,7 @@ function Initialize-W0Runtime {
 
     if (!$IsWindows -or ![Environment]::UserInteractive) { throw 'W0 runtime requires an interactive Windows desktop.' }
     $StalkerGameplay = $RuntimeCase -eq 'StalkerGameplay'
-    $StalkerFixture = $RuntimeCase -in @('StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat')
+    $StalkerFixture = $RuntimeCase -in @('StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerMutantMelee')
     $ActorFixture = $RuntimeCase -in @('MapWorkerActors', 'MapWorkerSnapshot')
     if (($RuntimeCase -eq 'Observe' -or $StalkerGameplay) -and [Console]::IsInputRedirected) {
         throw "Run $RuntimeCase from a PowerShell terminal with keyboard input."
@@ -42,6 +42,7 @@ function Initialize-W0Runtime {
     $Report.runtime = [ordered] @{ case = $RuntimeCase; map = $Map; inputFiles = @(); port = $null; processes = @(); readyPeers = @(); startupPassed = $false; stage = 'asset preflight'; timedOut = $false }
 
     if ($ActorFixture -or $RuntimeCase -in @('MapAuthority', 'MapObjects', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat')) { $Report.workItems = $Config.mapAuthority.workItems }
+    if ($RuntimeCase -eq 'MapWorkerMutantMelee') { $Report.workItems = @('COOP-004') }
 
     if ($StalkerFixture) {
         if ($StalkerGameplay) { $Report.workItems = $Config.stalkerGameplay.workItems }
@@ -333,13 +334,14 @@ function Invoke-W0Runtime {
         return Invoke-W0StandaloneClientProbe $ClientExecutable $Runtime $Map $Config.clientTimeoutSeconds $Case
     }
     $Children = @()
-    $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot')
+    $UsesStalkerNavigation = $Case -in @('StalkerNavigation', 'StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerMutantMelee', 'MapWorkerActors', 'MapWorkerSnapshot')
     $TraceArguments = @(if ($Case -eq 'StalkerGameplay') { '-w1_stalker_trace' }
         elseif ($Case -eq 'MapObjects') { '-coop_live_objects_probe' }
         elseif ($Case -eq 'MapWorker') { '-coop_map_worker_probe' }
         elseif ($Case -eq 'MapWorkerEvents') { '-coop_map_worker_event_probe' }
         elseif ($Case -eq 'MapWorkerCombat') { '-coop_map_worker_combat_probe' }
         elseif ($Case -eq 'MapWorkerStalkerCombat') { '-coop_map_worker_stalker_probe'; '-w1_stalker_trace' }
+        elseif ($Case -eq 'MapWorkerMutantMelee') { '-coop_map_worker_mutant_melee_probe' }
         elseif ($Case -eq 'MapWorkerActors') { '-coop_map_worker_actor_probe' }
         elseif ($Case -eq 'MapWorkerSnapshot') { '-coop_map_worker_snapshot_probe' })
     $PreListenerCheck = $UsesStalkerNavigation -and $Config.stalkerNavigation.PSObject.Properties['preListener'] -and
@@ -363,9 +365,9 @@ function Invoke-W0Runtime {
             $ServerOptions += '/' + $Config.stalkerNavigation.serverOption
         }
         if ($Case -in @('MapAuthority', 'MapObjects')) { $ServerOptions += '/' + $Config.mapAuthority.serverOption }
-        if ($Case -in @('MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot')) { $ServerOptions += '/coop_map_worker=1' }
+        if ($Case -in @('MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerMutantMelee', 'MapWorkerActors', 'MapWorkerSnapshot')) { $ServerOptions += '/coop_map_worker=1' }
         $ServerArguments = $TraceArguments + @('-start', "server($ServerOptions)")
-        if ($Case -notin @('MapWorkerStalkerCombat', 'MapWorkerActors', 'MapWorkerSnapshot')) { $ServerArguments += "client(localhost/port=$Port/name=W0Server)" }
+        if ($Case -notin @('MapWorkerStalkerCombat', 'MapWorkerMutantMelee', 'MapWorkerActors', 'MapWorkerSnapshot')) { $ServerArguments += "client(localhost/port=$Port/name=W0Server)" }
         $Server = Start-W0Process 'server' $ServerExecutable $ServerArguments $Runtime
         $Children += $Server
         $ServerOutput = Join-Path $Bundle $Server.entry.stdout
@@ -394,6 +396,20 @@ function Invoke-W0Runtime {
             } $Children
             $Report.runtime.startupPassed = $true
             return 'coop_worker_actors_passed'
+        }
+
+        if ($Case -eq 'MapWorkerMutantMelee') {
+            Wait-W0Evidence 'a solved mutant route and an attributed melee hit on worker ticks' $Config.serverTimeoutSeconds {
+                $Output = Get-W0Log $ServerOutput
+                $Report.runtime.navigationStatus = Get-W1NavigationOutcome $Output $Map
+                $Outcome = Get-W0WorkerMutantMeleeOutcome $Output $Map
+                $Report.runtime.workerMutantMelee = $Outcome
+                if ($Report.runtime.navigationStatus -ceq 'failed') { throw 'Native mutant melee navigation failed.' }
+                if ($Outcome -cin @('missing', 'network_started', 'invalid', 'failed')) { throw "Native mutant melee evidence was $Outcome." }
+                return $Outcome -ceq 'ready' -and $Report.runtime.navigationStatus -ceq 'ready'
+            } $Children
+            $Report.runtime.startupPassed = $true
+            return 'coop_worker_mutant_melee_passed'
         }
 
         if ($Case -eq 'MapWorkerStalkerCombat') {

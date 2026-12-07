@@ -414,7 +414,11 @@ void xrServer::PrepareWorkerMonsterMovement() noexcept
 		[this, Authority](Multiplayer::WorkerCombatant Life) {
 			if (auto* Monster = FindWorkerMonster(Life))
 			{
-				(void)Monster->StageWorkerSteering(*Authority);
+				const bool RouteStaged = Monster->StageWorkerSteering(*Authority);
+				if (WorkerMutantMeleeProbe && RouteStaged)
+				{
+					WorkerMutantMeleeProbe->ObserveRoute(*Authority, Life);
+				}
 				Monster->FinishWorkerSteering(*Authority, nullptr);
 			}
 		});
@@ -427,10 +431,15 @@ void xrServer::PublishWorkerMonsterPoses(u64 Tick) noexcept
 	{
 		return;
 	}
-	(void)WorkerMonsterTicks.Publish(*Authority, Tick, WorkerMonsters, [this, Tick](Multiplayer::WorkerCombatant Life) {
+	(void)WorkerMonsterTicks.Publish(*Authority, Tick, WorkerMonsters, [this, Authority, Tick](Multiplayer::WorkerCombatant Life) {
 		if (auto* Monster = FindWorkerMonster(Life))
 		{
 			Monster->PublishWorkerPose(Tick);
+			if (WorkerMutantMeleeProbe && Monster->Visual() && Monster->CanRunWorkerTick())
+			{
+				const auto& Position = Monster->Position();
+				WorkerMutantMeleeProbe->ObservePose(*Authority, Life, {Position.x, Position.z});
+			}
 		}
 	});
 }
@@ -660,6 +669,10 @@ void xrServer::RunWorkerStalkerWeapons() noexcept
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (strstr(Core.Params, "-coop_map_worker_mutant_melee_probe"))
+	{
+		return SeedWorkerMutantMeleeProbe();
+	}
 	if (strstr(Core.Params, "-coop_map_worker_snapshot_probe"))
 	{
 		WorkerSnapshotProbe.Phase = SnapshotProbePhase::QueueItems;

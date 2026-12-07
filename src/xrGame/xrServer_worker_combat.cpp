@@ -143,7 +143,8 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	const float Health = Body->GetfHealth();
 	Body->SetHitInfo(Source, WeaponObject, Hit.bone(), Hit.p_in_bone_space, Hit.dir);
 	Body->Hit(&Hit);
-	if (Body->GetfHealth() < Health)
+	const bool Damaged = Body->GetfHealth() < Health;
+	if (Damaged)
 	{
 		WorkerCombat.NoteDamage(*Victim, Attacker);
 		if (WorkerStalkerProbe && Attacker && Source && WeaponObject && Hit.hit_type == ALife::eHitTypeFireWound)
@@ -158,6 +159,14 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	else
 	{
 		FinalizeWorkerCreatureDeath(Target, *Victim, Attacker);
+	}
+	if (WorkerMutantMeleeProbe && Damaged && Attacker && Weapon && Hit.hit_type == ALife::eHitTypeWound &&
+		(Body->g_Alive() ? fsimilar(Creature->get_health(), Body->GetfHealth()) : !Creature->g_Alive()))
+	{
+		if (const auto* Authority = WorkerTickAuthority())
+		{
+			WorkerMutantMeleeProbe->ObserveWound(*Authority, *Attacker, *Victim, *Weapon);
+		}
 	}
 }
 

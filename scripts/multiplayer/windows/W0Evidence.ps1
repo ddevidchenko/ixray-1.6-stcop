@@ -126,6 +126,12 @@ function Get-W0WorkerCombatOutcome {
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker combat: ' @('queued', 'hit', 'death', 'stable')
 }
 
+function Get-W0WorkerMutantMeleeOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-004 worker mutant melee: ' @('seeded', 'steered', 'melee') `
+        -AllowGaps -AllowSharedTick -MissingAfterAnyPhase
+}
+
 function Get-W0WorkerStalkerOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker stalkers: ' @('armed', 'hit', 'death') -AllowGaps -AllowSharedTick
@@ -149,7 +155,7 @@ function Get-W0WorkerLocalEventsOutcome {
 }
 
 function Get-W0WorkerPhasesOutcome {
-    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases, [switch] $AllowGaps, [switch] $AllowSharedTick)
+    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases, [switch] $AllowGaps, [switch] $MissingAfterAnyPhase, [switch] $AllowSharedTick)
 
     $Pattern = '^' + [regex]::Escape("${Prefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0$'
     $Next = 0
@@ -169,7 +175,7 @@ function Get-W0WorkerPhasesOutcome {
             ($Next -and !$AllowGaps -and $Tick -ne ($PreviousTick + 1))) {
             return 'invalid'
         }
-        if ($Next -eq 1 -and $Matches[1] -ceq 'missing') { $Missing = $true }
+        if (($Next -eq 1 -or ($MissingAfterAnyPhase -and $Next -gt 1)) -and $Matches[1] -ceq 'missing') { $Missing = $true }
         elseif ($Matches[1] -cne $Phases[$Next]) { return 'invalid' }
         $PreviousTick = $Tick
         ++$Next

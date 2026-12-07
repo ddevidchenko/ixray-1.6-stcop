@@ -90,6 +90,11 @@ set_target_properties(TestWorkerStalkerCombatProbe PROPERTIES CXX_STANDARD 23 CX
 add_test(NAME Multiplayer.WorkerStalkerCombatProbe COMMAND TestWorkerStalkerCombatProbe)
 set_tests_properties(Multiplayer.WorkerStalkerCombatProbe PROPERTIES LABELS multiplayer)
 
+add_executable(TestWorkerMutantMeleeProbe WorkerMutantMeleeProbeTests.cpp)
+set_target_properties(TestWorkerMutantMeleeProbe PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerMutantMeleeProbe COMMAND TestWorkerMutantMeleeProbe)
+set_tests_properties(Multiplayer.WorkerMutantMeleeProbe PROPERTIES LABELS multiplayer)
+
 add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp

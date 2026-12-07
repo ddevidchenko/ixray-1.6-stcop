@@ -11,6 +11,46 @@ function Assert-Result {
     if (!$Condition) { $Failures.Add($Description) }
 }
 
+$MutantRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
+$InvalidMutantMode = $null
+try { & $MutantRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerMutantMelee }
+catch { $InvalidMutantMode = $_.Exception.Message }
+Assert-Result ($InvalidMutantMode -ceq '-RuntimeCase MapWorkerMutantMelee requires -Mode BaselineRuntime.') 'The mutant melee checkpoint runs only as a baseline runtime case.'
+
+$MutantPrefix = 'COOP-004 worker mutant melee: map=mp_w1_mutant_melee'
+$MutantSeeded = "$MutantPrefix phase=seeded tick=10 clients=0"
+$MutantSteered = "$MutantPrefix phase=steered tick=75 clients=0"
+$MutantHit = "$MutantPrefix phase=melee tick=75 clients=0"
+$MutantEvidence = "$MutantSeeded`r`n$MutantSteered`r`n$MutantHit"
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome $MutantEvidence 'mp_w1_mutant_melee') -ceq 'ready') 'Steering and measurable damage can commit on the same tick.'
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome "$MutantSeeded`n$MutantSteered" 'mp_w1_mutant_melee') -ceq 'pending') 'Movement alone does not establish a melee hit.'
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome "$MutantSeeded`n$MutantHit" 'mp_w1_mutant_melee') -ceq 'invalid') 'Damage without steering does not establish the encounter.'
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome "$MutantSeeded`n$MutantSteered`n$MutantPrefix phase=missing tick=1210 clients=0" 'mp_w1_mutant_melee') -ceq 'missing') 'An incomplete encounter can time out after it has steered.'
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome ($MutantEvidence.Replace('clients=0', 'clients=1')) 'mp_w1_mutant_melee') -ceq 'invalid') 'Each observation proves zero admitted clients.'
+Assert-Result ((Get-W0WorkerMutantMeleeOutcome "$MutantEvidence`n[SteamNetServer] created on port 50000" 'mp_w1_mutant_melee') -ceq 'network_started') 'Listener startup invalidates the worker-only encounter.'
+
+& {
+    $Bundle = $PSScriptRoot
+    $Report = @{ runtime = @{} }
+    $Settings = @{ serverTimeoutSeconds = 120; stalkerNavigation = [pscustomobject] @{ serverOption = 'bots=1' } }
+    function Start-W0Process($Name, $Executable, $Arguments, $Runtime) {
+        Assert-Result ($Name -ceq 'server' -and [IO.Path]::GetFileName($Executable) -ceq 'xrServerCLI.exe') 'The checkpoint starts only the dedicated server.'
+        Assert-Result ($Arguments.Count -eq 3 -and $Arguments[0] -ceq '-coop_map_worker_mutant_melee_probe' -and
+            $Arguments[1] -ceq '-start' -and $Arguments[2] -cmatch '^server\(mp_w1_mutant_melee/deathmatch/.+/bots=1/coop_map_worker=1\)$') 'The checkpoint enables navigation and worker mode with no client arguments.'
+        return @{ entry = @{ stdout = 'fixture.stdout.log' } }
+    }
+    function Get-W0Log($Path) { return "W1 navigation: status=ready map=mp_w1_mutant_melee`n$MutantEvidence" }
+    function Wait-W0Evidence($Description, $Timeout, $Check, $Children) {
+        Assert-Result ($Timeout -eq 120 -and (& $Check)) 'Native evidence and navigation must both be ready for the checkpoint.'
+    }
+    function Complete-W0Processes($Children, $Runtime, [switch] $CaptureClientScreenshots) {
+        Assert-Result ($Children.Count -eq 1 -and !$CaptureClientScreenshots) 'The runner cleans up its one owned worker.'
+    }
+    $Status = Invoke-W0Runtime $PSScriptRoot 'mp_w1_mutant_melee' $Settings 'MapWorkerMutantMelee' $PSScriptRoot
+    Assert-Result ($Status -ceq 'coop_worker_mutant_melee_passed' -and $Report.runtime.startupPassed -and
+        $Report.runtime.workerMutantMelee -ceq 'ready') 'The collector records the native mutant result.'
+}
+
 $MapProbe = @'
 COOP-003 rendered map probe: map=mp_atp phase=version-rejected
 COOP-003 rendered map probe: map=mp_atp phase=cancelled

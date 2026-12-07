@@ -40,6 +40,8 @@ public:
 	[[nodiscard]] bool CanTravel(const Ipc::MapActor&) const noexcept;
 	[[nodiscard]] std::optional<Ipc::GameplayRequest> BeginInputBind(u32 RequestId) noexcept;
 	void CompleteInputBind(const Ipc::GameplayReply&) noexcept;
+	[[nodiscard]] std::optional<Ipc::GameplayRequest> BeginOwnerInventory(u32 RequestId, u64 Now) noexcept;
+	void CompleteOwnerInventory(Ipc::GameplayReply&&) noexcept;
 	[[nodiscard]] std::size_t TakeInputs(xr_span<Ipc::MapGameplayInput>) noexcept;
 	[[nodiscard]] std::size_t TakeActions(xr_span<Ipc::MapActionInput>) noexcept;
 	[[nodiscard]] std::size_t ActionReceipts(xr_span<Ipc::MapActionReceipt>) const noexcept;
@@ -74,5 +76,7 @@ private:
 	std::optional<MapImage> Image;
 	u64 EventId = 0;
 	u32 LastBaseline = 0;
+	std::size_t InventoryCursor = 0;
+	u64 NextInventoryRead = 0;
 };
 }

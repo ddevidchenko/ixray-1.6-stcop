@@ -1,4 +1,8 @@
 #pragma once
+
+#ifdef XR_MP_BUILD
+#include "UICoopInventory.h"
+#endif
 #include "../xrScripts/script_export_space.h"
 #include "object_interfaces.h"
 #include "inventory_space.h"
@@ -125,6 +129,9 @@ class CUIGameCustom :
 {
 private:
 	xrCriticalSection ui_lock;
+#ifdef XR_MP_BUILD
+	xr_unique_ptr<CUICoopInventory> CoopInventory;
+#endif
 protected:
 	CUIWindow*			m_window;
 	CUICaption*			GameCaptions			() {return m_pgameCaptions;}

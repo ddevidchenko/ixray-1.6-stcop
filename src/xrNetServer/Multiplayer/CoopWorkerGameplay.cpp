@@ -13,7 +13,8 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 5};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 6};
+static_assert(MaxOwnerInventoryItems * OwnerInventoryItemBytes <= MaxSnapshotPayload);
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
 constexpr u8 AliveFlag = 1;
@@ -34,7 +35,8 @@ bool ValidAddress(const GameplayAddress& Address) noexcept
 	switch (Address.Operation)
 	{
 	case GameplayOperation::BindInput:
-	case GameplayOperation::SubmitInput: return Address.ConnectionEpoch != 0;
+	case GameplayOperation::SubmitInput:
+	case GameplayOperation::ReadInventory: return Address.ConnectionEpoch != 0;
 	case GameplayOperation::ReadActor: return Address.ConnectionEpoch == 0;
 	}
 	return false;
@@ -116,7 +118,9 @@ std::optional<GameplayRequest> DecodeGameplayRequest(xr_span<const u8> Bytes) no
 
 Frame EncodeGameplayReply(const GameplayReply& Reply) noexcept
 {
-	if (Reply.Snapshot.has_value() != (Reply.Accepted && Reply.Address.Operation == GameplayOperation::ReadActor))
+	if (Reply.Snapshot.has_value() != (Reply.Accepted && Reply.Address.Operation == GameplayOperation::ReadActor) ||
+		Reply.Inventory.has_value() != (Reply.Accepted && Reply.Address.Operation == GameplayOperation::ReadInventory) ||
+		(Reply.Inventory && Reply.Inventory->size() > MaxOwnerInventoryItems))
 	{
 		return {};
 	}
@@ -126,6 +130,10 @@ Frame EncodeGameplayReply(const GameplayReply& Reply) noexcept
 	{
 		Bytes[7] = Detail::ActorSnapshotFlags(*Reply.Snapshot);
 		WriteLittleEndian(xr_span(Bytes).subspan<66, 4>(), Reply.Snapshot->Tick);
+	}
+	if (Reply.Inventory)
+	{
+		WriteLittleEndian(xr_span(Bytes).subspan<66, 2>(), static_cast<u16>(Reply.Inventory->size()));
 	}
 	return Bytes;
 }
@@ -178,6 +186,12 @@ std::optional<u16> GameplayReplySize(const Frame& Packet, const GameplayAddress&
 		}
 		return ActorSnapshotSize;
 	}
+	if (Bytes[6] && Address.Operation == GameplayOperation::ReadInventory)
+	{
+		const u16 Count = ReadLittleEndian<u16>(Bytes.subspan<66, 2>());
+		return !Bytes[7] && Zero(Bytes.subspan<68>()) && Count <= MaxOwnerInventoryItems
+			? std::optional<u16>(static_cast<u16>(Count * OwnerInventoryItemBytes)) : std::nullopt;
+	}
 	return !Bytes[7] && Zero(Bytes.subspan<66>()) ? std::optional<u16>(0) : std::nullopt;
 }
 
@@ -189,6 +203,22 @@ std::optional<GameplayReply> DecodeGameplayReply(const Frame& Packet, const Game
 		return {};
 	}
 	GameplayReply Reply{Address, Packet[6] != 0};
+	if (Reply.Accepted && Address.Operation == GameplayOperation::ReadInventory)
+	{
+		try
+		{
+			Reply.Inventory.emplace(Payload.size() / OwnerInventoryItemBytes);
+		}
+		catch (...)
+		{
+			return {};
+		}
+		if (!DecodeOwnerInventoryItems(Payload, Address.Body, *Reply.Inventory))
+		{
+			return {};
+		}
+		return Reply;
+	}
 	if (!*Size)
 	{
 		return Reply;

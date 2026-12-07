@@ -35,6 +35,7 @@ enum class MessageType : u8
 	CoopPlayerHealth = 0x13,
 	CoopPlayerConditions = 0x14,
 	CoopPlayerEquipment = 0x15,
+	CoopOwnerInventory = 0x16,
 };
 
 enum class EnvelopeError

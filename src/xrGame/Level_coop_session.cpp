@@ -105,6 +105,11 @@ std::optional<Coop::SurvivorEquipment> CoopLanClient::EquipmentFor(EntityRef Bod
 	return Body == OwnBody ? Session.OwnEquipment() : std::nullopt;
 }
 
+const Coop::OwnerInventoryRevision* CoopLanClient::InventoryFor(EntityRef Body) const noexcept
+{
+	return Body == OwnBody ? Session.OwnInventory() : nullptr;
+}
+
 bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 {
 	if (MountedBefore)
@@ -453,6 +458,12 @@ std::optional<Coop::SurvivorEquipment> CLevel::CoopHudEquipment(EntityRef Body) 
 		return GamePersistent().CoopClient->EquipmentFor(Body);
 	}
 	return {};
+}
+
+const Coop::OwnerInventoryRevision* CLevel::CoopInventoryFor(EntityRef Body) const noexcept
+{
+	const auto& Client = GamePersistent().CoopClient;
+	return CoopLanStartup && Client ? Client->InventoryFor(Body) : nullptr;
 }
 
 void CLevel::FrameCoopLanClient()

@@ -414,6 +414,36 @@ bool CheckGameplayWire()
 	auto Read = Address;
 	Read.Operation = GameplayOperation::ReadActor;
 	Read.ConnectionEpoch = 0;
+	const GameplayRequest ReadInventory{{Address.Subject, Address.Lease, Address.Body,
+		Address.ConnectionEpoch, Address.RequestId, GameplayOperation::ReadInventory}};
+	Passed &= Expect("an owner inventory read has its own bound gameplay operation",
+		DecodeGameplayRequest(EncodeGameplayRequest(ReadInventory)) == ReadInventory);
+
+	OwnerInventoryItems Items;
+	const auto Section = *EquipmentSection::Parse("wpn_pm");
+	for (u16 Index = 0; Index < MaxOwnerInventoryItems; ++Index)
+	{
+		Items.push_back({static_cast<u16>(Index + 100), 0x100000008ull + Index, Section, .75f,
+			InventoryPlace::Ruck, 0, Index == 0});
+	}
+	const GameplayReply Inventory{ReadInventory.Address, true, {}, Items};
+	SnapshotPayload InventoryBytes(Items.size() * OwnerInventoryItemBytes);
+	const auto InventoryHeader = EncodeGameplayReply(Inventory);
+	Passed &= Expect("the private pipe preserves a full pack and upgraded items with worker births",
+		EncodeOwnerInventoryItems(Items, ReadInventory.Address.Body, InventoryBytes) &&
+		GameplayReplySize(InventoryHeader, ReadInventory.Address) == InventoryBytes.size() &&
+		DecodeGameplayReply(InventoryHeader, ReadInventory.Address, InventoryBytes) == Inventory);
+	Passed &= Expect("an inventory reply must match the request's connection and exact length",
+		!DecodeGameplayReply(InventoryHeader, ReadInventory.Address, xr_span(InventoryBytes).first(InventoryBytes.size() - 1)) &&
+		!GameplayReplySize(InventoryHeader, GameplayAddress{Address.Subject, Address.Lease, Address.Body,
+			Address.ConnectionEpoch + 1, Address.RequestId, GameplayOperation::ReadInventory}));
+	Items[1].ObjectId = Items[0].ObjectId;
+	Passed &= Expect("an inventory revision cannot contain two births for the same object",
+		!EncodeOwnerInventoryItems(Items, ReadInventory.Address.Body, InventoryBytes));
+	const GameplayReply EmptyInventory{ReadInventory.Address, true, {}, OwnerInventoryItems{}};
+	Passed &= Expect("an accepted empty pack is distinct from an unavailable inventory",
+		DecodeGameplayReply(EncodeGameplayReply(EmptyInventory), ReadInventory.Address, {}) == EmptyInventory &&
+		!GameplayReplySize(EncodeGameplayReply({ReadInventory.Address, true}), ReadInventory.Address));
 	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f,
 		SurvivorConditions{.875f, .125f, .5f, .25f},
 		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1, 120'432}}};
@@ -536,6 +566,9 @@ public:
 		{
 		case GameplayOperation::BindInput: return Lane.Bind(Address.ConnectionEpoch);
 		case GameplayOperation::SubmitInput: return Lane.Stage(Address.ConnectionEpoch, Request.Input, Tick);
+		case GameplayOperation::ReadInventory:
+			Reply.Inventory = Inventory;
+			return true;
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {static_cast<f32>(Address.Body.ObjectId), 0, 0},
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true};
@@ -546,6 +579,7 @@ public:
 
 	WorkerInputState First;
 	WorkerInputState Second;
+	OwnerInventoryItems Inventory;
 	u32 Tick = 41;
 };
 
@@ -624,10 +658,27 @@ bool CheckGameplayRouting()
 	const auto Snapshot = Send(Read);
 	Passed &= Expect("snapshot echoes the exact live body and reports the tick that consumed its command",
 		Snapshot && Snapshot->Snapshot && Snapshot->Snapshot->Tick == 42 && Snapshot->Snapshot->LastAppliedInput == 6);
+	auto ReadInventory = First;
+	ReadInventory.Operation = GameplayOperation::ReadInventory;
+	auto StaleInventory = ReadInventory;
+	--StaleInventory.ConnectionEpoch;
+	Passed &= Expect("the worker rejects an outdated connection epoch for the same inventory",
+		Send(StaleInventory) == GameplayReply{StaleInventory} &&
+		Send(ReadInventory) == GameplayReply{ReadInventory, true, {}, OwnerInventoryItems{}});
+
+	const OwnerInventoryItem Item{77, 12, *EquipmentSection::Parse("wpn_pm"), .5f, Multiplayer::InventoryPlace::Slot, 2, true};
+	Backend.Inventory = {Item, Item};
+	Passed &= Expect("an invalid live inventory rejects just that read",
+		Send(ReadInventory) == GameplayReply{ReadInventory});
+	Backend.Inventory = {Item};
+	Passed &= Expect("a valid inventory can still be read after the rejected capture",
+		Send(ReadInventory) == GameplayReply{ReadInventory, true, {}, Backend.Inventory});
+
 	const WorkerCommand Fence{Survivor, 89, WorkerOperation::Fence, Lease, 0, 0};
 	Passed &= Expect("a fenced body cannot be sampled or accept more input",
 		Exchange(EncodeCommand(Fence)) == WorkerPoll::Replied && Send(Read) == GameplayReply{Read} &&
-		Send(Input, Command) == GameplayReply{Input} && Send(Second) == GameplayReply{Second, true});
+		Send(ReadInventory) == GameplayReply{ReadInventory} && Send(Input, Command) == GameplayReply{Input} &&
+		Send(Second) == GameplayReply{Second, true});
 	return Passed;
 }
 

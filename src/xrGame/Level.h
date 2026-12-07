@@ -373,6 +373,7 @@ public:
 	[[nodiscard]] std::optional<f32> CoopHudHealth(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorConditions> CoopHudConditions(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorEquipment> CoopHudEquipment(Multiplayer::EntityRef Body) const noexcept;
+	[[nodiscard]] const Multiplayer::Coop::OwnerInventoryRevision* CoopInventoryFor(Multiplayer::EntityRef Body) const noexcept;
 #endif
 	bool						IsChecksumsEqual		(u32 check_sum) const;
 

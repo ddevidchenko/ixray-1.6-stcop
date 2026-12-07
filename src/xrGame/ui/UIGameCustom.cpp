@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "UIGameCustom.h"
+#include "UICoopInventory.h"
 #include "Level.h"
 #include "UIHelperGame.h"
 #include "../xrUI/Widgets/UIStatic.h"
@@ -72,6 +73,12 @@ bool g_b_ClearGameCaptions = false;
 
 CUIGameCustom::~CUIGameCustom()
 {
+#ifdef XR_MP_BUILD
+	if (CoopInventory && CoopInventory->IsShown())
+	{
+		CoopInventory->HideDialog();
+	}
+#endif
 	delete_data(m_custom_statics);
 	g_b_ClearGameCaptions	= false;
 	delete_data(TalkMenu);
@@ -80,6 +87,12 @@ CUIGameCustom::~CUIGameCustom()
 
 bool CUIGameCustom::HasShownDialogs()
 {
+#ifdef XR_MP_BUILD
+	if (CoopInventory && CoopInventory->IsShown())
+	{
+		return true;
+	}
+#endif
 	return GetActiveInventoryWindow() != nullptr || PdaMenu()->IsShown();
 }
 
@@ -87,6 +100,14 @@ void CUIGameCustom::OnFrame()
 {
 	PROF_EVENT("CUIGameCustom::OnFrame");
 
+#ifdef XR_MP_BUILD
+	if (CoopInventory && CoopInventory->IsShown())
+	{
+		auto* Object = Level().CurrentViewEntity();
+		const auto* Actor = Object ? Object->cast_actor() : nullptr;
+		CoopInventory->ShowRevision(Actor && Actor->IsCoopReplica() ? Level().CoopInventoryFor(Actor->CoopBody()) : nullptr);
+	}
+#endif
 	CDialogHolder::OnFrame();
 
 	xrCriticalSectionGuard guard(ui_lock);
@@ -275,6 +296,28 @@ extern CUISequencer* g_tutorial2;
 
 bool CUIGameCustom::ShowActorMenu()
 {
+#ifdef XR_MP_BUILD
+	auto* Object = Level().CurrentViewEntity();
+	const auto* Actor = Object ? Object->cast_actor() : nullptr;
+	if (Actor && Actor->IsCoopReplica())
+	{
+		if (!CoopInventory)
+		{
+			CoopInventory = xr_make_unique<CUICoopInventory>();
+		}
+		if (CoopInventory->IsShown())
+		{
+			CoopInventory->HideDialog();
+		}
+		else
+		{
+			HidePdaMenu();
+			CoopInventory->ShowRevision(Level().CoopInventoryFor(Actor->CoopBody()));
+			CoopInventory->ShowDialog(true);
+		}
+		return true;
+	}
+#endif
 	if (m_ActorMenu)
 	{
 		if (m_ActorMenu->IsShown())
@@ -306,6 +349,13 @@ bool CUIGameCustom::ShowActorMenu()
 
 void CUIGameCustom::HideActorMenu()
 {
+#ifdef XR_MP_BUILD
+	if (CoopInventory && CoopInventory->IsShown())
+	{
+		CoopInventory->HideDialog();
+		return;
+	}
+#endif
 	if (GetActiveInventoryWindow())
 	{
 		GetActiveInventoryWindow()->HideDialog();

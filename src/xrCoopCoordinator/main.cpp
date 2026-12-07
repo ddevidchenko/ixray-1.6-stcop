@@ -558,9 +558,16 @@ private:
 		{
 			return false;
 		}
-		if (const auto* Bind = std::get_if<GameplayReply>(&Update))
+		if (auto* Gameplay = std::get_if<GameplayReply>(&Update))
 		{
-			Map.Replication->CompleteInputBind(*Bind);
+			if (Gameplay->Address.Operation == GameplayOperation::ReadInventory)
+			{
+				Map.Replication->CompleteOwnerInventory(std::move(*Gameplay));
+			}
+			else
+			{
+				Map.Replication->CompleteInputBind(*Gameplay);
+			}
 			return true;
 		}
 		auto* Capture = std::get_if<MapGameplayReply>(&Update);
@@ -613,6 +620,11 @@ private:
 				xr_span(Receipts).first(Map.Replication->ActionReceipts(Receipts))};
 			Map.LastRequest = Request;
 			return Map.Pipe.BeginMapGameplay({World, Map.Pipe.Identity(), Request}, xr_span(Inputs).first(Count), GameplayTimeoutMs, Batch);
+		}
+		if (const auto Inventory = Map.Replication->BeginOwnerInventory(Request, Now))
+		{
+			Map.LastRequest = Request;
+			return Map.Pipe.BeginGameplay(*Inventory, GameplayTimeoutMs);
 		}
 		return true;
 	}

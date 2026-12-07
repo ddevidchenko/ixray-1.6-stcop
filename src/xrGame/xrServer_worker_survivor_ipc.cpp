@@ -14,11 +14,43 @@
 #include "../xrPhysics/phvalide.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 
 namespace
 {
+std::optional<Multiplayer::Coop::OwnerInventoryItem> DescribeOwnedItem(CInventoryItem& Item, u64 Birth) noexcept
+{
+	using namespace Multiplayer;
+	using namespace Multiplayer::Coop;
+	const auto Name = Item.object().cNameSect();
+	const auto Section = Name.size() ? EquipmentSection::Parse(Name.c_str()) : std::nullopt;
+	const f32 Condition = Item.GetCondition();
+	if (!Section || !std::isfinite(Condition) || Condition < 0.f || Condition > 1.f)
+	{
+		return {};
+	}
+	OwnerInventoryItem Record{Item.object().ID(), Birth, *Section, Condition, InventoryPlace::Ruck, 0, Item.has_any_upgrades()};
+	switch (Item.CurrPlace())
+	{
+	case eItemPlaceRuck:
+		return Record;
+	case eItemPlaceBelt:
+		Record.Place = InventoryPlace::Belt;
+		return Record;
+	case eItemPlaceSlot:
+		if (const auto Slot = Item.CurrSlot(); Slot > 0 && Slot <= MaxEquipmentSlot)
+		{
+			Record.Place = InventoryPlace::Slot;
+			Record.Slot = static_cast<u8>(Slot);
+			return Record;
+		}
+		break;
+	}
+	return {};
+}
+
 u32 ReadReserveRounds(const CInventory& Inventory, const CWeaponMagazined& Firearm) noexcept
 {
 	using namespace Multiplayer::Coop;
@@ -284,6 +316,50 @@ std::optional<Multiplayer::EntityRef> xrServer::WorkerSurvivors::BodyFor(const M
 	return Resident->Address().Body;
 }
 
+bool xrServer::WorkerSurvivors::ReplyInventory(CActor& Actor, Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept
+{
+	using namespace Multiplayer::Coop;
+	const auto& Owned = Actor.inventory().m_all;
+	if (!Actor.g_Alive())
+	{
+		Reply.Inventory.emplace();
+		return true;
+	}
+	OwnerInventoryItems Items;
+	try
+	{
+		Items.reserve(std::min<std::size_t>(Owned.size(), MaxOwnerInventoryItems));
+		for (auto* Item : Owned)
+		{
+			auto& Object = Item->object();
+			if (Object.getDestroy())
+			{
+				continue;
+			}
+			const auto* Entity = Server.ID_to_entity(Object.ID());
+			const auto Life = Server.WorkerCombatantAt(Object.ID(), u64(-1));
+			if (!Life || !Entity || Entity->ID_Parent != Actor.ID() || Object.H_Parent() != &Actor ||
+				Items.size() == MaxOwnerInventoryItems)
+			{
+				return false;
+			}
+			auto Record = DescribeOwnedItem(*Item, Life->Birth);
+			if (!Record)
+			{
+				return false;
+			}
+			Items.push_back(*Record);
+		}
+	}
+	catch (...)
+	{
+		return false;
+	}
+	std::ranges::sort(Items, {}, &OwnerInventoryItem::ObjectId);
+	Reply.Inventory.emplace(std::move(Items));
+	return true;
+}
+
 bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
 	Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept
 {
@@ -322,6 +398,8 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 	case GameplayOperation::SubmitInput:
 		return Actor->g_Alive() && Resident->Controls &&
 			Resident->Controls->Movement.Stage({Resident->Address(), Address.ConnectionEpoch, Request.Input});
+	case GameplayOperation::ReadInventory:
+		return ReplyInventory(*Actor, Reply);
 	case GameplayOperation::ReadActor:
 	{
 		using namespace Multiplayer::Coop;

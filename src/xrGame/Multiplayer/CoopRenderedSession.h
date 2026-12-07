@@ -10,6 +10,7 @@
 #include "../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 #include "../../xrNetServer/Multiplayer/CoopConditionMessage.h"
 #include "../../xrNetServer/Multiplayer/CoopEquipmentMessage.h"
+#include "../../xrNetServer/Multiplayer/CoopOwnerInventory.h"
 
 #include <memory>
 
@@ -71,6 +72,7 @@ public:
 	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept;
 	[[nodiscard]] std::optional<SurvivorConditions> OwnConditions() const noexcept;
 	[[nodiscard]] std::optional<SurvivorEquipment> OwnEquipment() const noexcept;
+	[[nodiscard]] const OwnerInventoryRevision* OwnInventory() const noexcept;
 	[[nodiscard]] bool HasPendingMap() const noexcept { return Phase == RenderedCoopState::LoadingMap; }
 	[[nodiscard]] bool HasMap() const noexcept { return MapOpen; }
 	[[nodiscard]] const ClientCatchUp* CatchUpState() const noexcept { return CatchUp ? &*CatchUp : nullptr; }
@@ -111,6 +113,7 @@ private:
 	std::optional<Wire::CoopPlayerHealth> Health;
 	std::optional<Wire::CoopPlayerConditions> Conditions;
 	std::optional<Wire::CoopPlayerEquipment> Equipment;
+	OwnerInventoryReceiver Inventory;
 	xr_array<ReliableSendQueue::Slot, 1> ControlSlots;
 	ReliableSendQueue Control;
 	xr_array<u8, MaxCombatantBaselineBytes> BaselineBytes;

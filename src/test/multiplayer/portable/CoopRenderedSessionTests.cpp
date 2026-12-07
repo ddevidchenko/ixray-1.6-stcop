@@ -644,6 +644,55 @@ bool CheckOwnerEquipment()
 	return Passed;
 }
 
+bool CheckOwnerInventory()
+{
+	Fixture Client;
+	using Wire::OwnerInventoryPage;
+	const OwnerInventoryItem Item{140, 0x100000004ull, *EquipmentSection::Parse("wpn_pm"), .625f, InventoryPlace::Ruck, 0, true};
+	OwnerInventoryPage Start{Connection, 2, First, 7, Wire::OwnerInventoryPageCapacity + 1, 0};
+	for (u16 Index = 0; Index < Wire::OwnerInventoryPageCapacity; ++Index)
+	{
+		Start.Records[Index] = Item;
+		Start.Records[Index].ObjectId += Index;
+	}
+	OwnerInventoryPage End{Connection, 3, First, 7, Start.Total, Wire::OwnerInventoryPageCapacity};
+	End.Records[0] = Item;
+	End.Records[0].ObjectId += Wire::OwnerInventoryPageCapacity;
+	const auto Deliver = [&](const OwnerInventoryPage& Page) { return Client.Deliver(Page, Wire::EncodeOwnerInventoryPage); };
+	bool Passed = Expect("inventory pages cannot be staged before readiness or without their start",
+		Client.Load() && Deliver(Start) && Client.Ready() && Deliver(End) && !Client.Session.OwnInventory());
+
+	auto WrongBody = Start;
+	WrongBody.Body = Second;
+	Passed &= Expect("another body's page cannot start an inventory revision",
+		Deliver(WrongBody) && Deliver(End) && !Client.Session.OwnInventory());
+
+	Passed &= Expect("the owner sees the complete revision once, even when the first page repeats",
+		Deliver(Start) && Deliver(Start) && !Client.Session.OwnInventory() && Deliver(End) &&
+		Client.Session.OwnInventory() && Client.Session.OwnInventory()->Revision == 7 &&
+		Client.Session.OwnInventory()->Items.size() == Start.Total && Client.Session.OwnInventory()->Items.front() == Item);
+
+	auto Duplicate = End;
+	Duplicate.Revision = 8;
+	Duplicate.Records[0] = Item;
+	Start.Revision = 8;
+	Passed &= Expect("a duplicate item across pages cannot replace the last complete inventory",
+		Deliver(Start) && Deliver(Duplicate) && Client.Session.OwnInventory() && Client.Session.OwnInventory()->Revision == 7);
+
+	Start.Revision = 9;
+	Client.Presentation.ExpectedMap = "mp_destination";
+	Client.Presentation.ExpectedAssignment = DestinationAssignment;
+	End.Revision = Start.Revision;
+	Passed &= Expect("map travel drops the prior revision and its incomplete replacement",
+		Deliver(Start) && Client.Assign(Destination, DestinationLease, "mp_destination") &&
+		Client.Mount(Destination) && Client.Ready(Destination) && Deliver(End) && !Client.Session.OwnInventory());
+
+	OwnerInventoryPage Empty{Destination, 2, First, 1, 0, 0};
+	Passed &= Expect("an empty destination inventory can commit at a lower revision",
+		Deliver(Empty) && Client.Session.OwnInventory() && Client.Session.OwnInventory()->Items.empty());
+	return Passed;
+}
+
 bool CheckContentAdmission()
 {
 	Fixture Client;
@@ -742,6 +791,7 @@ bool Run()
 	Passed &= CheckOwnerConditions();
 	Passed &= CheckEquipmentWire();
 	Passed &= CheckOwnerEquipment();
+	Passed &= CheckOwnerInventory();
 	Passed &= CheckViewCues();
 	return Passed;
 }

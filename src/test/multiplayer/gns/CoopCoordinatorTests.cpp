@@ -379,6 +379,19 @@ SurvivorEquipment FixtureEquipment(std::size_t Index)
 	return {3, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_ak74"), 9, 0, 51}};
 }
 
+OwnerInventoryItems FixtureInventory(std::size_t Index)
+{
+	const auto Section = *EquipmentSection::Parse(Index == 0 ? "wpn_pm" : "wpn_ak74");
+	OwnerInventoryItems Items;
+	const u16 Count = Index == 0 ? MaxOwnerInventoryItems : 2;
+	for (u16 Item = 0; Item < Count; ++Item)
+	{
+		Items.push_back({static_cast<u16>(Item + 100), 0x100000008ull + Item + Index,
+			Section, .625f, InventoryPlace::Ruck, 0, Item == 0});
+	}
+	return Items;
+}
+
 bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, const Client& Observer)
 {
 	const InputAction Action{0, 0, InputActionKind::FirePress, 0};
@@ -532,6 +545,7 @@ public:
 	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept { return Session.OwnHealth(); }
 	[[nodiscard]] std::optional<SurvivorConditions> OwnConditions() const noexcept { return Session.OwnConditions(); }
 	[[nodiscard]] std::optional<SurvivorEquipment> OwnEquipment() const noexcept { return Session.OwnEquipment(); }
+	[[nodiscard]] const OwnerInventoryRevision* OwnInventory() const noexcept { return Session.OwnInventory(); }
 
 	bool Move(s8 Forward)
 	{
@@ -688,6 +702,16 @@ bool CheckRenderedSessions(Client& A, Client& B)
 			return First.Pump() && Second.Pump() && First.OwnHealth() == .75f && Second.OwnHealth() == .5f &&
 				First.OwnConditions() == FirstConditions && Second.OwnConditions() == SecondConditions &&
 				First.OwnEquipment() == FixtureEquipment(0) && Second.OwnEquipment() == FixtureEquipment(1);
+		})))
+	{
+		return false;
+	}
+	const auto FirstItems = FixtureInventory(0);
+	const auto SecondItems = FixtureInventory(1);
+	if (!Expect("two real clients receive only their complete private inventories, including a full pack",
+		Until(3500, [&] {
+			return First.Pump() && Second.Pump() && First.OwnInventory() && Second.OwnInventory() &&
+				First.OwnInventory()->Items == FirstItems && Second.OwnInventory()->Items == SecondItems;
 		})))
 	{
 		return false;
@@ -856,6 +880,9 @@ public:
 			return true;
 		}
 		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick());
+		case GameplayOperation::ReadInventory:
+			Reply.Inventory = FixtureInventory(Index);
+			return true;
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f,

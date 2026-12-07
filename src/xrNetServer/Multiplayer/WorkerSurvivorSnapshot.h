@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InventoryPlace.h"
 #include "../../xrCore/ScalarTypes.h"
 #include "../../xrCore/_stl_extensions_nonalloc.h"
 
@@ -14,7 +15,7 @@ inline constexpr u16 SurvivorSnapshotVersion = 3;
 inline constexpr u16 SurvivorSnapshotMaxItems = 512;
 inline constexpr u8 SurvivorSnapshotMaxSlot = 63;
 
-enum class SurvivorItemPlace : u8 { Ruck, Belt, Slot };
+using SurvivorItemPlace = InventoryPlace;
 
 struct SurvivorAmmoBox
 {

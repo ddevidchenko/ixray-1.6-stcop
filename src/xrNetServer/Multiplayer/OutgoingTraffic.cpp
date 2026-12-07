@@ -22,6 +22,7 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 			return OutgoingTraffic::Control;
 		case Wire::MessageType::BaselineChunk:
 		case Wire::MessageType::CombatantBarrierChunk:
+		case Wire::MessageType::CoopOwnerInventory:
 			return OutgoingTraffic::Bulk;
 		case Wire::MessageType::PlayerInput:
 			return OutgoingTraffic::Command;

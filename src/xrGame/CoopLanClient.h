@@ -15,6 +15,7 @@ public:
 	[[nodiscard]] std::optional<f32> HealthFor(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorConditions> ConditionsFor(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorEquipment> EquipmentFor(Multiplayer::EntityRef Body) const noexcept;
+	[[nodiscard]] const Multiplayer::Coop::OwnerInventoryRevision* InventoryFor(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] bool IsLoading() const noexcept { return Loading != LoadState::Idle; }
 	void DetachLevel(CLevel&) noexcept;
 	void NoteRendered() noexcept;

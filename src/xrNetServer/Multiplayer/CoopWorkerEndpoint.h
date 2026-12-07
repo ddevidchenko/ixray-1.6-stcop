@@ -254,6 +254,34 @@ private:
 			if (const auto Gameplay = DecodeGameplayRequest(Input))
 			{
 				const auto Reply = ApplyGameplay(*Gameplay, Backend);
+				if (Reply.Inventory)
+				{
+					auto Header = EncodeGameplayReply(Reply);
+					SnapshotPayload Bytes;
+					bool Encoded = false;
+					if (const auto Size = GameplayReplySize(Header, Reply.Address))
+					{
+						try
+						{
+							Bytes.resize(*Size);
+							Encoded = EncodeOwnerInventoryItems(*Reply.Inventory, Reply.Address.Body, Bytes);
+						}
+						catch (...)
+						{
+							Encoded = false;
+						}
+					}
+					if (!Encoded)
+					{
+						Header = EncodeGameplayReply({Reply.Address});
+						Bytes.clear();
+					}
+					if (!Write(Header, Bytes))
+					{
+						return Terminal.emplace(WorkerPoll::Failed);
+					}
+					return WorkerPoll::Replied;
+				}
 				const auto Payload = Reply.Snapshot ? EncodeActorSnapshot(*Reply.Snapshot) : ActorSnapshotPayload{};
 				if (!Write(EncodeGameplayReply(Reply), Reply.Snapshot ? xr_span<const u8>(Payload) : xr_span<const u8>{}))
 				{

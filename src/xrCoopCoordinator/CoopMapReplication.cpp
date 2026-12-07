@@ -384,6 +384,41 @@ struct MapReplicationSession::Peer
 			(!State.Equipment || Send(Wire::EncodeCoopPlayerEquipment, *State.Equipment));
 	}
 
+	bool SubmitOwnerInventory(IMapReplicationTransport& Network, const MapImage& Image) noexcept
+	{
+		if (!Image.Contains(Actor()))
+		{
+			InventoryOffset.reset();
+			Inventory.reset();
+			return true;
+		}
+		if (!InventoryOffset)
+		{
+			return true;
+		}
+		const u16 Total = static_cast<u16>(Inventory->Items.size());
+		const u16 Count = std::min<u16>(static_cast<u16>(Total - *InventoryOffset), Wire::OwnerInventoryPageCapacity);
+		Wire::OwnerInventoryPage Page{Identity, NextSequence, Body, Inventory->Revision, Total, *InventoryOffset};
+		std::ranges::copy(xr_span(Inventory->Items).subspan(*InventoryOffset, Count), Page.Records.begin());
+		xr_array<u8, Wire::MaxMessageSize> Bytes;
+		const auto Size = Wire::EncodeOwnerInventoryPage(Page, Bytes);
+		if (!Size)
+		{
+			return false;
+		}
+		const auto Sent = Network.SendReliable(Connection, xr_span(Bytes).first(*Size));
+		if (Sent == ReliableSendAttempt::Accepted)
+		{
+			++NextSequence;
+			*InventoryOffset += Count;
+			if (*InventoryOffset == Total)
+			{
+				InventoryOffset.reset();
+			}
+		}
+		return Sent != ReliableSendAttempt::Failed;
+	}
+
 	bool SubmitSnapshots(IMapReplicationTransport& Network, const MapImage& Image, u32 Watermark, u64 Now) noexcept
 	{
 		if (IsSequenceNewer(Image.Tick, LastSnapshot.value_or(Barrier->SnapshotTick)))
@@ -458,8 +493,13 @@ struct MapReplicationSession::Peer
 		{
 			return false;
 		}
-		return SubmitOwnerState(Network, *Image) && SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
+		return SubmitOwnerState(Network, *Image) && SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now) &&
+			SubmitOwnerInventory(Network, *Image);
 	}
+
+	std::optional<Ipc::GameplayAddress> InventoryRead;
+	std::optional<OwnerInventoryRevision> Inventory;
+	std::optional<u16> InventoryOffset;
 
 	TransportPeer Connection;
 	JoinIdentity Identity;
@@ -733,6 +773,46 @@ void MapReplicationSession::CompleteInputBind(const Ipc::GameplayReply& Reply) n
 			Entry->Binding.reset();
 			Entry->WorkerBound = Reply.Accepted;
 			Entry->Closing |= !Reply.Accepted;
+			return;
+		}
+	}
+}
+
+std::optional<Ipc::GameplayRequest> MapReplicationSession::BeginOwnerInventory(u32 RequestId, u64 Now) noexcept
+{
+	if (!RequestId || !Image || Now < NextInventoryRead)
+	{
+		return {};
+	}
+	for (std::size_t Index = 0; Index < Peers.size(); ++Index)
+	{
+		const auto& Entry = Peers[InventoryCursor];
+		InventoryCursor = (InventoryCursor + 1) % Peers.size();
+		if (Entry && !Entry->Closing && Entry->InputWindow && !Entry->InventoryOffset && !Entry->InventoryRead &&
+			Image->Contains(Entry->Actor()))
+		{
+			Entry->InventoryRead = Ipc::GameplayAddress{Entry->Subject, Entry->Lease, Entry->Body,
+				Entry->Identity.ConnectionEpoch, RequestId, Ipc::GameplayOperation::ReadInventory};
+			NextInventoryRead = Now + 100;
+			return Ipc::GameplayRequest{*Entry->InventoryRead};
+		}
+	}
+	return {};
+}
+
+void MapReplicationSession::CompleteOwnerInventory(Ipc::GameplayReply&& Reply) noexcept
+{
+	for (const auto& Entry : Peers)
+	{
+		if (Entry && Entry->InventoryRead == Reply.Address)
+		{
+			Entry->InventoryRead.reset();
+			if (!Entry->Closing && Image && Image->Contains(Entry->Actor()) && Reply.Accepted && Reply.Inventory &&
+				(!Entry->Inventory || Entry->Inventory->Items != *Reply.Inventory))
+			{
+				Entry->Inventory.emplace(OwnerInventoryRevision{Reply.Address.RequestId, std::move(*Reply.Inventory)});
+				Entry->InventoryOffset = 0;
+			}
 			return;
 		}
 	}

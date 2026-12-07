@@ -7,7 +7,8 @@ add_library(xrNetServerMultiplayer OBJECT
     ViewCueMessage.cpp ViewCueMessage.h ViewCueSend.h
     CoopHealthMessage.cpp CoopHealthMessage.h
     CoopConditionMessage.cpp CoopConditionMessage.h SurvivorConditions.h
-    CoopEquipmentMessage.cpp CoopEquipmentMessage.h SurvivorEquipment.h
+    CoopEquipmentMessage.cpp
+    CoopOwnerInventory.cpp CoopEquipmentMessage.h SurvivorEquipment.h
     OutgoingTraffic.cpp OutgoingTraffic.h
     WirePayload.cpp WirePayload.h
     CompatibilityId.h

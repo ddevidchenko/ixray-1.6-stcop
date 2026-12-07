@@ -4,11 +4,12 @@
 #include "SurvivorEquipment.h"
 
 #include "CoopWorkerIpc.h"
+#include "CoopOwnerInventory.h"
 #include "PlayerInput.h"
 
 namespace Multiplayer::Coop::Ipc
 {
-enum class GameplayOperation : u8 { BindInput = 1, SubmitInput, ReadActor };
+enum class GameplayOperation : u8 { BindInput = 1, SubmitInput, ReadActor, ReadInventory };
 
 struct GameplayAddress
 {
@@ -51,6 +52,7 @@ struct GameplayReply
 	GameplayAddress Address;
 	bool Accepted = false;
 	std::optional<ActorSnapshot> Snapshot;
+	std::optional<OwnerInventoryItems> Inventory;
 
 	bool operator==(const GameplayReply&) const = default;
 };

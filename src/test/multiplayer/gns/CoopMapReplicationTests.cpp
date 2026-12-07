@@ -712,6 +712,77 @@ bool CheckOwnerEquipmentRelay()
 	return Passed;
 }
 
+bool CheckOwnerInventoryRelay()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	using Wire::MessageType;
+	if (!Expect("both inventory owners can enter the map",
+		Session.Admit(A, Grant(A, 1), First, Host.Now) && Session.Admit(B, Grant(B, 2), Second, Host.Now)))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	bool Passed = Expect("inventory reads wait for owner control readiness",
+		Session.Publish(Capture(9, {Sample(1, First, 9, 1), Sample(2, Second, 9, 2)}), Host.Now) &&
+		!Session.BeginOwnerInventory(1, Host.Now));
+	Host.Pump();
+	if (!Expect("the first inventory owner becomes ready", Host.CompleteJoin(A)))
+	{
+		return false;
+	}
+	const auto Request = Session.BeginOwnerInventory(2, Host.Now);
+	if (!Expect("only the ready owner is read", Request && Request->Address.Body == First))
+	{
+		return false;
+	}
+	const OwnerInventoryItems Items{{87, 12, *EquipmentSection::Parse("wpn_pm"), .5f, InventoryPlace::Slot, 2, true}};
+	auto Wrong = Request->Address;
+	++Wrong.Lease.Generation;
+	Session.CompleteOwnerInventory({Wrong, true, {}, Items});
+	Host.Pump();
+	Passed &= Expect("a reply for another lease cannot publish addresses or item details",
+		Network.Count(A, MessageType::CoopOwnerInventory) == 0 && Network.Count(B, MessageType::CoopOwnerInventory) == 0);
+
+	Network.Blocked = std::pair(A, MessageType::CoopOwnerInventory);
+	Session.CompleteOwnerInventory({Request->Address, true, {}, Items});
+	Host.Pump();
+	Passed &= Expect("backpressure retains the owner's page without closing the peer",
+		Network.Count(A, MessageType::CoopOwnerInventory) == 0 && Network.Closed.empty());
+	Network.Blocked.reset();
+	Host.Pump();
+	const auto Page = Wire::DecodeOwnerInventoryPage(Network.Find(A, MessageType::CoopOwnerInventory));
+	Passed &= Expect("retry sends only the ready owner's addressed page",
+		Page && Page->Body == First && Page->Identity == Identity(A) && Page->Total == 1 && Page->Records.front() == Items.front() &&
+		Network.Count(A, MessageType::CoopOwnerInventory) == 1 && Network.Count(B, MessageType::CoopOwnerInventory) == 0);
+
+	Host.Now += 100;
+	const auto Again = Session.BeginOwnerInventory(3, Host.Now);
+	if (!Expect("a ready owner can be polled again after the interval", Again.has_value()))
+	{
+		return false;
+	}
+	Session.CompleteOwnerInventory({Again->Address, true, {}, Items});
+	Host.Pump();
+	Passed &= Expect("unchanged inventory polls add no reliable pages", Network.Count(A, MessageType::CoopOwnerInventory) == 1);
+
+	Host.Now += 100;
+	const auto Changed = Session.BeginOwnerInventory(4, Host.Now);
+	if (!Expect("another poll can detect changed owner inventory", Changed.has_value()))
+	{
+		return false;
+	}
+	Network.Frames.clear();
+	Session.CompleteOwnerInventory({Changed->Address, true, {}, OwnerInventoryItems{}});
+	Host.Pump();
+	const auto Cleared = Wire::DecodeOwnerInventoryPage(Network.Find(A, MessageType::CoopOwnerInventory));
+	Passed &= Expect("a changed empty pack clears the owner's previous contents",
+		Cleared && Cleared->Revision == 4 && Cleared->Total == 0 && Network.Count(B, MessageType::CoopOwnerInventory) == 0);
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -742,6 +813,7 @@ bool Run()
 	const bool Felt = CheckViewCueRelay();
 	const bool Health = CheckOwnerHealthRelay();
 	const bool Equipment = CheckOwnerEquipmentRelay();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment;
+	const bool Inventory = CheckOwnerInventoryRelay();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory;
 }
 }

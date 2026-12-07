@@ -18,6 +18,12 @@ public:
 	void IR_OnKeyboardRelease(int Key) override;
 	void IR_OnKeyboardHold(int Key) override;
 	void IR_OnMouseMove(int X, int Y) override;
+#ifdef XR_MP_BUILD
+	void IR_OnMousePress(int Button) override;
+	void IR_OnMouseRelease(int Button) override;
+	void IR_OnMouseWheel(int Direction) override;
+	void IR_GamepadKeyPress(int Key) override;
+#endif
 
 	void SetLook(f32 AimYaw, f32 AimPitch) noexcept;
 	[[nodiscard]] ActorIntent Intent() const;

@@ -238,6 +238,7 @@ private:
 		std::optional<Multiplayer::Coop::Ipc::SnapshotPayload> CaptureAndRemove(
 			const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
 		std::optional<Multiplayer::EntityRef> BodyFor(const Multiplayer::Coop::WorkerCommand& Command) noexcept override;
+		bool ReplyInventory(CActor&, Multiplayer::Coop::Ipc::GameplayReply&) noexcept;
 		bool ApplyGameplay(const Multiplayer::Coop::Ipc::GameplayRequest& Request,
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }

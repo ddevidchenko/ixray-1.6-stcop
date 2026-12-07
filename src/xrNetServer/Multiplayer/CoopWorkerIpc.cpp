@@ -304,7 +304,9 @@ GameplayReply WorkerEndpoint::ApplyGameplay(const GameplayRequest& Request, IWor
 			if (Slot && Slot->Subject == Address.Subject && Slot->Body == Address.Body && Slot->Authority.CanSimulate(Address.Lease))
 			{
 				const bool Binding = Address.Operation == GameplayOperation::BindInput;
-				if (!Binding || Address.ConnectionEpoch >= Slot->InputEpoch)
+				const bool InventoryRead = Address.Operation == GameplayOperation::ReadInventory;
+				if ((!Binding || Address.ConnectionEpoch >= Slot->InputEpoch) &&
+					(!InventoryRead || Address.ConnectionEpoch == Slot->InputEpoch))
 				{
 					Reply.Accepted = Backend->ApplyGameplay(Request, Reply);
 					if (Binding && Reply.Accepted)

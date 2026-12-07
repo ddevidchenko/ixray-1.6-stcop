@@ -47,6 +47,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CoopPlayerHealth:
 	case MessageType::CoopPlayerConditions:
 	case MessageType::CoopPlayerEquipment:
+	case MessageType::CoopOwnerInventory:
 		return true;
 	}
 	return false;

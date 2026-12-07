@@ -347,7 +347,7 @@ Use a nonzero SHA-256 digest of the local content manifest on each machine. Pass
 
 **COOP-005 owner condition readings implemented.** The worker samples normalized stamina, radiation, satiety and thirst together with the authoritative actor pose. The coordinator uses the existing owner and readiness checks and sends the four values together in a condition message. Health retains its existing message format. The client clears readings on map replacement and applies updates in worker-tick order. The existing stamina bar, self-radiation display, and hunger and thirst indicators read that sample when the owning actor has it. [Worker sampling](../../src/xrGame/Actor_Worker.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD reads](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
-The tests listed above cover the condition values, late join, dropped frames, and travel. Full inventory and durable profile state remain open.
+The tests listed above cover the condition values, late join, dropped frames, and travel. Durable profile state remains open.
 
 ### Worker survivor satiety
 
@@ -359,13 +359,21 @@ Version 3 survivor snapshots retain satiety across successful travel and rollbac
 
 The worker samples the active slot and the current primary magazine-fed firearm after committed simulation. The owner receives the weapon's object ID and birth, config section, magazine and chamber counts through the same map readiness and body checks as condition readings. An empty or non-firearm slot clears the firearm display. The client hides old equipment while changing maps and accepts newer ticks only. The co-op HUD uses the received weapon label and loaded count. [Worker sampling](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
-The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Full inventory and public weapon presentation remain open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
+The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Public weapon presentation remains open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
 
 ### Co-op reserve ammunition
 
 The worker counts rounds in live ammo boxes on the survivor's belt and in their rucksack that match the equipped firearm's primary ammo sections. It reads the inventory on the same committed tick as the magazine and chamber, so loading a weapon or removing ammo updates both readings together. The owner sees the aggregate reserve alongside the loaded count in the classic and adaptive HUDs. Holstering or changing maps clears both readings. [Reserve count](../../src/xrGame/Multiplayer/CoopReserveAmmo.h) [Worker sample](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
 Version 5 worker IPC and the extended equipment frame require matching co-op coordinator, worker and game builds. `Multiplayer.CoopReserveAmmo` covers compatible boxes, duplicate ammo sections, removed rounds and counts above 65,535. The existing IPC, rendered-session and GNS fixtures cover owner isolation, ammo after a retried shot, depleted reserve and map replacement.
+
+### Co-op owner inventory
+
+The map worker reads live inventory after simulation commits. Each record carries the item's object ID and birth, config section, condition, placement and upgrade indicator. The existing durable snapshot still defines what can be reconstructed during travel and restore. The inventory key opens a read-only list of the current owner's committed items. [Worker inventory capture](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Inventory panel](../../src/xrGame/ui/UICoopInventory.cpp)
+
+The coordinator polls one ready owner at a time through the bound worker gameplay pipe. It relays changed inventories in bounded, reliable pages after checking the exact life, map lease and connection. The client applies complete revisions and clears pending pages on map replacement. Inventory control and the durable item formats retain their own paths. Use matching coordinator, worker and game builds for the inventory read operation. [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Inventory wire and assembly](../../src/xrNetServer/Multiplayer/CoopOwnerInventory.cpp)
+
+`Multiplayer.CoopWorkerIpc` and `Multiplayer.CoopRenderedSession` cover 512-item worker records, upgraded items, empty packs, duplicate items and travel during assembly. `Multiplayer.CoopCoordinatorReplication` and `Multiplayer.CoopRenderedSessionsGns` cover ownership, worker leases, reliable backpressure and complete inventories for two real clients.
 
 ### NPC and world synchronization
 

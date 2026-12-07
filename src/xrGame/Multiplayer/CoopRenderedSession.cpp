@@ -229,6 +229,15 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 			Equipment = *Sample;
 		}
 		break;
+	case Wire::MessageType::CoopOwnerInventory:
+		if (OwnBodyIsCurrent())
+		{
+			if (const auto Page = Wire::DecodeOwnerInventoryPage(Packet); Page && Page->Body == Target.Body)
+			{
+				Inventory.Receive(*Page);
+			}
+		}
+		break;
 	default:
 		break;
 	}
@@ -259,6 +268,11 @@ std::optional<SurvivorConditions> RenderedCoopSession::OwnConditions() const noe
 std::optional<SurvivorEquipment> RenderedCoopSession::OwnEquipment() const noexcept
 {
 	return Equipment && OwnBodyIsCurrent() ? std::optional(Equipment->Value) : std::nullopt;
+}
+
+const OwnerInventoryRevision* RenderedCoopSession::OwnInventory() const noexcept
+{
+	return OwnBodyIsCurrent() ? Inventory.Current() : nullptr;
 }
 
 bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
@@ -558,6 +572,7 @@ void RenderedCoopSession::ReleaseMap() noexcept
 	Health.reset();
 	Conditions.reset();
 	Equipment.reset();
+	Inventory.Reset();
 }
 
 void RenderedCoopSession::Close() noexcept

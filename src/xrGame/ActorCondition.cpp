@@ -69,7 +69,6 @@ CActorCondition::CActorCondition(CActor *object) :
 	m_zone_danger[ALife::infl_acid]	= 0.0f;
 	m_zone_danger[ALife::infl_psi]	= 0.0f;
 	m_zone_danger[ALife::infl_electra]= 0.0f;
-	m_f_time_affected = Device.fTimeGlobal;
 
 	m_max_power_restore_speed	= 0.0f;
 	m_max_wound_protection		= 0.0f;
@@ -379,14 +378,13 @@ void CActorCondition::UpdateBoosters()
 
 void CActorCondition::AffectDamage_InjuriousMaterialAndMonstersInfluence()
 {
-	float one = 0.1f;
-	float tg  = Device.fTimeGlobal;
-	if ( m_f_time_affected + one > tg )
+	// The periods run on the level's perception clock: frame time on ordinary levels and tick time on map workers.
+	const u32 Periods = InfluenceDamagePeriods.Advance(Level().WorkerPerceptionClock().WrappedTime());
+	if (Periods == 0)
 	{
 		return;
 	}
-
-	clamp( m_f_time_affected, tg - (one * 3), tg );
+	const float one = Multiplayer::InfluenceDamageCadence::PeriodMilliseconds / 1000.f;
 
 	float psy_influence					=	0;
 	float fire_influence				=	0;
@@ -395,17 +393,17 @@ void CActorCondition::AffectDamage_InjuriousMaterialAndMonstersInfluence()
 	// Add Radiation and Psy Level from Monsters
 	if (m_object && m_object->g_Alive())
 	{
-		using monsters = xr_vector<CObject*>;
-
+		// Each aura is measured at this player, who need not be the local one.
+		const Fvector& Target = m_object->Position();
 		for (const CObject* Object : m_object->feel_touch)
 		{
 			CObject* cast_object = const_cast<CObject*>(Object);
 			const CBaseMonster* monster = cast_object != nullptr ? cast_object->cast_base_monster() : nullptr;
 			if (!monster || !monster->g_Alive()) continue;
 
-			psy_influence += monster->get_psy_influence();
-			radiation_influence += monster->get_radiation_influence();
-			fire_influence += monster->get_fire_influence();
+			psy_influence += monster->get_psy_influence(Target);
+			radiation_influence += monster->get_radiation_influence(Target);
+			fire_influence += monster->get_fire_influence(Target);
 		}
 	}
 
@@ -420,9 +418,8 @@ void CActorCondition::AffectDamage_InjuriousMaterialAndMonstersInfluence()
 
  	NET_Packet	np;
 
-	while ( m_f_time_affected + one < tg )
+	for (u32 Period = 0; Period < Periods; ++Period)
 	{
-		m_f_time_affected			+=	one;
 
 		for ( int i=0; i<sizeof(hits)/sizeof(hits[0]); ++i )
 		{
@@ -431,10 +428,11 @@ void CActorCondition::AffectDamage_InjuriousMaterialAndMonstersInfluence()
 
 			if ( damage > EPS )
 			{
+				// The player is the source. A hit without one named object 0, which a map worker rejects.
 				SHit HDS = SHit(damage, 
 //.								0.0f, 
 								Fvector().set(0,1,0), 
-								nullptr, 
+								m_object, 
 								BI_NONE, 
 								Fvector().set(0,0,0), 
 								0.0f, 

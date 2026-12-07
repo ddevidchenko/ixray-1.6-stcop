@@ -468,7 +468,7 @@ void CController::UpdateCL()
 			CurrentGameUI()->RemoveCustomStatic("controller_fx2");
 		}
 	}
-	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::Aura))
+	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::ControllerAura))
 	{
 		m_aura->update_frame();
 	}
@@ -486,7 +486,7 @@ void CController::shedule_Update(u32 dt)
 	// DEBUG
 	test_covers();
 
-	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::Aura))
+	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::ControllerAura))
 	{
 		m_aura->update_schedule();
 	}

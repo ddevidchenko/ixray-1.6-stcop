@@ -53,8 +53,8 @@ void CPsyDogAura::reinit()
 
 	CObject* current_entity = Level().CurrentEntity();
 
+	// Map workers have no local player.
 	m_actor = current_entity != nullptr ? current_entity->cast_actor() : nullptr;
-	VERIFY(m_actor);
 }
 
 void CPsyDogAura::load(const char* section)

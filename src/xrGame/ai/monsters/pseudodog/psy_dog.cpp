@@ -139,10 +139,8 @@ void CPsyDog::Think()
 	inherited::Think();
 	if (!g_Alive()) return;
 	
-	if (CanUseAbility(Multiplayer::MonsterAbility::Aura))
-	{
-		m_aura->update_schedule();
-	}
+	// The aura's effect plays only for the local player, so a map worker has none.
+	m_aura->update_schedule();
 
 	// check spawn / destroy phantoms
 	if (EnemyMan.get_enemy())

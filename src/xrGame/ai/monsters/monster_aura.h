@@ -30,7 +30,8 @@ public:
 						~monster_aura				();
 
 	void				load_from_ini				(CInifile const * ini, const char* section, bool enable_for_dead_default = false);
-	float				calculate					() const;
+	// The aura's power at Target.
+	float				calculate					(const Fvector& Target) const;
 	void				update_schedule				();
 	void				play_detector_sound			();
 	void				on_monster_death			();

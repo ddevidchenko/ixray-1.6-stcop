@@ -663,9 +663,10 @@ public:
 // CBaseMonster's  Auras
 //-------------------------------------------------------------------
 public:
-	float							get_psy_influence			() const;
-	float							get_radiation_influence		() const;
-	float							get_fire_influence			() const;
+	// Aura power at Target, which a player's condition turns into damage.
+	float							get_psy_influence			(const Fvector& Target) const;
+	float							get_radiation_influence		(const Fvector& Target) const;
+	float							get_fire_influence			(const Fvector& Target) const;
 	void							play_detector_sound			();
 
 private:

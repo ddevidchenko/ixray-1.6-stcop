@@ -3,6 +3,7 @@
 #include "basemonster/base_monster.h"
 #include "../../Actor.h"
 #include "../../ActorEffector.h"
+#include "../../Multiplayer/InfluenceDamage.h"
 //#include "../../HudSound.h"
 
 namespace detail
@@ -46,33 +47,15 @@ float   monster_aura::override_if_debug(const char* var_name, float const value)
 #endif // DEBUG
 }
 
-float   monster_aura::calculate () const
+float   monster_aura::calculate (const Fvector& Target) const
 {
-	float const distance			=	m_object->Position().distance_to(Actor()->Position());
-
-	float const epsilon				=	0.0001f;
-
 	using namespace						::detail;
-	float linear_factor				=	override_if_debug(s_linear_factor_string, m_linear_factor);
-	float quadratic_factor			=	override_if_debug(s_quadratic_factor_string, m_quadratic_factor);
-	float max_power					=	override_if_debug(s_max_power_string, m_max_power);
-	float max_distance				=	override_if_debug(s_max_distance_string, m_max_distance);
-
-	if ( distance > max_distance )
-	{
-		return							0;
-	}
-
-	if ( distance < epsilon )
-	{
-		return							(linear_factor > epsilon) || (quadratic_factor > epsilon) 
-											? 
-										 max_power : 0;
-	}
-
-	float const power				=	linear_factor/distance + quadratic_factor/distance*distance;
-	
-	return								(power < max_power) ? power : max_power;
+	const Multiplayer::MonsterAuraParams Params{
+		override_if_debug(s_linear_factor_string, m_linear_factor),
+		override_if_debug(s_quadratic_factor_string, m_quadratic_factor),
+		override_if_debug(s_max_power_string, m_max_power),
+		override_if_debug(s_max_distance_string, m_max_distance)};
+	return Multiplayer::MonsterAuraPower(Params, m_object->Position().distance_to(Target));
 }
 
 void   monster_aura::load_from_ini (CInifile const* ini, const char* const section, bool enable_for_dead_default)
@@ -160,7 +143,7 @@ float   monster_aura::get_post_process_factor () const
 	float	pp_highest_at			=	override_if_debug(s_pp_highest_at_string, m_pp_highest_at);
 	VERIFY								(pp_highest_at != 0.f);
 
-	float 	factor					=	calculate() / m_pp_highest_at;
+	float 	factor					=	calculate(Actor()->Position()) / m_pp_highest_at;
 	clamp								(factor, 0.f, 1.f);
 	return								factor;
 }

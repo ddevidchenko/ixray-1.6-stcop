@@ -1,6 +1,7 @@
 // ActorCondition.h: класс состояния игрока
 #pragma once
 #include "EntityCondition.h"
+#include "Multiplayer/InfluenceDamage.h"
 #include "actor_defs.h"
 #include "../xrScripts/script_export_space.h"
 
@@ -138,7 +139,7 @@ public:
 	float	m_MaxWalkWeight;
 	float	m_zone_max_power[ALife::infl_max_count];
 	float	m_zone_danger[ALife::infl_max_count];
-	float	m_f_time_affected;
+	Multiplayer::InfluenceDamageCadence InfluenceDamagePeriods;
 	float	m_max_power_restore_speed;
 	float	m_max_wound_protection;
 	float	m_max_fire_wound_protection;

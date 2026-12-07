@@ -26,8 +26,9 @@ enum class MonsterAbility : u8
 	Phantoms,
 	Stomp,
 	Jump,
+	// The controller's psy aura, which hits the local player. Monster aura damage runs from each player's condition.
 	// Stays last.
-	Aura,
+	ControllerAura,
 };
 
 [[nodiscard]] constexpr const char* MonsterAbilityName(MonsterAbility Ability) noexcept
@@ -51,7 +52,7 @@ enum class MonsterAbility : u8
 		case MonsterAbility::Phantoms: return "phantoms";
 		case MonsterAbility::Stomp: return "stomp";
 		case MonsterAbility::Jump: return "jump";
-		case MonsterAbility::Aura: return "aura";
+		case MonsterAbility::ControllerAura: return "controller aura";
 	}
 	return "unknown";
 }
@@ -93,7 +94,7 @@ public:
 	void Reset() noexcept { Reported = 0; }
 
 private:
-	static_assert(static_cast<u8>(MonsterAbility::Aura) < 16, "The fence keeps one bit per ability");
+	static_assert(static_cast<u8>(MonsterAbility::ControllerAura) < 16, "The fence keeps one bit per ability");
 	u16 Reported = 0;
 };
 }

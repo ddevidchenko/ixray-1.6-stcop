@@ -489,13 +489,11 @@ void CBaseMonster::shedule_Update(u32 dt)
 		if (m_anti_aim)
 			m_anti_aim->update_schedule();
 
-		if (CanUseAbility(Multiplayer::MonsterAbility::Aura))
-		{
-			m_psy_aura.update_schedule();
-			m_fire_aura.update_schedule();
-			m_base_aura.update_schedule();
-			m_radiation_aura.update_schedule();
-		}
+		// Aura effects and sounds play only for the local player, so a map worker has none.
+		m_psy_aura.update_schedule();
+		m_fire_aura.update_schedule();
+		m_base_aura.update_schedule();
+		m_radiation_aura.update_schedule();
 
 		control().update_schedule();
 
@@ -1153,19 +1151,19 @@ float   CBaseMonster::get_attack_on_move_prepare_time()
 	return override_if_debug("aom_prepare_time", m_attack_on_move_params.prepare_time);
 }
 
-float CBaseMonster::get_psy_influence () const
+float CBaseMonster::get_psy_influence (const Fvector& Target) const
 {
-	return m_psy_aura.calculate();
+	return m_psy_aura.calculate(Target);
 }
 
-float CBaseMonster::get_radiation_influence () const
+float CBaseMonster::get_radiation_influence (const Fvector& Target) const
 {
-	return m_radiation_aura.calculate();
+	return m_radiation_aura.calculate(Target);
 }
 
-float CBaseMonster::get_fire_influence () const
+float CBaseMonster::get_fire_influence (const Fvector& Target) const
 {
-	return m_fire_aura.calculate();
+	return m_fire_aura.calculate(Target);
 }
 
 void   CBaseMonster::play_detector_sound()

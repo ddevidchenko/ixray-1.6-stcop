@@ -307,6 +307,11 @@ namespace PsyDogPhantomsTests
 bool Run();
 }
 
+namespace InfluenceDamageTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -759,6 +764,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--psy-dog-phantoms") == 0)
 	{
 		return PsyDogPhantomsTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--influence-damage") == 0)
+	{
+		return InfluenceDamageTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

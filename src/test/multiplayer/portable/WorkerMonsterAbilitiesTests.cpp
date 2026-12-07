@@ -14,8 +14,8 @@ using enum MonsterAbility;
 
 // Object telekinesis, lifted weapons, the poltergeist flame and the gravi wave run on ticks. Every other ability stays
 // fenced on workers.
-constexpr MonsterAbility Fenced[]{PsyControl, Vampire, Invisibility, HiddenFlight, Aura};
-constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, Aura};
+constexpr MonsterAbility Fenced[]{PsyControl, Vampire, Invisibility, HiddenFlight, ControllerAura};
+constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, ControllerAura};
 constexpr MonsterAbilityDecision Run{true, false};
 constexpr MonsterAbilityDecision Skip{false, false};
 constexpr MonsterAbilityDecision SkipAndReport{false, true};
@@ -56,8 +56,8 @@ bool CheckWorkerFence()
 
 	WorkerMonsterAbilityFence Interleaved;
 	const bool Independent = Interleaved.Check(true, HiddenFlight) == SkipAndReport && Interleaved.Check(true, HiddenFlight) == Skip &&
-		Interleaved.Check(true, Aura) == SkipAndReport && Interleaved.Check(true, HiddenFlight) == Skip &&
-		Interleaved.Check(true, Aura) == Skip;
+		Interleaved.Check(true, ControllerAura) == SkipAndReport && Interleaved.Check(true, HiddenFlight) == Skip &&
+		Interleaved.Check(true, ControllerAura) == Skip;
 	return Expect("a worker-owned monster skips every fenced ability and reports each one once",
 		Correct && Independent);
 }

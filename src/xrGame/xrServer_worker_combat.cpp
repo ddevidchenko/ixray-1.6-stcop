@@ -160,12 +160,19 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	{
 		FinalizeWorkerCreatureDeath(Target, *Victim, Attacker);
 	}
-	if (WorkerMutantMeleeProbe && Damaged && Attacker && Weapon && Hit.hit_type == ALife::eHitTypeWound &&
+	if (Damaged && Attacker && Weapon && (WorkerMutantMeleeProbe || GrenadeProbe) &&
 		(Body->g_Alive() ? fsimilar(Creature->get_health(), Body->GetfHealth()) : !Creature->g_Alive()))
 	{
 		if (const auto* Authority = WorkerTickAuthority())
 		{
-			WorkerMutantMeleeProbe->ObserveWound(*Authority, *Attacker, *Victim, *Weapon);
+			if (WorkerMutantMeleeProbe && Hit.hit_type == ALife::eHitTypeWound)
+			{
+				WorkerMutantMeleeProbe->ObserveWound(*Authority, *Attacker, *Victim, *Weapon);
+			}
+			if (GrenadeProbe && Hit.hit_type == ALife::eHitTypeExplosion)
+			{
+				GrenadeProbe->ObserveBlast(*Authority, *Attacker, *Victim, *Weapon);
+			}
 		}
 	}
 }

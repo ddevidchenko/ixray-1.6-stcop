@@ -96,7 +96,10 @@ bool xrServer::ApplyWorkerBoundary()
 bool xrServer::ResolveWorkerCombat(bool EmissionImpact)
 {
 	ResolveWorkerProjectiles();
-	ResolveWorkerGrenades();
+	if (!ResolveWorkerGrenades())
+	{
+		return false;
+	}
 	AdvanceWorkerZones();
 	return (!EmissionImpact || QueueWorkerEmissionImpact()) && ApplyWorkerEventBatch(Multiplayer::WorkerLocalEventLane::Combat);
 }

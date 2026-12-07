@@ -106,12 +106,12 @@ void xrServer::ResolveWorkerProjectiles()
 	});
 }
 
-void xrServer::ResolveWorkerGrenades()
+bool xrServer::ResolveWorkerGrenades()
 {
 	const auto* Authority = WorkerTickAuthority();
-	if (!Authority)
+	if (!Authority || !ArmWorkerGrenadeProbe(*Authority))
 	{
-		return;
+		return false;
 	}
 
 	auto& Objects = Level().Objects;
@@ -139,7 +139,11 @@ void xrServer::ResolveWorkerGrenades()
 		auto* Object = Level().Objects.net_Find(Life.Id);
 		if (auto* Grenade = Object && !Object->getDestroy() ? smart_cast<CGrenade*>(Object) : nullptr)
 		{
-			Grenade->AdvanceWorkerTick(*Authority);
+			if (Grenade->AdvanceWorkerTick(*Authority) && GrenadeProbe)
+			{
+				GrenadeProbe->ObserveDetonation(*Authority, Life);
+			}
 		}
 	}
+	return true;
 }

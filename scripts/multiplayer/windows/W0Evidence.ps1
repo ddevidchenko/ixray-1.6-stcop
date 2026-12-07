@@ -126,6 +126,26 @@ function Get-W0WorkerCombatOutcome {
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker combat: ' @('queued', 'hit', 'death', 'stable')
 }
 
+function Get-W0WorkerGrenadeOutcome {
+    param([string] $Output, [string] $Map)
+    $Prefix = 'COOP-004 worker grenade: '
+    $Outcome = Get-W0WorkerPhasesOutcome $Output $Map $Prefix @('armed', 'exploded', 'damage') `
+        -AllowGaps -AllowSharedTick -MissingAfterAnyPhase
+    if ($Outcome -cnotin @('pending', 'missing', 'ready')) { return $Outcome }
+
+    $Pattern = '(?m)^' + [regex]::Escape("${Prefix}map=$Map phase=") + '(?:armed|exploded|damage|missing) tick=([0-9]+) clients=0\r?$'
+    $Records = [regex]::Matches($Output, $Pattern)
+    # One second to detonate, then up to three seconds for the native blast wave.
+    if ($Records.Count -ge 2 -and [uint64] $Records[1].Groups[1].Value - [uint64] $Records[0].Groups[1].Value -ne 50) {
+        return 'invalid'
+    }
+    if ($Records.Count -eq 3) {
+        $BlastAge = [uint64] $Records[2].Groups[1].Value - [uint64] $Records[1].Groups[1].Value
+        if ($BlastAge -gt 150 -or ($Outcome -ceq 'missing' -and $BlastAge -ne 150)) { return 'invalid' }
+    }
+    return $Outcome
+}
+
 function Get-W0WorkerMutantMeleeOutcome {
     param([string] $Output, [string] $Map)
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-004 worker mutant melee: ' @('seeded', 'steered', 'melee') `

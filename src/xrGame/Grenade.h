@@ -63,8 +63,8 @@ public:
 	[[nodiscard]] bool		UsesWorkerFuse						() const override;
 	// Physics substeps on map workers. A detonating contact resolves in the tick's grenade pass.
 	void					RecordWorkerContact					(float Speed);
-	// The worker grenade pass in ResolveAndCommit: detonates a due fuse and advances the explosion by one tick.
-	void					AdvanceWorkerTick					(const Multiplayer::AuthoritativeMap& Authority);
+// The worker grenade pass advances the explosion and reports the tick that detonated the fuse.
+	[[nodiscard]] bool AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority);
 
 protected:
 	ALife::_TIME_ID			m_dwGrenadeRemoveTime;

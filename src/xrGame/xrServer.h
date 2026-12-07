@@ -13,6 +13,7 @@
 #include "Multiplayer/WorkerStalkerSight.h"
 #include "Multiplayer/WorkerStalkerCombatProbe.h"
 #include "Multiplayer/WorkerMutantMeleeProbe.h"
+#include "Multiplayer/WorkerGrenadeProbe.h"
 #include "Multiplayer/WorkerMonsterTicks.h"
 #include "Multiplayer/WorkerSoundPlayback.h"
 #include "Multiplayer/WorkerTargetHistory.h"
@@ -134,7 +135,7 @@ private:
 	[[nodiscard]] std::optional<WorkerLoadedProjectile> FindWorkerLoadedProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	void ResolveWorkerProjectiles();
 	// Detonates due grenade fuses and advances their explosions, in object ID order.
-	void ResolveWorkerGrenades();
+	[[nodiscard]] bool ResolveWorkerGrenades();
 	xr_vector<Multiplayer::WorkerCombatant> WorkerGrenades;
 	// Advances anomaly zones one tick in ID order, after poses are solved and before combat is applied.
 	void AdvanceWorkerZones();
@@ -171,6 +172,9 @@ private:
 	bool PublishWorkerStalkerProbe(u64 Tick);
 	bool SeedWorkerMutantMeleeProbe();
 	bool PublishWorkerMutantMeleeProbe(u64 Tick);
+	bool SeedWorkerGrenadeProbe();
+	bool ArmWorkerGrenadeProbe(const Multiplayer::AuthoritativeMap& Authority);
+	bool PublishWorkerGrenadeProbe(u64 Tick);
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
@@ -296,6 +300,7 @@ private:
 
 	std::optional<Multiplayer::WorkerStalkerCombatProbe> WorkerStalkerProbe;
 	std::optional<Multiplayer::WorkerMutantMeleeProbe> WorkerMutantMeleeProbe;
+	std::optional<Multiplayer::WorkerGrenadeProbe> GrenadeProbe;
 
 	enum class ActorProbePhase { Inactive, Registered, Spawned, Ticked, FirstHit, SecondHit, Removed, Surviving, Continued, Complete };
 	struct

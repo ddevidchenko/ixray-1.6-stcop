@@ -11,6 +11,52 @@ function Assert-Result {
     if (!$Condition) { $Failures.Add($Description) }
 }
 
+$GrenadeRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
+$InvalidGrenadeMode = $null
+try { & $GrenadeRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerGrenade }
+catch { $InvalidGrenadeMode = $_.Exception.Message }
+Assert-Result ($InvalidGrenadeMode -ceq '-RuntimeCase MapWorkerGrenade requires -Mode BaselineRuntime.') 'The grenade probe runs only as a baseline runtime case.'
+
+$GrenadePrefix = 'COOP-004 worker grenade: map=mp_w1_grenade'
+$GrenadeArmed = "$GrenadePrefix phase=armed tick=12 clients=0"
+$GrenadeExploded = "$GrenadePrefix phase=exploded tick=62 clients=0"
+$GrenadeDamaged = "$GrenadePrefix phase=damage tick=63 clients=0"
+$GrenadeEvidence = "$GrenadeArmed`r`n$GrenadeExploded`r`n$GrenadeDamaged"
+Assert-Result ((Get-W0WorkerGrenadeOutcome $GrenadeEvidence 'mp_w1_grenade') -ceq 'ready') 'The exact fuse and delayed native blast prove the checkpoint.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome ($GrenadeEvidence.Replace('tick=63 ', 'tick=62 ')) 'mp_w1_grenade') -ceq 'ready') 'Damage can commit with detonation.'
+foreach ($Wrong in @('tick=61 ', 'tick=63 ')) {
+    Assert-Result ((Get-W0WorkerGrenadeOutcome ($GrenadeEvidence.Replace('tick=62 ', $Wrong)) 'mp_w1_grenade') -ceq 'invalid') 'An off-by-one fuse cannot pass the collector.'
+}
+Assert-Result ((Get-W0WorkerGrenadeOutcome "$GrenadeArmed`n$GrenadeDamaged" 'mp_w1_grenade') -ceq 'invalid') 'Damage cannot substitute for detonation evidence.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome "$GrenadeArmed`n$GrenadeExploded" 'mp_w1_grenade') -ceq 'pending') 'Detonation alone does not establish damage.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome "$GrenadeArmed`n$GrenadePrefix phase=missing tick=62 clients=0" 'mp_w1_grenade') -ceq 'missing') 'An armed fuse must detonate on the due tick.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome "$GrenadeArmed`n$GrenadeExploded`n$GrenadePrefix phase=missing tick=212 clients=0" 'mp_w1_grenade') -ceq 'missing') 'The blast has its own damage deadline.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome "$GrenadeArmed`n$GrenadePrefix phase=missing tick=61 clients=0" 'mp_w1_grenade') -ceq 'invalid') 'The collector rejects premature failure evidence.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome ($GrenadeEvidence.Replace('tick=63 ', 'tick=213 ')) 'mp_w1_grenade') -ceq 'invalid') 'The collector rejects damage beyond the blast deadline.'
+Assert-Result ((Get-W0WorkerGrenadeOutcome ($GrenadeEvidence.Replace('clients=0', 'clients=1')) 'mp_w1_grenade') -ceq 'invalid') 'The evidence must remain clientless.'
+
+& {
+    $Bundle = $PSScriptRoot
+    $Report = @{ runtime = @{} }
+    $Settings = @{ serverTimeoutSeconds = 120; stalkerNavigation = [pscustomobject] @{ serverOption = 'bots=1' } }
+    function Start-W0Process($Name, $Executable, $Arguments, $Runtime) {
+        Assert-Result ($Name -ceq 'server' -and [IO.Path]::GetFileName($Executable) -ceq 'xrServerCLI.exe') 'The grenade checkpoint starts only the dedicated server.'
+        Assert-Result ($Arguments.Count -eq 3 -and $Arguments[0] -ceq '-coop_map_worker_grenade_probe' -and
+            $Arguments[1] -ceq '-start' -and $Arguments[2] -cmatch '^server\(mp_w1_grenade/deathmatch/.+/bots=1/coop_map_worker=1\)$') 'The runner supplies navigation and worker mode with no client arguments.'
+        return @{ entry = @{ stdout = 'fixture.stdout.log' } }
+    }
+    function Get-W0Log($Path) { return "W1 navigation: status=ready map=mp_w1_grenade`n$GrenadeEvidence" }
+    function Wait-W0Evidence($Description, $Timeout, $Check, $Children) {
+        Assert-Result ($Timeout -eq 120 -and (& $Check)) 'The grenade runner requires navigation and a confirmed blast.'
+    }
+    function Complete-W0Processes($Children, $Runtime, [switch] $CaptureClientScreenshots) {
+        Assert-Result ($Children.Count -eq 1 -and !$CaptureClientScreenshots) 'The grenade runner cleans up its one worker.'
+    }
+    $Status = Invoke-W0Runtime $PSScriptRoot 'mp_w1_grenade' $Settings 'MapWorkerGrenade' $PSScriptRoot
+    Assert-Result ($Status -ceq 'coop_worker_grenade_passed' -and $Report.runtime.startupPassed -and
+        $Report.runtime.workerGrenade -ceq 'ready') 'The collector records the native grenade result.'
+}
+
 $MutantRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
 $InvalidMutantMode = $null
 try { & $MutantRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerMutantMelee }

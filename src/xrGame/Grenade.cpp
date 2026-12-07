@@ -580,9 +580,10 @@ void CGrenade::RecordWorkerContact(float Speed)
 	}
 }
 
-void CGrenade::AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority)
+bool CGrenade::AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority)
 {
-	if (WorkerFuse.Resolve(Authority))
+	const bool Detonated = WorkerFuse.Resolve(Authority);
+	if (Detonated)
 	{
 		inherited::DisarmFuse();
 		if (m_destroy_callback)
@@ -602,4 +603,5 @@ void CGrenade::AdvanceWorkerTick(const Multiplayer::AuthoritativeMap& Authority)
 		CExplosive::OnEvent(Packet, GE_GRENADE_EXPLODE);
 	}
 	AdvanceExplosion(Multiplayer::WorkerFixedTickDriver::TickSeconds, Level().WorkerPerceptionClock().WrappedTime());
+	return Detonated;
 }

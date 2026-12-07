@@ -274,7 +274,8 @@ std::optional<Multiplayer::SurvivorSnapshotBytes> xrServer::CaptureWorkerSurvivo
 	const auto Orientation = Body->Orientation();
 	SurvivorSnapshot Snapshot{.Health = Body->GetfHealth(), .Money = Body->get_money(),
 		.ActiveSlot = static_cast<u8>(Inventory.GetActiveSlot()),
-		.Pose = SurvivorPose{Position.x, Position.y, Position.z, Orientation.yaw, Orientation.pitch, Orientation.roll}};
+		.Pose = SurvivorPose{Position.x, Position.y, Position.z, Orientation.yaw, Orientation.pitch, Orientation.roll},
+		.Satiety = Body->conditions().GetSatiety()};
 	Snapshot.Items.reserve(Inventory.m_all.size());
 	for (auto* Item : Inventory.m_all)
 	{
@@ -400,6 +401,7 @@ bool xrServer::RestoreWorkerSurvivor(Multiplayer::WorkerCombatant Actor, xr_span
 
 	Inventory.SetActiveSlot(Snapshot->ActiveSlot);
 	Body->SetfHealth(Snapshot->Health);
+	Body->conditions().SetActorSatiety(Snapshot->Satiety);
 	Record->set_health(Body->GetfHealth());
 	Body->set_money(Snapshot->Money, false);
 	Record->m_dwMoney = Body->get_money();

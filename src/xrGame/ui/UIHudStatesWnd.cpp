@@ -4,6 +4,7 @@
 
 #include "../Actor.h"
 #include "../ActorCondition.h"
+#include "../Multiplayer/SurvivorSatiety.h"
 #include "../EntityCondition.h"
 #include "../CustomOutfit.h"
 #include "../ActorHelmet.h"
@@ -1774,7 +1775,7 @@ void CUIHudStatesWnd::UpdateSatiety(CActor* actor)
     const auto Conditions = DisplayedSurvivorConditions(*actor);
     const float satiety = Conditions ? Conditions->Satiety : actor->conditions().GetSatiety();
     float satiety_critical = actor->conditions().SatietyCritical();
-    float satiety_koef = (satiety - satiety_critical) / (satiety >= satiety_critical ? 1 - satiety_critical : satiety_critical);
+    const float satiety_koef = Multiplayer::Coop::SatietyHealthFactor(satiety, satiety_critical);
 
     if (m_ind_starvation && satiety_koef > 0.5)
     {

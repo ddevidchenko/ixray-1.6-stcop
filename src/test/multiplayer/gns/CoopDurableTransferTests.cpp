@@ -34,6 +34,7 @@ SurvivorSnapshot FrozenSurvivor()
 {
 	SurvivorSnapshot State;
 	State.Health = .625f;
+	State.Satiety = .375f;
 	State.Money = 370;
 	State.Pose = SurvivorPose{10.f, 2.f, 7.f, .25f, -.125f, 0.f};
 	State.Items.push_back({"bandage", .75f, SurvivorItemPlace::Belt, 0, SurvivorConsumable{2}});
@@ -61,6 +62,7 @@ public:
 		}
 		Bodies[Index] = EntityRef{static_cast<u16>(Command.Subject.Profile), static_cast<u32>(Command.Lease.Generation), Command.Subject.Life};
 		Positions[Index] = 0.f;
+		Satiety[Index] = State->Satiety;
 		if (Index == 0)
 		{
 			Entered = false;
@@ -76,7 +78,9 @@ public:
 		{
 			return {};
 		}
-		auto Snapshot = EncodeSurvivorSnapshot(FrozenSurvivor());
+		auto State = FrozenSurvivor();
+		State.Satiety = Satiety[Index];
+		auto Snapshot = EncodeSurvivorSnapshot(State);
 		if (Snapshot)
 		{
 			Bodies[Index].reset();
@@ -101,7 +105,8 @@ public:
 			Entered |= Index == 0 && Request.Input.Forward > 0;
 			return true;
 		case GameplayOperation::ReadActor:
-			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {Positions[Index], 0.f, 0.f}, .Alive = true};
+			Reply.Snapshot = ActorSnapshot{.Tick = Tick, .Position = {Positions[Index], 0.f, 0.f}, .Alive = true,
+				.Conditions = SurvivorConditions{1.f, 0.f, Satiety[Index], 1.f}};
 			return true;
 		}
 		return false;
@@ -111,6 +116,10 @@ public:
 	{
 		if ((Lan ? Entered : Identity == Source) && Address.Subject.Profile == 1 && !std::exchange(PortalReported, true))
 		{
+			if (Identity == Source && Address.Lease.Generation == 1)
+			{
+				Satiety[0] = FrozenSurvivor().Satiety;
+			}
 			return PortalName::Parse(Identity == Source ? ExitName : "exit_to_cordon");
 		}
 		return {};
@@ -127,6 +136,7 @@ private:
 	bool Entered = false;
 	xr_array<std::optional<EntityRef>, 2> Bodies;
 	xr_array<f32, 2> Positions{};
+	xr_array<f32, 2> Satiety{1.f, 1.f};
 };
 
 bool Expect(const char* Step, bool Passed)

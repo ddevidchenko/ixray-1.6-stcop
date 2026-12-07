@@ -1105,11 +1105,17 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 	const auto Poll = [&] {
 		return Connected(A) && A.Get().Connection == OriginalConnection && Traveller.Pump() && Staying.Pump();
 	};
+	const auto SatietyPreserved = [&] {
+		const auto TravellerState = Traveller.OwnConditions();
+		const auto StayingState = Staying.OwnConditions();
+		return TravellerState && StayingState && TravellerState->Satiety == .375f && StayingState->Satiety == 1.f;
+	};
 	if (Failure == PortalFailure::BeforeCommit)
 	{
 		return Expect("a fenced traveller rolls back on the same connection while B keeps its source baseline",
 			Traveller.Move(127) && Until(3000, [&] {
-				return Poll() && Traveller.Ready() && Traveller.Opens == 2 && Staying.Actors[0].Body == Traveller.Target.Body;
+				return Poll() && Traveller.Ready() && Traveller.Opens == 2 && Staying.Actors[0].Body == Traveller.Target.Body &&
+					SatietyPreserved();
 			}) && Traveller.Closes == 1 && Traveller.Binds == 2 && Traveller.Baselines == 2 &&
 			Traveller.Target.Lease.Worker == OriginalTraveller.Lease.Worker &&
 			Traveller.Target.Lease.Generation > OriginalTraveller.Lease.Generation &&
@@ -1150,8 +1156,8 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 		return false;
 	}
 	Traveller.HoldMount = false;
-	if (!Expect("the traveller binds a new baseline on the destination using the same socket and life",
-		Until(3000, [&] { return Poll() && Traveller.Ready(); }) &&
+	if (!Expect("the traveller binds on the destination and retrieves satiety using the same socket and life",
+		Until(3000, [&] { return Poll() && Traveller.Ready() && SatietyPreserved(); }) &&
 		Traveller.Opens == 2 && Traveller.Closes == 1 && Traveller.Baselines == 2 && Traveller.Binds == 2 &&
 		IsSequenceNewer(Traveller.Target.Peer.ConnectionEpoch, OriginalTraveller.Peer.ConnectionEpoch) &&
 		Traveller.Target.Body.LifeId == OriginalTraveller.Body.LifeId &&
@@ -1172,7 +1178,8 @@ bool CheckPortalTravel(const Client& A, const Client& B, xr_string_view SourceMa
 	Traveller.ExpectedMap = SourceMap;
 	return Expect("the traveller returns on the same connection and rejoins the stationary client's original baseline",
 		Traveller.Move(127) && Until(3000, [&] {
-			return Poll() && Traveller.Ready() && Traveller.Opens == 3 && Staying.Actors[0].Body == Traveller.Target.Body;
+			return Poll() && Traveller.Ready() && Traveller.Opens == 3 && Staying.Actors[0].Body == Traveller.Target.Body &&
+				SatietyPreserved();
 		}) && Traveller.Closes == 2 && Traveller.Baselines == 3 && Traveller.Binds == 3 &&
 		IsSequenceNewer(Traveller.Target.Peer.ConnectionEpoch, Destination.Peer.ConnectionEpoch) &&
 		Traveller.Target.Body.LifeId == OriginalTraveller.Body.LifeId && Traveller.Target.Lease.Worker == OriginalTraveller.Lease.Worker &&

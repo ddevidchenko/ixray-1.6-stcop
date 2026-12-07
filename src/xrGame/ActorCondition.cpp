@@ -520,24 +520,29 @@ void CActorCondition::UpdateRadiation()
 
 void CActorCondition::UpdateSatiety()
 {
-	if (!IsGameTypeSingleCompatible())
+	using Multiplayer::Coop::SatietyMode;
+	if (!object().IsWorkerOwned())
 	{
-		m_fDeltaPower += (Satiety.PowerBoost + m_fBoostPowerRestore) * m_fDeltaTime;
-		return;
+		ApplySatiety(m_fDeltaTime, IsGameTypeSingleCompatible() ? SatietyMode::Survival : SatietyMode::LegacyMultiplayer);
 	}
+}
 
-	if (Satiety.Current > 0)
+void CActorCondition::UpdateWorkerSatiety(u64 SimulationMilliseconds)
+{
+	const float Seconds = SatietyClock.Advance(SimulationMilliseconds);
+	if (object().g_Alive() && !psActorFlags.test(AF_GOD_MODE))
 	{
-		Satiety.Current -= Satiety.Variability * m_fDeltaTime;
-		clamp(Satiety.Current, 0.0f, 1.0f);
+		ApplySatiety(Seconds, Multiplayer::Coop::SatietyMode::Survival);
 	}
+}
 
-	float satiety_health_koef = (Satiety.Current - Satiety.Critical) / (Satiety.Current >= Satiety.Critical ? 1 - Satiety.Critical : Satiety.Critical);
-	if (CanBeHarmed() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST))
-	{
-		m_fDeltaHealth += Satiety.HealthBoost * satiety_health_koef * m_fDeltaTime;
-		m_fDeltaPower += (Satiety.PowerBoost + m_fBoostPowerRestore) * Satiety.Current * m_fDeltaTime;
-	}
+void CActorCondition::ApplySatiety(float Seconds, Multiplayer::Coop::SatietyMode Mode)
+{
+	const bool ApplyEffects = Mode == Multiplayer::Coop::SatietyMode::Survival &&
+		CanBeHarmed() && !psActorFlags.test(AF_DISABLE_CONDITION_TEST);
+	const auto Effects = Multiplayer::Coop::AdvanceSatiety(Satiety, Mode, Seconds, m_fBoostPowerRestore, ApplyEffects);
+	m_fDeltaHealth += Effects.Health;
+	m_fDeltaPower += Effects.Power;
 }
 
 void CActorCondition::UpdateThirst()
@@ -829,6 +834,7 @@ void CActorCondition::reinit()
 {
 	inherited::reinit();
 	m_bLimping = false;
+	SatietyClock.Reset();
 	Satiety.Current = 1.0f;
 	Thirst.Current = 1.0f;
 	Intoxication.Current = 0.0f;
@@ -1328,8 +1334,7 @@ float CActorCondition::GetHealthBoost()
 {
 	float total = 0.0f;
 
-	float satiety_health_koef = (Satiety.Current - Satiety.Critical) / (Satiety.Current >= Satiety.Critical ? 1 - Satiety.Critical : Satiety.Critical);
-	total += Satiety.HealthBoost * satiety_health_koef;
+	total += Satiety.HealthBoost * Multiplayer::Coop::SatietyHealthFactor(Satiety.Current, Satiety.Critical);
 
 	const static bool enableThirst = EngineExternal()[EEngineExternalGame::EnableThirst];
 	if (enableThirst)

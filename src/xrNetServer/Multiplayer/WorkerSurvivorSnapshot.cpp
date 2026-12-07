@@ -13,8 +13,9 @@ namespace
 constexpr std::array<u8, 4> Signature{'C', 'S', 'S', 'N'};
 constexpr u8 MaxSectionLength = 63;
 constexpr u16 LegacyVersion = 1;
+constexpr u16 PoseVersion = 2;
 constexpr std::size_t LegacyHeaderSize = 17;
-constexpr std::size_t HeaderSize = LegacyHeaderSize + 1;
+constexpr std::size_t HeaderSize = LegacyHeaderSize + sizeof(u8) + sizeof(float);
 constexpr std::size_t PoseSize = 6 * sizeof(u32);
 constexpr std::size_t MaxItemSize = 1 + MaxSectionLength + 4 + 3 + 10;
 
@@ -82,6 +83,7 @@ void Write(SurvivorSnapshotBytes& Bytes, float Number)
 bool ValidSnapshot(const SurvivorSnapshot& Snapshot)
 {
 	if (!std::isfinite(Snapshot.Health) || Snapshot.Health <= 0.f ||
+		!(Snapshot.Satiety >= 0.f && Snapshot.Satiety <= 1.f) ||
 		Snapshot.Items.size() > SurvivorSnapshotMaxItems || Snapshot.ActiveSlot > SurvivorSnapshotMaxSlot)
 	{
 		return false;
@@ -214,6 +216,7 @@ std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapsh
 		Write(Bytes, Pose->Pitch);
 		Write(Bytes, Pose->Roll);
 	}
+	Write(Bytes, Snapshot.Satiety);
 	for (const auto& Item : Snapshot.Items)
 	{
 		Write(Bytes, static_cast<u8>(Item.Section.size()));
@@ -238,13 +241,13 @@ std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes)
 	SurvivorSnapshot Snapshot;
 	u16 Version;
 	u16 Count;
-	if (!Reader.Read(Version) || (Version != LegacyVersion && Version != SurvivorSnapshotVersion) ||
+	if (!Reader.Read(Version) || (Version != LegacyVersion && Version != PoseVersion && Version != SurvivorSnapshotVersion) ||
 		!Reader.Read(Count) || Count > SurvivorSnapshotMaxItems ||
 		!Reader.Read(Snapshot.Health) || !Reader.Read(Snapshot.Money) || !Reader.Read(Snapshot.ActiveSlot))
 	{
 		return std::nullopt;
 	}
-	if (Version == SurvivorSnapshotVersion)
+	if (Version >= PoseVersion)
 	{
 		u8 Present;
 		if (!Reader.Read(Present) || Present > 1)
@@ -260,6 +263,10 @@ std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes)
 				return std::nullopt;
 			}
 		}
+	}
+	if (Version == SurvivorSnapshotVersion && !Reader.Read(Snapshot.Satiety))
+	{
+		return std::nullopt;
 	}
 	Snapshot.Items.resize(Count);
 	for (auto& Item : Snapshot.Items)

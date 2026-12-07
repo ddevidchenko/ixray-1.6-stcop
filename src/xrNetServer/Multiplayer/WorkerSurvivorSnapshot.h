@@ -10,7 +10,7 @@
 
 namespace Multiplayer
 {
-inline constexpr u16 SurvivorSnapshotVersion = 2;
+inline constexpr u16 SurvivorSnapshotVersion = 3;
 inline constexpr u16 SurvivorSnapshotMaxItems = 512;
 inline constexpr u8 SurvivorSnapshotMaxSlot = 63;
 
@@ -70,12 +70,13 @@ struct SurvivorSnapshot
 	u8 ActiveSlot = 0;
 	std::optional<SurvivorPose> Pose;
 	std::vector<SurvivorItem> Items;
+	float Satiety = 1.f;
 	bool operator==(const SurvivorSnapshot&) const = default;
 };
 
 using SurvivorSnapshotBytes = std::vector<u8>;
-// CSSN v2 adds an optional map-local position and rotation in radians.
-// V1 snapshots decode with no saved pose.
+// CSSN v3 adds satiety. Earlier records keep the full-satiety spawn default.
+// V2 adds an optional map-local pose. V1 decodes with no saved pose.
 [[nodiscard]] std::optional<SurvivorSnapshotBytes> EncodeSurvivorSnapshot(const SurvivorSnapshot& Snapshot);
 [[nodiscard]] std::optional<SurvivorSnapshot> DecodeSurvivorSnapshot(xr_span<const u8> Bytes);
 }

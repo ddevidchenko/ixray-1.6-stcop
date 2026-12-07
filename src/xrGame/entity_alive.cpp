@@ -26,6 +26,8 @@
 #include "alife_registry_wrappers.h"
 #include "../xrEngine/xr_collide_form.h"
 #include "Actor.h"
+#include "ActorCondition.h"
+#include "Multiplayer/PerceptionClock.h"
 
 #define SMALL_ENTITY_RADIUS		0.6f
 #define BLOOD_MARKS_SECT		"bloody_marks"
@@ -253,6 +255,13 @@ void CEntityAlive::shedule_Update(u32 dt)
 
 	//condition update with the game time pass
 	conditions().UpdateConditionTime	();
+	if (auto* Actor = cast_actor(); Actor && Actor->IsWorkerOwned())
+	{
+		if (const auto Time = Level().WorkerPerceptionClock().SimulationTime())
+		{
+			Actor->conditions().UpdateWorkerSatiety(*Time);
+		}
+	}
 	conditions().UpdateCondition		();
 	
 	//Обновление партиклов огня

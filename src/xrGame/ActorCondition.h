@@ -2,6 +2,7 @@
 #pragma once
 #include "EntityCondition.h"
 #include "Multiplayer/InfluenceDamage.h"
+#include "Multiplayer/SurvivorSatiety.h"
 #include "actor_defs.h"
 #include "../xrScripts/script_export_space.h"
 
@@ -32,6 +33,8 @@ private:
 	CActorDeathEffector*							m_death_effector;
 	void				UpdateTutorialThresholds	();
 			void 		UpdateSatiety				();
+	void ApplySatiety(float Seconds, Multiplayer::Coop::SatietyMode Mode);
+	Multiplayer::Coop::WorkerSatietyClock SatietyClock;
 			void 		UpdateThirst				();
 			void 		UpdateSleepiness			();
 			void 		UpdateIntoxication			();
@@ -46,6 +49,7 @@ public:
 
 	virtual CWound*		ConditionHit				(SHit* pHDS);
 	virtual void		UpdateCondition				();
+	void UpdateWorkerSatiety(u64 SimulationMilliseconds);
 			void		UpdateBoosters				();
 
 	float				GetBoosterValueByType		(EBoostParams type) const;

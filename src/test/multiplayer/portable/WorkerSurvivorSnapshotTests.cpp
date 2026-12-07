@@ -32,15 +32,23 @@ SurvivorSnapshot Fixture()
 		{.Section = "wpn_ak74", .Condition = .625f, .Place = SurvivorItemPlace::Slot, .Slot = 3,
 			.State = SurvivorWeapon{.Magazine = 21, .Chamber = 1, .AmmoTypes = 0x12, .ChamberType = 2,
 				.Addons = 1, .Scope = 2, .FireMode = 1, .Misfire = true}}
-	}};
+	}, .Satiety = .375f};
 }
 
 bool CheckRoundTrip()
 {
 	const auto Snapshot = Fixture();
 	const auto Bytes = EncodeSurvivorSnapshot(Snapshot);
-	bool Passed = Expect("v2 retains exact position, orientation, vitals and inventory",
+	bool Passed = Expect("v3 retains exact satiety, pose, health and inventory",
 		Bytes && DecodeSurvivorSnapshot(*Bytes) == Snapshot);
+	constexpr std::array<u8, 22> WithSatiety{'C', 'S', 'S', 'N', 3, 0, 0, 0,
+		0, 0, 0x80, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x3e};
+	const SurvivorSnapshot QuarterFull{.Satiety = .25f};
+	Passed &= Expect("v3 can restore satiety with an absent pose", DecodeSurvivorSnapshot(WithSatiety) == QuarterFull);
+	const SurvivorSnapshot Starving{.Satiety = 0.f};
+	const auto StarvingBytes = EncodeSurvivorSnapshot(Starving);
+	Passed &= Expect("zero satiety round-trips on a living body",
+		StarvingBytes && DecodeSurvivorSnapshot(*StarvingBytes) == Starving);
 	const SurvivorSnapshot Empty{.Health = 1.f, .Money = 0xffffffffu};
 	const auto EmptyBytes = EncodeSurvivorSnapshot(Empty);
 	Passed &= Expect("an empty inventory and the full money range round-trip",
@@ -53,11 +61,12 @@ bool CheckRoundTrip()
 	{
 		return false;
 	}
-	constexpr std::array<u8, 42> Header{'C', 'S', 'S', 'N', 2, 0, 6, 0,
+	constexpr std::array<u8, 46> Header{'C', 'S', 'S', 'N', 3, 0, 6, 0,
 		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 3, 1,
 		0, 0, 0xa0, 0x3f, 0, 0, 0x20, 0xc0, 0, 0, 0, 0x41,
-		0, 0, 0x40, 0x3f, 0, 0, 0x80, 0xbe, 0, 0, 0, 0x3e};
-	Passed &= Expect("v2 has a stable little-endian header including all six pose fields",
+		0, 0, 0x40, 0x3f, 0, 0, 0x80, 0xbe, 0, 0, 0, 0x3e,
+		0, 0, 0xc0, 0x3e};
+	Passed &= Expect("v3 has a stable little-endian header including pose and satiety",
 		Bytes->size() >= Header.size() && std::ranges::equal(xr_span(*Bytes).first(Header.size()), Header));
 	if (Bytes->size() <= Header.size() + 14)
 	{
@@ -71,7 +80,7 @@ bool CheckRoundTrip()
 	Invalid.push_back(0);
 	Passed &= Expect("trailing bytes are rejected", !DecodeSurvivorSnapshot(Invalid));
 	Invalid = *Bytes;
-	Invalid[4] = 3;
+	Invalid[4] = 4;
 	Passed &= Expect("unknown versions are rejected without interpreting their inventory", !DecodeSurvivorSnapshot(Invalid));
 	Invalid = *Bytes;
 	Invalid[0] = 0;
@@ -99,6 +108,18 @@ bool CheckRoundTrip()
 	Invalid[33] = 0x7f;
 	Passed &= Expect("non-finite heading from the wire is rejected", !DecodeSurvivorSnapshot(Invalid));
 
+	Invalid = *Bytes;
+	Invalid[Header.size() - 1] = 0x7f;
+	Passed &= Expect("non-finite satiety in the wire record is rejected", !DecodeSurvivorSnapshot(Invalid));
+
+	auto VersionTwo = *Bytes;
+	VersionTwo[4] = 2;
+	VersionTwo.erase(VersionTwo.begin() + Header.size() - sizeof(float), VersionTwo.begin() + Header.size());
+	auto OldState = Snapshot;
+	OldState.Satiety = 1.f;
+	Passed &= Expect("v2 preserves pose and inventory while giving old survivors their original full satiety default",
+		DecodeSurvivorSnapshot(VersionTwo) == OldState);
+
 	constexpr std::array<u8, 32> Legacy{'C', 'S', 'S', 'N', 1, 0, 1, 0,
 		0, 0, 0x20, 0x3f, 0x4f, 0x4a, 0, 0, 0,
 		7, 'b', 'a', 'n', 'd', 'a', 'g', 'e', 0, 0, 0x80, 0x3f, 0, 0, 0};
@@ -114,6 +135,12 @@ bool CheckValidation()
 	bool Passed = Expect("survivor health must be finite", !EncodeSurvivorSnapshot(Snapshot));
 	Snapshot.Health = 0.f;
 	Passed &= Expect("a corpse is not a living survivor snapshot", !EncodeSurvivorSnapshot(Snapshot));
+	for (float Satiety : {-.01f, 1.01f, std::numeric_limits<float>::quiet_NaN()})
+	{
+		Snapshot = Fixture();
+		Snapshot.Satiety = Satiety;
+		Passed &= Expect("invalid satiety cannot be frozen or restored", !EncodeSurvivorSnapshot(Snapshot));
+	}
 	Snapshot = Fixture();
 	Snapshot.Pose->Z = std::numeric_limits<float>::infinity();
 	Passed &= Expect("snapshot capture rejects non-finite position", !EncodeSurvivorSnapshot(Snapshot));

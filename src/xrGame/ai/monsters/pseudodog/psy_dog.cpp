@@ -22,12 +22,10 @@ CPsyDog::CPsyDog()
 {
 	m_aura						=	new CPsyDogAura(this);
 	m_max_phantoms_count		=	0;
-	m_phantoms_die_time			=	nullptr;
 }
 CPsyDog::~CPsyDog()
 {
 	xr_delete						(m_aura);
-	xr_free							(m_phantoms_die_time);
 }
 
 void CPsyDog::Load(const char* section)
@@ -41,11 +39,7 @@ void CPsyDog::Load(const char* section)
 	else
 		m_max_phantoms_count		=	pSettings->r_u8(section,"Max_Phantoms_Count");
 
-	xr_free							(m_phantoms_die_time);
-	m_phantoms_die_time			=	xr_alloc<TTime>(m_max_phantoms_count);
-
-	for ( int i=0; i<m_max_phantoms_count; ++i )
-		m_phantoms_die_time[i]	=	s_phantom_immediate_respawn_flag;
+	PhantomSlots.Reset(m_max_phantoms_count);
 
 	if (pSettings->line_exist(section, "Time_Phantom_Respawn"))
 		m_time_phantom_respawn		=	pSettings->r_u32(section,"Time_Phantom_Respawn");
@@ -74,26 +68,26 @@ void CPsyDog::reload(const char* section)
 // Register/Unregister
 //////////////////////////////////////////////////////////////////////////
 
-void CPsyDog::register_phantom(CPsyDogPhantom *phantom)
+bool CPsyDog::register_phantom(CPsyDogPhantom *phantom)
 {
- 	m_storage.push_back(phantom);
+	if (!PhantomSlots.Admit())
+	{
+		return false;
+	}
+	m_storage.push_back(phantom);
+	return true;
 }
 
 void CPsyDog::unregister_phantom(CPsyDogPhantom *phantom)
 {
 	xr_vector<CPsyDogPhantom*>::iterator it = std::find(m_storage.begin(),m_storage.end(), phantom);
 
-	for ( int i=0; i<m_max_phantoms_count; ++i )
-	{
-		if ( m_phantoms_die_time[i] == s_phantom_alive_flag )
-		{
-			m_phantoms_die_time[i]	=	time();
-			break;
-		}
-	}
-
 	VERIFY(it != m_storage.end());
-	m_storage.erase(it);
+	if (it != m_storage.end())
+	{
+		m_storage.erase(it);
+		PhantomSlots.Release(time());
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -136,6 +130,8 @@ void CPsyDog::delete_all_phantoms()
 		(*it)->destroy_from_parent();
 
 	m_storage.clear();
+	// Phantoms still on their way go when they arrive.
+	PhantomSlots.Dismiss(time());
 }
 
 void CPsyDog::Think()
@@ -149,23 +145,20 @@ void CPsyDog::Think()
 	}
 
 	// check spawn / destroy phantoms
-	if ( EnemyMan.get_enemy() && get_phantoms_count() < m_max_phantoms_count )
+	if (EnemyMan.get_enemy())
 	{
-		for ( int i=0; i<m_max_phantoms_count; ++i )
+		while (const auto Slot = PhantomSlots.Due(time(), m_time_phantom_respawn))
 		{
-			if ( m_phantoms_die_time[i] != s_phantom_alive_flag && 
-				 time() > m_phantoms_die_time[i] + m_time_phantom_respawn )
+			if (!spawn_phantom())
 			{
-				if ( spawn_phantom() )
-					m_phantoms_die_time[i]	=	s_phantom_alive_flag;
+				break;
 			}
+			PhantomSlots.Request(*Slot);
 		}
 	}
-	else 
+	else if (PhantomSlots.Active())
 	{
-		if (!EnemyMan.get_enemy() && !m_storage.empty()) {
-			delete_all_phantoms();
-		}
+		delete_all_phantoms();
 	}
 }
 
@@ -212,8 +205,7 @@ bool CPsyDogPhantom::net_Spawn(CSE_Abstract *dc)
 	m_parent_id = se_monster->m_spec_object_id;
 	m_parent	= 0;
 	VERIFY		(m_parent_id != 0xffff);
-	
-	try_to_register_to_parent();
+	// The phantom registers on its first update, where a phantom that its parent no longer waits for can go.
 
 	setVisible	(false);
 	setEnabled	(false);
@@ -237,9 +229,14 @@ const u32 pmt_time_wait_parent = 10000;
 void CPsyDogPhantom::Think()
 {
 	if (is_wait_to_destroy_object()) return;
-	inherited::Think();
 
+	// A phantom registers before it thinks, so it builds its paths within its parent's restrictions.
 	try_to_register_to_parent();
+	if (is_wait_to_destroy_object())
+	{
+		return;
+	}
+	inherited::Think();
 
 	if (m_parent && m_parent->Position().distance_to(Position()) > 30 )
 	{
@@ -288,7 +285,8 @@ void CPsyDogPhantom::Think()
 	TParticlesPlayer* PPlayer = GetOrCreateComponent<TParticlesPlayer>();
 	PPlayer->StartParticles(m_particles_appear,Fvector().set(0.0f,0.1f,0.0f),ID());
 
-	if (EnemyMan.get_enemy() != Actor()) 
+	// Map workers have no local player.
+	if (!EnemyMan.get_enemy() || EnemyMan.get_enemy() != Actor())
 		return;
 
 	Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_appear_effector.ce_time,m_appear_effector.ce_amplitude,m_appear_effector.ce_period_number,m_appear_effector.ce_power));
@@ -320,7 +318,10 @@ void CPsyDogPhantom::net_Destroy()
 void CPsyDogPhantom::Die(CObject* who)
 {
 	inherited::Die	(who);
-	destroy_me		();
+	if (!is_wait_to_destroy_object())
+	{
+		destroy_me();
+	}
 }
 
 void CPsyDogPhantom::try_to_register_to_parent()
@@ -332,9 +333,13 @@ void CPsyDogPhantom::try_to_register_to_parent()
 	if (obj) {
 		CPsyDog *dog = smart_cast<CPsyDog *>(obj);
 		VERIFY(dog);
-		
+		if (!dog || !dog->register_phantom(this))
+		{
+			destroy_from_parent();
+			return;
+		}
+
 		m_parent = dog;
-		m_parent->register_phantom	(this);
 
 		movement().restrictions().add_restrictions( m_parent->movement().restrictions().out_restrictions(), 
 													m_parent->movement().restrictions().in_restrictions() );
@@ -350,8 +355,9 @@ void CPsyDogPhantom::destroy_me()
 	if (m_parent) {
 		m_parent->unregister_phantom	(this);
 		m_parent						= 0;
-		m_parent_id						= 0xffff;
 	}
+	// Later updates wait for the destroy instead of sending it again.
+	m_parent_id							= 0xffff;
 
 	NET_Packet		P;
 	u_EventGen		(P,GE_DESTROY,ID());
@@ -360,6 +366,7 @@ void CPsyDogPhantom::destroy_me()
 
 void CPsyDogPhantom::destroy_from_parent()
 {
+	m_parent		= nullptr;
 	m_parent_id		= 0xffff;
 
 	NET_Packet		P;

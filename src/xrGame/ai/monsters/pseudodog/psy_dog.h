@@ -1,6 +1,7 @@
 #pragma once
 #include "pseudodog.h"
 #include "../../../../xrScripts/script_export_space.h"
+#include "../../../Multiplayer/PsyDogPhantoms.h"
 
 class CPsyDogPhantom;
 class CPsyDogAura;
@@ -24,10 +25,7 @@ class CPsyDog final :
 	u8				m_max_phantoms_count;
 	u32				m_time_phantom_respawn;
 
-	static u32 const s_phantom_immediate_respawn_flag	=	0;
-	static u32 const s_phantom_alive_flag				=	1;
-
-	TTime*			m_phantoms_die_time;
+	Multiplayer::PsyDogPhantomSlots PhantomSlots;
 
 public:
 						CPsyDog				();
@@ -51,7 +49,8 @@ public:
 private:
 				bool	spawn_phantom		();
 				void	delete_phantom		(CPsyDogPhantom*);
-				void	register_phantom	(CPsyDogPhantom*);
+				// False when no slot waits for the phantom, which must then go.
+				bool	register_phantom	(CPsyDogPhantom*);
 				void	unregister_phantom	(CPsyDogPhantom*);
 
 				void	delete_all_phantoms	();

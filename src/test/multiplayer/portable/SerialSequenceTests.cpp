@@ -302,6 +302,11 @@ namespace MonsterHitRecoilTests
 bool Run();
 }
 
+namespace PsyDogPhantomsTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -750,6 +755,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--monster-hit-recoil") == 0)
 	{
 		return MonsterHitRecoilTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--psy-dog-phantoms") == 0)
+	{
+		return PsyDogPhantomsTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

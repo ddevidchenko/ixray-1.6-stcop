@@ -3555,6 +3555,12 @@ CSE_Abstract* xrServer::ProcessSpawnPacket(NET_Packet& P, xrClientData* CL, bool
 			F_entity_Destroy(E);
 			return nullptr;
 		}
+		if (LocalEvent)
+		{
+			// The worker's own simulation requested the object, so it belongs to the running game, whatever type the
+			// requester's record left as default.
+			E->m_gameType.m_GameType.assign(static_cast<u16>(game->Type()));
+		}
 		if (
 			!E->m_gameType.MatchType((u16)game->Type()) ||
 			!E->match_configuration() ||

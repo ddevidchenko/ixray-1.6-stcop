@@ -1,4 +1,5 @@
 #include "CoopWorkerGameplay.h"
+#include "CoopHealthMessage.h"
 #include "WireEndian.h"
 
 #include <bit>
@@ -10,11 +11,13 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 1};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 2};
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
 constexpr u8 AliveFlag = 1;
 constexpr u8 AppliedFlag = 2;
+constexpr u8 HealthFlag = 4;
+constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag;
 
 bool ValidAddress(const GameplayAddress& Address) noexcept
 {
@@ -141,6 +144,8 @@ ActorSnapshotPayload EncodeActorSnapshot(const ActorSnapshot& State) noexcept
 	WriteFloat(State.Yaw);
 	WriteFloat(State.Pitch);
 	WriteLittleEndian(Fields.first<4>(), State.LastAppliedInput.value_or(0));
+	Fields = Fields.subspan(4);
+	WriteFloat(State.Health.value_or(0.f));
 	return Bytes;
 }
 
@@ -153,7 +158,7 @@ std::optional<u16> GameplayReplySize(const Frame& Packet, const GameplayAddress&
 	}
 	if (Bytes[6] && Address.Operation == GameplayOperation::ReadActor)
 	{
-		if ((Bytes[7] & ~(AliveFlag | AppliedFlag)) || !Zero(Bytes.subspan<70>()))
+		if ((Bytes[7] & ~ActorSnapshotFlagsMask) || !Zero(Bytes.subspan<70>()))
 		{
 			return {};
 		}
@@ -203,12 +208,12 @@ std::optional<UserCommand> ReadGameplayInput(xr_span<const u8, GameplayInputSize
 
 u8 ActorSnapshotFlags(const ActorSnapshot& State) noexcept
 {
-	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0);
+	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0) | (State.Health ? HealthFlag : 0);
 }
 
 std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const u8> Payload) noexcept
 {
-	if (Payload.size() != ActorSnapshotSize || (Flags & ~(AliveFlag | AppliedFlag)))
+	if (Payload.size() != ActorSnapshotSize || (Flags & ~ActorSnapshotFlagsMask))
 	{
 		return {};
 	}
@@ -235,6 +240,22 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 	{
 		State.LastAppliedInput = Sequence;
 	}
+	Payload = Payload.subspan(4);
+	const auto HealthBits = ReadLittleEndian<u32>(Payload.first<4>());
+	if (Flags & HealthFlag)
+	{
+		const auto Health = std::bit_cast<f32>(HealthBits);
+		if (!IsValidHealth(Health))
+		{
+			return {};
+		}
+		State.Health = Health;
+	}
+	else if (HealthBits)
+	{
+		return {};
+	}
+
 	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
 	if (!std::ranges::all_of(State.Position, Finite) || !std::ranges::all_of(State.Velocity, Finite) ||
 		!Finite(State.Yaw) || !Finite(State.Pitch) || (Sequence && !State.LastAppliedInput))

@@ -512,6 +512,8 @@ public:
 		return Valid && (HoldMount || !HasPendingMap() || Session.LoadPendingMap(SDL_GetTicks()));
 	}
 
+	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept { return Session.OwnHealth(); }
+
 	bool Move(s8 Forward)
 	{
 		return Session.SendInput(*this, {Target, {NextInput++, 0, Forward, 0, 0, 0, 0}});
@@ -656,6 +658,13 @@ bool CheckRenderedSessions(Client& A, Client& B)
 		Until(3000, [&] { return First.Pump() && Second.Pump() && Second.Ready() && First.Spawns == 1; }) &&
 		First.Opens == 1 && First.Baselines == 1 && First.Binds == 1 && Second.Opens == 1 &&
 		Second.Actors[0].Body == First.Target.Body && Second.Actors[0].Position[2] > .25f))
+	{
+		return false;
+	}
+	if (!Expect("each owner receives its own worker health over the real GNS connection",
+		Until(1500, [&] {
+			return First.Pump() && Second.Pump() && First.OwnHealth() == .75f && Second.OwnHealth() == .5f;
+		})))
 	{
 		return false;
 	}
@@ -824,7 +833,7 @@ public:
 		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick());
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
-				.LastAppliedInput = Lane.LastApplied(), .Alive = true};
+				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f};
 			return true;
 		}
 		return false;

@@ -657,7 +657,7 @@ void CUIHudStatesWnd::UpdateHealth( CActor* actor )
 {
 	if (m_ui_health_bar && !m_ui_health_bar->IsExpressionSystem)
     {
-        float cur_health = actor->GetfHealth();
+        float cur_health = actor->HudHealth();
         m_ui_health_bar->SetProgressPos(iCeil(cur_health * 100.0f * 35.f) / 35.f);
         if (std::abs(cur_health - m_last_health) > m_health_blink)
         {
@@ -2224,7 +2224,7 @@ void CUIHudStatesWnd::UpdateContextualTriggers(CActor* actor)
         return;
     }
 
-    const float curHealth = actor->GetfHealth();
+    const float curHealth = actor->HudHealth();
     const float curStamina = actor->conditions().GetPower();
 
     if (m_context_stamina_for_track < 0.f)

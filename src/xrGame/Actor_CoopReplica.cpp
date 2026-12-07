@@ -73,6 +73,20 @@ bool CActor::ApplyCoopPose(const Multiplayer::Wire::PublicCombatantState& State)
 	return true;
 }
 
+f32 CActor::HudHealth() const noexcept
+{
+#ifdef XR_MP_BUILD
+	if (IsCoopReplica())
+	{
+		if (const auto Health = Level().CoopHudHealth(CoopBody()))
+		{
+			return *Health;
+		}
+	}
+#endif
+	return GetfHealth();
+}
+
 void CActor::UpdateCoopReplicaFrame()
 {
 	CObject::UpdateCL();
@@ -84,6 +98,7 @@ void CActor::UpdateCoopReplicaFrame()
 		return;
 	}
 
+	Device.hudViewportData.ActorHealth = HudHealth();
 	Fvector Eye = Position();
 	Eye.y += CameraHeight();
 	auto* Camera = cam_FirstEye();

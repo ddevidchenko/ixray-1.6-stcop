@@ -208,10 +208,31 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 			}
 		}
 		break;
+	case Wire::MessageType::CoopPlayerHealth:
+		if (Phase == RenderedCoopState::Active)
+		{
+			const auto Sample = Wire::DecodeCoopPlayerHealth(Packet);
+			if (Sample && Sample->Body == Target.Body && IsSequenceCurrentOrNewer(Sample->Tick, SelectedBarrier->SnapshotTick) &&
+				(!Health || IsSequenceNewer(Sample->Tick, Health->Tick)))
+			{
+				Health = *Sample;
+			}
+		}
+		break;
 	default:
 		break;
 	}
 	return true;
+}
+
+std::optional<f32> RenderedCoopSession::OwnHealth() const noexcept
+{
+	if (Phase != RenderedCoopState::Active || !Health ||
+		Replicas->Classify(Replicas->GetWorldIdentity(), LocalParticipant, Target.Body) != ReplicaBodyState::Current)
+	{
+		return {};
+	}
+	return Health->Value;
 }
 
 bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
@@ -509,6 +530,7 @@ void RenderedCoopSession::ReleaseMap() noexcept
 	Retirement.reset();
 	Boundary.reset();
 	SelectedBarrier.reset();
+	Health.reset();
 }
 
 void RenderedCoopSession::Close() noexcept

@@ -414,12 +414,25 @@ bool CheckGameplayWire()
 	auto Read = Address;
 	Read.Operation = GameplayOperation::ReadActor;
 	Read.ConnectionEpoch = 0;
-	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true};
+	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f};
 	const GameplayReply Reply{Read, true, State};
 	const auto Header = EncodeGameplayReply(Reply);
 	const auto Bytes = EncodeActorSnapshot(State);
 	Passed &= Expect("an actor snapshot uses a fixed body and preserves serial zero as an applied command",
 		GameplayReplySize(Header, Read) == ActorSnapshotSize && DecodeGameplayReply(Header, Read, Bytes) == Reply);
+	auto WithoutHealth = Reply;
+	WithoutHealth.Snapshot->Health.reset();
+	auto Dead = Reply;
+	Dead.Snapshot->Alive = false;
+	Dead.Snapshot->Health = 0.f;
+	Passed &= Expect("zero health is distinct from an absent sample",
+		DecodeGameplayReply(EncodeGameplayReply(Dead), Read, EncodeActorSnapshot(*Dead.Snapshot)) == Dead &&
+		DecodeGameplayReply(EncodeGameplayReply(WithoutHealth), Read, EncodeActorSnapshot(*WithoutHealth.Snapshot)) == WithoutHealth);
+	Passed &= Expect("health bytes require the presence flag",
+		!DecodeGameplayReply(EncodeGameplayReply(WithoutHealth), Read, Bytes));
+	auto OldHeader = Header;
+	OldHeader[3] = 1;
+	Passed &= Expect("an old pipe protocol cannot use the new fixed record length", !GameplayReplySize(OldHeader, Read));
 	auto WrongRead = Read;
 	++WrongRead.RequestId;
 	Passed &= Expect("an unrelated reply or a truncated snapshot cannot complete an exchange",
@@ -427,6 +440,13 @@ bool CheckGameplayWire()
 	auto InvalidState = State;
 	InvalidState.Position[0] = std::numeric_limits<f32>::infinity();
 	Passed &= Expect("non-finite snapshots are rejected", !DecodeGameplayReply(Header, Read, EncodeActorSnapshot(InvalidState)));
+	for (const f32 Health : {-0.01f, 1.01f, std::numeric_limits<f32>::quiet_NaN()})
+	{
+		auto InvalidHealth = State;
+		InvalidHealth.Health = Health;
+		Passed &= Expect("out-of-range or non-finite worker health is rejected",
+			!DecodeGameplayReply(Header, Read, EncodeActorSnapshot(InvalidHealth)));
+	}
 	Passed &= Expect("an accepted sample must provide a snapshot", !GameplayReplySize(EncodeGameplayReply({Read, true}), Read));
 	const GameplayReply Rejected{Read};
 	const auto Rejection = EncodeGameplayReply(Rejected);
@@ -614,8 +634,8 @@ bool CheckPortalWire()
 	const MapGameplayKey Key{Survivor.World, Swamps, 42};
 	const MapGameplayRequest Request{Key, 0};
 	MapGameplayCapture Capture{7, 0, 2};
-	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true}, PortalName::Parse("exit_A")};
-	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true}};
+	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true, .Health = .25f}, PortalName::Parse("exit_A")};
+	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true, .Health = .75f}};
 	const auto Frame = EncodeMapGameplayReply({Key, Capture});
 	const auto Decoded = Frame ? DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload()) : std::nullopt;
 	if (!Expect("a portal report belongs to one exact actor on the map capture",

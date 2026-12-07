@@ -90,6 +90,11 @@ bool CoopLanClient::Tick() noexcept
 	return true;
 }
 
+std::optional<f32> CoopLanClient::HealthFor(EntityRef Body) const noexcept
+{
+	return Body == OwnBody ? Session.OwnHealth() : std::nullopt;
+}
+
 bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 {
 	if (MountedBefore)
@@ -411,6 +416,15 @@ bool CLevel::StartCoopLanClient(const char* Options)
 	pApp->DestroyLoadingScreen();
 	g_pEventManager->Event.Defer("KERNEL:disconnect");
 	return false;
+}
+
+std::optional<f32> CLevel::CoopHudHealth(EntityRef Body) const noexcept
+{
+	if (CoopLanStartup && GamePersistent().CoopClient)
+	{
+		return GamePersistent().CoopClient->HealthFor(Body);
+	}
+	return {};
 }
 
 void CLevel::FrameCoopLanClient()

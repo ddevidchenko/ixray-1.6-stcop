@@ -367,6 +367,9 @@ protected:
 
 	void						CalculateLevelCrc32		();
 public:
+#ifdef XR_MP_BUILD
+	[[nodiscard]] std::optional<f32> CoopHudHealth(Multiplayer::EntityRef Body) const noexcept;
+#endif
 	bool						IsChecksumsEqual		(u32 check_sum) const;
 
 	// sounds

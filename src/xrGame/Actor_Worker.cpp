@@ -8,6 +8,7 @@
 #include "Level.h"
 #include "../xrNetServer/Multiplayer/CoopWorkerGameplay.h"
 
+#include <algorithm>
 #include <numbers>
 
 void CActor::UpdateActorEquipmentProtection()
@@ -52,7 +53,7 @@ Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick, std::o
 		Movement->GetCharacterVelocity(Velocity);
 	}
 	return {Tick, {Position().x, Position().y, Position().z}, {Velocity.x, Velocity.y, Velocity.z},
-		r_torso.yaw, r_torso.pitch, LastAppliedInput, g_Alive()};
+		r_torso.yaw, r_torso.pitch, LastAppliedInput, g_Alive(), std::clamp(conditions().GetHealth(), 0.f, 1.f)};
 }
 
 bool CActor::SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept

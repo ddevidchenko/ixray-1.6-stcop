@@ -31,7 +31,7 @@ static bool CheckClassification()
 		{ClientMapLoaded, Control}, {ReadyAcknowledgement, Control},
 		{BaselineBegin, Control}, {BaselineChunk, Bulk}, {BaselineEnd, Control},
 		{ServerJoinBarrier, Control}, {CatchUpStateEvent, Control},
-		{SnapshotBatch, Snapshot}, {ViewCues, Snapshot}, {CombatantBarrierChunk, Bulk}, {PlayerInput, Command},
+		{SnapshotBatch, Snapshot}, {ViewCues, Snapshot}, {CoopPlayerHealth, Snapshot}, {CombatantBarrierChunk, Bulk}, {PlayerInput, Command},
 	};
 	bool Passed = true;
 	for (const auto& Item : Cases)

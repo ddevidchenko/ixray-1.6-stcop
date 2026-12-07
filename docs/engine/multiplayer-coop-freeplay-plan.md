@@ -337,6 +337,12 @@ Use a nonzero SHA-256 digest of the local content manifest on each machine. Pass
 
 `Multiplayer.CoopLanAdmission` covers missing and mismatched content, valid activation and reconnect. `Multiplayer.CoopRenderedSession` verifies that the client sends the selected ID and keeps a current rejection before map load. `Multiplayer.CoopRenderedSessionsGns` verifies rejection and subsequent compatible play through the standalone coordinator with fixture workers.
 
+### Co-op survivor health
+
+**COOP-005 owner health implemented.** The worker reads normalized health in the completed-tick actor sample. The coordinator sends that value only to the client bound to the exact survivor and lease, after its readiness barrier. Each new capture can replace a dropped update. The rendered client rejects older ticks, foreign bodies and previous map assignments, and clears the value during travel. The local HUD reads that value without changing actor conditions. The private IPC version requires matching coordinator and worker builds. Other conditions, equipment, and durable profiles remain open. [Worker sample](../../src/xrGame/Actor_Worker.cpp) [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Client acceptance](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
+
+`Multiplayer.CoopWorkerIpc` covers the private worker records. `Multiplayer.CoopCoordinatorReplication` checks owner-only routing and the next capture after a drop. `Multiplayer.CoopRenderedSession` covers receiver fences and replacement maps. `Multiplayer.CoopRenderedSessionsGns` verifies that two real peers receive distinct health values from fixture workers.
+
 ### NPC and world synchronization
 
 Legacy multiplayer carries object spawns, updates and events. Deathmatch adds a specific stalker pose stream, and FreeMP hooks some NPC serialization separately. The shared typed baseline and catch-up components cover combatant examples. Co-op must wire them to live world objects and support late join throughout a persistent map. [Legacy receive path](../../src/xrGame/Level_network_messages.cpp), [DM stalker replica](../../src/xrGame/ai/stalker/ai_stalker_net.cpp), [FreeMP spawn serialization](../../src/xrGame/xrServer.cpp), [typed snapshot dispatch](../../src/xrGame/Multiplayer/ReplicaSnapshotDispatch.h)

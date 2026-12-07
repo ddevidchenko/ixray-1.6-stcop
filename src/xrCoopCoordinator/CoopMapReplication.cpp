@@ -1,5 +1,6 @@
 #include "CoopMapReplication.h"
 #include "ActionResultSend.h"
+#include "CoopHealthMessage.h"
 #include "BaselineSend.h"
 #include "CatchUpDespawn.h"
 #include "CatchUpEventQueue.h"
@@ -347,6 +348,35 @@ struct MapReplicationSession::Peer
 		return Sent != ReliableSendAttempt::Failed;
 	}
 
+	bool SubmitHealth(IMapReplicationTransport& Network, const MapImage& Image) noexcept
+	{
+		if (LastHealthTick == Image.Tick)
+		{
+			return true;
+		}
+		const auto Actors = xr_span(Image.Actors).first(Image.Count);
+		const auto Found = std::ranges::find(Actors, Actor());
+		if (Found == Actors.end() || !Image.Health[Found - Actors.begin()])
+		{
+			return true;
+		}
+
+		const auto Health = *Image.Health[Found - Actors.begin()];
+		xr_array<u8, Wire::CoopPlayerHealthFrameSize> Bytes;
+		const auto Size = Wire::EncodeCoopPlayerHealth({Identity, NextSequence, Body, Image.Tick, Health}, Bytes);
+		if (!Size)
+		{
+			return false;
+		}
+		LastHealthTick = Image.Tick;
+		const auto Sent = Network.SendSnapshot(Connection, xr_span(Bytes).first(*Size));
+		if (Sent == SnapshotSendAttempt::Accepted)
+		{
+			++NextSequence;
+		}
+		return Sent != SnapshotSendAttempt::Failed;
+	}
+
 	bool SubmitSnapshots(IMapReplicationTransport& Network, const MapImage& Image, u32 Watermark, u64 Now) noexcept
 	{
 		if (IsSequenceNewer(Image.Tick, LastSnapshot.value_or(Barrier->SnapshotTick)))
@@ -421,7 +451,7 @@ struct MapReplicationSession::Peer
 		{
 			return false;
 		}
-		return SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
+		return SubmitHealth(Network, *Image) && SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
 	}
 
 	TransportPeer Connection;
@@ -454,6 +484,7 @@ struct MapReplicationSession::Peer
 	ViewCueSend Cues;
 	SnapshotSendQueue Snapshots;
 	std::optional<u32> LastSnapshot;
+	std::optional<u32> LastHealthTick;
 	u32 BaselineId = 0;
 	u32 NextSequence = 1;
 	u32 NextCommand = 0;
@@ -577,12 +608,14 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		const bool ConflictingLease = Image && std::ranges::any_of(xr_span(Image->Actors).first(Image->Count),
 			[&](const Ipc::MapActor& Previous) { return Previous.Body == Sample.Actor.Body && Previous != Sample.Actor; });
 		if (!Record || Sample.State.Tick != Next.Tick || ConflictingLease ||
+			(Sample.State.Health && !IsValidHealth(*Sample.State.Health)) ||
 			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster().first(Index)))
 		{
 			return false;
 		}
 		Next.Actors[Index] = Sample.Actor;
 		Next.Records[Index] = *Record;
+		Next.Health[Index] = Sample.State.Health;
 	}
 	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)

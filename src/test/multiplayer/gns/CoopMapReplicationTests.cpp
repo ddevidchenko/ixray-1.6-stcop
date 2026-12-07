@@ -2,6 +2,7 @@
 #include "CatchUpDespawn.h"
 #include "CombatantBarrier.h"
 #include "ViewCueMessage.h"
+#include "CoopHealthMessage.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -54,6 +55,11 @@ public:
 		{
 			return SnapshotSendAttempt::Failed;
 		}
+		if (DropNext == std::pair(Peer, Frame->Header.Type))
+		{
+			DropNext.reset();
+			return SnapshotSendAttempt::Dropped;
+		}
 		Frames.push_back({Peer, Frame->Header.Type, {Bytes.begin(), Bytes.end()}});
 		return SnapshotSendAttempt::Accepted;
 	}
@@ -72,6 +78,7 @@ public:
 	}
 
 	std::optional<std::pair<TransportPeer, Wire::MessageType>> Blocked;
+	std::optional<std::pair<TransportPeer, Wire::MessageType>> DropNext;
 	std::vector<SentFrame> Frames;
 	std::vector<TransportPeer> Closed;
 };
@@ -544,6 +551,75 @@ bool CheckViewCueRelay()
 	return Passed;
 }
 
+bool CheckOwnerHealthRelay()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	using Wire::MessageType;
+	const auto Publish = [&](u32 Tick, f32 HealthA, f32 HealthB) {
+		auto Own = Sample(1, First, Tick, 1);
+		auto Other = Sample(2, Second, Tick, 2);
+		Own.State.Health = HealthA;
+		Other.State.Health = HealthB;
+		const bool Published = Session.Publish(Capture(Tick, {Own, Other}), Host.Now);
+		Host.Pump();
+		return Published;
+	};
+	const auto Bind = [&](TransportPeer Peer) {
+		const auto Barrier = Wire::DecodeServerJoinBarrier(Network.Find(Peer, MessageType::ServerJoinBarrier));
+		if (!Barrier)
+		{
+			return false;
+		}
+		Host.Ready(Peer, Barrier->Barrier);
+		const auto Binding = Session.BeginInputBind(static_cast<u32>(Host.Now));
+		if (!Binding)
+		{
+			return false;
+		}
+		Session.CompleteInputBind({Binding->Address, true});
+		Host.Pump();
+		return true;
+	};
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	bool Passed = Expect("private health is held while a peer loads and confirms its baseline",
+		Publish(9, .75f, .5f) && Network.Count(A, MessageType::CoopPlayerHealth) == 0 &&
+		Network.Count(B, MessageType::CoopPlayerHealth) == 0);
+	if (!Bind(A))
+	{
+		return false;
+	}
+	const auto Health = Wire::DecodeCoopPlayerHealth(Network.Find(A, MessageType::CoopPlayerHealth));
+	Passed &= Expect("a ready peer receives only the matching owner's value even when another body exists in the same capture",
+		Network.Count(A, MessageType::CoopPlayerHealth) == 1 && Network.Count(B, MessageType::CoopPlayerHealth) == 0 &&
+		Health && Health->Identity == Identity(A) && Health->Body == First && Health->Tick == 9 && Health->Value == .75f);
+
+	Network.DropNext = std::pair(A, MessageType::CoopPlayerHealth);
+	Passed &= Expect("a lost health frame does not close the peer or back up its queue",
+		Publish(10, .25f, .5f) && !Network.DropNext && Network.Closed.empty() &&
+		Network.Count(A, MessageType::CoopPlayerHealth) == 1);
+	Host.Loaded(B);
+	if (!Publish(11, .25f, .5f) || !Bind(B))
+	{
+		return false;
+	}
+	const auto LatestA = std::ranges::find_if(Network.Frames.rbegin(), Network.Frames.rend(),
+		[&](const SentFrame& Frame) { return Frame.Peer == A && Frame.Type == MessageType::CoopPlayerHealth; });
+	const auto HealthB = Wire::DecodeCoopPlayerHealth(Network.Find(B, MessageType::CoopPlayerHealth));
+	Passed &= Expect("the next capture repeats unchanged health after a drop and the late peer receives only its own health",
+		Network.Count(A, MessageType::CoopPlayerHealth) == 2 && LatestA != Network.Frames.rend() &&
+		Wire::DecodeCoopPlayerHealth(LatestA->Bytes).transform([](const auto& Value) { return Value.Value; }) == .25f &&
+		Network.Count(B, MessageType::CoopPlayerHealth) == 1 && HealthB && HealthB->Identity == Identity(B) &&
+		HealthB->Body == Second && HealthB->Tick == 11 && HealthB->Value == .5f);
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -572,6 +648,7 @@ bool Run()
 	const bool Replicated = CheckReplication();
 	const bool Relayed = CheckActionRelay();
 	const bool Felt = CheckViewCueRelay();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt;
+	const bool Health = CheckOwnerHealthRelay();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health;
 }
 }

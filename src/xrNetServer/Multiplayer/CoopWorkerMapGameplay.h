@@ -108,7 +108,7 @@ struct MapGameplayReply
 };
 
 inline constexpr u16 MapGameplayInputSize = 46;
-inline constexpr u16 MapActorSampleSize = 63;
+inline constexpr u16 MapActorSampleSize = 67;
 inline constexpr u16 MaxMapGameplayInputBytes = MaxWorkerSurvivors * MapGameplayInputSize;
 inline constexpr u16 MapPortalSampleSize = 1 + PortalName::Capacity;
 inline constexpr u16 MapActionInputSize = 40;

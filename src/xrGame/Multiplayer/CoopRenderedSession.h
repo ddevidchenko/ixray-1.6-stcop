@@ -7,6 +7,7 @@
 #include "../../xrNetServer/Multiplayer/CoopMapMessages.h"
 #include "../../xrNetServer/Multiplayer/ReliableSendQueue.h"
 #include "../../xrNetServer/Multiplayer/CoopViewCue.h"
+#include "../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 
 #include <memory>
 
@@ -65,6 +66,7 @@ public:
 
 	[[nodiscard]] RenderedCoopState State() const noexcept { return Phase; }
 	[[nodiscard]] std::optional<Wire::AdmissionRejectReason> Rejection() const noexcept { return RejectedByHost; }
+	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept;
 	[[nodiscard]] bool HasPendingMap() const noexcept { return Phase == RenderedCoopState::LoadingMap; }
 	[[nodiscard]] bool HasMap() const noexcept { return MapOpen; }
 	[[nodiscard]] const ClientCatchUp* CatchUpState() const noexcept { return CatchUp ? &*CatchUp : nullptr; }
@@ -100,6 +102,7 @@ private:
 	ParticipantId LocalParticipant{};
 	std::optional<BaselineBoundary> Boundary;
 	std::optional<JoinBarrier> SelectedBarrier;
+	std::optional<Wire::CoopPlayerHealth> Health;
 	xr_array<ReliableSendQueue::Slot, 1> ControlSlots;
 	ReliableSendQueue Control;
 	xr_array<u8, MaxCombatantBaselineBytes> BaselineBytes;

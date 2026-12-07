@@ -44,6 +44,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CoopControlReady:
 	case MessageType::ActionResult:
 	case MessageType::ViewCues:
+	case MessageType::CoopPlayerHealth:
 		return true;
 	}
 	return false;

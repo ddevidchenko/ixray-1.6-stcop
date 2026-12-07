@@ -1,5 +1,6 @@
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "../../../xrNetServer/Multiplayer/CatchUpDespawn.h"
+#include "../../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 #include "../../../xrNetServer/Multiplayer/ViewCueMessage.h"
 
 #include <algorithm>
@@ -414,6 +415,77 @@ bool CheckJoinOptions()
 	return Passed;
 }
 
+bool CheckOwnerHealth()
+{
+	Fixture Client;
+	const Wire::CoopPlayerHealth Sample{Connection, 2, First, Barrier.SnapshotTick, .75f};
+	const auto Deliver = [&](Wire::CoopPlayerHealth Value) {
+		return Client.Deliver(Value, Wire::EncodeCoopPlayerHealth);
+	};
+	bool Passed = Expect("health in the live scope cannot arrive before the readiness barrier",
+		Client.Load() && Deliver(Sample) && !Client.Session.OwnHealth() && Client.Ready());
+	auto Old = Sample;
+	--Old.Tick;
+	Passed &= Expect("health older than the barrier does not become the initial view",
+		Deliver(Old) && !Client.Session.OwnHealth());
+	Passed &= Expect("the first health at the barrier tick is accepted",
+		Deliver(Sample) && Client.Session.OwnHealth() == .75f);
+	auto New = Sample;
+	New.Tick += 2;
+	New.MessageSequence += 2;
+	New.Value = .25f;
+	Passed &= Expect("a lost update does not stop newer health from replacing the last value",
+		Deliver(New) && Client.Session.OwnHealth() == .25f);
+	Old = New;
+	++Old.MessageSequence;
+	Old.Value = 1.f;
+	Passed &= Expect("a duplicate tick and a reordered sample cannot roll back health",
+		Deliver(Old) && Deliver(Sample) && Client.Session.OwnHealth() == .25f);
+	Old.Tick += 3;
+	Old.Body = {First.ObjectId, First.Generation + 1, First.LifeId};
+	Passed &= Expect("the correct object number in another generation is not the owning body",
+		Deliver(Old) && Client.Session.OwnHealth() == .25f);
+	Old.Body = Second;
+	Passed &= Expect("another player's health is ignored even on the current connection",
+		Deliver(Old) && Client.Session.OwnHealth() == .25f);
+
+	Client.Presentation.ExpectedMap = "mp_destination";
+	Client.Presentation.ExpectedAssignment = DestinationAssignment;
+	Passed &= Expect("changing assignment hides the source value immediately",
+		Client.Assign(Destination, DestinationLease, "mp_destination") && !Client.Session.OwnHealth() &&
+		Client.Mount(Destination) && Client.Ready(Destination));
+	Passed &= Expect("an old map's packet cannot seed the new assignment even with the same body reference",
+		Deliver(New) && !Client.Session.OwnHealth());
+	auto DestinationSample = Sample;
+	DestinationSample.Identity = Destination;
+	DestinationSample.Value = 0.f;
+	Passed &= Expect("the destination can start at an earlier tick and zero health is observable",
+		Deliver(DestinationSample) && Client.Session.OwnHealth() == 0.f);
+	Client.Session.Close();
+	Passed &= Expect("closing removes the owner display state", !Client.Session.OwnHealth());
+	return Passed;
+}
+
+bool CheckHealthWire()
+{
+	Wire::CoopPlayerHealth Message{Connection, 4, First, 0, .5f};
+	xr_array<u8, Wire::CoopPlayerHealthFrameSize> Bytes;
+	const auto Size = Wire::EncodeCoopPlayerHealth(Message, Bytes);
+	bool Passed = Expect("owner health preserves its assignment, body, tick zero, and value",
+		Size == Bytes.size() && Wire::DecodeCoopPlayerHealth(Bytes) == Message);
+	Passed &= Expect("truncated health frames are rejected", !Wire::DecodeCoopPlayerHealth(xr_span(Bytes).first(Bytes.size() - 1)));
+	auto Corrupt = Bytes;
+	Corrupt[Corrupt.size() - 2] = 0xc0;
+	Corrupt.back() = 0x7f; // IEEE quiet NaN in little-endian order.
+	Passed &= Expect("the client rejects malformed health from the wire", !Wire::DecodeCoopPlayerHealth(Corrupt));
+	Message.Value = 1.01f;
+	Passed &= Expect("out-of-range health cannot be encoded", !Wire::EncodeCoopPlayerHealth(Message, Bytes));
+	Message.Value = .5f;
+	Message.Body.Generation = 0;
+	Passed &= Expect("unbound body references cannot carry health", !Wire::EncodeCoopPlayerHealth(Message, Bytes));
+	return Passed;
+}
+
 bool CheckContentAdmission()
 {
 	Fixture Client;
@@ -506,6 +578,8 @@ bool Run()
 	Passed &= CheckLoadingFailure();
 	Passed &= CheckJoinOptions();
 	Passed &= CheckContentAdmission();
+	Passed &= CheckHealthWire();
+	Passed &= CheckOwnerHealth();
 	Passed &= CheckViewCues();
 	return Passed;
 }

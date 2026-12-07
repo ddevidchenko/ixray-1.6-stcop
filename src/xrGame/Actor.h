@@ -182,6 +182,7 @@ public:
 	void SetCoopReplica(Multiplayer::EntityRef Body);
 	[[nodiscard]] bool IsCoopReplica() const { return Role == RuntimeRole::CoopReplica; }
 	[[nodiscard]] Multiplayer::EntityRef CoopBody() const { return ReplicaBody; }
+	[[nodiscard]] f32 HudHealth() const noexcept;
 	[[nodiscard]] bool ApplyCoopPose(const Multiplayer::Wire::PublicCombatantState& State);
 	void CoopLook(f32& Yaw, f32& Pitch) const;
 			void						UpdatePlayerView	( );

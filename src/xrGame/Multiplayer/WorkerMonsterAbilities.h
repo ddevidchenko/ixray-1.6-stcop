@@ -58,7 +58,8 @@ enum class MonsterAbility : u8
 [[nodiscard]] constexpr bool RunsOnWorkers(MonsterAbility Ability) noexcept
 {
 	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
-		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave || Ability == MonsterAbility::WeaponSnatch;
+		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
+		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp;
 }
 
 struct MonsterAbilityDecision

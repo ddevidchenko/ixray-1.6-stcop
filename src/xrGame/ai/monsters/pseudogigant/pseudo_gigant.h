@@ -2,6 +2,9 @@
 #include "../basemonster/base_monster.h"
 #include "../controlled_entity.h"
 #include "../../../../xrScripts/script_export_space.h"
+#include "../../../Multiplayer/PseudogiantStomp.h"
+
+class CActor;
 
 
 class CPseudoGigant final : public CBaseMonster,
@@ -55,6 +58,19 @@ public:
 	virtual void	on_activate_control		(ControlCom::EControlType);
 
 	virtual	void	on_threaten_execute	();
+
+private:
+	[[nodiscard]] Multiplayer::StompParams StompParameters() const;
+	void			PushNearbyObjects	();
+	void			PlayStompEffects	();
+	void			SendStompHit		(const CActor& Target, float Power);
+	// A worker stomps every survivor it simulates in the ring. Ordinary levels stomp the local enemy, and a legacy
+	// multiplayer server stomps every client player.
+	void			StompWorkerSurvivors();
+	void			StompLocalEnemy		();
+	void			StompClients		();
+
+public:
 
 	virtual void	HitEntityInJump		(const CEntity *pEntity);
 	virtual void	TranslateActionToPathParams	();

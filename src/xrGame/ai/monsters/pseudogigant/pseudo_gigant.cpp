@@ -245,7 +245,31 @@ void CPseudoGigant::on_activate_control(ControlCom::EControlType type)
 	}
 }
 
+Multiplayer::StompParams CPseudoGigant::StompParameters() const
+{
+	return {m_kick_damage, m_threaten_dist_min, m_threaten_dist_max};
+}
+
 void CPseudoGigant::on_threaten_execute()
+{
+	PushNearbyObjects();
+	if (UsesWorkerSteering())
+	{
+		PlayStompEffects();
+		StompWorkerSurvivors();
+	}
+	else if (IsGameTypeSingle())
+	{
+		PlayStompEffects();
+		StompLocalEnemy();
+	}
+	else
+	{
+		StompClients();
+	}
+}
+
+void CPseudoGigant::PushNearbyObjects()
 {
 	// разбросить объекты
 	g_SpatialSpace->q_sphere(m_nearest,0,ESPATIAL_TYPE::COLLIDEABLE,Position(),15.f);
@@ -268,191 +292,218 @@ void CPseudoGigant::on_threaten_execute()
 		dir.normalize();
 		obj->m_pPhysicsShell->applyImpulse(dir,20 * obj->m_pPhysicsShell->getMass());
 	}
-	
-	if (IsGameTypeSingle())
+}
+
+void CPseudoGigant::PlayStompEffects()
+{
+	// играть звук
+	Fvector		pos;
+	pos.set		(Position());
+	pos.y		+= 0.1f;
+	m_sound_threaten_hit.play_at_pos(this,pos);
+
+	// играть партиклы
+	PlayParticles(m_kick_particles, pos, Direction());
+}
+
+void CPseudoGigant::SendStompHit(const CActor& Target, float Power)
+{
+	NET_Packet	l_P;
+	SHit		HS;
+
+	HS.GenHeader(GE_HIT, Target.ID());
+	HS.whoID = ID();
+	HS.weaponID = ID();
+	HS.dir = Fvector().set(0.f, 1.f, 0.f);
+	HS.power = Power;
+	HS.boneID = PKinematics(Target.Visual())->LL_GetBoneRoot();
+	HS.p_in_bone_space = Fvector().set(0.f, 0.f, 0.f);
+	HS.impulse = 80 * Target.character_physics_support()->movement()->GetMass();
+	HS.hit_type = ALife::eHitTypeStrike;
+	HS.Write_Packet(l_P);
+	u_EventSend(l_P);
+}
+
+void CPseudoGigant::StompWorkerSurvivors()
+{
+	// Every survivor the worker simulates on the ground within the ring takes the stomp, in ID order.
+	const auto Params = StompParameters();
+	g_SpatialSpace->q_sphere(m_nearest, 0, ESPATIAL_TYPE::COLLIDEABLE, Position(), Params.MaxDistance);
+	xr_vector<CActor*> Survivors;
+	for (ISpatialShared& Shared : m_nearest)
 	{
-		// играть звук
-		Fvector		pos;
-		pos.set		(Position());
-		pos.y		+= 0.1f;
-		m_sound_threaten_hit.play_at_pos(this,pos);
+		ISpatial* Spatial = Shared.get();
+		CObject* Object = Spatial ? Spatial->dcast_CObject() : nullptr;
+		CActor* Survivor = Object && !Object->getDestroy() ? Object->cast_actor() : nullptr;
+		if (Survivor && Survivor->IsWorkerOwned() && Survivor->g_Alive())
+		{
+			Survivors.push_back(Survivor);
+		}
+	}
+	std::sort(Survivors.begin(), Survivors.end(), [](const CActor* Left, const CActor* Right) { return Left->ID() < Right->ID(); });
 
-		// играть партиклы
-		PlayParticles(m_kick_particles, pos, Direction());
+	for (CActor* Survivor : Survivors)
+	{
+		const float Distance = Survivor->Position().distance_to(Position());
+		const bool Airborne = (Survivor->GetMovementState(eReal) & (ACTOR_DEFS::mcJump | ACTOR_DEFS::mcFall)) != 0;
+		if (!Multiplayer::StompReaches(Params, Distance, Airborne))
+		{
+			continue;
+		}
 
-		CEntityAlive* cast_get_enemy = const_cast<CEntityAlive*>(EnemyMan.get_enemy());
-		CActor *pA = cast_get_enemy != nullptr ? cast_get_enemy->cast_actor() : nullptr;
+		const float Power = Multiplayer::StompPower(Params, Distance);
+		SendStompHit(*Survivor, Power);
+
+		Multiplayer::StompRecoilTarget Target;
+		Target.Stamina = Survivor->conditions().GetPower();
+		Target.Holding = Survivor->inventory().ActiveItem() != nullptr || Survivor->GetDevice() != nullptr;
+		Target.CanDropWeapon = m_bCanDropActorWeapon;
+		Target.Worker = true;
+		Target.GodMode = GodMode();
+		// Survivors only pay stamina; dropping and the kick stay with the local player.
+		if (const auto Recoil = Multiplayer::ResolveStompRecoil(Power, Target); Recoil.Stamina)
+		{
+			Survivor->conditions().SetPower(*Recoil.Stamina);
+		}
+	}
+}
+
+void CPseudoGigant::StompLocalEnemy()
+{
+	CEntityAlive* cast_get_enemy = const_cast<CEntityAlive*>(EnemyMan.get_enemy());
+	CActor *pA = cast_get_enemy != nullptr ? cast_get_enemy->cast_actor() : nullptr;
 	if (!pA)
 		return;
 
-		if (pA->GetMovementState(eReal) & ACTOR_DEFS::EMoveCommand::mcJump || pA->GetMovementState(eReal) & ACTOR_DEFS::EMoveCommand::mcFall)
-			return;
+	if (pA->GetMovementState(eReal) & ACTOR_DEFS::EMoveCommand::mcJump || pA->GetMovementState(eReal) & ACTOR_DEFS::EMoveCommand::mcFall)
+		return;
 
-		float dist_to_enemy = pA->Position().distance_to(Position());
-		float			hit_value;
-	hit_value		= m_kick_damage - m_kick_damage * dist_to_enemy / m_threaten_dist_max;
-	clamp			(hit_value,0.f,1.f);
+	float dist_to_enemy = pA->Position().distance_to(Position());
+	const float hit_value = Multiplayer::StompPower(StompParameters(), dist_to_enemy);
 
-		// запустить эффектор
+	// запустить эффектор
 	Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_threaten_effector.ce_time,m_threaten_effector.ce_amplitude * hit_value,m_threaten_effector.ce_period_number,m_threaten_effector.ce_power * hit_value));
 	Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_threaten_effector.ppi, m_threaten_effector.time, m_threaten_effector.time_attack, m_threaten_effector.time_release, hit_value));
 
-		// развернуть камеру
-		if (pA->cam_Active()) {
-			pA->cam_Active()->Move(Random.randI(2) ? kRIGHT : kLEFT, Random.randF(0.3f * hit_value));
-			pA->cam_Active()->Move(Random.randI(2) ? kUP	: kDOWN, Random.randF(0.3f * hit_value));
-		}
+	// развернуть камеру
+	if (pA->cam_Active()) {
+		pA->cam_Active()->Move(Random.randI(2) ? kRIGHT : kLEFT, Random.randF(0.3f * hit_value));
+		pA->cam_Active()->Move(Random.randI(2) ? kUP	: kDOWN, Random.randF(0.3f * hit_value));
+	}
 
-		Actor()->lock_accel_for(m_time_kick_actor_slow_down);
+	Actor()->lock_accel_for(m_time_kick_actor_slow_down);
 
-		// Нанести хит
-		NET_Packet	l_P;
-		SHit		HS;
+	// Нанести хит
+	SendStompHit(*pA, hit_value);
 
-		HS.GenHeader(GE_HIT, pA->ID());														//	u_EventGen	(l_P,GE_HIT, pA->ID());
-		HS.whoID = (ID());														//	l_P.w_u16	(ID());
-		HS.weaponID = (ID());														//	l_P.w_u16	(ID());
-		HS.dir = (Fvector().set(0.f, 1.f, 0.f));									//	l_P.w_dir	(Fvector().set(0.f,1.f,0.f));
-		HS.power = (hit_value);													//	l_P.w_float	(m_kick_damage);
-		HS.boneID = (PKinematics(pA->Visual())->LL_GetBoneRoot());
-		HS.p_in_bone_space = (Fvector().set(0.f, 0.f, 0.f));									//	l_P.w_vec3	(Fvector().set(0.f,0.f,0.f));
-		HS.impulse = (80 * pA->character_physics_support()->movement()->GetMass());						//	l_P.w_float	(20 * pA->movement_control()->GetMass());
-		HS.hit_type = (ALife::eHitTypeStrike);										//	l_P.w_u16	( u16(ALife::eHitTypeWound) );
-		HS.Write_Packet(l_P);
-		u_EventSend(l_P);
+	PIItem active_item = pA->inventory().ActiveItem();
+	CCustomDevice* device = pA->GetDevice();
 
-		if (!GodMode() && m_bCanDropActorWeapon)
+	Multiplayer::StompRecoilTarget Target;
+	Target.Stamina = pA->conditions().GetPower();
+	Target.Holding = active_item != nullptr || device != nullptr;
+	Target.CanDropWeapon = m_bCanDropActorWeapon;
+	Target.LocalActor = pA == Actor();
+	Target.GodMode = GodMode();
+	const auto Recoil = Multiplayer::ResolveStompRecoil(hit_value, Target);
+	if (Recoil.Stamina)
+	{
+		pA->conditions().SetPower(*Recoil.Stamina);
+	}
+
+	bool need_kick_animator = Recoil.Kick;
+	if (Recoil.DropChance > 0.f && ::Random.randF(0.0f, 1.0f) < Recoil.DropChance)
+	{
+		if (active_item != nullptr)
 		{
-			const float stamina = pA->conditions().GetPower();
-
-			bool need_kick_animator = false;
-
-			PIItem active_item = pA->inventory().ActiveItem();
-			CCustomDevice* device = pA->GetDevice();
-
-			if (stamina > HS.power)
+			u16 slot = active_item->BaseSlot();
+			if (!pA->inventory().SlotIsPersistent(slot) && !pA->inventory().Action(kDROP, CMD_STOP))
 			{
-				pA->conditions().SetPower(stamina - HS.power);
-			}
-			else if (active_item != nullptr || device != nullptr)
-			{
-				if (::Random.randF(0.0f, 1.0f) < HS.power - stamina)
-				{
-					if (active_item != nullptr)
-					{
-						u16 slot = active_item->BaseSlot();
-						if (!pA->inventory().SlotIsPersistent(slot) && !pA->inventory().Action(kDROP, CMD_STOP))
-						{
-							pA->g_PerformDrop();
-							need_kick_animator = true;
-						}
-					}
-
-					if (device != nullptr)
-					{
-						device->SetDropManual(true);
-						need_kick_animator = true;
-					}
-				}
-			}
-			else
-			{
+				pA->g_PerformDrop();
 				need_kick_animator = true;
 			}
-
-			if (need_kick_animator && !pA->HudAnimator()->IsAnyAnimatorActive())
-			{
-				auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
-				{
-					return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
-				};
-
-				Fvector dir = HS.dir;
-				bool is_actor_see_monster = GetAngleCos(dir, Device.vCameraDirection) < 0.0f;
-
-				pA->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-
-				const shared_str& front_kick_animator = pA->m_sFrontKickAnimator;
-				const shared_str& back_kick_animator = pA->m_sBackKickAnimator;
-
-				if (is_actor_see_monster)
-				{
-					if (front_kick_animator.size() > 0)
-					{
-						pA->HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
-					}
-				}
-				else
-				{
-					if (back_kick_animator.size() > 0)
-					{
-						pA->HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
-					}
-				}
-			}
 		}
 
-	}
-	else
-	{
-	
-		struct SendFunctor
+		if (device != nullptr)
 		{
-			CPseudoGigant*	pObj;
+			device->SetDropManual(true);
+			need_kick_animator = true;
+		}
+	}
 
-			SendFunctor(CPseudoGigant* obj) :
-				pObj(obj)
-			{}
-			void operator()(IClient* client)
-			{
-				xrClientData* CL = static_cast<xrClientData*>(client);
-				if (!CL->owner)
-					return;
-
-				CObject* finded_object = Level().Objects.net_Find(CL->owner->ID);
-
-				CActor* pA = finded_object != nullptr ? finded_object->cast_actor() : nullptr;
-				if (!pA)
-					return;
-
-				NET_Packet	tmp_packet;
-				CGameObject::u_EventGen(tmp_packet, GE_PSEUDO_GIGANT_KICK, pObj->ID());
-				Level().Server->SendTo(client->ID, tmp_packet, net_flags(true, true));
-
-				if ((pA->GetMovementState(eReal) & ACTOR_DEFS::mcJump) != 0)
-					return;
-
-				// check distance to enemy
-				float dist = pA->Position().distance_to(pObj->Position());
-
-				if ((dist > pObj->m_threaten_dist_max) || (dist < pObj->m_threaten_dist_min))
-					return;
-
-				float	hit_value;
-				hit_value = pObj->m_kick_damage - pObj->m_kick_damage * dist / pObj->m_threaten_dist_max;
-				clamp(hit_value, 0.f, 1.f);
-
-				// Нанести хит
-				NET_Packet	l_P;
-				SHit		HS;
-
-				HS.GenHeader(GE_HIT, pA->ID());														//	u_EventGen	(l_P,GE_HIT, pA->ID());
-				HS.whoID = (pObj->ID());														//	l_P.w_u16	(ID());
-				HS.weaponID = (pObj->ID());														//	l_P.w_u16	(ID());
-				HS.dir = (Fvector().set(0.f, 1.f, 0.f));									//	l_P.w_dir	(Fvector().set(0.f,1.f,0.f));
-				HS.power = (hit_value);													//	l_P.w_float	(m_kick_damage);
-				HS.boneID = (PKinematics(pA->Visual())->LL_GetBoneRoot());
-				HS.p_in_bone_space = (Fvector().set(0.f, 0.f, 0.f));									//	l_P.w_vec3	(Fvector().set(0.f,0.f,0.f));
-				HS.impulse = (80 * pA->character_physics_support()->movement()->GetMass());						//	l_P.w_float	(20 * pA->movement_control()->GetMass());
-				HS.hit_type = (ALife::eHitTypeStrike);										//	l_P.w_u16	( u16(ALife::eHitTypeWound) );
-				HS.Write_Packet(l_P);
-				u_EventSend(l_P);
-			}
+	if (need_kick_animator && !pA->HudAnimator()->IsAnyAnimatorActive())
+	{
+		auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
+		{
+			return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
 		};
 
-		SendFunctor temp_functor(this);
-		Level().Server->ForEachClientDo(temp_functor);
+		const Fvector dir = Fvector().set(0.f, 1.f, 0.f);
+		bool is_actor_see_monster = GetAngleCos(dir, Device.vCameraDirection) < 0.0f;
+
+		pA->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+		const shared_str& front_kick_animator = pA->m_sFrontKickAnimator;
+		const shared_str& back_kick_animator = pA->m_sBackKickAnimator;
+
+		if (is_actor_see_monster)
+		{
+			if (front_kick_animator.size() > 0)
+			{
+				pA->HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
+			}
+		}
+		else
+		{
+			if (back_kick_animator.size() > 0)
+			{
+				pA->HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
+			}
+		}
 	}
+}
+
+void CPseudoGigant::StompClients()
+{
+	struct SendFunctor
+	{
+		CPseudoGigant*	pObj;
+
+		SendFunctor(CPseudoGigant* obj) :
+			pObj(obj)
+		{}
+		void operator()(IClient* client)
+		{
+			xrClientData* CL = static_cast<xrClientData*>(client);
+			if (!CL->owner)
+				return;
+
+			CObject* finded_object = Level().Objects.net_Find(CL->owner->ID);
+
+			CActor* pA = finded_object != nullptr ? finded_object->cast_actor() : nullptr;
+			if (!pA)
+				return;
+
+			NET_Packet	tmp_packet;
+			CGameObject::u_EventGen(tmp_packet, GE_PSEUDO_GIGANT_KICK, pObj->ID());
+			Level().Server->SendTo(client->ID, tmp_packet, net_flags(true, true));
+
+			if ((pA->GetMovementState(eReal) & ACTOR_DEFS::mcJump) != 0)
+				return;
+
+			// check distance to enemy
+			float dist = pA->Position().distance_to(pObj->Position());
+
+			if ((dist > pObj->m_threaten_dist_max) || (dist < pObj->m_threaten_dist_min))
+				return;
+
+			// Нанести хит
+			pObj->SendStompHit(*pA, Multiplayer::StompPower(pObj->StompParameters(), dist));
+		}
+	};
+
+	SendFunctor temp_functor(this);
+	Level().Server->ForEachClientDo(temp_functor);
 }
 
 void CPseudoGigant::HitEntityInJump		(const CEntity *pEntity) 
@@ -504,9 +555,7 @@ void CPseudoGigant::OnEvent(NET_Packet& P, u16 type)
 
 		if ((pA->GetMovementState(eReal) & ACTOR_DEFS::mcJump) != 0) break;
 
-		float			hit_value;
-		hit_value = m_kick_damage - m_kick_damage * dist_to_enemy / m_threaten_dist_max;
-		clamp(hit_value, 0.f, 1.f);
+		const float hit_value = Multiplayer::StompPower(StompParameters(), dist_to_enemy);
 
 		// запустить эффектор
 		Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_threaten_effector.ce_time, m_threaten_effector.ce_amplitude * hit_value, m_threaten_effector.ce_period_number, m_threaten_effector.ce_power * hit_value));

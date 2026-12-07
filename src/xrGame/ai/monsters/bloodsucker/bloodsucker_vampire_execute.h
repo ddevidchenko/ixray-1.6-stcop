@@ -34,7 +34,6 @@ private:
 			void		execute_vampire_hit				();
 
 			void		look_head						();
-			void		show_hud						();
 			void		cleanup							();
 };
 

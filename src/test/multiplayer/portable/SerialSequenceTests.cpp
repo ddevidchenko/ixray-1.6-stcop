@@ -327,6 +327,11 @@ namespace SurvivorRestraintTests
 bool Run();
 }
 
+namespace BloodsuckerVampireTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -795,6 +800,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--survivor-restraint") == 0)
 	{
 		return SurvivorRestraintTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--bloodsucker-vampire") == 0)
+	{
+		return BloodsuckerVampireTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

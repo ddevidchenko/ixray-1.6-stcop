@@ -7,6 +7,9 @@
 #include "../anim_triple.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "bloodsucker_alien.h"
+#include "../../../Multiplayer/BloodsuckerVampire.h"
+
+#include <optional>
 
 
 class CAI_Bloodsucker final : public CBaseMonster, 
@@ -22,6 +25,7 @@ public:
 	virtual	void			reload					(const char* section);
 
 	virtual void			UpdateCL				();
+	void RunWorkerControl() override;
 	virtual void			shedule_Update			(u32 dt);
 	virtual void			Die						(CObject* who);
 	virtual bool			net_Spawn				(CSE_Abstract* DC);
@@ -116,6 +120,20 @@ public:
 			bool			WantVampire				(); 
 			void			SatisfyVampire			();
 
+	// How this level holds, presents and broadcasts the vampire attack.
+	[[nodiscard]] Multiplayer::VampireRoles VampireRoles() const;
+	// The target is free and this bloodsucker holds nobody.
+	[[nodiscard]] bool CanHoldVampireTarget(CActor& Target);
+	// Takes the player's input on ordinary levels and restrains a worker survivor, and presents or broadcasts the grasp.
+	[[nodiscard]] bool HoldVampireTarget(CActor& Target);
+	// Turns the held player toward Point.
+	void LookVampireTarget(const Fvector& Point);
+	// Shows the bite to the held player once its camera has turned, if it is the level's own player; true when nothing
+	// is left to show.
+	[[nodiscard]] bool PresentVampireBite();
+	// Lets go of the held player and ends its presentation.
+	void ReleaseVampireTarget();
+
 			u32             get_last_critical_hit_tick () { return m_last_critical_hit_tick; }
 			void            clear_last_critical_hit_tick () { m_last_critical_hit_tick = 0; }
 private:
@@ -123,7 +141,10 @@ private:
 	float                   m_critical_hit_chance; //0..1
 	float                   m_critical_hit_camera_effector_angle;
 
-	float					m_vampire_want_value;
+	Multiplayer::VampireHunger VampireHunger;
+	// The player this bloodsucker's vampire attack holds.
+	std::optional<u16>		VampireTarget;
+	[[nodiscard]] CActor*	VampireActor() const;
 	float					m_vampire_want_speed;		// load from ltx
 	float					m_vampire_wound;
 	float					m_vampire_gain_health;

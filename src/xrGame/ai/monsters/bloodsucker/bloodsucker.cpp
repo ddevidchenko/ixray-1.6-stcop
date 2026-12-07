@@ -23,6 +23,8 @@
 #include "../../../ActorCondition.h"
 
 #include "../../../PHDestroyable.h"
+#include "../../../HUDManager.h"
+#include "../../../Multiplayer/WorkerFixedTickDriver.h"
 #include "../../../CharacterPhysicsSupport.h"
 
 
@@ -281,7 +283,8 @@ void CAI_Bloodsucker::reinit()
 	// save visual	
 	m_visual_default			= cNameVisual();
 
-	m_vampire_want_value		= 0.f;
+	VampireHunger				= {};
+	VampireTarget.reset();
 	m_predator					= false;
 	m_vis_state					= 0;
 
@@ -394,12 +397,12 @@ void CAI_Bloodsucker::ActivateVampireEffector()
 
 bool CAI_Bloodsucker::WantVampire()
 {
-	return							!!fsimilar(m_vampire_want_value,1.f);
+	return VampireHunger.Wants();
 }
 
 void CAI_Bloodsucker::SatisfyVampire ()
 {
-	m_vampire_want_value		=	0.f;
+	VampireHunger.Satisfy();
 
 	float health				=	conditions().GetHealth();
 	health						+=	m_vampire_gain_health;
@@ -631,11 +634,18 @@ void CAI_Bloodsucker::UpdateCL()
 	CControlledActor::frame_update	();
 	character_physics_support()->movement()->CollisionDynamicEnable(!is_collision_off());
 
+	if (g_Alive() && !UsesWorkerSteering())
+	{
+		VampireHunger.Grow(m_vampire_want_speed, client_update_fdelta());
+	}
+}
+
+void CAI_Bloodsucker::RunWorkerControl()
+{
+	inherited::RunWorkerControl();
 	if (g_Alive())
 	{
-		// update vampire need
-		m_vampire_want_value += m_vampire_want_speed * client_update_fdelta();
-		clamp(m_vampire_want_value,0.f,1.f);
+		VampireHunger.Grow(m_vampire_want_speed, Multiplayer::WorkerFixedTickDriver::TickSeconds);
 	}
 }
 
@@ -1038,6 +1048,149 @@ void   CAI_Bloodsucker::release_stand_sleep_animation ()
 
 
 
+Multiplayer::VampireRoles CAI_Bloodsucker::VampireRoles() const
+{
+	return Multiplayer::ResolveVampireRoles(IsGameTypeSingle(), Level().IsStandaloneMapWorker());
+}
+
+CActor* CAI_Bloodsucker::VampireActor() const
+{
+	return VampireTarget ? smart_cast<CActor*>(Level().Objects.net_Find(*VampireTarget)) : nullptr;
+}
+
+bool CAI_Bloodsucker::CanHoldVampireTarget(CActor& Target)
+{
+	if (VampireTarget)
+	{
+		return false;
+	}
+	if (VampireRoles().Hold == Multiplayer::VampireHold::Restraint)
+	{
+		return Target.IsWorkerOwned() && !Target.WorkerRestraint().Holder();
+	}
+	// The alien mode also takes the local player through this input handler.
+	return !CControlledActor::is_controlling() && !Target.input_external_handler_installed();
+}
+
+bool CAI_Bloodsucker::HoldVampireTarget(CActor& Target)
+{
+	if (!CanHoldVampireTarget(Target))
+	{
+		return false;
+	}
+	const auto Roles = VampireRoles();
+	if (Roles.Hold == Multiplayer::VampireHold::Restraint)
+	{
+		if (!Target.WorkerRestraint().Acquire(ID()))
+		{
+			return false;
+		}
+		VampireTarget = Target.ID();
+		return true;
+	}
+
+	CControlledActor::install(&Target);
+	VampireTarget = Target.ID();
+	if (Roles.PresentHere)
+	{
+		HUD().SetRenderable(false);
+		NET_Packet P;
+		Target.u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Target.ID());
+		P.w_u16(INV_STATE_BLOCK_ALL);
+		P.w_u8(u8(true));
+		Target.u_EventSend(P);
+
+		Target.set_inventory_disabled(true);
+		Target.set_pda_disabled(true);
+		if (Target.HudAnimator()->IsAnyAnimatorActive())
+		{
+			Target.HudAnimator()->StopGetAnimator();
+		}
+	}
+	if (Roles.Broadcast)
+	{
+		sendToStartVampire(&Target);
+	}
+	return true;
+}
+
+void CAI_Bloodsucker::LookVampireTarget(const Fvector& Point)
+{
+	if (!VampireTarget)
+	{
+		return;
+	}
+	if (VampireRoles().Hold == Multiplayer::VampireHold::InputHandler)
+	{
+		CControlledActor::look_point(Point);
+	}
+	else if (CActor* Survivor = VampireActor())
+	{
+		Survivor->WorkerRestraint().Look(ID(), Survivor->WorkerViewToward(Point));
+	}
+}
+
+bool CAI_Bloodsucker::PresentVampireBite()
+{
+	// Only the held player sees the bite: the local player, or a listen server's host. A worker has no player of its own.
+	const bool OwnPlayer = VampireTarget && VampireRoles().Hold == Multiplayer::VampireHold::InputHandler &&
+		CControlledActor::is_controlling() && CControlledActor::m_actor == Actor();
+	if (!OwnPlayer)
+	{
+		return true;
+	}
+	if (CControlledActor::is_turning())
+	{
+		return false;
+	}
+	ActivateVampireEffector();
+	return true;
+}
+
+void CAI_Bloodsucker::ReleaseVampireTarget()
+{
+	if (!VampireTarget)
+	{
+		return;
+	}
+	const auto Roles = VampireRoles();
+	if (Roles.Hold == Multiplayer::VampireHold::Restraint)
+	{
+		if (CActor* Survivor = VampireActor())
+		{
+			Survivor->WorkerRestraint().Release(ID());
+		}
+		VampireTarget.reset();
+		return;
+	}
+
+	VampireTarget.reset();
+	if (!CControlledActor::is_controlling())
+	{
+		return;
+	}
+	CActor& Target = *CControlledActor::m_actor;
+	if (Roles.Broadcast)
+	{
+		sendToStopVampire();
+	}
+	if (Roles.PresentHere)
+	{
+		Target.set_inventory_disabled(false);
+		Target.set_pda_disabled(false);
+	}
+	CControlledActor::release();
+	if (Roles.PresentHere)
+	{
+		HUD().SetRenderable(true);
+		NET_Packet P;
+		Target.u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Target.ID());
+		P.w_u16(INV_STATE_BLOCK_ALL);
+		P.w_u8(u8(false));
+		Target.u_EventSend(P);
+	}
+}
+
 void CAI_Bloodsucker::sendToStartVampire(CActor* pA)
 {
 	NET_Packet	tmp_packet;
@@ -1058,7 +1211,6 @@ void CAI_Bloodsucker::sendToStopVampire()
 	Level().Server->SendTo(xrCData->ID, tmp_packet, net_flags(true, true));
 }
 
-#include "../../../HUDManager.h"
 void CAI_Bloodsucker::OnEvent(NET_Packet& P, u16 type)
 {
 	inherited::OnEvent(P, type);
@@ -1127,7 +1279,7 @@ CBaseMonster::SDebugInfo CAI_Bloodsucker::show_debug_info()
 	if (!info.active) return CBaseMonster::SDebugInfo();
 
 	string128 text;
-	xr_sprintf(text, "Vampire Want Value = [%f] Speed = [%f]", m_vampire_want_value, m_vampire_want_speed);
+	xr_sprintf(text, "Vampire Want Value = [%f] Speed = [%f]", VampireHunger.Value(), m_vampire_want_speed);
 	DBG().text(this).add_item(text, info.x, info.y+=info.delta_y, info.color);
 	DBG().text(this).add_item("---------------------------------------", info.x, info.y+=info.delta_y, info.delimiter_color);
 

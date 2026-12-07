@@ -22,6 +22,7 @@ enum class MonsterAbility : u8
 	PsyControl,
 	// The controller's psy tube, which holds one survivor at a time, pushes it and strikes it on worker ticks.
 	PsyTube,
+	// The bloodsucker's vampire attack, which restrains one survivor at a time and bites it on worker ticks.
 	Vampire,
 	Invisibility,
 	HiddenFlight,
@@ -67,7 +68,7 @@ enum class MonsterAbility : u8
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
 		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump ||
 		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl ||
-		   Ability == MonsterAbility::PsyTube || Ability == MonsterAbility::ControllerAura;
+		   Ability == MonsterAbility::PsyTube || Ability == MonsterAbility::ControllerAura || Ability == MonsterAbility::Vampire;
 }
 
 struct MonsterAbilityDecision

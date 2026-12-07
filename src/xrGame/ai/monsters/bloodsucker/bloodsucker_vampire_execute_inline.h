@@ -2,11 +2,6 @@
 
 #include "../../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../../Actor.h"
-#include "../../../../xrEngine/CameraBase.h"
-
-// #include "../../../../xrEngine/CameraBase.h"
-//#include "../../../ActorCondition.h"
-#include "../../../HUDManager.h"
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Object\
@@ -23,58 +18,30 @@ TEMPLATE_SPECIALIZATION
 void CStateBloodsuckerVampireExecuteAbstract::initialize()
 {
 	inherited::initialize					();
-	CActor* actor = nullptr;
-	if (IsGameTypeSingle())
-		this->object->CControlledActor::install();
-	else
-	{
-		CEntityAlive* enemy = const_cast<CEntityAlive*>(this->object->EnemyMan.get_enemy());
-		actor = enemy != nullptr ? enemy->cast_actor() : nullptr;
-		if (actor)
-			this->object->CControlledActor::install(actor);
-		else
-			return;
-	}
-	look_head				();
-
 	m_action				= eActionPrepare;
 	time_vampire_started	= 0;
+	m_effector_activated	= false;
+
+	CEntityAlive* enemy = const_cast<CEntityAlive*>(this->object->EnemyMan.get_enemy());
+	CActor* actor = enemy != nullptr ? enemy->cast_actor() : nullptr;
+	if (!actor || !this->object->HoldVampireTarget(*actor))
+	{
+		m_action = eActionCompleted;
+		return;
+	}
+	look_head				();
 
 	this->object->set_visibility_state	(CAI_Bloodsucker::full_visibility);
 
 	this->object->m_hits_before_vampire	= 0;
 	this->object->m_sufficient_hits_before_vampire_random	=	-1 + (rand()%3);
-
-	if (IsGameTypeSingle())
-	{
-		HUD().SetRenderable(false);
-		NET_Packet			P;
-		Actor()->u_EventGen(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-		P.w_u16(INV_STATE_BLOCK_ALL);
-		P.w_u8(u8(true));
-		Actor()->u_EventSend(P);
-
-		Actor()->set_inventory_disabled(true);
-		Actor()->set_pda_disabled(true);
-
-		if (Actor()->HudAnimator()->IsAnyAnimatorActive())
-		{
-			Actor()->HudAnimator()->StopGetAnimator();
-		}
-	}
-	else
-	{
-		this->object->sendToStartVampire(actor);
-	}
-	m_effector_activated			= false;
 }
 
 TEMPLATE_SPECIALIZATION
 void CStateBloodsuckerVampireExecuteAbstract::execute()
 {
-	if (!this->object->CControlledActor::is_turning() && !m_effector_activated) {
-		this->object->ActivateVampireEffector	();
-		m_effector_activated			= true;
+	if (!m_effector_activated) {
+		m_effector_activated			= this->object->PresentVampireBite();
 	}
 	
 	look_head							();
@@ -131,35 +98,12 @@ void CStateBloodsuckerVampireExecuteAbstract::execute()
 }
 
 TEMPLATE_SPECIALIZATION
-void CStateBloodsuckerVampireExecuteAbstract::show_hud()
-{
-	HUD().SetRenderable(true);
-	NET_Packet			P;
-
-	Actor()->u_EventGen	(P, GEG_PLAYER_WEAPON_HIDE_STATE, Actor()->ID());
-	P.w_u16				(INV_STATE_BLOCK_ALL);
-	P.w_u8				(u8(false));
-	Actor()->u_EventSend(P);
-}
-
-TEMPLATE_SPECIALIZATION
 void CStateBloodsuckerVampireExecuteAbstract::cleanup()
 {
-	if (IsGameTypeSingle())
-	{
-		Actor()->set_inventory_disabled(false);
-		Actor()->set_pda_disabled(false);
-	}
-	else
-		this->object->sendToStopVampire();
 	if ( this->object->com_man().ta_is_active() )
 		this->object->com_man().ta_deactivate();
 
-	if (this->object->CControlledActor::is_controlling())
-		this->object->CControlledActor::release		();
-
-	if (IsGameTypeSingle())
-		show_hud();
+	this->object->ReleaseVampireTarget();
 }
 
 TEMPLATE_SPECIALIZATION
@@ -215,17 +159,8 @@ bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 	if (enemy_alive->cast_actor() == nullptr)
 		return false;
 
-	if ( this->object->CControlledActor::is_controlling() )	
-		return false;
-
-	const CActor *actor = enemy_alive->cast_actor();
-	
-	VERIFY(actor);
-
-	if ( actor->input_external_handler_installed() )
-		return false;
-
-	return true;
+	// the target is free and this bloodsucker holds nobody
+	return this->object->CanHoldVampireTarget(*enemy_alive->cast_actor());
 }
 
 TEMPLATE_SPECIALIZATION
@@ -285,7 +220,7 @@ void CStateBloodsuckerVampireExecuteAbstract::look_head()
 	Fmatrix global_transform;
 	global_transform.mul_43(this->object->XFORM(),bone_transform);
 
-	this->object->CControlledActor::look_point	(global_transform.c);
+	this->object->LookVampireTarget	(global_transform.c);
 }
 
 #undef TEMPLATE_SPECIALIZATION

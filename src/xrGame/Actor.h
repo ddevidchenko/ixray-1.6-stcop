@@ -24,6 +24,7 @@
 #include "nvg.h"
 #include "CameraFocus.h"
 #include "../xrNetServer/Multiplayer/PlayerInput.h"
+#include "Multiplayer/SurvivorRestraint.h"
 
 #include <optional>
 
@@ -101,10 +102,12 @@ private:
 	enum class RuntimeRole { Legacy, WorkerAuthority, CoopReplica };
 	RuntimeRole Role = RuntimeRole::Legacy;
 	Multiplayer::EntityRef ReplicaBody;
+	Multiplayer::SurvivorRestraint Restraint;
 	float EquipmentEffectTime = 0.f;
 	void BindLegacyActorView(CSE_ALifeCreatureActor& Record);
 	void UpdateActorEquipmentProtection();
 	void UpdateWorkerActorFrame();
+	void FaceWorker(f32 Yaw, f32 Pitch) noexcept;
 	void UpdateCoopReplicaFrame();
 	void UpdateActorPhysicsAndEquipment(u32 Delta);
 	void ApplyMultiplayerHit(SHit& Hit);
@@ -166,6 +169,10 @@ public:
 	[[nodiscard]] bool SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept;
 	// Where a worker survivor aims: its torso, which its input turns.
 	[[nodiscard]] Fvector WorkerAimDirection() const noexcept;
+	// A monster holding this worker survivor takes its movement, weapons and view.
+	[[nodiscard]] Multiplayer::SurvivorRestraint& WorkerRestraint() noexcept { return Restraint; }
+	// The view that faces Point from this survivor's eyes.
+	[[nodiscard]] Multiplayer::RestraintView WorkerViewToward(const Fvector& Point) noexcept;
 	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }
 	[[nodiscard]] bool IsWorkerOwned() const { return Role == RuntimeRole::WorkerAuthority; }
 	void SetCoopReplica(Multiplayer::EntityRef Body);

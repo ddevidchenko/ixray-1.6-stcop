@@ -5,6 +5,7 @@
 #include "Inventory.h"
 #include "WeaponMagazined.h"
 #include "antigas.h"
+#include "Level.h"
 #include "../xrNetServer/Multiplayer/CoopWorkerGameplay.h"
 
 #include <numbers>
@@ -71,8 +72,33 @@ Fvector CActor::WorkerAimDirection() const noexcept
 	return Direction;
 }
 
+Multiplayer::RestraintView CActor::WorkerViewToward(const Fvector& Point) noexcept
+{
+	Fvector Eye = Position();
+	Eye.y += CameraHeight();
+	Multiplayer::RestraintView View;
+	Fvector().sub(Point, Eye).getHP(View.Yaw, View.Pitch);
+	return View;
+}
+
+void CActor::FaceWorker(f32 Yaw, f32 Pitch) noexcept
+{
+	r_model_yaw = angle_normalize(Yaw);
+	r_model_yaw_dest = r_model_yaw;
+	r_model_yaw_delta = 0.f;
+	r_torso = SRotation(r_model_yaw, Pitch, 0.f);
+	unaffected_r_torso = r_torso;
+	const Fvector CurrentPosition = Position();
+	XFORM().rotateY(-r_model_yaw);
+	XFORM().c = CurrentPosition;
+}
+
 bool CActor::PrepareWorkerMovement(const std::optional<Multiplayer::UserCommand>& Input, f32 TickSeconds) noexcept
 {
+	Restraint.Expire([](u16 Holder) {
+		const auto* Monster = smart_cast<CEntity*>(Level().Objects.net_Find(Holder));
+		return Monster && Monster->g_Alive();
+	});
 	if (!Ready() || m_holder || !character_physics_support()->movement()->CharacterExist())
 	{
 		return false;
@@ -80,17 +106,16 @@ bool CActor::PrepareWorkerMovement(const std::optional<Multiplayer::UserCommand>
 	Fvector Acceleration{};
 	mstate_old = mstate_real;
 	mstate_real &= ~mcAnyMove;
-	if (Input)
+	if (Restraint.Holder())
+	{
+		// The holder ignores the survivor's input and turns it toward its look point.
+		const auto View = Restraint.Turn({r_torso.yaw, r_torso.pitch}, TickSeconds);
+		FaceWorker(View.Yaw, View.Pitch);
+	}
+	else if (Input)
 	{
 		constexpr f32 RadiansPerUnit = (2.f * std::numbers::pi_v<f32>) / 65536.f;
-		r_model_yaw = Input->Yaw * RadiansPerUnit;
-		r_model_yaw_dest = r_model_yaw;
-		r_model_yaw_delta = 0.f;
-		r_torso = SRotation(r_model_yaw, Input->Pitch * RadiansPerUnit, 0.f);
-		unaffected_r_torso = r_torso;
-		const Fvector CurrentPosition = Position();
-		XFORM().rotateY(-r_model_yaw);
-		XFORM().c = CurrentPosition;
+		FaceWorker(Input->Yaw * RadiansPerUnit, Input->Pitch * RadiansPerUnit);
 
 		if (!conditions().IsCantWalk() && !conditions().IsCantWalkWeight() && !IsTalking())
 		{

@@ -322,6 +322,11 @@ namespace ControllerAuraTests
 bool Run();
 }
 
+namespace SurvivorRestraintTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -786,6 +791,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--controller-aura") == 0)
 	{
 		return ControllerAuraTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--survivor-restraint") == 0)
+	{
+		return SurvivorRestraintTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

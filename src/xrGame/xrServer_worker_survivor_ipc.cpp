@@ -454,7 +454,9 @@ void xrServer::WorkerSurvivors::RunWeapons() noexcept
 		{
 			ReleaseFirearm(Entry);
 		}
-		Firearm.RunWeapons(Current, Entry.Controls->Movement.AppliedThisTick());
+		// A monster holding the survivor makes its weapon unavailable.
+		const bool Free = Equipped && Equipped->Shooter.WorkerRestraint().AllowsWeapons();
+		Firearm.RunWeapons(Free ? Current : std::nullopt, Entry.Controls->Movement.AppliedThisTick());
 	}
 }
 

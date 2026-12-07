@@ -30,7 +30,9 @@ std::optional<RenderedCoopJoin> ParseRenderedCoopJoin(xr_string_view Options) no
 	{
 		return {};
 	}
-	const auto Key = Options.substr(Slash + 1);
+	const auto JoinFields = Options.substr(Slash + 1);
+	const auto ContentSeparator = JoinFields.find('/');
+	const auto Key = JoinFields.substr(0, ContentSeparator);
 	RenderedCoopJoin Join;
 	const auto Read = [](xr_string_view Field, u32& Value, int Base = 10) {
 		const auto Parsed = std::from_chars(Field.data(), Field.data() + Field.size(), Value, Base);
@@ -68,6 +70,15 @@ std::optional<RenderedCoopJoin> ParseRenderedCoopJoin(xr_string_view Options) no
 		}
 		Join.Key[Index] = static_cast<u8>(Byte);
 	}
+	if (ContentSeparator != JoinFields.npos)
+	{
+		const auto Content = Wire::ParseCompatibilityId(JoinFields.substr(ContentSeparator + 1));
+		if (!Content)
+		{
+			return {};
+		}
+		Join.Content = *Content;
+	}
 	return Join.IPv4 && Join.Key != LanJoinKey{} ? std::optional(Join) : std::nullopt;
 }
 
@@ -87,14 +98,15 @@ bool RenderedCoopSession::Queue(xr_span<const u8> Packet, u64 Now) noexcept
 	return Control.Enqueue(Packet, Now) == ReliableEnqueueResult::Queued;
 }
 
-bool RenderedCoopSession::Start(const LanJoinKey& Key, u64 Now) noexcept
+bool RenderedCoopSession::Start(const LanJoinKey& Key, u64 Now, const Wire::CompatibilityId& Content) noexcept
 {
 	if (Phase != RenderedCoopState::Idle)
 	{
 		return false;
 	}
 	xr_array<u8, Wire::MaxMessageSize> Bytes;
-	const auto Size = Wire::EncodeClientHello({HelloSequence, {}, {}, LanAdmissionRules, "Co-op survivor", Key}, Bytes);
+	const auto Size = Wire::EncodeClientHello(
+		{HelloSequence, {}, Content, LanAdmissionRulesFor(Content), "Co-op survivor", Key}, Bytes);
 	if (!Size || Key == LanJoinKey{} || !Queue(xr_span(Bytes).first(*Size), Now))
 	{
 		return Fail();
@@ -138,7 +150,12 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 			return StageAssignment(Packet, Now) || Fail();
 		}
 		const auto Reject = Wire::DecodeAdmissionReject(Packet);
-		return !Reject || Reject->MessageSequence != HelloSequence || Fail();
+		if (Reject && Reject->MessageSequence == HelloSequence)
+		{
+			RejectedByHost = Reject->Reason;
+			return Fail();
+		}
+		return true;
 	}
 	if (HasPendingMap())
 	{

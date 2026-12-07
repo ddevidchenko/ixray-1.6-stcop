@@ -17,6 +17,7 @@ struct RenderedCoopJoin
 	u32 IPv4 = 0;
 	u16 Port = 0;
 	LanJoinKey Key{};
+	Wire::CompatibilityId Content{};
 };
 
 [[nodiscard]] std::optional<RenderedCoopJoin> ParseRenderedCoopJoin(xr_string_view Options) noexcept;
@@ -54,7 +55,7 @@ public:
 	explicit RenderedCoopSession(ICoopRenderedWorld& World) noexcept;
 	~RenderedCoopSession();
 
-	[[nodiscard]] bool Start(const LanJoinKey&, u64 Now) noexcept;
+	[[nodiscard]] bool Start(const LanJoinKey&, u64 Now, const Wire::CompatibilityId& Content = {}) noexcept;
 	[[nodiscard]] bool Receive(xr_span<const u8> Packet, u64 Now) noexcept;
 	[[nodiscard]] bool LoadPendingMap(u64 Now) noexcept;
 	[[nodiscard]] bool PumpOutput(ICoopClientPackets&, u64 Now) noexcept;
@@ -63,6 +64,7 @@ public:
 	void Close() noexcept;
 
 	[[nodiscard]] RenderedCoopState State() const noexcept { return Phase; }
+	[[nodiscard]] std::optional<Wire::AdmissionRejectReason> Rejection() const noexcept { return RejectedByHost; }
 	[[nodiscard]] bool HasPendingMap() const noexcept { return Phase == RenderedCoopState::LoadingMap; }
 	[[nodiscard]] bool HasMap() const noexcept { return MapOpen; }
 	[[nodiscard]] const ClientCatchUp* CatchUpState() const noexcept { return CatchUp ? &*CatchUp : nullptr; }
@@ -87,6 +89,7 @@ private:
 
 	ICoopRenderedWorld& World;
 	RenderedCoopState Phase = RenderedCoopState::Idle;
+	std::optional<Wire::AdmissionRejectReason> RejectedByHost;
 	bool MapOpen = false;
 	u64 Deadline = 0;
 	u32 Sequence = 1;

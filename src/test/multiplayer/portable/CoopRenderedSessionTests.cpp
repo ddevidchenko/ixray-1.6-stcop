@@ -390,14 +390,47 @@ bool CheckJoinOptions()
 	const auto Join = ParseRenderedCoopJoin("coop/192.168.10.4:5445/0102030405060708090a0b0c0d0e0f10");
 	bool Passed = Expect("join command parses the direct IPv4 address, port and run key",
 		Join && Join->IPv4 == 0xc0a80a04 && Join->Port == 5445 && Join->Key.front() == 1 && Join->Key.back() == 16);
+	const auto Pinned = ParseRenderedCoopJoin("coop/192.168.10.4:5445/0102030405060708090a0b0c0d0e0f10/"
+		"AbCdEF012345678900112233445566778899aabbccddeeff1020304050607080");
+	Passed &= Expect("the optional content ID preserves the full digest and accepts either hex case",
+		Join && Join->Content == Wire::CompatibilityId{} && Pinned && Pinned->Content == Wire::CompatibilityId{
+			0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+			0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80});
 	for (const xr_string_view Invalid : {"coop/127.0.0.1:0/0102030405060708090a0b0c0d0e0f10",
 		"coop/256.0.0.1:5445/0102030405060708090a0b0c0d0e0f10",
 		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0fxx",
 		"coop/127.0.0.1:5445/00000000000000000000000000000000",
-		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/name=test"})
+		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/",
+		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/name=test",
+		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/"
+		"0000000000000000000000000000000000000000000000000000000000000000",
+		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/"
+		"xc00000000000000000000000000000000000000000000000000000000000000",
+		"coop/127.0.0.1:5445/0102030405060708090a0b0c0d0e0f10/"
+		"ab00000000000000000000000000000000000000000000000000000000000000/extra"})
 	{
 		Passed &= Expect("invalid endpoints, keys and extra options are rejected", !ParseRenderedCoopJoin(Invalid));
 	}
+	return Passed;
+}
+
+bool CheckContentAdmission()
+{
+	Fixture Client;
+	constexpr Wire::CompatibilityId Content{0x09};
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	constexpr auto Mismatch = Wire::AdmissionRejectReason::IncompatibleContent;
+	bool Passed = Expect("the guest advertises exactly its selected content and requires a host with content checks",
+		Client.Session.Start(Key, ++Client.Now, Content) && Client.Session.PumpOutput(Client.Packets, ++Client.Now));
+	const auto Hello = Wire::DecodeClientHello(Client.Packets.LastPacket());
+	Passed &= Expect("the identity in the hello reaches the wire", Hello && Hello->Content == Content && Hello->Rules == ContentRules);
+	Passed &= Expect("a rejection for another hello does not fail admission or attach a diagnosis",
+		Hello && Client.Deliver(Wire::AdmissionReject{Hello->MessageSequence + 1, Mismatch}, Wire::EncodeAdmissionReject) &&
+		Client.Session.State() == RenderedCoopState::AwaitingAssignment && !Client.Session.Rejection());
+	Passed &= Expect("the matching refusal keeps the reason available and prevents map or controls from opening",
+		Hello && !Client.Deliver(Wire::AdmissionReject{Hello->MessageSequence, Mismatch}, Wire::EncodeAdmissionReject) &&
+		Client.Session.State() == RenderedCoopState::Failed && Client.Session.Rejection() == Mismatch && Client.Assign() &&
+		!Client.Session.HasPendingMap() && Client.Presentation.Opens == 0 && Client.Presentation.Binds == 0);
 	return Passed;
 }
 
@@ -472,6 +505,7 @@ bool Run()
 	Passed &= CheckReplacementFailure();
 	Passed &= CheckLoadingFailure();
 	Passed &= CheckJoinOptions();
+	Passed &= CheckContentAdmission();
 	Passed &= CheckViewCues();
 	return Passed;
 }

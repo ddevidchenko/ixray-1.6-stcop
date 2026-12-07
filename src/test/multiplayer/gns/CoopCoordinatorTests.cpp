@@ -142,10 +142,11 @@ bool CheckListener(const char* Executable)
 	return Passed;
 }
 
-bool SendHello(const Client& Peer, LanJoinKey Key, u32 Sequence)
+bool SendHello(const Client& Peer, LanJoinKey Key, u32 Sequence,
+	Wire::CompatibilityId Content = {}, Wire::CompatibilityId Rules = LanAdmissionRules)
 {
 	xr_array<u8, Wire::MaxMessageSize> Bytes;
-	const auto Size = Wire::EncodeClientHello({Sequence, {}, {}, LanAdmissionRules, "Co-op guest", Key}, Bytes);
+	const auto Size = Wire::EncodeClientHello({Sequence, {}, Content, Rules, "Co-op guest", Key}, Bytes);
 	const auto View = Peer.Get();
 	return Size && SubmitGnsReliableFrame(*View.Sockets, View.Connection, xr_span(Bytes).first(*Size)) == ReliableSendAttempt::Accepted;
 }
@@ -627,6 +628,17 @@ private:
 
 bool CheckRenderedSessions(Client& A, Client& B)
 {
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	if (!SendHello(A, {1}, 9, {0x12}, ContentRules))
+	{
+		return false;
+	}
+	const auto Rejection = WaitForAdmissionReply(A, 9, 3000, Wire::DecodeAdmissionReject);
+	if (!Expect("the live coordinator refuses a pinned guest when the host has no content ID",
+		Rejection && Rejection->Reason == Wire::AdmissionRejectReason::IncompatibleContent))
+	{
+		return false;
+	}
 	RenderedPeer First(A), Second(B);
 	if (!Expect("the rendered client protocol opens the assigned map and binds after the actual coordinator confirms",
 		First.Start({1}) && Until(3000, [&] { return First.Pump() && First.Ready(); }) &&

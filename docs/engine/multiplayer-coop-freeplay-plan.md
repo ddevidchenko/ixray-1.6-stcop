@@ -329,6 +329,14 @@ The portable clock test covers frame time on ordinary levels, tick time on worke
 
 **W3 combined encounter checkpoint implemented.** One worker runs mutant melee, autonomous stalker gunfire, a native grenade fuse and blast, and thermal anomaly damage on one map. The fixture loader retains the eight named spawn packets. The next worker boundary retires the completed pair and spawns the next pair after a terminal observation commits. The runner checks stage order, the exact 50-tick fuse and zero clients, and reports the last accepted milestone. The authored combined-arena run remains pending. [Sequencer](../../src/xrGame/Multiplayer/WorkerEncounter.h) [Native fixture](../../src/xrGame/xrServer_worker_encounter.cpp) [Windows checkpoint](multiplayer-checkpoints/w0.md#coop-004-combined-encounter-on-the-native-worker)
 
+### Co-op admission compatibility
+
+**COOP-005 content admission implemented.** The coordinator compares the co-op hello's configured content ID before allocating a survivor, activating a worker body, or rebinding a life. A mismatch fails admission with a content-specific message in the client's log. A guest with a content ID requires the newer admission rules so an older coordinator cannot silently accept the join. Sessions with both IDs unset retain the prototype join behavior. [Coordinator admission](../../src/xrNetServer/Multiplayer/CoopLanAdmission.cpp) [Rendered session](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
+
+Use a nonzero SHA-256 digest of the local content manifest on each machine. Pass it to `CoopCoordinator` as `--content-id <digest>` before `--map-version`. Append the guest's digest as the final field in `client(coop/<IPv4>:<port>/<join-key>/<digest>)`. These launch options compare supplied digests. Automatic fingerprinting of installed content and selection of a persistent world remain open.
+
+`Multiplayer.CoopLanAdmission` covers missing and mismatched content, valid activation and reconnect. `Multiplayer.CoopRenderedSession` verifies that the client sends the selected ID and keeps a current rejection before map load. `Multiplayer.CoopRenderedSessionsGns` verifies rejection and subsequent compatible play through the standalone coordinator with fixture workers.
+
 ### NPC and world synchronization
 
 Legacy multiplayer carries object spawns, updates and events. Deathmatch adds a specific stalker pose stream, and FreeMP hooks some NPC serialization separately. The shared typed baseline and catch-up components cover combatant examples. Co-op must wire them to live world objects and support late join throughout a persistent map. [Legacy receive path](../../src/xrGame/Level_network_messages.cpp), [DM stalker replica](../../src/xrGame/ai/stalker/ai_stalker_net.cpp), [FreeMP spawn serialization](../../src/xrGame/xrServer.cpp), [typed snapshot dispatch](../../src/xrGame/Multiplayer/ReplicaSnapshotDispatch.h)

@@ -28,11 +28,10 @@ bool Expect(const char* Step, bool Passed)
 }
 
 std::optional<LanReply> Join(LanAdmissions& Admissions, TransportPeer Peer, LanJoinKey Key, u32 Sequence = 1,
-	bool CoopRules = true)
+	Wire::CompatibilityId Content = {}, Wire::CompatibilityId Rules = LanAdmissionRules)
 {
 	xr_array<u8, Wire::MaxMessageSize> Bytes;
-	const auto Size = Wire::EncodeClientHello({Sequence, {}, {}, CoopRules ? LanAdmissionRules : Wire::CompatibilityId{},
-		"Same display name", Key}, Bytes);
+	const auto Size = Wire::EncodeClientHello({Sequence, {}, Content, Rules, "Same display name", Key}, Bytes);
 	return Size ? Admissions.Receive(Peer, xr_span(Bytes).first(*Size)) : std::nullopt;
 }
 
@@ -57,9 +56,12 @@ bool CheckBinding()
 	LanAdmissions Admissions(World, Source, Snapshot);
 	constexpr TransferSubject First{World, 1, 1}, Second{World, 2, 1};
 	bool Ok = Expect("the co-op rules tag and a nonzero run key are required before reserving a life",
-		Rejected(Join(Admissions, A, {1}, 6, false), A, 6, AdmissionRejectReason::IncompatibleRules) &&
+		Rejected(Join(Admissions, A, {1}, 6, {}, {}), A, 6, AdmissionRejectReason::IncompatibleRules) &&
 		Rejected(Join(Admissions, A, {}, 7), A, 7, AdmissionRejectReason::CredentialsRejected) &&
 		!BeginInitial(Admissions));
+	Ok &= Expect("unconfigured co-op rejects a guest that requires a specific content pack before allocating a life",
+		Rejected(Join(Admissions, A, {1}, 8, {0x21}), A, 8, AdmissionRejectReason::IncompatibleContent) &&
+		!Admissions.WorkerFor(A) && !BeginInitial(Admissions));
 
 	Ok &= Expect("a hello reserves the life but cannot grant it before the worker reply", !Join(Admissions, A, {1}));
 	const auto Request = Admissions.BeginWorkerCommand(Source);
@@ -110,6 +112,40 @@ bool CheckBinding()
 	Ok &= Expect("disconnect from a stale transport generation cannot release the current binding",
 		Granted(Join(Admissions, ReusedA, {1}), ReusedA, {First, Lease, 13, 1}) &&
 		Rejected(Join(Admissions, {99, 14}, {1}), {99, 14}, 1, AdmissionRejectReason::CredentialsRejected));
+	return Ok;
+}
+
+bool CheckPinnedContent()
+{
+	constexpr Wire::CompatibilityId Content{0x42}, OtherContent{0x43};
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	LanAdmissions Admissions(World, Source, Snapshot, {}, Content);
+	bool Ok = Expect("missing and different content are rejected before reserving a survivor or sending a worker command",
+		Rejected(Join(Admissions, A, {1}), A, 1, AdmissionRejectReason::IncompatibleContent) &&
+		Rejected(Join(Admissions, A, {1}, 2, OtherContent, ContentRules), A, 2, AdmissionRejectReason::IncompatibleContent) &&
+		!Admissions.WorkerFor(A) && !BeginInitial(Admissions));
+	Ok &= Expect("a hello using the old rules cannot claim to have passed the content check",
+		Rejected(Join(Admissions, A, {1}, 3, Content), A, 3, AdmissionRejectReason::IncompatibleRules) &&
+		!BeginInitial(Admissions));
+	Ok &= Expect("matching content allows the next hello on the same connection to proceed",
+		!Join(Admissions, A, {1}, 4, Content, ContentRules));
+	const auto Command = BeginInitial(Admissions);
+	constexpr TransferSubject First{World, 1, 1};
+	if (!Expect("only the compatible hello reserved the first survivor", Command && Command->Subject == First))
+	{
+		return false;
+	}
+	const auto Confirmed = Admissions.CompleteWorkerCommand(Source, {{*Command, true, 0}, {}});
+	Ok &= Expect("the compatible survivor receives its normal grant",
+		Confirmed && Granted(*Confirmed, A, {First, Lease, 11, 4}));
+	Admissions.Disconnect(A);
+	Ok &= Expect("a mismatched reconnect cannot take over an existing survivor",
+		Rejected(Join(Admissions, ReusedA, {1}, 5, OtherContent, ContentRules),
+			ReusedA, 5, AdmissionRejectReason::IncompatibleContent) &&
+		!Admissions.WorkerFor(ReusedA) && !BeginInitial(Admissions));
+	Ok &= Expect("a compatible reconnect recovers the same life and lease",
+		Granted(Join(Admissions, ReusedA, {1}, 6, Content, ContentRules), ReusedA, {First, Lease, 13, 6}) &&
+		!BeginInitial(Admissions));
 	return Ok;
 }
 
@@ -246,9 +282,10 @@ bool CheckPlayableMessages()
 bool Run()
 {
 	const bool Binding = CheckBinding();
+	const bool PinnedContent = CheckPinnedContent();
 	const bool Disconnect = CheckDisconnectAndCapacity();
 	const bool Reconnect = CheckReconnectDuringActivation();
-	if (!CheckGrantCodec() || !CheckPlayableMessages() || !CheckWorkerUnavailable() || !Binding || !Disconnect || !Reconnect)
+	if (!CheckGrantCodec() || !CheckPlayableMessages() || !CheckWorkerUnavailable() || !Binding || !PinnedContent || !Disconnect || !Reconnect)
 	{
 		return false;
 	}

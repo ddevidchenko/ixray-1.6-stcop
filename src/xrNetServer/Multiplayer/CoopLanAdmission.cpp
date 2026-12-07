@@ -78,8 +78,9 @@ std::optional<LanGrant> DecodeLanGrant(xr_span<const u8> Bytes) noexcept
 }
 
 LanAdmissions::LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot,
-	std::filesystem::path JournalDirectory)
-	: World(World), InitialMap(InitialMap), InitialSnapshot(std::move(InitialSnapshot)), JournalDirectory(std::move(JournalDirectory))
+	std::filesystem::path JournalDirectory, Wire::CompatibilityId RequiredContent)
+	: World(World), RequiredContent(RequiredContent), InitialMap(InitialMap), InitialSnapshot(std::move(InitialSnapshot)),
+	  JournalDirectory(std::move(JournalDirectory))
 {
 }
 
@@ -100,7 +101,11 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 	const auto Reject = [&](Wire::AdmissionRejectReason Reason) {
 		return LanReply{Peer, Wire::AdmissionReject{Hello->MessageSequence, Reason}};
 	};
-	if (Hello->Rules != LanAdmissionRules)
+	if (Hello->Content != RequiredContent)
+	{
+		return Reject(Wire::AdmissionRejectReason::IncompatibleContent);
+	}
+	if (Hello->Rules != LanAdmissionRulesFor(RequiredContent))
 	{
 		return Reject(Wire::AdmissionRejectReason::IncompatibleRules);
 	}

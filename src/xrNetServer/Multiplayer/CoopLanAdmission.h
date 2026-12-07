@@ -14,6 +14,12 @@ inline constexpr std::size_t MaxLanSurvivors = 16;
 inline constexpr Wire::CompatibilityId LanAdmissionRules{'C', 'O', 'O', 'P', 1};
 using LanJoinKey = xr_array<u8, 16>;
 
+// A pinned guest must use a rules tag older coordinators will reject.
+[[nodiscard]] inline constexpr Wire::CompatibilityId LanAdmissionRulesFor(const Wire::CompatibilityId& Content) noexcept
+{
+	return Content == Wire::CompatibilityId{} ? LanAdmissionRules : Wire::CompatibilityId{'C', 'O', 'O', 'P', 2};
+}
+
 struct LanGrant
 {
 	TransferSubject Survivor;
@@ -54,7 +60,7 @@ class LanAdmissions
 {
 public:
 	LanAdmissions(WorldIdentity World, MapWorker InitialMap, Ipc::SnapshotPayload InitialSnapshot,
-		std::filesystem::path JournalDirectory = {});
+		std::filesystem::path JournalDirectory = {}, Wire::CompatibilityId RequiredContent = {});
 	LanAdmissions(const LanAdmissions&) = delete;
 	LanAdmissions& operator=(const LanAdmissions&) = delete;
 
@@ -99,6 +105,7 @@ private:
 	[[nodiscard]] std::optional<LanReply> Grant(const Resident& Entry) const noexcept;
 
 	WorldIdentity World;
+	Wire::CompatibilityId RequiredContent;
 	MapWorker InitialMap;
 	Ipc::SnapshotPayload InitialSnapshot;
 	std::filesystem::path JournalDirectory;

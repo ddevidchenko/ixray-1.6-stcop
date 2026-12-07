@@ -35,6 +35,7 @@ struct Options
 	SteamNetworkingIPAddr Address{};
 	u32 RunTimeMs = 0;
 	const char* Engine = nullptr;
+	Wire::CompatibilityId Content{};
 	xr_string_view MapVersion;
 	std::vector<std::string> Maps;
 	PortalRoutes Routes;
@@ -73,6 +74,17 @@ std::optional<Options> ParseOptions(int Count, char** Args)
 		{
 			return {};
 		}
+		Index += 2;
+	}
+	if (Index < Count && xr_string_view(Args[Index]) == "--content-id")
+	{
+		const auto Content = Index + 3 < Count ? Wire::ParseCompatibilityId(Args[Index + 1]) : std::nullopt;
+		if (!Content)
+		{
+			std::fputs("--content-id requires a nonzero 64-digit hexadecimal digest.\n", stderr);
+			return {};
+		}
+		Settings.Content = *Content;
 		Index += 2;
 	}
 	if (Index < Count && xr_string_view(Args[Index]) == "--map-version")
@@ -186,7 +198,7 @@ public:
 		const bool JournalReady = fs::create_directory(Journal, Error);
 		if (Snapshot && JournalReady && StartWorkers(Settings))
 		{
-			Admissions.emplace(World, Workers.front()->Pipe.Identity(), std::move(*Snapshot), Journal);
+			Admissions.emplace(World, Workers.front()->Pipe.Identity(), std::move(*Snapshot), Journal, Settings.Content);
 			const auto Port = Listener.Address()->m_port;
 			std::printf("COOP-003 coordinator phase=ready port=%u workers=%zu\n", static_cast<unsigned>(Port), Workers.size());
 			std::fflush(stdout);
@@ -711,7 +723,7 @@ int main(int Count, char** Args)
 	const auto Settings = ParseOptions(Count, Args);
 	if (!Settings)
 	{
-		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--map-version <version>] [--checkpoint-rollback | --checkpoint-recovery] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
+		std::fputs("Usage: CoopCoordinator --listen <IPv4 address> <UDP port> [--run-for-ms <milliseconds>] [--content-id <digest>] [--map-version <version>] [--checkpoint-rollback | --checkpoint-recovery] [--portal <source:name:destination:arrival>]... <xrServerCLI> <map> [map...]\n", stderr);
 		return 1;
 	}
 	if (!SDL_Init(0))

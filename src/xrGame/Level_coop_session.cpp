@@ -45,7 +45,7 @@ CoopLanClient::~CoopLanClient()
 bool CoopLanClient::Start(const Coop::RenderedCoopJoin& Join) noexcept
 {
 	Probe = std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
-	if (!Transport.Open(Join.IPv4, Join.Port) || !Session.Start(Join.Key, SDL_GetTicks()))
+	if (!Transport.Open(Join.IPv4, Join.Port) || !Session.Start(Join.Key, SDL_GetTicks(), Join.Content))
 	{
 		return false;
 	}
@@ -62,6 +62,15 @@ bool CoopLanClient::Tick() noexcept
 			return Client.Session.Receive(Packet, SDL_GetTicks());
 		}, this))
 	{
+		const auto Rejection = Session.Rejection();
+		if (Rejection == Wire::AdmissionRejectReason::IncompatibleContent)
+		{
+			Msg("! Co-op join rejected. Use the same content pack and content ID as the host.");
+		}
+		else if (Rejection == Wire::AdmissionRejectReason::IncompatibleRules)
+		{
+			Msg("! Co-op join rejected. Check that the host supports this co-op admission version.");
+		}
 		return false;
 	}
 	if (Session.HasPendingMap() && !IsLoading())

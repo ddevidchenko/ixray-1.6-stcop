@@ -12,6 +12,7 @@
 
 #include "../../../step_manager.h"
 #include "../../../Multiplayer/WorkerMonsterAbilities.h"
+#include "../../../Multiplayer/MonsterHitRecoil.h"
 #include "../monster_event_manager.h"
 #include "../melee_checker.h"
 #include "../monster_morale.h"
@@ -220,6 +221,10 @@ public:
 	// The stamina, drop and kick that a monster's hit costs a player. A survivor on a worker pays stamina, and only the
 	// local player on an ordinary level drops what they hold or plays the kick, facing along the hit direction.
 			void			ApplyHitRecoil					(CActor& Target, float Power, const Fvector& HitDirection, bool CanDropWeapon);
+	// The player that this level resolves a monster's hit recoil for: the local player or a survivor the worker owns.
+	static	CActor*			HitRecoilPlayer					(const CEntity* Entity);
+	// The recoil rules' view of a struck player.
+	static	Multiplayer::MonsterHitRecoilTarget HitRecoilTarget(CActor& Target, bool CanDropWeapon);
 
 	virtual	void			on_before_sell					(CInventoryItem *item);
 	virtual bool			unlimited_ammo					() override { return false; }

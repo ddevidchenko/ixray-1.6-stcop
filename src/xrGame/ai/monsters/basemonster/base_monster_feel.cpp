@@ -28,7 +28,6 @@
 #include "../../../Inventory.h"
 #include "../snork/snork.h"
 #include "../pseudogigant/pseudo_gigant.h"
-#include "../../../Multiplayer/MonsterHitRecoil.h"
 
 void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr user_data, const Fvector &Position, float power)
 {
@@ -111,8 +110,7 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 		u_EventSend	(l_P);
 		
 		// Snorks and pseudogiants do not knock items out of hands with melee; the pseudogiant's stomp does.
-		CActor* Struck = pEntityNC->cast_actor();
-		if (Struck && (Struck == Actor() || Struck->IsWorkerOwned()))
+		if (CActor* Struck = HitRecoilPlayer(pEntityNC))
 		{
 			ApplyHitRecoil(*Struck, HS.power, HS.dir,
 				m_bCanDropActorWeapon && smart_cast<CSnork*>(this) == nullptr && smart_cast<CPseudoGigant*>(this) == nullptr);
@@ -205,19 +203,30 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 	}
 }
 
+CActor* CBaseMonster::HitRecoilPlayer(const CEntity* Entity)
+{
+	CActor* Player = Entity ? const_cast<CEntity*>(Entity)->cast_actor() : nullptr;
+	return Player && (Player == Actor() || Player->IsWorkerOwned()) ? Player : nullptr;
+}
+
+Multiplayer::MonsterHitRecoilTarget CBaseMonster::HitRecoilTarget(CActor& Target, bool CanDropWeapon)
+{
+	Multiplayer::MonsterHitRecoilTarget Recoiled;
+	Recoiled.Stamina = Target.conditions().GetPower();
+	Recoiled.Holding = Target.inventory().ActiveItem() != nullptr || Target.GetDevice() != nullptr;
+	Recoiled.CanDropWeapon = CanDropWeapon;
+	Recoiled.LocalActor = &Target == Actor();
+	Recoiled.Worker = Level().IsStandaloneMapWorker();
+	Recoiled.GodMode = GodMode();
+	return Recoiled;
+}
+
 void CBaseMonster::ApplyHitRecoil(CActor& Target, float Power, const Fvector& HitDirection, bool CanDropWeapon)
 {
 	PIItem active_item = Target.inventory().ActiveItem();
 	CCustomDevice* device = Target.GetDevice();
 
-	Multiplayer::MonsterHitRecoilTarget Recoiled;
-	Recoiled.Stamina = Target.conditions().GetPower();
-	Recoiled.Holding = active_item != nullptr || device != nullptr;
-	Recoiled.CanDropWeapon = CanDropWeapon;
-	Recoiled.LocalActor = &Target == Actor();
-	Recoiled.Worker = Level().IsStandaloneMapWorker();
-	Recoiled.GodMode = GodMode();
-	const auto Recoil = Multiplayer::ResolveMonsterHitRecoil(Power, Recoiled);
+	const auto Recoil = Multiplayer::ResolveMonsterHitRecoil(Power, HitRecoilTarget(Target, CanDropWeapon));
 	if (Recoil.Stamina)
 	{
 		Target.conditions().SetPower(*Recoil.Stamina);

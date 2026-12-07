@@ -50,4 +50,28 @@ struct MonsterHitRecoil
 	}
 	return Target.Holding ? MonsterHitRecoil{std::nullopt, Power - Target.Stamina, false} : MonsterHitRecoil{std::nullopt, 0.f, true};
 }
+
+struct ControllerStaminaHit
+{
+	// The stamina left after the drain.
+	std::optional<float> Stamina;
+	// The local player drops what they hold.
+	bool Drop = false;
+
+	bool operator==(const ControllerStaminaHit&) const = default;
+};
+
+// The controller's melee drains its authored stamina hit from a player before the shared recoil, whether or not the
+// monster knocks items out of hands. A local player on an ordinary level left with less stamina than the hit drops what
+// they hold. God mode protects only that player.
+[[nodiscard]] constexpr ControllerStaminaHit ResolveControllerStaminaHit(float StaminaHit, const MonsterHitRecoilTarget& Target) noexcept
+{
+	const bool Local = Target.LocalActor && !Target.Worker;
+	if (Local && Target.GodMode)
+	{
+		return {};
+	}
+	const float Left = Target.Stamina > StaminaHit ? Target.Stamina - StaminaHit : 0.f;
+	return {Left, Local && Target.Holding && Left < StaminaHit};
+}
 } // namespace Multiplayer

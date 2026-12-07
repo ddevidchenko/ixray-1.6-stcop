@@ -410,9 +410,13 @@ void CController::control_hit()
 	// start postprocess
 	CActor *pA = enemy != nullptr ? enemy->cast_actor() : nullptr;
 	if (!pA) return;
-	
-	Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_control_effector.ce_time,m_control_effector.ce_amplitude,m_control_effector.ce_period_number,m_control_effector.ce_power));
-	Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_control_effector.ppi, m_control_effector.time, m_control_effector.time_attack, m_control_effector.time_release));
+
+	// Only the local player's camera shakes. A survivor on a worker takes the telepathic hit alone.
+	if (pA == Actor())
+	{
+		Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_control_effector.ce_time,m_control_effector.ce_amplitude,m_control_effector.ce_period_number,m_control_effector.ce_power));
+		Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_control_effector.ppi, m_control_effector.time, m_control_effector.time_attack, m_control_effector.time_release));
+	}
 
 	play_control_sound_hit		();
 /*
@@ -742,15 +746,16 @@ void CController::set_mental_state(EMentalState state)
 
 void   CController::HitEntity (const CEntity *pEntity, float fDamage, float impulse, Fvector &dir, ALife::EHitType hit_type, bool draw_hit_marks)
 {
-	if ( pEntity == Actor() && !GodMode() )
+	if (CActor* Struck = HitRecoilPlayer(pEntity))
 	{
-		Actor()->conditions().PowerHit(m_stamina_hit, false);
-		if ( Actor()->conditions().GetPower() < m_stamina_hit )
+		const auto Drain = Multiplayer::ResolveControllerStaminaHit(m_stamina_hit, HitRecoilTarget(*Struck, m_bCanDropActorWeapon));
+		if (Drain.Stamina)
 		{
-			if ( !Actor()->inventory().Action((u16)kDROP, CMD_STOP) )
-			{
-				Actor()->g_PerformDrop();
-			}
+			Struck->conditions().SetPower(*Drain.Stamina);
+		}
+		if (Drain.Drop && !Struck->inventory().Action((u16)kDROP, CMD_STOP))
+		{
+			Struck->g_PerformDrop();
 		}
 	}
 

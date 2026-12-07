@@ -163,7 +163,7 @@ bool CControllerPsyHit::TryFeelActor(CActor* Actor)
 
 bool CControllerPsyHit::check_start_conditions()
 {
-	if (!m_object->CanUseAbility(Multiplayer::MonsterAbility::PsyControl))
+	if (!m_object->CanUseAbility(Multiplayer::MonsterAbility::PsyTube))
 	{
 		return false;
 	}

@@ -78,12 +78,54 @@ bool CheckRecoilOwners()
 	Correct &= ResolveMonsterHitRecoil(0.3f, Exposed) == MonsterHitRecoil{0.7f, 0.f, false};
 	return Expect("only the local player on an ordinary level drops, is kicked or is protected by god mode", Correct);
 }
+
+bool CheckControllerStamina()
+{
+	// The controller's melee drains its authored stamina hit whether or not the monster knocks items out of hands.
+	MonsterHitRecoilTarget Rested = LocalPlayer(1.f, true);
+	Rested.CanDropWeapon = false;
+	bool Correct = ResolveControllerStaminaHit(0.25f, Rested) == ControllerStaminaHit{0.75f, false};
+	// The local player keeps what they hold while the stamina left is at least the hit.
+	Correct &= ResolveControllerStaminaHit(0.25f, LocalPlayer(0.5f, true)) == ControllerStaminaHit{0.25f, false};
+	// Less stamina left than the hit makes the local player drop what they hold.
+	const ControllerStaminaHit Tired = ResolveControllerStaminaHit(0.25f, LocalPlayer(0.3f, true));
+	Correct &= Tired.Stamina && Near(*Tired.Stamina, 0.05f) && Tired.Drop;
+	// Stamina never falls below zero.
+	Correct &= ResolveControllerStaminaHit(0.25f, LocalPlayer(0.1f, true)) == ControllerStaminaHit{0.f, true};
+	// Empty hands have nothing to drop.
+	Correct &= ResolveControllerStaminaHit(0.25f, LocalPlayer(0.1f, false)) == ControllerStaminaHit{0.f, false};
+	return Expect("the controller's melee drains its stamina hit, and a local player left with less drops what they hold", Correct);
+}
+
+bool CheckControllerStaminaOwners()
+{
+	// God mode protects only the local player on an ordinary level.
+	MonsterHitRecoilTarget Protected = LocalPlayer(0.1f, true);
+	Protected.GodMode = true;
+	bool Correct = ResolveControllerStaminaHit(0.25f, Protected) == ControllerStaminaHit{};
+
+	// A survivor on a worker and another player pay the stamina but never drop.
+	MonsterHitRecoilTarget Survivor = LocalPlayer(0.3f, true);
+	Survivor.LocalActor = false;
+	Survivor.Worker = true;
+	Survivor.GodMode = true;
+	const ControllerStaminaHit Drained = ResolveControllerStaminaHit(0.25f, Survivor);
+	Correct &= Drained.Stamina && Near(*Drained.Stamina, 0.05f) && !Drained.Drop;
+	Survivor.Stamina = 0.1f;
+	Correct &= ResolveControllerStaminaHit(0.25f, Survivor) == ControllerStaminaHit{0.f, false};
+	MonsterHitRecoilTarget Remote = LocalPlayer(0.1f, true);
+	Remote.LocalActor = false;
+	Correct &= ResolveControllerStaminaHit(0.25f, Remote) == ControllerStaminaHit{0.f, false};
+	return Expect("only the local player on an ordinary level drops what they hold or is protected by god mode from the controller's melee", Correct);
+}
 } // namespace
 
 bool Run()
 {
 	bool Passed = CheckRecoil();
 	Passed &= CheckRecoilOwners();
+	Passed &= CheckControllerStamina();
+	Passed &= CheckControllerStaminaOwners();
 	if (Passed)
 	{
 		std::puts("Monster hit recoil checks passed");

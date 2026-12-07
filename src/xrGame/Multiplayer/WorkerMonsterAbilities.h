@@ -18,7 +18,10 @@ enum class MonsterAbility : u8
 	LiftedWeapons,
 	// Poltergeist flames, which burn on worker ticks.
 	Flame,
+	// The controller's enemy control and control hit. Its psy hit lands as a telepathic hit on worker ticks.
 	PsyControl,
+	// The controller's psy tube, which drives the local player's camera and body.
+	PsyTube,
 	Vampire,
 	Invisibility,
 	HiddenFlight,
@@ -46,6 +49,7 @@ enum class MonsterAbility : u8
 			return "lifted weapons";
 		case MonsterAbility::Flame: return "flame";
 		case MonsterAbility::PsyControl: return "psy control";
+		case MonsterAbility::PsyTube: return "psy tube";
 		case MonsterAbility::Vampire: return "vampire";
 		case MonsterAbility::Invisibility: return "invisibility";
 		case MonsterAbility::HiddenFlight: return "hidden flight";
@@ -62,7 +66,7 @@ enum class MonsterAbility : u8
 	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
 		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump ||
-		   Ability == MonsterAbility::Phantoms;
+		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl;
 }
 
 struct MonsterAbilityDecision

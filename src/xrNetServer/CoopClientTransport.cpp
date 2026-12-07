@@ -26,7 +26,7 @@ bool CoopClientTransport::Open(u32 IPv4, u16 Port) noexcept
 	SteamNetworkingIPAddr Address{};
 	Address.SetIPv4(IPv4, Port);
 	SteamNetworkingErrMsg Error{};
-	Peer = xr_new<Connection>();
+	Peer = new Connection();
 	if (!Peer->Endpoint.OpenClient(GetGnsProcessRuntime().AcquireServer(Error), Address, {}))
 	{
 		Close();

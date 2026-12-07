@@ -209,6 +209,24 @@ CActor* CBaseMonster::HitRecoilPlayer(const CEntity* Entity)
 	return Player && (Player == Actor() || Player->IsWorkerOwned()) ? Player : nullptr;
 }
 
+void CBaseMonster::CollectWorkerSurvivors(float Radius, xr_vector<CActor*>& Survivors) const
+{
+	Survivors.clear();
+	xr_vector<ISpatialShared> Nearest;
+	g_SpatialSpace->q_sphere(Nearest, 0, ESPATIAL_TYPE::COLLIDEABLE, Position(), Radius);
+	for (ISpatialShared& Shared : Nearest)
+	{
+		ISpatial* Spatial = Shared.get();
+		CObject* Object = Spatial ? Spatial->dcast_CObject() : nullptr;
+		CActor* Survivor = Object && !Object->getDestroy() ? Object->cast_actor() : nullptr;
+		if (Survivor && Survivor->IsWorkerOwned() && Survivor->g_Alive())
+		{
+			Survivors.push_back(Survivor);
+		}
+	}
+	std::sort(Survivors.begin(), Survivors.end(), [](const CActor* Left, const CActor* Right) { return Left->ID() < Right->ID(); });
+}
+
 Multiplayer::MonsterHitRecoilTarget CBaseMonster::HitRecoilTarget(CActor& Target, bool CanDropWeapon)
 {
 	Multiplayer::MonsterHitRecoilTarget Recoiled;

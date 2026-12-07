@@ -334,19 +334,8 @@ void CPseudoGigant::StompWorkerSurvivors()
 {
 	// Every survivor the worker simulates on the ground within the ring takes the stomp, in ID order.
 	const auto Params = StompParameters();
-	g_SpatialSpace->q_sphere(m_nearest, 0, ESPATIAL_TYPE::COLLIDEABLE, Position(), Params.MaxDistance);
 	xr_vector<CActor*> Survivors;
-	for (ISpatialShared& Shared : m_nearest)
-	{
-		ISpatial* Spatial = Shared.get();
-		CObject* Object = Spatial ? Spatial->dcast_CObject() : nullptr;
-		CActor* Survivor = Object && !Object->getDestroy() ? Object->cast_actor() : nullptr;
-		if (Survivor && Survivor->IsWorkerOwned() && Survivor->g_Alive())
-		{
-			Survivors.push_back(Survivor);
-		}
-	}
-	std::sort(Survivors.begin(), Survivors.end(), [](const CActor* Left, const CActor* Right) { return Left->ID() < Right->ID(); });
+	CollectWorkerSurvivors(Params.MaxDistance, Survivors);
 
 	for (CActor* Survivor : Survivors)
 	{

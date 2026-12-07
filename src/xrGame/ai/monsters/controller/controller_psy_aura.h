@@ -4,6 +4,7 @@
 ////////////////////////////////////////////////////////////////////////
 #include "../../../pp_effector_custom.h"
 #include "../../../CActorAuraPostEffectsBalancer.h"
+#include "../../../Multiplayer/ControllerAura.h"
 
 class CController;
 
@@ -52,27 +53,24 @@ class CControllerAura : public CPPEffectorCustomController<CPPEffectorController
 	bool				m_active;
 	shared_str			m_pp_section;
 
-	// hits
-	enum {
-		eNone,
-		eEffectoring,
-		eHit
-	} m_hit_state;
-
-	u32					m_time_started;
 	u32					m_pmt_hit_delay;
 	u32					m_pmt_pp_hit_delay;
 
+	Multiplayer::ControllerAuraExposures Exposures;
 
 public:
 					CControllerAura			(CController *monster) : m_object(monster), m_active(false){}
 	virtual void	load					(const char* section);
 
 			void	on_death				();
+	// Measures the players inside the aura on a scheduled turn and updates the local player's presentation.
 			void	update_schedule			();
-			void	update_frame			();
+	// Moves each exposed player's cycle: per frame on ordinary levels, and in the worker control pass.
+			void	UpdateHits				();
 
 private:
+	// The aura's sounds and screen effects for the local player, including the fake aura further out.
+			void	UpdatePresentation		(CActor& Player, float Distance);
 			void	activate				();
 			void	deactivate				();
 };

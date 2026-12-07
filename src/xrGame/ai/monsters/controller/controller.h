@@ -171,6 +171,7 @@ public:
 	} m_mental_state;
 
 	void				set_mental_state			(EMentalState state);
+			void		RunWorkerControl			() override;
 	virtual void		HitEntity					(const CEntity *pEntity, float fDamage, 
 													 float impulse, Fvector &dir, ALife::EHitType hit_type, bool draw_hit_marks);
 

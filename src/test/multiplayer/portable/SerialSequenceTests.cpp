@@ -317,6 +317,11 @@ namespace ControllerTubeTests
 bool Run();
 }
 
+namespace ControllerAuraTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -777,6 +782,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--controller-tube") == 0)
 	{
 		return ControllerTubeTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--controller-aura") == 0)
+	{
+		return ControllerAuraTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

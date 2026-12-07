@@ -225,6 +225,8 @@ public:
 	static	CActor*			HitRecoilPlayer					(const CEntity* Entity);
 	// The recoil rules' view of a struck player.
 	static	Multiplayer::MonsterHitRecoilTarget HitRecoilTarget(CActor& Target, bool CanDropWeapon);
+	// The live survivors that this map worker simulates within the radius of the monster, in ID order.
+			void			CollectWorkerSurvivors			(float Radius, xr_vector<CActor*>& Survivors) const;
 
 	virtual	void			on_before_sell					(CInventoryItem *item);
 	virtual bool			unlimited_ammo					() override { return false; }

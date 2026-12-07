@@ -29,8 +29,8 @@ enum class MonsterAbility : u8
 	Phantoms,
 	Stomp,
 	Jump,
-	// The controller's psy aura, which hits the local player. Monster aura damage runs from each player's condition.
-	// Stays last.
+	// The controller's psy aura, which runs a hit cycle for each player inside it on worker ticks. Monster aura damage
+	// runs from each player's condition. Stays last.
 	ControllerAura,
 };
 
@@ -67,7 +67,7 @@ enum class MonsterAbility : u8
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
 		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump ||
 		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl ||
-		   Ability == MonsterAbility::PsyTube;
+		   Ability == MonsterAbility::PsyTube || Ability == MonsterAbility::ControllerAura;
 }
 
 struct MonsterAbilityDecision

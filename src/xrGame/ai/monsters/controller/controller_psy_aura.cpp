@@ -78,11 +78,6 @@ bool CPPEffectorControllerAura::update()
 //
 //////////////////////////////////////////////////////////////////////////
 
-#define	FAKE_AURA_DURATION	3000
-#define	FAKE_AURA_DELAY		8000
-#define FAKE_MAX_ADD_DIST	90.f
-#define FAKE_MIN_ADD_DIST	20.f
-
 void CControllerAura::activate()
 {
 	if (m_active)
@@ -120,86 +115,101 @@ void CControllerAura::update_schedule()
 {
 	if (!m_object->g_Alive()) return;
 
-	float dist_to_actor		= Actor()->Position().distance_to(m_object->Position());
-
-	if ((dist_to_actor > aura_radius + FAKE_MIN_ADD_DIST) && (dist_to_actor < aura_radius + FAKE_MAX_ADD_DIST)) 
+	xr_vector<Multiplayer::ControllerAuraPresence> Players;
+	if (CActor* Player = Actor())
 	{
-		
+		const float Distance = Player->Position().distance_to(m_object->Position());
+		UpdatePresentation(*Player, Distance);
+		if (Player->g_Alive())
+		{
+			Players.push_back({Player->ID(), Distance});
+		}
+	}
+
+	if (Level().IsStandaloneMapWorker())
+	{
+		xr_vector<CActor*> Survivors;
+		m_object->CollectWorkerSurvivors(aura_radius, Survivors);
+		for (CActor* Survivor : Survivors)
+		{
+			Players.push_back({Survivor->ID(), Survivor->Position().distance_to(m_object->Position())});
+		}
+	}
+
+	Exposures.Measure(time(), Players, aura_radius);
+}
+
+void CControllerAura::UpdatePresentation(CActor& Player, float Distance)
+{
+	if ((Distance > aura_radius + m_fake_min_add_dist) && (Distance < aura_radius + m_fake_max_add_dist))
+	{
 		// first time? 
 		if (m_time_fake_aura == 0) {
-			m_time_fake_aura = time() + 5000 + Random.randI(FAKE_AURA_DELAY);
+			m_time_fake_aura = time() + 5000 + Random.randI(m_time_fake_aura_delay);
 			deactivate();
 		} else {
 			if (m_active) {
 				// check to stop
 				if (m_time_fake_aura < time())  {
 					deactivate();
-					m_time_fake_aura		= time() + 5000 + Random.randI(FAKE_AURA_DELAY);
+					m_time_fake_aura		= time() + 5000 + Random.randI(m_time_fake_aura_delay);
 				}
 			} else {
 				// check to start
 				if (m_time_fake_aura < time())  {
 					activate();
-					m_time_fake_aura		= time() + 5000 + Random.randI(FAKE_AURA_DURATION);
+					m_time_fake_aura		= time() + 5000 + Random.randI(m_time_fake_aura_duration);
 				}
 			}
 		}
 	} else {
 		m_time_fake_aura = 0;
 
-		bool need_be_active		= (dist_to_actor < aura_radius);
-
-		if (m_active) {
-			if (!need_be_active) {
-				deactivate();
-				m_hit_state				= eNone;
-			}
-		} else {
-			if (need_be_active) {
-				activate();
-				m_hit_state			= eEffectoring;
-				m_time_started		= time();
-			}
+		if (Distance < aura_radius)
+		{
+			activate();
 		}
-		
+		else
+		{
+			deactivate();
+		}
 	}
 
+	CEffectorCam* ce = Player.Cameras().GetCamEffector((ECamEffectorType)effControllerAura2);
 	if (m_active) {
-		CEffectorCam* ce = Actor()->Cameras().GetCamEffector((ECamEffectorType)effControllerAura2);
-		if(!ce) AddEffector(Actor(), effControllerAura2, "effector_controller_aura2", 0.15f);
+		if(!ce) AddEffector(&Player, effControllerAura2, "effector_controller_aura2", 0.15f);
 	}else{
-		CEffectorCam* ce = Actor()->Cameras().GetCamEffector((ECamEffectorType)effControllerAura2);
 		if(ce)
-			RemoveEffector(Actor(), effControllerAura2);
+			RemoveEffector(&Player, effControllerAura2);
 	}
 }
 
-void CControllerAura::update_frame()
+void CControllerAura::UpdateHits()
 {
-	if (m_hit_state == eNone) return;
+	const Multiplayer::ControllerAuraParams Params{aura_radius, m_pmt_hit_delay, m_pmt_pp_hit_delay};
+	Exposures.Advance(time(), Params, [this](u16 Id, Multiplayer::ControllerAuraPulse Pulse) {
+		CObject* Object = Level().Objects.net_Find(Id);
+		CActor* Target = Object ? Object->cast_actor() : nullptr;
+		if (!Target)
+		{
+			return;
+		}
 
-	switch (m_hit_state){
-		case eEffectoring: 
-			if (m_time_started + m_pmt_hit_delay < time()) {
-				// launch effector
-				AddEffector		(Actor(), effControllerAura, "effector_controller_aura");
-				m_hit_state		= eHit;
-				m_time_started	= time();
-			}
-			break;
-		case eHit: 
-			if (m_time_started + m_pmt_pp_hit_delay < time()) {
-				m_object->Hit_Psy	(Actor(), aura_damage);
-				m_hit_state			= eEffectoring;
-			}
-			break;
-	}
+		if (Pulse == Multiplayer::ControllerAuraPulse::Hit)
+		{
+			m_object->Hit_Psy(Target, aura_damage);
+		}
+		else if (Target == Actor())
+		{
+			AddEffector(Target, effControllerAura, "effector_controller_aura");
+		}
+	});
 }
 
 void CControllerAura::on_death()
 {
 	deactivate();
-	m_hit_state = eNone;
+	Exposures.Reset();
 }
 
 void CControllerAura::load(const char* section)
@@ -219,9 +229,6 @@ void CControllerAura::load(const char* section)
 	m_time_fake_aura_delay		= READ_IF_EXISTS(pSettings,r_u32,section,"PsyAura_Fake_Delay", 8000);
 	m_fake_max_add_dist			= READ_IF_EXISTS(pSettings,r_float,section,"PsyAura_Fake_MaxAddDist", 90.f);
 	m_fake_min_add_dist			= READ_IF_EXISTS(pSettings,r_float,section,"PsyAura_Fake_MinAddDist", 20.f);
-
-	m_time_started				= 0;
-	m_hit_state					= eNone;
 
 	m_pmt_hit_delay				= READ_IF_EXISTS(pSettings,r_u32,section,"PsyAura_HitDelay", 1000);
 	m_pmt_pp_hit_delay			= READ_IF_EXISTS(pSettings,r_u32,section,"PsyAura_PPHitDelay", 300);

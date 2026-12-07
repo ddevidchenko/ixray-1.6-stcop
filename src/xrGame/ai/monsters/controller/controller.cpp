@@ -472,9 +472,18 @@ void CController::UpdateCL()
 			CurrentGameUI()->RemoveCustomStatic("controller_fx2");
 		}
 	}
-	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::ControllerAura))
+	if (m_aura && !UsesWorkerSteering())
 	{
-		m_aura->update_frame();
+		m_aura->UpdateHits();
+	}
+}
+
+void CController::RunWorkerControl()
+{
+	inherited::RunWorkerControl();
+	if (m_aura)
+	{
+		m_aura->UpdateHits();
 	}
 }
 

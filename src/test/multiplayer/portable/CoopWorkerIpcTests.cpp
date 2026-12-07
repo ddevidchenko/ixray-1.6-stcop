@@ -755,6 +755,14 @@ bool CheckPortalWire()
 	return Passed && Expect("a dead body cannot carry a portal report", !EncodeMapGameplayReply({Key, Capture}));
 }
 
+Multiplayer::Wire::StalkerCombatantSnapshot SampleStalker(u16 Index)
+{
+	using namespace Multiplayer::Wire;
+	return {{.Participant = {1000u + Index}, .Body = {static_cast<u16>(600 + Index), 3, 5},
+		.BodyProfileId = 7, .Position = {static_cast<f32>(Index), 2.f, 3.f}}, 9,
+		{3, 21, 12}, {}, SnapshotRootMotion::Simulation, SnapshotTraversal::None, 0};
+}
+
 bool CheckMapGameplayWire()
 {
 	using namespace Multiplayer;
@@ -767,11 +775,17 @@ bool CheckMapGameplayWire()
 		Inputs[Index] = {Actor, 5, {Index, 9, -127, 127, 42, -16384, PlayerHeldButtonMask}};
 		Capture.Roster[Index] = {Actor, {7, {1, 2, static_cast<f32>(Index)}, {4, 5, 6}, .5f, -.25f, Index, Index != 1}};
 	}
+	Capture.StalkerCount = MaxWorkerStalkers;
+	for (u16 Index = 0; Index < MaxWorkerStalkers; ++Index)
+	{
+		Capture.PublicStalkers[Index] = SampleStalker(Index);
+	}
 	const auto Commands = xr_span(Inputs).first(MaxWorkerSurvivors);
 	const auto Request = EncodeMapGameplayRequest(Key, Commands);
 	const auto Response = EncodeMapGameplayReply({Key, Capture});
-	bool Passed = Expect("all 16 input commands and poses fit in one bounded request and reply",
-		Request && Request->Size == MaxMapGameplayInputBytes && Response && Response->Size == MaxWorkerSurvivors * MapActorSampleSize);
+	bool Passed = Expect("a full public roster fits alongside all 16 private worker samples",
+		Request && Request->Size == MaxMapGameplayInputBytes && Response &&
+		Response->Size == MaxWorkerSurvivors * MapActorSampleSize + MaxWorkerStalkers * Wire::StalkerCombatantRecordSize);
 	if (!Request || !Response)
 	{
 		return false;
@@ -783,7 +797,8 @@ bool CheckMapGameplayWire()
 		Header && Header->Key == Key && Header->InputCount == MaxWorkerSurvivors &&
 		Accepted && std::ranges::equal(*Accepted, Commands) && Result && Result->Capture &&
 		Result->Capture->Tick == 7 && Result->Capture->StagedInputs == u16(-1) &&
-		std::ranges::equal(Result->Capture->Actors(), Capture.Actors()));
+		std::ranges::equal(Result->Capture->Actors(), Capture.Actors()) &&
+		std::ranges::equal(Result->Capture->Stalkers(), Capture.Stalkers()));
 	if (!Header)
 	{
 		return false;
@@ -800,6 +815,15 @@ bool CheckMapGameplayWire()
 	std::ranges::copy(Request->Payload().first(MapGameplayInputSize), Duplicate.Bytes.begin() + MapGameplayInputSize);
 	Passed &= Expect("corrupt counts and duplicate commands for the same survivor are rejected",
 		!DecodeMapGameplayRequest(WrongHeader) && !DecodeMapGameplayInputs(*Header, Duplicate.Payload()));
+	auto WrongStalkers = Response->Header;
+	WrongStalkers[46] = MaxWorkerStalkers + 1;
+	auto InvalidStalker = Capture;
+	InvalidStalker.PublicStalkers[0].AnimationProfileId = 0;
+	auto RequestWithStalkers = Request->Header;
+	RequestWithStalkers[46] = 1;
+	Passed &= Expect("only completed replies can carry a bounded list of valid stalker records",
+		!MapGameplayReplySize(WrongStalkers, *Header) && !EncodeMapGameplayReply({Key, InvalidStalker}) &&
+		!DecodeMapGameplayRequest(RequestWithStalkers));
 	auto Mixed = Capture;
 	++Mixed.Roster[1].State.Tick;
 	auto NonFinite = Capture;
@@ -821,6 +845,12 @@ class MapGameplayBackend final : public IWorkerSurvivors
 {
 public:
 	std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
+	xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
+	{
+		return Completed == 0 ? xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot>(&Stalker, 1)
+			: xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot>{};
+	}
+	const Multiplayer::Wire::StalkerCombatantSnapshot Stalker = SampleStalker(0);
 	bool Restore(const WorkerCommand& Command, xr_span<const u8>) noexcept override
 	{
 		Inputs[Command.Subject.Profile - 1] = {};
@@ -940,6 +970,7 @@ bool CheckMapGameplayRouting()
 	auto Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
 	Passed &= Expect("the capture contains every actor at tick zero with its own applied serial",
 		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors && Reply->Capture->StagedInputs == u16(-1) &&
+		Reply->Capture->Stalkers().size() == 1 && Reply->Capture->Stalkers().front() == Backend.Stalker &&
 		std::ranges::all_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) {
 			return Actor.State.Tick == 0 && Actor.State.LastAppliedInput == Actor.Actor.Profile - 1;
 		}));

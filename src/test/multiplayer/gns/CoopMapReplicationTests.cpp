@@ -309,7 +309,7 @@ bool CheckReplication()
 	const auto Appeared = DecodeCatchUpSpawn(Network.Find(A, Wire::MessageType::CatchUpStateEvent));
 	const auto Live = Wire::CombatantSnapshotBatch::Decode(Network.Find(A, Wire::MessageType::SnapshotBatch));
 	Passed &= Expect("A sees B spawn and a live snapshot gated on that reliable event",
-		Appeared && Appeared->Snapshot.State.Body == Second && Appeared->Identity == Identity(A) && Live &&
+		Appeared && Wire::GetPublicCombatantState(Appeared->Snapshot).Body == Second && Appeared->Identity == Identity(A) && Live &&
 		Live->GetHeader().RequiredEventWatermark == Appeared->StateEventSequence && Live->GetHeader().ServerTick == 11 &&
 		Network.Find(B, Wire::MessageType::SnapshotBatch).empty() && Network.Find(A, Wire::MessageType::BaselineBegin).empty());
 	Host.Input(A, Identity(A), First, 100);
@@ -328,7 +328,7 @@ bool CheckReplication()
 	Passed &= Expect("B sees A's captured pose and then receives the intervening membership change",
 		Late && Late->GetBoundary().CaptureTick == 11 && Late->GetRecords().size() == 2 &&
 		Wire::GetPublicCombatantState(Late->GetRecords()[0]).Position[0] == 6 &&
-		Change && Change->Snapshot.State.Body == Third && LateBarrier &&
+		Change && Wire::GetPublicCombatantState(Change->Snapshot).Body == Third && LateBarrier &&
 		LateBarrier->Barrier.EventWatermark == Change->StateEventSequence);
 	if (!LateBarrier)
 	{
@@ -814,6 +814,82 @@ bool CheckOwnerInventoryRelay()
 	return Passed;
 }
 
+bool CheckMixedPublicRoster()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	using Wire::MessageType;
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	const auto CapturePlayers = [&](u32 Tick) {
+		return Capture(Tick, {Sample(1, First, Tick, 1), Sample(2, Second, Tick, 2)});
+	};
+	if (!Session.Publish(CapturePlayers(9), Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	if (!Host.CompleteJoin(A))
+	{
+		return false;
+	}
+
+	constexpr EntityRef NpcBody{40, 4, 1};
+	const Wire::StalkerCombatantSnapshot Npc{{.Participant = {31}, .Body = NpcBody, .BodyProfileId = 7,
+		.Position = {8.f, 2.f, 3.f}}, 9, {3, 21, 12}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
+	const auto Mixed = [&](u32 Tick, const Wire::StalkerCombatantSnapshot& Stalker) {
+		auto Reply = CapturePlayers(Tick);
+		Reply.Capture->StalkerCount = 1;
+		Reply.Capture->PublicStalkers.front() = Stalker;
+		return Session.Publish(Reply, Host.Now);
+	};
+	Network.Frames.clear();
+	if (!Mixed(10, Npc))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Spawned = DecodeCatchUpSpawn(Network.Find(A, MessageType::CatchUpStateEvent));
+	const auto Live = Wire::CombatantSnapshotBatch::Decode(Network.Find(A, MessageType::SnapshotBatch));
+	bool Passed = Expect("the ready peer receives the typed spawn before a live batch on its watermark",
+		Spawned && Spawned->Snapshot == Wire::CombatantSnapshot(Npc) && Live &&
+		Live->GetHeader().RequiredEventWatermark == Spawned->StateEventSequence && Live->GetRecords().size() == 3 &&
+		Live->GetRecords().back() == Wire::CombatantSnapshot(Npc) &&
+		Network.Count(A, MessageType::CoopPlayerEquipment) == 0);
+
+	Host.Loaded(B);
+	auto Moved = Npc;
+	Moved.State.Position[0] = 12.f;
+	if (!Mixed(11, Moved))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Late = Host.Baseline(B);
+	Passed &= Expect("the late peer's public baseline includes the current stalker pose",
+		Late && Late->GetRecords().size() == 3 && Late->GetRecords().back() == Wire::CombatantSnapshot(Moved));
+
+	auto Conflict = Moved;
+	Conflict.State.Participant = {1};
+	Passed &= Expect("a stalker cannot claim the participant ID of a survivor", !Mixed(12, Conflict));
+	Conflict = Moved;
+	Conflict.State.Body.ObjectId = First.ObjectId;
+	Passed &= Expect("a stalker cannot borrow a survivor's object number", !Mixed(12, Conflict));
+
+	Network.Frames.clear();
+	const bool RetiredCapture = Session.Publish(CapturePlayers(12), Host.Now);
+	Host.Pump();
+	const auto Retired = Wire::DecodeCatchUpDespawn(Network.Find(A, MessageType::CatchUpStateEvent));
+	Passed &= Expect("removing the stalker publishes its lifetime retirement and keeps both clients connected",
+		RetiredCapture && Retired && Retired->GetMessage().Body == NpcBody && Network.Closed.empty() && Session.HasPeers());
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -845,6 +921,7 @@ bool Run()
 	const bool Health = CheckOwnerHealthRelay();
 	const bool Equipment = CheckOwnerEquipmentRelay();
 	const bool Inventory = CheckOwnerInventoryRelay();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory;
+	const bool Mixed = CheckMixedPublicRoster();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory && Mixed;
 }
 }

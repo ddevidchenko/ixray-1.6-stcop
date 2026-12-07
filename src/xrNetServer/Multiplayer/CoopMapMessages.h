@@ -28,6 +28,10 @@ struct LanMapAssignment
 [[nodiscard]] std::optional<std::size_t> EncodeCoopControlReady(Wire::ServerJoinBarrier, xr_span<u8>) noexcept;
 [[nodiscard]] std::optional<Wire::ServerJoinBarrier> DecodeCoopControlReady(xr_span<const u8>) noexcept;
 
+inline constexpr std::size_t CatchUpSpawnHeaderSize = 3 * sizeof(u32) + sizeof(u64) + sizeof(u8);
+inline constexpr std::size_t MaxCatchUpSpawnFrameSize =
+	Wire::EnvelopeHeaderSize + CatchUpSpawnHeaderSize + Wire::StalkerCombatantRecordSize;
+
 struct CatchUpSpawn
 {
 	JoinIdentity Identity;
@@ -36,7 +40,7 @@ struct CatchUpSpawn
 	u32 StateEventSequence;
 	u64 EventId;
 	u32 ServerTick;
-	Wire::HumanCombatantSnapshot Snapshot;
+	Wire::CombatantSnapshot Snapshot;
 };
 
 [[nodiscard]] std::optional<std::size_t> EncodeCatchUpSpawn(const CatchUpSpawn&, xr_span<u8>) noexcept;

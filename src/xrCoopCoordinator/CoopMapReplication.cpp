@@ -23,8 +23,8 @@ namespace
 {
 constexpr u64 ReliableDeadlineMs = 8000;
 constexpr u64 SnapshotAgeMs = 150;
-constexpr std::size_t MembershipCapacity = 4 * Ipc::MaxWorkerSurvivors;
-constexpr std::size_t MembershipFrameSize = Wire::EnvelopeHeaderSize + 21 + Wire::HumanCombatantRecordSize;
+constexpr std::size_t MembershipCapacity = 4 * MaxCombatants;
+constexpr std::size_t MembershipFrameSize = MaxCatchUpSpawnFrameSize;
 
 // One map-worker binding owns the queue of retries and the result handoff.
 class ActionRelay
@@ -133,10 +133,20 @@ std::optional<Wire::HumanCombatantSnapshot> ToPublic(const Ipc::MapActorSample& 
 }
 }
 
-bool MapReplicationSession::MapImage::Contains(const Ipc::MapActor& Actor) const noexcept
+const MapReplicationSession::MapImage::OwnerState* MapReplicationSession::MapImage::FindSurvivor(const Ipc::MapActor& Actor) const noexcept
 {
-	const auto Active = xr_span(Actors).first(Count);
-	return std::ranges::find(Active, Actor) != Active.end();
+	const auto Active = Owners();
+	const auto Found = std::ranges::find(Active, Actor, &OwnerState::Actor);
+	return Found == Active.end() ? nullptr : &*Found;
+}
+
+const Wire::CombatantSnapshot* MapReplicationSession::MapImage::FindPublic(EntityRef Body) const noexcept
+{
+	const auto Public = Roster();
+	const auto Found = std::ranges::find(Public, Body, [](const Wire::CombatantSnapshot& Record) {
+		return Wire::GetPublicCombatantState(Record).Body;
+	});
+	return Found == Public.end() ? nullptr : &*Found;
 }
 
 struct MapReplicationSession::Peer
@@ -172,7 +182,7 @@ struct MapReplicationSession::Peer
 		return true;
 	}
 
-	void Membership(const Wire::HumanCombatantSnapshot& Snapshot, u32 Tick, u64 Event, bool Spawn) noexcept
+	void Membership(const Wire::CombatantSnapshot& Snapshot, u32 Tick, u64 Event, bool Spawn) noexcept
 	{
 		if (!Events || Closing)
 		{
@@ -180,10 +190,11 @@ struct MapReplicationSession::Peer
 		}
 		xr_array<u8, MembershipFrameSize> Bytes;
 		const u32 Sequence = static_cast<u32>(Event);
+		const auto& State = Wire::GetPublicCombatantState(Snapshot);
 		const auto Size = Spawn
 			? EncodeCatchUpSpawn({Identity, 0, BaselineId, Sequence, Event, Tick, Snapshot}, Bytes).value_or(0)
 			: Wire::EncodeCatchUpDespawn({Identity, 0, BaselineId, Sequence, Event, Tick,
-				Snapshot.State.Participant, Snapshot.State.Body}, Bytes).value_or(0);
+				State.Participant, State.Body}, Bytes).value_or(0);
 		if (!Size || !Events->Append({Identity, BaselineId, Sequence, xr_span(Bytes).first(Size)}))
 		{
 			Closing = true;
@@ -357,15 +368,14 @@ struct MapReplicationSession::Peer
 		{
 			return true;
 		}
-		const auto Actors = xr_span(Image.Actors).first(Image.Count);
-		const auto Found = std::ranges::find(Actors, Actor());
-		if (Found == Actors.end())
+		const auto* Owner = Image.FindSurvivor(Actor());
+		if (!Owner)
 		{
 			return true;
 		}
 
 		LastOwnerStateTick = Image.Tick;
-		const auto& State = Image.PrivateStates[Found - Actors.begin()];
+		const auto& State = *Owner;
 		const auto Send = [&](auto Encode, const auto& Value) {
 			xr_array<u8, Wire::CoopPlayerEquipmentFrameSize> Bytes;
 			const auto Size = Encode({Identity, NextSequence, Body, Image.Tick, Value}, Bytes);
@@ -628,7 +638,7 @@ void MapReplicationSession::Receive(TransportPeer Connection, xr_span<const u8> 
 	}
 }
 
-void MapReplicationSession::PublishMembership(const Wire::HumanCombatantSnapshot& Snapshot, u32 Tick, bool Spawn) noexcept
+void MapReplicationSession::PublishMembership(const Wire::CombatantSnapshot& Snapshot, u32 Tick, bool Spawn) noexcept
 {
 	++EventId;
 	for (const auto& Entry : Peers)
@@ -643,29 +653,51 @@ void MapReplicationSession::PublishMembership(const Wire::HumanCombatantSnapshot
 bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now) noexcept
 {
 	if (Reply.Key.World != World || Reply.Key.Worker != Worker || !Reply.Capture ||
-		Reply.Capture->Count > Ipc::MaxWorkerSurvivors || (Image && !IsSequenceNewer(Reply.Capture->Tick, Image->Tick)))
+		Reply.Capture->Count > Ipc::MaxWorkerSurvivors || Reply.Capture->StalkerCount > Ipc::MaxWorkerStalkers ||
+		(Image && !IsSequenceNewer(Reply.Capture->Tick, Image->Tick)))
 	{
 		return false;
 	}
 	const auto& Capture = *Reply.Capture;
 	MapImage Next{Capture.Tick, Capture.Count};
+	const auto AddPublic = [&](const Wire::CombatantSnapshot& Record) {
+		const auto& State = Wire::GetPublicCombatantState(Record);
+		if (Wire::HasCombatantIdentityConflict(State, Next.Roster()))
+		{
+			return false;
+		}
+		const auto* Prior = Image ? Image->FindPublic(State.Body) : nullptr;
+		if (Prior && (Prior->index() != Record.index() || Wire::GetPublicCombatantState(*Prior).Participant != State.Participant))
+		{
+			return false;
+		}
+		Next.Records[Next.PublicCount++] = Record;
+		return true;
+	};
 	for (std::size_t Index = 0; Index < Capture.Count; ++Index)
 	{
 		const auto& Sample = Capture.Roster[Index];
 		const auto Record = ToPublic(Sample);
-		const bool ConflictingLease = Image && std::ranges::any_of(xr_span(Image->Actors).first(Image->Count),
-			[&](const Ipc::MapActor& Previous) { return Previous.Body == Sample.Actor.Body && Previous != Sample.Actor; });
+		const bool ConflictingLease = Image && std::ranges::any_of(Image->Owners(), [&](const MapImage::OwnerState& Owner) {
+			return Owner.Actor.Body == Sample.Actor.Body && Owner.Actor != Sample.Actor;
+		});
 		if (!Record || Sample.State.Tick != Next.Tick || ConflictingLease ||
 			(Sample.State.Health && !IsValidHealth(*Sample.State.Health)) ||
 			(Sample.State.Conditions && !Sample.State.Conditions->IsValid()) ||
 			(Sample.State.Equipment && !Sample.State.Equipment->IsValidFor(Sample.Actor.Body)) ||
-			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster().first(Index)))
+			!AddPublic(*Record))
 		{
 			return false;
 		}
-		Next.Actors[Index] = Sample.Actor;
-		Next.Records[Index] = *Record;
-		Next.PrivateStates[Index] = {Sample.State.Health, Sample.State.Conditions, Sample.State.Equipment};
+		Next.Survivors[Index] = {Sample.Actor, Sample.State.Health, Sample.State.Conditions, Sample.State.Equipment};
+	}
+	for (const auto& Stalker : Capture.Stalkers())
+	{
+		xr_array<u8, Wire::StalkerCombatantRecordSize> Bytes;
+		if (!Wire::EncodeCombatantSnapshot(Stalker, Bytes) || !AddPublic(Stalker))
+		{
+			return false;
+		}
 	}
 	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)
@@ -692,19 +724,19 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 	// Retire old references before adding replacements that may reuse object numbers.
 	if (Image)
 	{
-		for (std::size_t Index = 0; Index < Image->Count; ++Index)
+		for (const auto& Record : Image->Roster())
 		{
-			if (!Next.Contains(Image->Actors[Index]))
+			if (!Next.FindPublic(Wire::GetPublicCombatantState(Record).Body))
 			{
-				PublishMembership(std::get<Wire::HumanCombatantSnapshot>(Image->Records[Index]), Next.Tick, false);
+				PublishMembership(Record, Next.Tick, false);
 			}
 		}
 	}
-	for (std::size_t Index = 0; Index < Next.Count; ++Index)
+	for (const auto& Record : Next.Roster())
 	{
-		if (!Image || !Image->Contains(Next.Actors[Index]))
+		if (!Image || !Image->FindPublic(Wire::GetPublicCombatantState(Record).Body))
 		{
-			PublishMembership(std::get<Wire::HumanCombatantSnapshot>(Next.Records[Index]), Next.Tick, true);
+			PublishMembership(Record, Next.Tick, true);
 		}
 	}
 	Image = std::move(Next);

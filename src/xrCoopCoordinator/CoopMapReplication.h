@@ -49,24 +49,29 @@ public:
 private:
 	struct MapImage
 	{
-		u32 Tick;
-		u8 Count;
-		xr_array<Ipc::MapActor, Ipc::MaxWorkerSurvivors> Actors{};
-		xr_array<Wire::CombatantSnapshot, Ipc::MaxWorkerSurvivors> Records{};
 		struct OwnerState
 		{
+			Ipc::MapActor Actor;
 			std::optional<f32> Health;
 			std::optional<SurvivorConditions> Conditions;
 			std::optional<SurvivorEquipment> Equipment;
 		};
-		xr_array<OwnerState, Ipc::MaxWorkerSurvivors> PrivateStates{};
 
-		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(Count); }
-		[[nodiscard]] bool Contains(const Ipc::MapActor&) const noexcept;
+		u32 Tick;
+		u8 SurvivorCount;
+		u8 PublicCount = 0;
+		xr_array<OwnerState, Ipc::MaxWorkerSurvivors> Survivors{};
+		xr_array<Wire::CombatantSnapshot, MaxCombatants> Records{};
+
+		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(PublicCount); }
+		[[nodiscard]] xr_span<const OwnerState> Owners() const noexcept { return xr_span(Survivors).first(SurvivorCount); }
+		[[nodiscard]] const OwnerState* FindSurvivor(const Ipc::MapActor&) const noexcept;
+		[[nodiscard]] bool Contains(const Ipc::MapActor& Actor) const noexcept { return FindSurvivor(Actor) != nullptr; }
+		[[nodiscard]] const Wire::CombatantSnapshot* FindPublic(EntityRef) const noexcept;
 	};
 	struct Peer;
 	[[nodiscard]] Peer* Find(TransportPeer) noexcept;
-	void PublishMembership(const Wire::HumanCombatantSnapshot&, u32 Tick, bool Spawn) noexcept;
+	void PublishMembership(const Wire::CombatantSnapshot&, u32 Tick, bool Spawn) noexcept;
 
 	WorldIdentity World;
 	MapWorker Worker;

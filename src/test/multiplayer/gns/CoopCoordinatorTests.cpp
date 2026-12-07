@@ -487,7 +487,7 @@ bool CheckReplicationPeers(const Client& A, const Client& B, xr_string_view Map,
 	if (!Expect("A gets a reliable spawn with B's body on its existing baseline",
 		ReceiveUntil(A, Timeout, [&](xr_span<const u8> Bytes) {
 			const auto Event = DecodeCatchUpSpawn(Bytes);
-			if (Event && Event->Snapshot.State.Body == Second->Body && Event->Identity == First->Identity)
+			if (Event && Wire::GetPublicCombatantState(Event->Snapshot).Body == Second->Body && Event->Identity == First->Identity)
 			{
 				Spawn = *Event;
 			}
@@ -567,6 +567,8 @@ public:
 	u32 LastPoseTick = 0;
 	ActorAssignment Target{};
 	xr_array<Wire::PublicCombatantState, 2> Actors{};
+	std::optional<Wire::StalkerCombatantSnapshot> Stalker;
+	u32 LastStalkerTick = 0;
 
 private:
 	bool OpenMap(const LanMapAssignment& Assignment) noexcept override
@@ -579,7 +581,9 @@ private:
 	{
 		++Closes;
 		LastPoseTick = 0;
+		LastStalkerTick = 0;
 		Actors = {};
+		Stalker.reset();
 	}
 
 	bool ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept override
@@ -589,10 +593,10 @@ private:
 			++Baselines;
 		}
 		Actors = {};
+		Stalker.reset();
 		for (const auto& Record : Records)
 		{
-			const auto& Actor = Wire::GetPublicCombatantState(Record);
-			if (!WritePose(Actor))
+			if (!WriteRecord(Record))
 			{
 				return false;
 			}
@@ -600,14 +604,21 @@ private:
 		return true;
 	}
 
-	bool Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	bool Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept override
 	{
 		++Spawns;
-		return WritePose(Snapshot.State);
+		return WriteRecord(Snapshot);
 	}
 
 	bool Retire(EntityRef Body) noexcept override
 	{
+		if (Stalker && Stalker->State.Body == Body)
+		{
+			Stalker.reset();
+			LastStalkerTick = 0;
+			++Retires;
+			return true;
+		}
 		const auto Actor = std::ranges::find(Actors, Body, &Wire::PublicCombatantState::Body);
 		if (Actor == Actors.end())
 		{
@@ -618,10 +629,17 @@ private:
 		return true;
 	}
 
-	bool ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	bool ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::CombatantSnapshot& Snapshot) noexcept override
 	{
-		LastPoseTick = Header.ServerTick;
-		return WritePose(Snapshot.State);
+		if (std::holds_alternative<Wire::StalkerCombatantSnapshot>(Snapshot))
+		{
+			LastStalkerTick = Header.ServerTick;
+		}
+		else
+		{
+			LastPoseTick = Header.ServerTick;
+		}
+		return WriteRecord(Snapshot);
 	}
 
 	bool EnableControls(ActorAssignment Assignment, JoinBarrier Barrier, const ClientCatchUp& CatchUp) noexcept override
@@ -634,8 +652,14 @@ private:
 
 	void PresentViewCues(EntityRef, const ViewCues&) noexcept override {}
 
-	bool WritePose(const Wire::PublicCombatantState& State) noexcept
+	bool WriteRecord(const Wire::CombatantSnapshot& Record) noexcept
 	{
+		if (const auto* Npc = std::get_if<Wire::StalkerCombatantSnapshot>(&Record))
+		{
+			Stalker = *Npc;
+			return true;
+		}
+		const auto& State = Wire::GetPublicCombatantState(Record);
 		if (!State.Participant.Value || State.Participant.Value > Actors.size())
 		{
 			return false;
@@ -664,7 +688,17 @@ private:
 constexpr SurvivorConditions FirstConditions{.75f, .125f, .5f, 1.f};
 constexpr SurvivorConditions SecondConditions{.5f, .25f, .75f, .875f};
 
-bool CheckRenderedSessions(Client& A, Client& B)
+constexpr char StalkerFixtureMap[] = "stalker_source";
+constexpr EntityRef FixtureStalkerBody{101, 15, 2};
+
+Wire::StalkerCombatantSnapshot FixtureStalker(u32 Tick)
+{
+	return {{.Participant = {31}, .Body = FixtureStalkerBody, .BodyProfileId = 7,
+		.Position = {6.f + static_cast<f32>(Tick % 32) / 8.f, 2.f, 3.f}, .Velocity = {1.f, 0.f, 0.f}}, 9,
+		{3, static_cast<u16>(Tick), 0}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
+}
+
+bool CheckRenderedSessions(Client& A, Client& B, xr_string_view Map)
 {
 	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
 	if (!SendHello(A, {1}, 9, {0x12}, ContentRules))
@@ -678,6 +712,7 @@ bool CheckRenderedSessions(Client& A, Client& B)
 		return false;
 	}
 	RenderedPeer First(A), Second(B);
+	First.ExpectedMap = Second.ExpectedMap = Map;
 	if (!Expect("the rendered client protocol opens the assigned map and binds after the actual coordinator confirms",
 		First.Start({1}) && Until(3000, [&] { return First.Pump() && First.Ready(); }) &&
 		First.Opens == 1 && First.Baselines == 1 && First.Binds == 1))
@@ -694,6 +729,15 @@ bool CheckRenderedSessions(Client& A, Client& B)
 		Until(3000, [&] { return First.Pump() && Second.Pump() && Second.Ready() && First.Spawns == 1; }) &&
 		First.Opens == 1 && First.Baselines == 1 && First.Binds == 1 && Second.Opens == 1 &&
 		Second.Actors[0].Body == First.Target.Body && Second.Actors[0].Position[2] > .25f))
+	{
+		return false;
+	}
+	if (Map == StalkerFixtureMap && !Expect("the late peer's mixed roster includes the stalker and both peers apply its same committed pose",
+		Second.Stalker && Second.Stalker->State.Body == FixtureStalkerBody &&
+		Until(2000, [&] {
+			return First.Pump() && Second.Pump() && First.LastStalkerTick && First.LastStalkerTick == Second.LastStalkerTick &&
+				First.Stalker == FixtureStalker(First.LastStalkerTick) && First.Stalker == Second.Stalker;
+		})))
 	{
 		return false;
 	}
@@ -832,9 +876,13 @@ bool CheckRenderedReplacementGns()
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
-	explicit FixtureActors(bool Playable) noexcept : Playable(Playable)
+	FixtureActors(bool Playable, bool WithStalker) noexcept : Playable(Playable)
 	{
 		(void)Map.Initialize([] { return true; });
+		if (WithStalker)
+		{
+			Stalker = FixtureStalker(Tick());
+		}
 	}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
@@ -861,6 +909,12 @@ public:
 	}
 
 	std::optional<u32> CompletedGameplayTick() const noexcept override { return Playable ? std::optional(Tick()) : std::nullopt; }
+
+	xr_span<const Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
+	{
+		return Stalker && Completed == Tick() ? xr_span<const Wire::StalkerCombatantSnapshot>(&*Stalker, 1)
+			: xr_span<const Wire::StalkerCombatantSnapshot>{};
+	}
 
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
@@ -949,6 +1003,10 @@ public:
 			}
 			return true;
 		}, [](u64) {});
+		if (Stalker)
+		{
+			Stalker = FixtureStalker(Tick());
+		}
 	}
 
 	std::size_t RestoreCount = 0;
@@ -957,6 +1015,7 @@ private:
 	[[nodiscard]] u32 Tick() const noexcept { return static_cast<u32>(Map.CompletedFixedTick()); }
 
 	bool Playable;
+	std::optional<Wire::StalkerCombatantSnapshot> Stalker;
 	xr_array<TransferSubject, 2> Survivors{};
 	xr_array<WorkerInputState, 2> Inputs;
 	AuthoritativeMap Map{AuthoritativeMap::TickMode::FixedStep};
@@ -967,13 +1026,13 @@ private:
 	xr_array<SurvivorEquipment, 2> Equipment;
 };
 
-int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2)
+int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2, bool WithStalker = false)
 {
 	if (!CoopWorkerStdio::UseBinaryStreams())
 	{
 		return 1;
 	}
-	FixtureActors Actors(Playable);
+	FixtureActors Actors(Playable, WithStalker);
 	WorkerEndpoint Endpoint(Worker);
 	for (;;)
 	{
@@ -1367,7 +1426,7 @@ bool CheckExternal(const char* Coordinator, const char* Worker, const char* Sour
 	}
 	std::puts("COOP-003 coordinator GNS peers connected=2");
 	if (Portal ? !CheckPortalTravel(A, B, SourceMap, TargetMap, Failure) :
-		RenderedProtocol ? !CheckRenderedSessions(A, B) :
+		RenderedProtocol ? !CheckRenderedSessions(A, B, SourceMap) :
 		Playable ? !CheckReplicationPeers(A, B, SourceMap, FirstGrantTimeout, VerifyActions) :
 		FirstGrantTimeout && !CheckAdmissionPeers(A, B, FirstGrantTimeout))
 	{
@@ -1487,6 +1546,10 @@ int main(int Count, char** Args)
 		{
 			return 7;
 		}
+		if (Index == "0" && Map == "server(stalker_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			return CheckFixtureWorker({0, 1}, true, 2, true);
+		}
 		if (Index == "0" && Map == "server(replication_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
 		{
 			return CheckFixtureWorker({0, 1}, true);
@@ -1540,7 +1603,7 @@ int main(int Count, char** Args)
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-rendered-session") == 0)
 	{
-		return CheckExternal(Args[2], Args[0], "replication_source", nullptr, "8000", 4000, true, true) ? 0 : 1;
+		return CheckExternal(Args[2], Args[0], StalkerFixtureMap, nullptr, "8000", 4000, true, true) ? 0 : 1;
 	}
 	if (Count == 3 && std::strcmp(Args[1], "--fixture-replication") == 0)
 	{

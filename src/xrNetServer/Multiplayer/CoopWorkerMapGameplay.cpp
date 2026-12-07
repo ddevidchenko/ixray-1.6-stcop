@@ -11,7 +11,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 6};
+constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 7};
 constexpr u8 MapRequestKind = 1;
 constexpr u8 MapReplyKind = 2;
 constexpr std::size_t MapActorSize = 26;
@@ -19,6 +19,7 @@ constexpr std::size_t PortalCountOffset = 42;
 constexpr std::size_t ActionCountOffset = 43;
 constexpr std::size_t ReceiptCountOffset = 44;
 constexpr std::size_t ViewCueCountOffset = 45;
+constexpr std::size_t StalkerCountOffset = 46;
 
 static_assert(MapGameplayInputSize == MapActorSize + sizeof(u32) + Detail::GameplayInputSize);
 static_assert(MapActorSampleSize == MapActorSize + sizeof(u8) + ActorSnapshotSize);
@@ -54,7 +55,8 @@ std::optional<MapGameplayKey> DecodeKey(const Frame& Packet, u8 Kind) noexcept
 {
 	const auto Bytes = xr_span(Packet);
 	if (!std::ranges::equal(Bytes.first<4>(), MapSignature) || Bytes[4] != Kind || Bytes[5] ||
-		Bytes[7] > MaxWorkerSurvivors || !Zero(Bytes.subspan<ViewCueCountOffset + 1>()))
+		Bytes[7] > MaxWorkerSurvivors || !Zero(Bytes.subspan<StalkerCountOffset + 1>()) ||
+		(Kind == MapRequestKind && Bytes[StalkerCountOffset]))
 	{
 		return {};
 	}
@@ -290,7 +292,8 @@ std::optional<MapGameplayInputs> DecodeMapGameplayBatch(const MapGameplayRequest
 
 std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& Reply) noexcept
 {
-	if (!ValidKey(Reply.Key) || (Reply.Capture && Reply.Capture->Count > MaxWorkerSurvivors))
+	if (!ValidKey(Reply.Key) || (Reply.Capture &&
+		(Reply.Capture->Count > MaxWorkerSurvivors || Reply.Capture->StalkerCount > MaxWorkerStalkers)))
 	{
 		return {};
 	}
@@ -368,6 +371,15 @@ std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& 
 			++Packet.Header[ViewCueCountOffset];
 		}
 	}
+	Packet.Header[StalkerCountOffset] = Capture.StalkerCount;
+	for (const auto& Stalker : Capture.Stalkers())
+	{
+		if (!Wire::EncodeCombatantSnapshot(Stalker, Bytes.first<Wire::StalkerCombatantRecordSize>()))
+		{
+			return {};
+		}
+		Bytes = Bytes.subspan(Wire::StalkerCombatantRecordSize);
+	}
 	Packet.Size = static_cast<u16>(Packet.Bytes.size() - Bytes.size());
 	return Packet;
 }
@@ -382,16 +394,18 @@ std::optional<u16> MapGameplayReplySize(const Frame& Packet, const MapGameplayRe
 	const auto Header = xr_span(Packet);
 	if (!Packet[6])
 	{
-		return !Packet[7] && Zero(Header.subspan<36, 8>()) && !Packet[ViewCueCountOffset] ? std::optional<u16>(0) : std::nullopt;
+		return !Packet[7] && Zero(Header.subspan<36, 8>()) && !Packet[ViewCueCountOffset] && !Packet[StalkerCountOffset]
+			? std::optional<u16>(0) : std::nullopt;
 	}
 	if (Packet[PortalCountOffset] > Packet[7] || Packet[ActionCountOffset] > Packet[7] ||
-		Packet[ViewCueCountOffset] > Packet[7] * MaxViewCues ||
+		Packet[ViewCueCountOffset] > Packet[7] * MaxViewCues || Packet[StalkerCountOffset] > MaxWorkerStalkers ||
 		(static_cast<u32>(ReadLittleEndian<u16>(Header.subspan<40, 2>())) >> Request.InputCount))
 	{
 		return {};
 	}
 	return static_cast<u16>(Packet[7] * MapActorSampleSize + Packet[PortalCountOffset] * MapPortalSampleSize +
-		Packet[ActionCountOffset] * MapActionResultSize + Packet[ViewCueCountOffset] * MapViewCueSize);
+		Packet[ActionCountOffset] * MapActionResultSize + Packet[ViewCueCountOffset] * MapViewCueSize +
+		Packet[StalkerCountOffset] * Wire::StalkerCombatantRecordSize);
 }
 
 std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, const MapGameplayRequest& Request,
@@ -461,6 +475,18 @@ std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, cons
 			return {};
 		}
 		Payload = Payload.subspan(MapViewCueSize);
+	}
+	Capture.StalkerCount = Packet[StalkerCountOffset];
+	for (auto& Stalker : xr_span(Capture.PublicStalkers).first(Capture.StalkerCount))
+	{
+		const auto Record = Wire::DecodeCombatantSnapshot(
+			{Wire::SnapshotRecordKind::StalkerCombatant, Payload.first<Wire::StalkerCombatantRecordSize>()});
+		if (!Record)
+		{
+			return {};
+		}
+		Stalker = std::get<Wire::StalkerCombatantSnapshot>(*Record);
+		Payload = Payload.subspan(Wire::StalkerCombatantRecordSize);
 	}
 	return Reply;
 }

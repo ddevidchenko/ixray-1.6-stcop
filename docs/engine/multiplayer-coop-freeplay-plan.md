@@ -389,6 +389,12 @@ Legacy multiplayer carries object spawns, updates and events. Deathmatch adds a 
 - Send reliable, ordered changes for spawn, death, despawn, map ownership, and durable interactions such as opening a door, selling an item or looting a corpse. Stable entity identities and event sequences let receivers reject stale generations and apply retried transactions safely. Replicate host time, weather and emission phases to drive client presentation. Share inventory or trader details with peers entitled to receive them.
 - Build a map baseline at a known host tick and event watermark. Include already-open doors, active anomalies and props, NPC state and remaining loot. Apply catch-up events before admitting the player or publishing a newly relevant entity to their view. On interest exit, retire only that peer's replica. The host entity and its ownership continue independently of client visibility.
 
+### Co-op typed stalker replication
+
+A completed worker tick can carry up to 16 public stalker records alongside its leased survivors. The coordinator tracks public membership by body lifetime and routes private health, conditions, equipment, and inventory through the survivor leases. Public baselines, catch-up events, and live batches carry the typed stalker profile, pose, and animation. When an object number is reused, the coordinator retires the old body before adding its replacement. [Worker reply](../../src/xrNetServer/Multiplayer/CoopWorkerMapGameplay.cpp) [Public routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Rendered session](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
+
+The fixture worker supplies the stalker records for this step. The portable and GNS tests cover mixed rosters, committed poses shared by two clients, a late join, and stale poses after retirement and replacement. Native stalker capture, presentation, and per-peer interest remain open. The version 7 map IPC change requires matching worker and coordinator builds.
+
 ### ALife synchronization
 
 The existing online/offline checks compare each object with one actor. Co-op changes that test to consider every eligible player on the map, with separate enter and leave distances to limit repeated switching. The host runs one logical ALife simulation. Clients receive live NPC outcomes and any needed world summaries, such as squad or faction updates for the PDA. [Current ALife switch rules](../../src/xrGame/alife_dynamic_object.cpp)

@@ -507,8 +507,8 @@ bool RenderedCoopSession::SendInput(ICoopClientPackets& Output, const CapturedAc
 bool RenderedCoopSession::HasControlledActor(xr_span<const Wire::CombatantSnapshot> Records) const noexcept
 {
 	return std::ranges::any_of(Records, [&](const Wire::CombatantSnapshot& Record) {
-		const auto& State = Wire::GetPublicCombatantState(Record);
-		return State.Body == Target.Body && State.Participant == LocalParticipant;
+		const auto* Human = std::get_if<Wire::HumanCombatantSnapshot>(&Record);
+		return Human && Human->State.Body == Target.Body && Human->State.Participant == LocalParticipant;
 	});
 }
 
@@ -527,7 +527,7 @@ bool RenderedCoopSession::ApplyEvent(const CatchUpEvent& Event) noexcept
 	const auto Identity = Replicas->GetWorldIdentity();
 	if (const auto Spawn = DecodeCatchUpSpawn(Event.Bytes))
 	{
-		const auto& State = Spawn->Snapshot.State;
+		const auto& State = Wire::GetPublicCombatantState(Spawn->Snapshot);
 		if (Replicas->Classify(Identity, State.Participant, State.Body) != ReplicaBodyState::Unknown || !World.Spawn(Spawn->Snapshot))
 		{
 			return false;
@@ -550,6 +550,11 @@ bool RenderedCoopSession::ApplyEvent(const CatchUpEvent& Event) noexcept
 }
 
 bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+{
+	return World.ApplyPose(Header, Snapshot);
+}
+
+bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::StalkerCombatantSnapshot& Snapshot) noexcept
 {
 	return World.ApplyPose(Header, Snapshot);
 }

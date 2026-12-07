@@ -74,6 +74,8 @@ public:
 	virtual std::optional<SnapshotPayload> CaptureAndRemove(const WorkerCommand& Command) noexcept = 0;
 	virtual std::optional<EntityRef> BodyFor(const WorkerCommand&) noexcept { return {}; }
 	virtual std::optional<u32> CompletedGameplayTick() const noexcept { return {}; }
+	// The endpoint copies the public map records for this completed tick before the next worker poll.
+	virtual xr_span<const Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32) const noexcept { return {}; }
 	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
 	virtual std::optional<PortalName> TakePortalEntry(const GameplayAddress&) noexcept { return {}; }
 	// Take the view cues the survivor felt since the last map capture, alive or dead.

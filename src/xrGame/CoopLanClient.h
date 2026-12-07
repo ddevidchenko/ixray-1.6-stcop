@@ -28,9 +28,9 @@ private:
 	bool OpenMap(const Multiplayer::Coop::LanMapAssignment&) noexcept override;
 	void CloseMap() noexcept override;
 	bool ApplyRoster(xr_span<const Multiplayer::Wire::CombatantSnapshot>, bool Initial) noexcept override;
-	bool Spawn(const Multiplayer::Wire::HumanCombatantSnapshot&) noexcept override;
+	bool Spawn(const Multiplayer::Wire::CombatantSnapshot&) noexcept override;
 	bool Retire(Multiplayer::EntityRef) noexcept override;
-	bool ApplyPose(const Multiplayer::Wire::SnapshotBatchHeader&, const Multiplayer::Wire::HumanCombatantSnapshot&) noexcept override;
+	bool ApplyPose(const Multiplayer::Wire::SnapshotBatchHeader&, const Multiplayer::Wire::CombatantSnapshot&) noexcept override;
 	bool EnableControls(Multiplayer::Coop::ActorAssignment, Multiplayer::JoinBarrier, const Multiplayer::ClientCatchUp&) noexcept override;
 	void PresentViewCues(Multiplayer::EntityRef, const Multiplayer::Coop::ViewCues&) noexcept override;
 	Multiplayer::ReliableSendAttempt SendControl(xr_span<const u8>) noexcept override;

@@ -5,6 +5,7 @@
 #include "../../../xrNetServer/Multiplayer/CoopEquipmentMessage.h"
 #include "../../../xrNetServer/Multiplayer/CoopWeaponProfile.h"
 #include "../../../xrNetServer/Multiplayer/ViewCueMessage.h"
+#include "../../../xrNetServer/Multiplayer/WireEndian.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -68,9 +69,10 @@ public:
 	{
 		Initial ? ++Baselines : ++Barriers;
 		Bodies.fill({});
+		Npc.reset();
 		for (const auto& Entry : Records)
 		{
-			if (!Spawn(std::get<Wire::HumanCombatantSnapshot>(Entry)))
+			if (!Spawn(Entry))
 			{
 				return false;
 			}
@@ -78,19 +80,34 @@ public:
 		return true;
 	}
 
-	bool Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	bool Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept override
 	{
-		auto& Body = Bodies[Snapshot.State.Participant.Value - 1];
+		if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+		{
+			if (Npc)
+			{
+				return false;
+			}
+			Npc = *Stalker;
+			return true;
+		}
+		const auto& State = Wire::GetPublicCombatantState(Snapshot);
+		auto& Body = Bodies[State.Participant.Value - 1];
 		if (Body)
 		{
 			return false;
 		}
-		Body = Snapshot.State;
+		Body = State;
 		return true;
 	}
 
 	bool Retire(EntityRef Body) noexcept override
 	{
+		if (Npc && Npc->State.Body == Body)
+		{
+			Npc.reset();
+			return true;
+		}
 		for (auto& Record : Bodies)
 		{
 			if (Record && Record->Body == Body)
@@ -102,14 +119,24 @@ public:
 		return false;
 	}
 
-	bool ApplyPose(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot& Snapshot) noexcept override
+	bool ApplyPose(const Wire::SnapshotBatchHeader&, const Wire::CombatantSnapshot& Snapshot) noexcept override
 	{
-		auto& Body = Bodies[Snapshot.State.Participant.Value - 1];
-		if (!Body || Body->Body != Snapshot.State.Body)
+		if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+		{
+			if (!Npc || Npc->State.Body != Stalker->State.Body)
+			{
+				return false;
+			}
+			Npc = *Stalker;
+			return true;
+		}
+		const auto& State = Wire::GetPublicCombatantState(Snapshot);
+		auto& Body = Bodies[State.Participant.Value - 1];
+		if (!Body || Body->Body != State.Body)
 		{
 			return false;
 		}
-		Body = Snapshot.State;
+		Body = State;
 		return true;
 	}
 
@@ -134,6 +161,7 @@ public:
 	};
 
 	xr_array<std::optional<Wire::PublicCombatantState>, 2> Bodies;
+	std::optional<Wire::StalkerCombatantSnapshot> Npc;
 	std::vector<FeltCues> Felt;
 	unsigned Opens = 0, Closes = 0, Baselines = 0, Barriers = 0, Binds = 0;
 	xr_string_view ExpectedMap = "mp_source";
@@ -210,31 +238,32 @@ public:
 			Wire::DecodeClientMapLoaded(Packets.LastPacket()).transform([](auto Map) { return Map.Identity; }) == Peer;
 	}
 
-	bool Ready(JoinIdentity Peer = Connection)
+	bool Ready(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
 	{
-		return Baseline(Peer) && SendBarrier(Peer) && Session.PumpOutput(Packets, ++Now) && Confirm(Peer) && Presentation.Bound;
+		return Baseline(Peer, Npc) && SendBarrier(Peer, Npc) && Session.PumpOutput(Packets, ++Now) && Confirm(Peer) && Presentation.Bound;
 	}
 
-	bool Baseline(JoinIdentity Peer = Connection)
+	bool Baseline(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
-		const Wire::CombatantSnapshot Record = Survivor({1}, First, 1);
-		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, 10, Barrier.EventWatermark}, xr_span(&Record, 1), Bytes);
+		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 1), Npc.value_or(Wire::StalkerCombatantSnapshot{})};
+		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, 10, Barrier.EventWatermark},
+			xr_span(Records).first(Npc ? 2 : 1), Bytes);
 		return Manifest &&
 			Deliver(Wire::BaselineBegin{Peer, 1, *Manifest}, Wire::EncodeBaselineBegin) &&
 			Deliver(Wire::BaselineChunk{Peer, 2, Barrier.BaselineId, 0, xr_span(Bytes).first(Manifest->ByteCount)}, Wire::EncodeBaselineChunk) &&
 			Deliver(Wire::BaselineEnd{Peer, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd);
 	}
 
-	bool SendBarrier(JoinIdentity Peer = Connection)
+	bool SendBarrier(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
-		const Wire::CombatantSnapshot Record = Survivor({1}, First, 2);
+		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 2), Npc.value_or(Wire::StalkerCombatantSnapshot{})};
 		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, Barrier.SnapshotTick, Barrier.EventWatermark},
-			xr_span(&Record, 1), Bytes);
+			xr_span(Records).first(Npc ? 2 : 1), Bytes);
 		return Manifest &&
 			Deliver(Wire::ServerJoinBarrier{Peer, 4, Barrier}, Wire::EncodeServerJoinBarrier) &&
-			Deliver(Wire::CombatantBarrierChunk{Peer, 5, Barrier, Manifest->ByteCount, 1, 0,
+			Deliver(Wire::CombatantBarrierChunk{Peer, 5, Barrier, Manifest->ByteCount, Manifest->RecordCount, 0,
 				xr_span(Bytes).first(Manifest->ByteCount)}, Wire::EncodeCombatantBarrierChunk);
 	}
 
@@ -245,10 +274,15 @@ public:
 
 	bool Pose(EntityRef Body, u32 Tick, u32 Watermark, f32 X, JoinIdentity Peer = Connection, u32 WeaponProfile = 0)
 	{
-		xr_array<u8, Wire::HumanCombatantRecordSize> RecordBytes;
 		auto Record = Survivor({Body == First ? 1u : 2u}, Body, X);
 		Record.State.WeaponProfileId = WeaponProfile;
-		const auto Snapshot = Wire::EncodeCombatantSnapshot(Record, RecordBytes);
+		return PoseRecord(Record, Tick, Watermark, Peer);
+	}
+
+	bool PoseRecord(const Wire::CombatantSnapshot& Record, u32 Tick, u32 Watermark, JoinIdentity Peer = Connection)
+	{
+		xr_array<u8, Wire::StalkerCombatantRecordSize> RecordBytes;
+		const auto Snapshot = std::visit([&](const auto& Body) { return Wire::EncodeCombatantSnapshot(Body, RecordBytes); }, Record);
 		xr_array<u8, Wire::MaxMessageSize> Bytes;
 		const auto Size = Snapshot ? Wire::EncodeSnapshotBatch({Peer, Tick, Tick, Tick, 0, Watermark},
 			xr_span(&*Snapshot, 1), Bytes) : std::unexpected(Wire::BoundMessageError::InvalidPayload);
@@ -265,6 +299,80 @@ public:
 	RenderedCoopSession Session{Presentation};
 	u64 Now = 1;
 };
+
+Wire::StalkerCombatantSnapshot Stalker(EntityRef Body, f32 X)
+{
+	return {{.Participant = {31}, .Body = Body, .BodyProfileId = 7, .Position = {X, 2, 3}}, 9,
+		{3, 21, 12}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
+}
+
+bool CheckStalkerSpawnWire()
+{
+	constexpr EntityRef Body{40, 4, 1};
+	const auto Npc = Stalker(Body, 8.f);
+	constexpr std::size_t HeaderBytes = 21;
+	xr_array<u8, HeaderBytes + Wire::StalkerCombatantRecordSize> Payload{};
+	auto Fields = xr_span(Payload);
+	Wire::Detail::WriteLittleEndian(Fields.subspan<0, 4>(), Barrier.BaselineId);
+	Wire::Detail::WriteLittleEndian(Fields.subspan<4, 4>(), Barrier.EventWatermark + 1);
+	Wire::Detail::WriteLittleEndian(Fields.subspan<8, 8>(), u64{25});
+	Wire::Detail::WriteLittleEndian(Fields.subspan<16, 4>(), Barrier.SnapshotTick + 1);
+	Fields[20] = 3;
+	const auto Record = Wire::EncodeCombatantSnapshot(Npc, Fields.subspan<HeaderBytes>());
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Size = Wire::EncodeEnvelope({Wire::MessageType::CatchUpStateEvent, Connection.ServerSession, Connection.WorldEpoch,
+		Connection.ConnectionEpoch, 9}, Payload, Bytes);
+	const auto Decoded = Size ? DecodeCatchUpSpawn(xr_span(Bytes).first(*Size)) : std::nullopt;
+	bool Passed = Expect("catch-up accepts its typed stalker spawn record",
+		Record && Decoded && Decoded->Snapshot == Wire::CombatantSnapshot(Npc));
+	xr_array<u8, Wire::MaxMessageSize> Encoded;
+	const auto Roundtrip = Decoded ? EncodeCatchUpSpawn(*Decoded, Encoded) : std::nullopt;
+	Passed &= Expect("a stalker spawn round-trips the exact typed record",
+		Roundtrip && Size == *Roundtrip && std::ranges::equal(xr_span(Bytes).first(*Size), xr_span(Encoded).first(*Roundtrip)));
+	Fields[20] = 2;
+	const auto WrongKind = Wire::EncodeEnvelope({Wire::MessageType::CatchUpStateEvent, Connection.ServerSession, Connection.WorldEpoch,
+		Connection.ConnectionEpoch, 9}, Payload, Bytes);
+	Passed &= Expect("a human spawn tag cannot disguise a stalker body", WrongKind && !DecodeCatchUpSpawn(xr_span(Bytes).first(*WrongKind)));
+	return Passed;
+}
+
+bool CheckStalkerLifetime()
+{
+	constexpr EntityRef Old{40, 4, 1}, Replacement{40, 5, 2};
+	const auto Initial = Stalker(Old, 8.f);
+	const auto Moved = Stalker(Old, 11.f);
+	const auto Fresh = Stalker(Replacement, 22.f);
+	Fixture Client;
+	bool Passed = Expect("a mixed baseline installs the NPC beside the controlled survivor",
+		Client.Load() && Client.Ready(Connection, Initial) && Client.Presentation.Npc == Initial &&
+		Client.Presentation.Bound && Client.Presentation.Bodies.front().has_value());
+	Passed &= Expect("a live stalker pose carries its typed animation and body",
+		Client.PoseRecord(Moved, 13, 8) && Client.Presentation.Npc == Moved);
+	Passed &= Expect("retirement removes the NPC while the survivor stays active",
+		Client.Deliver(Wire::CatchUpDespawn{Connection, 9, Barrier.BaselineId, 9, 9, 14, {31}, Old}, Wire::EncodeCatchUpDespawn) &&
+		!Client.Presentation.Npc && Client.PoseRecord(Moved, 15, 9) && !Client.Presentation.Npc &&
+		Client.Session.State() == RenderedCoopState::Active);
+	Passed &= Expect("a typed replacement can reuse the object slot without accepting the retired pose",
+		Client.Deliver(CatchUpSpawn{Connection, 10, Barrier.BaselineId, 10, 10, 16, Fresh}, EncodeCatchUpSpawn) &&
+		Client.PoseRecord(Moved, 18, 10) && Client.Presentation.Npc == Fresh);
+	return Passed;
+}
+
+bool CheckStalkerCannotOwnControls()
+{
+	Fixture Client;
+	auto Npc = Stalker(First, 8.f);
+	Npc.State.Participant = {1};
+	const Wire::CombatantSnapshot Record = Npc;
+	xr_array<u8, MaxCombatantBaselineBytes> Bytes;
+	const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, 10, Barrier.EventWatermark}, xr_span(&Record, 1), Bytes);
+	return Expect("a stalker matching the controlled participant and body cannot stand in for the survivor",
+		Manifest && Client.Load() && Client.Deliver(Wire::BaselineBegin{Connection, 1, *Manifest}, Wire::EncodeBaselineBegin) &&
+		Client.Deliver(Wire::BaselineChunk{Connection, 2, Barrier.BaselineId, 0, xr_span(Bytes).first(Manifest->ByteCount)},
+			Wire::EncodeBaselineChunk) &&
+		!Client.Deliver(Wire::BaselineEnd{Connection, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd) &&
+		Client.Presentation.Baselines == 0 && !Client.Presentation.Bound);
+}
 
 bool CheckAssignmentIsDeferred()
 {
@@ -838,6 +946,9 @@ bool Run()
 	Passed &= CheckPublicWeaponProfiles();
 	Passed &= CheckOwnerInventory();
 	Passed &= CheckViewCues();
+	Passed &= CheckStalkerSpawnWire();
+	Passed &= CheckStalkerLifetime();
+	Passed &= CheckStalkerCannotOwnControls();
 	return Passed;
 }
 }

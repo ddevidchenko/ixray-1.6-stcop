@@ -161,9 +161,14 @@ void CoopLanClient::CloseMap() noexcept
 	Rendered = false;
 }
 
-bool CoopLanClient::Spawn(const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+bool CoopLanClient::Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept
 {
-	const auto& State = Snapshot.State;
+	const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
+	if (!Survivor)
+	{
+		return false;
+	}
+	const auto& State = Survivor->State;
 	const auto Slot = std::ranges::find(Presented, EntityRef{}, &PresentedBody::Ref);
 	if (Slot == Presented.end() || !ValidCoopPose(State))
 	{
@@ -242,7 +247,7 @@ bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, 
 		auto Applied = Records.begin();
 		for (; Applied != Records.end(); ++Applied)
 		{
-			if (!Spawn(std::get<Wire::HumanCombatantSnapshot>(*Applied)))
+			if (!Spawn(*Applied))
 			{
 				for (auto Previous = Records.begin(); Previous != Applied; ++Previous)
 				{
@@ -276,9 +281,14 @@ bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, 
 	return true;
 }
 
-bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept
+bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::CombatantSnapshot& Snapshot) noexcept
 {
-	const auto& State = Snapshot.State;
+	const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
+	if (!Survivor)
+	{
+		return false;
+	}
+	const auto& State = Survivor->State;
 	const auto Slot = std::ranges::find(Presented, State.Body, &PresentedBody::Ref);
 	if (Slot == Presented.end() || !Level->ApplyCoopActorPose(State))
 	{

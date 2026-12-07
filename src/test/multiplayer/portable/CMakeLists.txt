@@ -137,6 +137,7 @@ add_executable(TestMultiplayerUnit
     ../../../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
     CoopWorkerIpcTests.cpp
     CoopActionIpcTests.cpp
+    CoopViewCueTests.cpp
     LegacyClockSyncTests.cpp
     LegacyStartupTests.cpp
     ClientMapLifecycleTests.cpp
@@ -211,13 +212,14 @@ set_tests_properties(Multiplayer.CoopLanAdmission PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.CoopTransferJournal COMMAND TestMultiplayerUnit --coop-transfer-journal)
 set_tests_properties(Multiplayer.CoopTransferJournal PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.CoopWorkerIpc COMMAND TestMultiplayerUnit --coop-worker-ipc)
+add_test(NAME Multiplayer.CoopViewCue COMMAND TestMultiplayerUnit --coop-view-cue)
 add_test(NAME Multiplayer.AuthoritativeMap COMMAND TestMultiplayerUnit --authoritative-map)
 add_test(NAME Multiplayer.LiveObjectLifecycle COMMAND TestMultiplayerUnit --live-object-lifecycle)
 add_test(NAME Multiplayer.WorkerObjectRegistry COMMAND TestMultiplayerUnit --worker-object-registry)
 add_test(NAME Multiplayer.WorkerLocalEvents COMMAND TestMultiplayerUnit --worker-local-events)
 add_test(NAME Multiplayer.WorkerCombat COMMAND TestMultiplayerUnit --worker-combat)
 add_test(NAME Multiplayer.WorkerSurvivorSnapshot COMMAND TestMultiplayerUnit --worker-survivor-snapshot)
-set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat Multiplayer.WorkerSurvivorSnapshot PROPERTIES LABELS multiplayer)
+set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.CoopViewCue Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat Multiplayer.WorkerSurvivorSnapshot PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.CoopActorControls COMMAND TestMultiplayerUnit --coop-actor-controls)
 add_test(NAME Multiplayer.CoopRenderedSession COMMAND TestMultiplayerUnit --coop-rendered-session)

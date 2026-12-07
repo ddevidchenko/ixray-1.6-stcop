@@ -1,5 +1,6 @@
 #pragma once
 #include "pseudodog.h"
+#include "../MonsterViewEffect.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "../../../Multiplayer/PsyDogPhantoms.h"
 
@@ -76,7 +77,7 @@ class CPsyDogPhantom final : public CAI_PseudoDog {
 		eAttack
 	}m_state;
 
-	SAttackEffector m_appear_effector;
+	MonsterViewEffect m_appear_effector;
 
 	const char*			m_particles_appear;
 	const char*			m_particles_disappear;

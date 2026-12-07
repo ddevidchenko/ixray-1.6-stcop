@@ -76,6 +76,8 @@ public:
 	virtual std::optional<u32> CompletedGameplayTick() const noexcept { return {}; }
 	virtual bool ApplyGameplay(const GameplayRequest&, GameplayReply&) noexcept { return false; }
 	virtual std::optional<PortalName> TakePortalEntry(const GameplayAddress&) noexcept { return {}; }
+	// Take the view cues the survivor felt since the last map capture, alive or dead.
+	virtual ViewCues TakeViewCues(const GameplayAddress&) noexcept { return {}; }
 	// Called on the map authority lane for the active input binding.
 	virtual void StageAction(const MapActionInput&) noexcept {}
 	// Expose the oldest unconfirmed demand from completed ticks.

@@ -1,36 +1,15 @@
 #pragma once
 
-#include "../../xrCore/_stl_extensions_nonalloc.h"
+#include "CoopConfigName.h"
 
-#include <algorithm>
 #include <optional>
 #include <utility>
 
 namespace Multiplayer::Coop
 {
-class PortalName
-{
-public:
-	static constexpr std::size_t Capacity = 64;
+inline constexpr char PortalNameCharset[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
 
-	[[nodiscard]] static std::optional<PortalName> Parse(xr_string_view Name) noexcept
-	{
-		if (Name.empty() || Name.size() >= Capacity ||
-			Name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != Name.npos)
-		{
-			return {};
-		}
-		PortalName Portal;
-		std::ranges::copy(Name, Portal.Bytes.begin());
-		return Portal;
-	}
-
-	[[nodiscard]] xr_string_view View() const noexcept { return Bytes.data(); }
-	bool operator==(const PortalName&) const = default;
-
-private:
-	xr_array<char, Capacity> Bytes{};
-};
+using PortalName = ConfigName<PortalNameCharset>;
 
 struct PortalContact
 {

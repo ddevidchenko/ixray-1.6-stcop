@@ -24,6 +24,7 @@
 #include "nvg.h"
 #include "CameraFocus.h"
 #include "../xrNetServer/Multiplayer/PlayerInput.h"
+#include "../xrNetServer/Multiplayer/CoopViewCue.h"
 #include "Multiplayer/SurvivorRestraint.h"
 
 #include <optional>
@@ -103,6 +104,7 @@ private:
 	RuntimeRole Role = RuntimeRole::Legacy;
 	Multiplayer::EntityRef ReplicaBody;
 	Multiplayer::SurvivorRestraint Restraint;
+	Multiplayer::Coop::ViewCues PendingViewCues;
 	float EquipmentEffectTime = 0.f;
 	void BindLegacyActorView(CSE_ALifeCreatureActor& Record);
 	void UpdateActorEquipmentProtection();
@@ -171,6 +173,8 @@ public:
 	[[nodiscard]] Fvector WorkerAimDirection() const noexcept;
 	// A monster holding this worker survivor takes its movement, weapons and view.
 	[[nodiscard]] Multiplayer::SurvivorRestraint& WorkerRestraint() noexcept { return Restraint; }
+	// The monster view effects this worker survivor felt since the last map capture, for its client to present.
+	[[nodiscard]] Multiplayer::Coop::ViewCues& WorkerViewCues() noexcept { return PendingViewCues; }
 	// The view that faces Point from this survivor's eyes.
 	[[nodiscard]] Multiplayer::RestraintView WorkerViewToward(const Fvector& Point) noexcept;
 	void SetWorkerOwned() { Role = RuntimeRole::WorkerAuthority; }

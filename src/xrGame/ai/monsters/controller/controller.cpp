@@ -98,29 +98,7 @@ void CController::Load(const char* section)
 	anim().AddReplacedAnim(&m_bDamaged, eAnimRun,		eAnimRunDamaged);
 	anim().AddReplacedAnim(&m_bDamaged, eAnimWalkFwd,	eAnimWalkDamaged);
 
-	// Load control postprocess --------------------------------------------------------
-	const char* ppi_section = pSettings->r_string(section, "control_effector");
-	m_control_effector.ppi.duality.h		= pSettings->r_float(ppi_section,"duality_h");
-	m_control_effector.ppi.duality.v		= pSettings->r_float(ppi_section,"duality_v");
-	m_control_effector.ppi.gray				= pSettings->r_float(ppi_section,"gray");
-	m_control_effector.ppi.blur				= pSettings->r_float(ppi_section,"blur");
-	m_control_effector.ppi.noise.intensity	= pSettings->r_float(ppi_section,"noise_intensity");
-	m_control_effector.ppi.noise.grain		= pSettings->r_float(ppi_section,"noise_grain");
-	m_control_effector.ppi.noise.fps		= pSettings->r_float(ppi_section,"noise_fps");
-	VERIFY(!fis_zero(m_control_effector.ppi.noise.fps));
-
-	sscanf(pSettings->r_string(ppi_section,"color_base"),	"%f,%f,%f", &m_control_effector.ppi.color_base.r,	&m_control_effector.ppi.color_base.g,	&m_control_effector.ppi.color_base.b);
-	sscanf(pSettings->r_string(ppi_section,"color_gray"),	"%f,%f,%f", &m_control_effector.ppi.color_gray.r,	&m_control_effector.ppi.color_gray.g,	&m_control_effector.ppi.color_gray.b);
-	sscanf(pSettings->r_string(ppi_section,"color_add"),	"%f,%f,%f", &m_control_effector.ppi.color_add.r,	&m_control_effector.ppi.color_add.g,	&m_control_effector.ppi.color_add.b);
-
-	m_control_effector.time			= pSettings->r_float(ppi_section,"time");
-	m_control_effector.time_attack	= pSettings->r_float(ppi_section,"time_attack");
-	m_control_effector.time_release	= pSettings->r_float(ppi_section,"time_release");
-
-	m_control_effector.ce_time			= pSettings->r_float(ppi_section,"ce_time");
-	m_control_effector.ce_amplitude		= pSettings->r_float(ppi_section,"ce_amplitude");
-	m_control_effector.ce_period_number	= pSettings->r_float(ppi_section,"ce_period_number");
-	m_control_effector.ce_power			= pSettings->r_float(ppi_section,"ce_power");
+	m_control_effector.Load(section, "control_effector");
 
 	SVelocityParam &velocity_none		= move().get_velocity(MonsterMovement::eVelocityParameterIdle);	
 	SVelocityParam &velocity_turn		= move().get_velocity(MonsterMovement::eVelocityParameterStand);
@@ -406,12 +384,7 @@ void CController::control_hit()
 	CActor *pA = enemy != nullptr ? enemy->cast_actor() : nullptr;
 	if (!pA) return;
 
-	// Only the local player's camera shakes. A survivor on a worker takes the telepathic hit alone.
-	if (pA == Actor())
-	{
-		Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_control_effector.ce_time,m_control_effector.ce_amplitude,m_control_effector.ce_period_number,m_control_effector.ce_power));
-		Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_control_effector.ppi, m_control_effector.time, m_control_effector.time_attack, m_control_effector.time_release));
-	}
+	m_control_effector.Present(*pA);
 
 	play_control_sound_hit		();
 /*

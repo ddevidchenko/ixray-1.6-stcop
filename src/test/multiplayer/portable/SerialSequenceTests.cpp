@@ -336,6 +336,10 @@ namespace PoltergeistFlightTests
 {
 bool Run();
 }
+namespace CoopViewCueTests
+{
+bool Run();
+}
 
 namespace WorkerCreatureSteeringTests
 {
@@ -809,6 +813,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--bloodsucker-cloak") == 0)
 	{
 		return BloodsuckerCloakTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-view-cue") == 0)
+	{
+		return CoopViewCueTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--poltergeist-flight") == 0)
 	{

@@ -1,6 +1,7 @@
 #pragma once
 #include "../basemonster/base_monster.h"
 #include "../controlled_entity.h"
+#include "../MonsterViewEffect.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "../../../Multiplayer/PseudogiantStomp.h"
 
@@ -23,7 +24,7 @@ private:
 		float period_number;
 	} step_effector;
 
-	SAttackEffector m_threaten_effector;
+	MonsterViewEffect m_threaten_effector;
 	ref_sound		m_sound_threaten_hit;		// звук, который играется в голове у актера
 	ref_sound		m_sound_start_threaten;		// звук, который играется в голове у актера
 	

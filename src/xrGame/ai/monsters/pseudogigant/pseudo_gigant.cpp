@@ -128,31 +128,7 @@ void CPseudoGigant::Load(const char* section)
 #endif
 
 
-	// Load psi postprocess --------------------------------------------------------
-	const char* ppi_section = pSettings->r_string(section, "threaten_effector");
-	m_threaten_effector.ppi.duality.h		= pSettings->r_float(ppi_section,"duality_h");
-	m_threaten_effector.ppi.duality.v		= pSettings->r_float(ppi_section,"duality_v");
-	m_threaten_effector.ppi.gray				= pSettings->r_float(ppi_section,"gray");
-	m_threaten_effector.ppi.blur				= pSettings->r_float(ppi_section,"blur");
-	m_threaten_effector.ppi.noise.intensity	= pSettings->r_float(ppi_section,"noise_intensity");
-	m_threaten_effector.ppi.noise.grain		= pSettings->r_float(ppi_section,"noise_grain");
-	m_threaten_effector.ppi.noise.fps		= pSettings->r_float(ppi_section,"noise_fps");
-	VERIFY(!fis_zero(m_threaten_effector.ppi.noise.fps));
-
-	sscanf(pSettings->r_string(ppi_section,"color_base"),	"%f,%f,%f", &m_threaten_effector.ppi.color_base.r,	&m_threaten_effector.ppi.color_base.g,	&m_threaten_effector.ppi.color_base.b);
-	sscanf(pSettings->r_string(ppi_section,"color_gray"),	"%f,%f,%f", &m_threaten_effector.ppi.color_gray.r,	&m_threaten_effector.ppi.color_gray.g,	&m_threaten_effector.ppi.color_gray.b);
-	sscanf(pSettings->r_string(ppi_section,"color_add"),	"%f,%f,%f", &m_threaten_effector.ppi.color_add.r,	&m_threaten_effector.ppi.color_add.g,	&m_threaten_effector.ppi.color_add.b);
-
-	m_threaten_effector.time			= pSettings->r_float(ppi_section,"time");
-	m_threaten_effector.time_attack	= pSettings->r_float(ppi_section,"time_attack");
-	m_threaten_effector.time_release	= pSettings->r_float(ppi_section,"time_release");
-
-	m_threaten_effector.ce_time			= pSettings->r_float(ppi_section,"ce_time");
-	m_threaten_effector.ce_amplitude		= pSettings->r_float(ppi_section,"ce_amplitude");
-	m_threaten_effector.ce_period_number	= pSettings->r_float(ppi_section,"ce_period_number");
-	m_threaten_effector.ce_power			= pSettings->r_float(ppi_section,"ce_power");
-
-	// --------------------------------------------------------------------------------
+	m_threaten_effector.Load(section, "threaten_effector");
 	
 
 	::Sound->create(m_sound_threaten_hit,pSettings->r_string(section,"sound_threaten_hit"),		st_Effect,SOUND_TYPE_WORLD);
@@ -344,6 +320,7 @@ void CPseudoGigant::StompWorkerSurvivors()
 		const float Power = Multiplayer::StompPower(Params, Distance);
 		SendStompHit(*Survivor, Power);
 		ApplyHitRecoil(*Survivor, Power, StompDirection, m_bCanDropActorWeapon);
+		m_threaten_effector.Present(*Survivor, Power);
 	}
 }
 
@@ -360,9 +337,7 @@ void CPseudoGigant::StompLocalEnemy()
 	float dist_to_enemy = pA->Position().distance_to(Position());
 	const float hit_value = Multiplayer::StompPower(StompParameters(), dist_to_enemy);
 
-	// запустить эффектор
-	Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_threaten_effector.ce_time,m_threaten_effector.ce_amplitude * hit_value,m_threaten_effector.ce_period_number,m_threaten_effector.ce_power * hit_value));
-	Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_threaten_effector.ppi, m_threaten_effector.time, m_threaten_effector.time_attack, m_threaten_effector.time_release, hit_value));
+	m_threaten_effector.Present(*pA, hit_value);
 
 	// развернуть камеру
 	if (pA->cam_Active()) {
@@ -472,9 +447,7 @@ void CPseudoGigant::OnEvent(NET_Packet& P, u16 type)
 
 		const float hit_value = Multiplayer::StompPower(StompParameters(), dist_to_enemy);
 
-		// запустить эффектор
-		Actor()->Cameras().AddCamEffector(new CMonsterEffectorHit(m_threaten_effector.ce_time, m_threaten_effector.ce_amplitude * hit_value, m_threaten_effector.ce_period_number, m_threaten_effector.ce_power * hit_value));
-		Actor()->Cameras().AddPPEffector(new CMonsterEffector(m_threaten_effector.ppi, m_threaten_effector.time, m_threaten_effector.time_attack, m_threaten_effector.time_release, hit_value));
+		m_threaten_effector.Present(*pA, hit_value);
 
 		// развернуть камеру
 		if (pA->cam_Active()) {

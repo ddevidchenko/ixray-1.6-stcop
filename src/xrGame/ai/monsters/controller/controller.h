@@ -1,6 +1,7 @@
 #pragma once
 #include "../basemonster/base_monster.h"
 #include "../anim_triple.h"
+#include "../MonsterViewEffect.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "../controlled_actor.h"
 #include "../../../Multiplayer/ControllerTube.h"
@@ -22,7 +23,7 @@ class CController final : public CBaseMonster,
 
 	ref_sound			m_sound_hit_fx;
 
-	SAttackEffector		m_control_effector;
+	MonsterViewEffect	m_control_effector;
 
 	u32					time_control_hit_started;
 	bool				active_control_fx;

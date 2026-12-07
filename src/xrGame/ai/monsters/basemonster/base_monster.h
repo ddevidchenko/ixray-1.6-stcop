@@ -453,7 +453,6 @@ public:
 	void				Hit_Psy						(CObject *object, float value);
 	void				Hit_Wound					(CObject *object, float value, const Fvector &dir, float impulse);
 	CParticlesObject	*PlayParticles				(const shared_str& name, const Fvector &position, const Fvector &dir, bool auto_remove = true, bool xformed = true);
-	void				load_effector				(const char* section, const char* line, SAttackEffector &effector);
 
 	// --------------------------------------------------------------------------------------
 	// Kill From Here

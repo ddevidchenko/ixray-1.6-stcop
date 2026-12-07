@@ -3,6 +3,9 @@
 #include "ActionResult.h"
 #include "CoopWorkerGameplay.h"
 #include "CoopPortalEntry.h"
+#include "CoopViewCue.h"
+
+#include <algorithm>
 
 namespace Multiplayer::Coop::Ipc
 {
@@ -82,6 +85,7 @@ struct MapActorSample
 	ActorSnapshot State;
 	std::optional<PortalName> Portal;
 	std::optional<ActionResultSubmission> ActionResult;
+	ViewCues Cues;
 
 	bool operator==(const MapActorSample&) const = default;
 };
@@ -112,12 +116,15 @@ inline constexpr u16 MapActionReceiptSize = 38;
 inline constexpr u16 MapActionResultSize = 1 + sizeof(u32) + sizeof(u64) + Wire::Detail::ActionOutcomeSize;
 inline constexpr u16 MaxMapGameplayRequestBytes =
 	MaxMapGameplayInputBytes + MaxMapActions * MapActionInputSize + MaxWorkerSurvivors * MapActionReceiptSize;
-inline constexpr u16 MaxMapGameplayReplyBytes = MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize + MapActionResultSize);
+inline constexpr u16 MapViewCueSize = 1 + EffectorSection::Capacity + sizeof(f32);
+inline constexpr u16 MaxMapGameplayReplyBytes =
+	MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize + MapActionResultSize + MaxViewCues * MapViewCueSize);
+inline constexpr u16 MaxMapGameplayPacketBytes = std::max(MaxMapGameplayRequestBytes, MaxMapGameplayReplyBytes);
 
 struct MapGameplayPacket
 {
 	Frame Header{};
-	xr_array<u8, MaxMapGameplayRequestBytes> Bytes{};
+	xr_array<u8, MaxMapGameplayPacketBytes> Bytes{};
 	u16 Size = 0;
 
 	[[nodiscard]] xr_span<const u8> Payload() const noexcept { return xr_span(Bytes).first(Size); }

@@ -203,6 +203,20 @@ std::optional<Multiplayer::Coop::PortalName> xrServer::WorkerSurvivors::TakePort
 	return Entry->PortalEntry.Take();
 }
 
+Multiplayer::Coop::ViewCues xrServer::WorkerSurvivors::TakeViewCues(const Multiplayer::Coop::Ipc::GameplayAddress& Address) noexcept
+{
+	const auto Entry = std::ranges::find(Residents, Address.Subject, &Resident::Subject);
+	if (Entry == Residents.end() || Entry->Lease != Address.Lease ||
+		Entry->Body.Id != Address.Body.ObjectId || Entry->Body.Birth != Address.Body.Generation)
+	{
+		return {};
+	}
+	// A dead survivor still shows the shake of its last hit.
+	CSE_ALifeCreatureActor* Record = nullptr;
+	CActor* Actor = Server.FindWorkerSurvivor(Entry->Body, Record);
+	return Actor ? std::exchange(Actor->WorkerViewCues(), {}) : Multiplayer::Coop::ViewCues{};
+}
+
 bool xrServer::WorkerSurvivors::CanFence(const Multiplayer::Coop::WorkerCommand& Command) noexcept
 {
 	const auto Entry = std::ranges::find(Residents, Command.Subject, &Resident::Subject);

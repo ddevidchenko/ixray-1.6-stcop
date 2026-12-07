@@ -400,7 +400,7 @@ std::optional<MapGameplayReply> WorkerEndpoint::CaptureMap(const PendingMapCaptu
 		{
 			Head.reset();
 		}
-		Reply.Capture->Roster[Reply.Capture->Count++] = {Actor, *Sample.Snapshot, Portal, Head};
+		Reply.Capture->Roster[Reply.Capture->Count++] = {Actor, *Sample.Snapshot, Portal, Head, Backend.TakeViewCues(Address)};
 	}
 	return Reply;
 }

@@ -225,6 +225,7 @@ private:
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 		std::optional<Multiplayer::Coop::PortalName> TakePortalEntry(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
+		Multiplayer::Coop::ViewCues TakeViewCues(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
 		void StageAction(const Multiplayer::Coop::Ipc::MapActionInput&) noexcept override;
 		std::optional<Multiplayer::Coop::ActionResultSubmission> PeekActionResult(
 			const Multiplayer::Coop::Ipc::MapActor&, u32 Epoch) noexcept override;

@@ -20,7 +20,7 @@ enum class MonsterAbility : u8
 	Flame,
 	// The controller's enemy control and control hit. Its psy hit lands as a telepathic hit on worker ticks.
 	PsyControl,
-	// The controller's psy tube, which drives the local player's camera and body.
+	// The controller's psy tube, which holds one survivor at a time, pushes it and strikes it on worker ticks.
 	PsyTube,
 	Vampire,
 	Invisibility,
@@ -66,7 +66,8 @@ enum class MonsterAbility : u8
 	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
 		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump ||
-		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl;
+		   Ability == MonsterAbility::Phantoms || Ability == MonsterAbility::PsyControl ||
+		   Ability == MonsterAbility::PsyTube;
 }
 
 struct MonsterAbilityDecision

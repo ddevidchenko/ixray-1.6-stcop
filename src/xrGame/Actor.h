@@ -1097,6 +1097,8 @@ public:
 	float ActorShockedTime = 10.0f;
 	float ControlledActorSpeedKoef = 1.0f;
 	xr_vector<CController*> ActiveControllers = {};
+	// The controller whose psy tube holds this player, so that no other tube takes it meanwhile.
+	u16 ControllerTubeHolder = u16(-1);
 	bool PlanningSuicide = false;
 	bool SuicideNow = false;
 	bool DeathActionStarted = false;

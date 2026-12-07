@@ -1,9 +1,8 @@
 #pragma once
 #include "../control_combase.h"
 #include "../../../../Include/xrRender/KinematicsAnimated.h"
+#include "../../../Multiplayer/ControllerTube.h"
 
-class CPsyHitEffectorCam;
-class CPsyHitEffectorPP;
 class CActor;
 class CController;
 
@@ -12,29 +11,8 @@ class CControllerPsyHit : public CControl_ComCustom<>
 	typedef CControl_ComCustom<> inherited;
 
 	MotionID m_stage[4];
-	u8 m_current_index;
-
-	CPsyHitEffectorCam* m_effector_cam;
-	CPsyHitEffectorPP* m_effector_pp;
-	u16 m_curent_actor_id = u16(-1);
-
-
-	enum ESoundState
-	{
-		ePrepare,
-		eStart,
-		ePull,
-		eHit,
-		eNone
-	} m_sound_state;
-
-
 	float m_min_tube_dist;
-
-	// internal flag if weapon was hidden
-	bool m_blocked;
-
-	u32 m_time_last_tube;
+	Multiplayer::ControllerTube Tube;
 
 public:
 	virtual void load(const char* section);
@@ -48,6 +26,8 @@ public:
 
 	void on_death();
 	bool tube_ready() const;
+	// The controller holds this player in its tube.
+	bool Holds(const CActor& Target) const;
 
 	struct ControllerFeelParams
 	{
@@ -79,13 +59,19 @@ public:
 	static bool EnableSuicide;
 
 private:
-	void stop();
+	Multiplayer::ControllerTubeRoles Roles() const;
+	// The player the tube may take on this level.
+	CActor* ChooseTarget() const;
+	// The player in the tube, while it is on the level.
+	CActor* HeldTarget() const;
+	bool TargetFree(const CActor& Target) const;
+	void Cue(Multiplayer::ControllerTubeCue Cue, u16 TargetId);
+	void BlockWeapon(CActor& Target, bool Block);
+	void FaceTarget(const CActor& Target);
 
 	void play_anim();
 	void death_glide_start();
 	void death_glide_end();
-
-	void set_sound_state(ESoundState state);
 	void hit();
-	bool check_conditions_final();
+	bool check_conditions_final(CActor& Target);
 };

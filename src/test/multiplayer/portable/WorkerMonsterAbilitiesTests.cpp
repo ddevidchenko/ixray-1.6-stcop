@@ -14,7 +14,7 @@ using enum MonsterAbility;
 
 // The abilities that read the local player's camera, sounds or body stay fenced on workers. Every other ability runs on
 // ticks.
-constexpr MonsterAbility Fenced[]{PsyTube, Vampire, Invisibility, HiddenFlight, ControllerAura};
+constexpr MonsterAbility Fenced[]{Vampire, Invisibility, HiddenFlight, ControllerAura};
 constexpr MonsterAbility Abilities[]{Telekinesis, GraviWave, WeaponSnatch, PoltergeistTelekinesis, LiftedWeapons, Flame, PsyControl, PsyTube, Vampire, Invisibility, HiddenFlight, Phantoms, Stomp, Jump, ControllerAura};
 constexpr MonsterAbilityDecision Run{true, false};
 constexpr MonsterAbilityDecision Skip{false, false};
@@ -67,7 +67,8 @@ bool CheckTickAbilities()
 	WorkerMonsterAbilityFence Fence;
 	bool Correct = RunsOnWorkers(Telekinesis) && RunsOnWorkers(LiftedWeapons) && RunsOnWorkers(PoltergeistTelekinesis) && RunsOnWorkers(Flame) &&
 				   RunsOnWorkers(GraviWave) && RunsOnWorkers(WeaponSnatch) && RunsOnWorkers(Stomp) &&
-				   RunsOnWorkers(Jump) && RunsOnWorkers(Phantoms) && RunsOnWorkers(PsyControl);
+				   RunsOnWorkers(Jump) && RunsOnWorkers(Phantoms) && RunsOnWorkers(PsyControl) &&
+				   RunsOnWorkers(PsyTube);
 	Correct &= Fence.Check(true, Telekinesis) == Run && Fence.Check(true, Telekinesis) == Run;
 	Correct &= Fence.Check(true, LiftedWeapons) == Run && Fence.Check(true, LiftedWeapons) == Run;
 	Correct &= Fence.Check(true, PoltergeistTelekinesis) == Run && Fence.Check(true, PoltergeistTelekinesis) == Run;
@@ -78,11 +79,10 @@ bool CheckTickAbilities()
 	Correct &= Fence.Check(true, Jump) == Run && Fence.Check(true, Jump) == Run;
 	Correct &= Fence.Check(true, Phantoms) == Run && Fence.Check(true, Phantoms) == Run;
 	Correct &= Fence.Check(true, PsyControl) == Run && Fence.Check(true, PsyControl) == Run;
-	// The abilities that run on ticks do not unfence the controller's psy tube or the poltergeist's hidden flight, and the
-	// fenced tube leaves psy control running.
-	Correct &= Fence.Check(true, PsyTube) == SkipAndReport && Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, Flame) == Run;
-	Correct &= Fence.Check(true, PsyControl) == Run;
-	return Expect("object telekinesis of both monsters, lifted weapons, the poltergeist flame, the gravi wave, the weapon snatch, the stomp, jumps, psy dog phantoms and the controller's psy control run on a worker without a report, apart from the abilities still fenced", Correct);
+	Correct &= Fence.Check(true, PsyTube) == Run && Fence.Check(true, PsyTube) == Run;
+	// The abilities that run on ticks do not unfence the poltergeist's hidden flight or the controller's aura.
+	Correct &= Fence.Check(true, HiddenFlight) == SkipAndReport && Fence.Check(true, ControllerAura) == SkipAndReport && Fence.Check(true, Flame) == Run;
+	return Expect("object telekinesis of both monsters, lifted weapons, the poltergeist flame, the gravi wave, the weapon snatch, the stomp, jumps, psy dog phantoms and the controller's psy control and psy tube run on a worker without a report, apart from the abilities still fenced", Correct);
 }
 
 bool CheckNewLife()

@@ -3,6 +3,7 @@
 #include "../anim_triple.h"
 #include "../../../../xrScripts/script_export_space.h"
 #include "../controlled_actor.h"
+#include "../../../Multiplayer/ControllerTube.h"
 
 class CControllerAnimation;
 class CControllerDirection;
@@ -145,6 +146,12 @@ public:
 
 			float	get_tube_min_distance		() const { return m_tube_condition_min_distance; }
 			bool	tube_ready					() const;
+
+	// Presents a tube cue on this level: the fire particles to everyone, and the sounds, camera and view to the player
+	// in the tube when that is the level's own player.
+			void	PresentTube					(Multiplayer::ControllerTubeCue Cue, u16 TargetId);
+	// Pushes the player in the tube away from the controller and up, from the level that owns that player's body.
+			void	PushTubeTarget				(CActor& Target);
 
 	//-------------------------------------------------------------------
 

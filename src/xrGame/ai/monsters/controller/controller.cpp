@@ -779,132 +779,162 @@ void CController::OnEvent(NET_Packet& P, u16 type)
 	switch (type)
 	{
 	case GE_CONTROLLER_PSY_FIRE: {
-		u16 actor_id;
-		u8 state;
-		P.r_u16(actor_id);
-		P.r_u8(state);
-
-		if (state == 0 && actor_id == Actor()->ID())
+		u16 TargetId;
+		u8 Cue;
+		P.r_u16(TargetId);
+		P.r_u8(Cue);
+		if (Cue > static_cast<u8>(Multiplayer::ControllerTubeCue::Release))
 		{
-			m_sound_tube_prepare.play_at_pos(Actor(), Fvector().set(0.f, 0.f, 0.f), sm_2D);
-		}
-		if (state == 1)
-		{
-			if (actor_id == Actor()->ID())
-			{
-				HUD().SetRenderable(false);
-
-				if (CController* controller = smart_cast<CController*>(this))
-				{
-					controller->CControlledActor::install();
-					controller->CControlledActor::dont_need_turn();
-				}
-
-				// Start effector
-				CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
-				VERIFY(!ce);
-
-				Fvector src_pos = Actor()->cam_Active()->vPosition;
-				Fvector target_pos = Position();
-				target_pos.y += 1.2f;
-
-				Fvector				dir;
-				dir.sub(target_pos, src_pos);
-
-				float dist = dir.magnitude();
-				dir.normalize();
-
-
-				float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
-
-				target_pos.mad(src_pos, dir, 0.01f + actor_psy_immunity * (dist - 4.8f));
-
-
-				float const base_fov = g_fov;
-				float const dest_fov = g_fov - (g_fov - 10.f) * actor_psy_immunity;
-
-				IKinematicsAnimated* skel = Visual()->dcast_PKinematicsAnimated();
-
-				Actor()->Cameras().AddCamEffector(new CControllerPsyHitCamEffector(eCEControllerPsyHit, src_pos, target_pos,
-					control().animation().motion_time(skel->ID_Cycle_Safe("psy_attack_1"), Visual()),
-					base_fov, dest_fov));
-
-				Fvector pos = Actor()->Position();
-				pos.y += 1.5f;
-
-				if (control_hit_sound.is_playing()) control_hit_sound.stop();
-				control_hit_sound.play_at_pos(Actor(), pos);
-
-				dir.sub(src_pos, target_pos);
-				dir.normalize();
-				float h, p;
-				dir.getHP(h, p);
-				dir.setHP(h, p + PI_DIV_3);
-				Actor()->character_physics_support()->movement()->ApplyImpulse(dir, Actor()->GetMass() * 530.f);
-
-				if (m_sound_tube_prepare.is_playing())	m_sound_tube_prepare.stop();
-
-				m_sound_tube_start.play_at_pos(Actor(), Fvector().set(0.f, 0.f, 0.f), sm_2D);
-				m_sound_tube_pull.play_at_pos(Actor(), Fvector().set(0.f, 0.f, 0.f), sm_2D);
-			}
-
-			CObject* obj = Level().Objects.net_Find(actor_id);
-			Fvector my_head_pos;
-			my_head_pos.set(get_head_position(this));
-
-			Fvector position;
-			position.set(get_head_position(obj));
-			position.y -= 0.5f;
-
-			Fvector			dir;
-			dir.sub(position, my_head_pos);
-			dir.normalize();
-
-			PlayParticles(particles_fire, my_head_pos, dir);
+			break;
 		}
 
-		if (state == 2)
+		const auto TubeCue = static_cast<Multiplayer::ControllerTubeCue>(Cue);
+		PresentTube(TubeCue, TargetId);
+
+		// A legacy client owns its player's body, so it pushes the body itself.
+		CActor* Player = Actor();
+		if (TubeCue == Multiplayer::ControllerTubeCue::Glide && Player && Player->ID() == TargetId)
 		{
-			CObject* obj = Level().Objects.net_Find(actor_id);
-			Fvector my_head_pos;
-			my_head_pos.set(get_head_position(this));
-
-			Fvector position;
-			position.set(get_head_position(obj));
-			position.y -= 0.5f;
-
-			Fvector			dir;
-			dir.sub(position, my_head_pos);
-			dir.normalize();
-
-			PlayParticles(particles_fire, my_head_pos, dir);
-
-			if (Actor()->ID() == actor_id) {
-				m_sound_tube_hit_left.play_at_pos(Actor(), Fvector().set(-1.f, 0.f, 1.f), sm_2D);
-				m_sound_tube_hit_right.play_at_pos(Actor(), Fvector().set(1.f, 0.f, 1.f), sm_2D);
-
-				HUD().SetRenderable(true);
-
-				if (CController* controller = smart_cast<CController*>(this))
-					if (controller->CControlledActor::is_controlling())
-						controller->CControlledActor::release();
-
-				// Stop camera effector
-				CEffectorCam* ce = Actor()->Cameras().GetCamEffector(eCEControllerPsyHit);
-				if (ce)
-					Actor()->Cameras().RemoveCamEffector(eCEControllerPsyHit);
-			}
-		}
-
-		if (state == 3 && Actor()->ID() == actor_id)
-		{
-			if (m_sound_tube_start.is_playing())	m_sound_tube_start.stop();
-			if (m_sound_tube_pull.is_playing())	m_sound_tube_pull.stop();
-			if (m_sound_tube_prepare.is_playing())	m_sound_tube_prepare.stop();
+			PushTubeTarget(*Player);
 		}
 		break;
 	}
 	}
+}
+
+void CController::PresentTube(Multiplayer::ControllerTubeCue Cue, u16 TargetId)
+{
+	using enum Multiplayer::ControllerTubeCue;
+
+	// Everyone sees the fire run from the controller's head to the player's.
+	CObject* Target = Level().Objects.net_Find(TargetId);
+	if (Target && (Cue == Glide || Cue == Strike))
+	{
+		Fvector HeadPosition = get_head_position(this);
+		Fvector TargetPosition = get_head_position(Target);
+		TargetPosition.y -= 0.5f;
+
+		Fvector Direction;
+		Direction.sub(TargetPosition, HeadPosition);
+		Direction.normalize();
+		PlayParticles(particles_fire, HeadPosition, Direction);
+
+		Fvector SoundPosition = Target->Position();
+		SoundPosition.y += 1.5f;
+		if (control_hit_sound.is_playing())
+		{
+			control_hit_sound.stop();
+		}
+		control_hit_sound.play_at_pos(Target, SoundPosition);
+	}
+
+	CActor* Player = Actor();
+	if (!Player || Player->ID() != TargetId)
+	{
+		return;
+	}
+
+	const auto RestoreView = [&] {
+		const bool Controlling = CControlledActor::is_controlling();
+		if (Controlling)
+		{
+			CControlledActor::release();
+		}
+		const bool Effector = Player->Cameras().GetCamEffector(eCEControllerPsyHit) != nullptr;
+		if (Effector)
+		{
+			Player->Cameras().RemoveCamEffector(eCEControllerPsyHit);
+		}
+		if (Controlling || Effector)
+		{
+			HUD().SetRenderable(true);
+		}
+	};
+	const auto StopSound = [](ref_sound& Sound) {
+		if (Sound.is_playing())
+		{
+			Sound.stop();
+		}
+	};
+
+	switch (Cue)
+	{
+		case Prepare:
+			m_sound_tube_prepare.play_at_pos(Player, Fvector().set(0.f, 0.f, 0.f), sm_2D);
+			break;
+		case Glide: {
+			HUD().SetRenderable(false);
+			CControlledActor::install();
+			CControlledActor::dont_need_turn();
+
+			if (!Player->Cameras().GetCamEffector(eCEControllerPsyHit))
+			{
+				Fvector SourcePosition = Player->cam_Active()->vPosition;
+				Fvector TargetPosition = Position();
+				TargetPosition.y += 1.2f;
+
+				Fvector Direction;
+				Direction.sub(TargetPosition, SourcePosition);
+				const float Distance = Direction.magnitude();
+				Direction.normalize();
+
+				const float Immunity = Player->conditions().GetHitImmunity(ALife::eHitTypeTelepatic);
+				TargetPosition.mad(SourcePosition, Direction, 0.01f + Immunity * (Distance - 4.8f));
+
+				const float BaseFov = g_fov;
+				const float DestinationFov = g_fov - (g_fov - 10.f) * Immunity;
+				IKinematicsAnimated* Skeleton = Visual()->dcast_PKinematicsAnimated();
+				Player->Cameras().AddCamEffector(new CControllerPsyHitCamEffector(eCEControllerPsyHit, SourcePosition, TargetPosition,
+					control().animation().motion_time(Skeleton->ID_Cycle_Safe("psy_attack_1"), Visual()), BaseFov, DestinationFov));
+			}
+
+			StopSound(m_sound_tube_prepare);
+			m_sound_tube_start.play_at_pos(Player, Fvector().set(0.f, 0.f, 0.f), sm_2D);
+			m_sound_tube_pull.play_at_pos(Player, Fvector().set(0.f, 0.f, 0.f), sm_2D);
+			break;
+		}
+		case Hit:
+			StopSound(m_sound_tube_start);
+			StopSound(m_sound_tube_pull);
+			break;
+		case Strike:
+			m_sound_tube_hit_left.play_at_pos(Player, Fvector().set(-1.f, 0.f, 1.f), sm_2D);
+			m_sound_tube_hit_right.play_at_pos(Player, Fvector().set(1.f, 0.f, 1.f), sm_2D);
+			RestoreView();
+			break;
+		case Release:
+			RestoreView();
+			StopSound(m_sound_tube_start);
+			StopSound(m_sound_tube_pull);
+			StopSound(m_sound_tube_prepare);
+			break;
+	}
+}
+
+void CController::PushTubeTarget(CActor& Target)
+{
+	CPHMovementControl* Movement = Target.character_physics_support() ? Target.character_physics_support()->movement() : nullptr;
+	if (!Movement)
+	{
+		return;
+	}
+
+	// Away from the controller's chest and 60 degrees up.
+	Fvector Chest = Position();
+	Chest.y += 1.2f;
+	Fvector Direction;
+	Direction.sub(get_head_position(&Target), Chest);
+	if (Direction.square_magnitude() < EPS_S)
+	{
+		Direction.set(XFORM().k);
+	}
+	Direction.normalize();
+
+	float Heading;
+	float Pitch;
+	Direction.getHP(Heading, Pitch);
+	Direction.setHP(Heading, Pitch + PI_DIV_3);
+	Movement->ApplyImpulse(Direction, Target.GetMass() * 530.f);
 }
 #ifdef DEBUG
 CBaseMonster::SDebugInfo CController::show_debug_info()

@@ -5,6 +5,8 @@
 #include "ip_address.h"
 #include "WinsocksHelper.h"
 
+#include <steam/isteamnetworkingutils.h>
+
 #include <limits>
 
 static s64 g_LegacyOutboundGeneration = 0;

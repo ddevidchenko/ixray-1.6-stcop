@@ -2900,6 +2900,12 @@ void CActor::renderable_Render()
 	VERIFY(_valid(XFORM()));
 	inherited::renderable_Render();
 	CInventoryOwner::renderable_Render();
+#ifdef XR_MP_BUILD
+	if (IsCoopReplica())
+	{
+		ReplicaWeapon.RenderFor(*this);
+	}
+#endif
 	VERIFY(_valid(XFORM()));
 }
 

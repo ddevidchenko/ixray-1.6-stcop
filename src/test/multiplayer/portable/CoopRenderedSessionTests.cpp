@@ -3,6 +3,7 @@
 #include "../../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 #include "../../../xrNetServer/Multiplayer/CoopConditionMessage.h"
 #include "../../../xrNetServer/Multiplayer/CoopEquipmentMessage.h"
+#include "../../../xrNetServer/Multiplayer/CoopWeaponProfile.h"
 #include "../../../xrNetServer/Multiplayer/ViewCueMessage.h"
 
 #include <algorithm>
@@ -242,10 +243,12 @@ public:
 		return Deliver(Wire::ServerJoinBarrier{Peer, 6, ActiveBarrier}, EncodeCoopControlReady);
 	}
 
-	bool Pose(EntityRef Body, u32 Tick, u32 Watermark, f32 X, JoinIdentity Peer = Connection)
+	bool Pose(EntityRef Body, u32 Tick, u32 Watermark, f32 X, JoinIdentity Peer = Connection, u32 WeaponProfile = 0)
 	{
 		xr_array<u8, Wire::HumanCombatantRecordSize> RecordBytes;
-		const auto Snapshot = Wire::EncodeCombatantSnapshot(Survivor({Body == First ? 1u : 2u}, Body, X), RecordBytes);
+		auto Record = Survivor({Body == First ? 1u : 2u}, Body, X);
+		Record.State.WeaponProfileId = WeaponProfile;
+		const auto Snapshot = Wire::EncodeCombatantSnapshot(Record, RecordBytes);
 		xr_array<u8, Wire::MaxMessageSize> Bytes;
 		const auto Size = Snapshot ? Wire::EncodeSnapshotBatch({Peer, Tick, Tick, Tick, 0, Watermark},
 			xr_span(&*Snapshot, 1), Bytes) : std::unexpected(Wire::BoundMessageError::InvalidPayload);
@@ -581,6 +584,47 @@ bool CheckEquipmentWire()
 	return Passed;
 }
 
+bool CheckPublicWeaponProfiles()
+{
+	const auto Rifle = *EquipmentSection::Parse("wpn_ak74");
+	const auto Pistol = *EquipmentSection::Parse("wpn_pm");
+	const auto CollisionA = *EquipmentSection::Parse("wpn_1c1c8q8");
+	const auto CollisionB = *EquipmentSection::Parse("wpn_1nacrbl");
+	const xr_array Catalog{Rifle, Pistol, CollisionA, CollisionB};
+	const auto Resolve = [&](u32 Profile) {
+		return FindCoopWeaponSection(Profile, Catalog, [](const auto& Section) { return std::optional(Section); });
+	};
+	bool Passed = Expect("weapon profile IDs are stable and unknown or ambiguous IDs have no local section",
+		CoopWeaponProfileId(Rifle) == 2046944162u && CoopWeaponProfileId(Pistol) == 4052507450u &&
+		Resolve(CoopWeaponProfileId(Rifle)) == Rifle && Resolve(CoopWeaponProfileId(Pistol)) == Pistol &&
+		!Resolve(0) && !Resolve(1) && CoopWeaponProfileId(CollisionA) == CoopWeaponProfileId(CollisionB) &&
+		!Resolve(CoopWeaponProfileId(CollisionA)));
+
+	Fixture Client;
+	const u32 Tick = Barrier.SnapshotTick + 1;
+	const auto Profile = [&] {
+		const auto& Body = Client.Presentation.Bodies.front();
+		return Body ? Body->WeaponProfileId : u32(-1);
+	};
+	Passed &= Expect("the accepted pose equips a profile without delivering private equipment",
+		Client.Load() && Client.Ready() && Client.Pose(First, Tick, Barrier.EventWatermark, 2.f, Connection, CoopWeaponProfileId(Rifle)) &&
+		Profile() == CoopWeaponProfileId(Rifle) && !Client.Session.OwnEquipment());
+	Passed &= Expect("a newer pose replaces the weapon on the same actor body",
+		Client.Pose(First, Tick + 1, Barrier.EventWatermark, 3.f, Connection, CoopWeaponProfileId(Pistol)) &&
+		Profile() == CoopWeaponProfileId(Pistol));
+	Passed &= Expect("a holster wins over late armed poses from the same body",
+		Client.Pose(First, Tick + 3, Barrier.EventWatermark, 3.f) &&
+		Client.Pose(First, Tick + 2, Barrier.EventWatermark, 3.f, Connection, CoopWeaponProfileId(Rifle)) &&
+		Profile() == 0);
+
+	Client.Presentation.ExpectedMap = "mp_destination";
+	Client.Presentation.ExpectedAssignment = DestinationAssignment;
+	Passed &= Expect("a source weapon cannot reappear on a reused body after map replacement",
+		Client.Assign(Destination, DestinationLease, "mp_destination") && Client.Mount(Destination) && Client.Ready(Destination) &&
+		Client.Pose(First, Tick + 4, Barrier.EventWatermark, 4.f, Connection, CoopWeaponProfileId(Rifle)) && Profile() == 0);
+	return Passed;
+}
+
 bool CheckOwnerEquipment()
 {
 	Fixture Client;
@@ -791,6 +835,7 @@ bool Run()
 	Passed &= CheckOwnerConditions();
 	Passed &= CheckEquipmentWire();
 	Passed &= CheckOwnerEquipment();
+	Passed &= CheckPublicWeaponProfiles();
 	Passed &= CheckOwnerInventory();
 	Passed &= CheckViewCues();
 	return Passed;

@@ -11,6 +11,7 @@
 #include "level_changer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../xrNetServer/CoopWorkerTransport.h"
+#include "../xrNetServer/Multiplayer/CoopWeaponProfile.h"
 #include "../xrPhysics/phvalide.h"
 
 #include <algorithm>
@@ -420,18 +421,27 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 		}
 		Equipment.ActiveSlot = static_cast<u8>(Slot);
 		const auto Equipped = FindEquippedFirearm(*Resident);
-		if (Equipped && Equipped->Weapon.SupportsPrimaryWorkerCartridge() &&
-			Equipped->Weapon.IsWorkerFirearmCurrent(Equipped->Binding))
+		if (!Equipped || !Equipped->Weapon.IsWorkerFirearmCurrent(Equipped->Binding))
 		{
-			const auto& Name = Equipped->Weapon.cNameSect();
-			const auto Section = Name.size() ? EquipmentSection::Parse(Name.c_str()) : std::nullopt;
-			const auto Magazine = Equipped->Weapon.GetAmmoElapsed();
-			const auto Chamber = Equipped->Weapon.GetAmmoChamberElapsed();
-			if (Section && std::in_range<u16>(Magazine) && std::in_range<u16>(Chamber))
-			{
-				Equipment.Firearm = EquippedFirearmState{Equipped->Binding.WeaponId, Equipped->Binding.WeaponBirth, *Section,
-					static_cast<u16>(Magazine), static_cast<u16>(Chamber), ReadReserveRounds(Inventory, Equipped->Weapon)};
-			}
+			return true;
+		}
+		const auto Name = Equipped->Weapon.cNameSect();
+		const auto Section = Name.size() ? EquipmentSection::Parse(Name.c_str()) : std::nullopt;
+		if (!Section)
+		{
+			return true;
+		}
+		Reply.Snapshot->WeaponProfileId = CoopWeaponProfileId(*Section);
+		if (!Equipped->Weapon.SupportsPrimaryWorkerCartridge())
+		{
+			return true;
+		}
+		const auto Magazine = Equipped->Weapon.GetAmmoElapsed();
+		const auto Chamber = Equipped->Weapon.GetAmmoChamberElapsed();
+		if (std::in_range<u16>(Magazine) && std::in_range<u16>(Chamber))
+		{
+			Equipment.Firearm = EquippedFirearmState{Equipped->Binding.WeaponId, Equipped->Binding.WeaponBirth, *Section,
+				static_cast<u16>(Magazine), static_cast<u16>(Chamber), ReadReserveRounds(Inventory, Equipped->Weapon)};
 		}
 		return true;
 	}

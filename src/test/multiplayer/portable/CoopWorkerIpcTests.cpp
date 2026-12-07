@@ -446,12 +446,12 @@ bool CheckGameplayWire()
 		!GameplayReplySize(EncodeGameplayReply({ReadInventory.Address, true}), ReadInventory.Address));
 	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f,
 		SurvivorConditions{.875f, .125f, .5f, .25f},
-		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1, 120'432}}};
+		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1, 120'432}}, 4052507450u};
 	const GameplayReply Reply{Read, true, State};
 	const auto Header = EncodeGameplayReply(Reply);
 	const auto Bytes = EncodeActorSnapshot(State);
-	Passed &= Expect("the private actor snapshot carries four bytes for reserve ammo alongside the loaded rounds",
-		GameplayReplySize(Header, Read) == 140 && Bytes.size() == 140);
+	Passed &= Expect("the worker actor record carries the public profile and private equipment in a fixed body",
+		GameplayReplySize(Header, Read) == 144 && Bytes.size() == 144);
 	Passed &= Expect("an actor snapshot uses a fixed body and preserves serial zero as an applied command",
 		GameplayReplySize(Header, Read) == ActorSnapshotSize && DecodeGameplayReply(Header, Read, Bytes) == Reply);
 	auto WithoutConditions = Reply;
@@ -475,10 +475,12 @@ bool CheckGameplayWire()
 	Passed &= Expect("a holstered survivor and a reply without equipment data have distinct wire meanings",
 		DecodeGameplayReply(EncodeGameplayReply(Holstered), Read, EncodeActorSnapshot(*Holstered.Snapshot)) == Holstered &&
 		DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, EncodeActorSnapshot(*WithoutEquipment.Snapshot)) == WithoutEquipment);
-	Passed &= Expect("equipment bytes require an explicit presence flag",
-		!DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, Bytes));
+	Passed &= Expect("gear bytes require a presence flag, and the public profile survives without private equipment",
+		!DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, Bytes) &&
+		DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, EncodeActorSnapshot(*WithoutEquipment.Snapshot)) ==
+			WithoutEquipment);
 	auto HiddenReserve = EncodeActorSnapshot(*Holstered.Snapshot);
-	HiddenReserve[HiddenReserve.size() - EquipmentSection::Capacity - sizeof(u32)] = 1;
+	HiddenReserve[HiddenReserve.size() - EquipmentSection::Capacity - 2 * sizeof(u32)] = 1;
 	Passed &= Expect("a holstered survivor cannot carry an orphan reserve count",
 		!DecodeGameplayReply(EncodeGameplayReply(Holstered), Read, HiddenReserve));
 	auto NonFirearm = Reply;

@@ -26,6 +26,7 @@
 #include "../xrNetServer/Multiplayer/PlayerInput.h"
 #include "../xrNetServer/Multiplayer/CoopViewCue.h"
 #include "Multiplayer/SurvivorRestraint.h"
+#include "Multiplayer/CoopWeaponPresentation.h"
 
 #include <optional>
 
@@ -103,6 +104,9 @@ private:
 	enum class RuntimeRole { Legacy, WorkerAuthority, CoopReplica };
 	RuntimeRole Role = RuntimeRole::Legacy;
 	Multiplayer::EntityRef ReplicaBody;
+#ifdef XR_MP_BUILD
+	Multiplayer::Coop::CoopWeaponPresentation ReplicaWeapon;
+#endif
 	Multiplayer::SurvivorRestraint Restraint;
 	Multiplayer::Coop::ViewCues PendingViewCues;
 	float EquipmentEffectTime = 0.f;

@@ -773,6 +773,9 @@ void CActor::net_Destroy	()
 {
 	if (IsCoopReplica())
 	{
+#ifdef XR_MP_BUILD
+		ReplicaWeapon.Reset();
+#endif
 		Level().ForgetCoopReplica(*this);
 	}
 	ResetCameraFocus();

@@ -13,7 +13,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 6};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 7};
 static_assert(MaxOwnerInventoryItems * OwnerInventoryItemBytes <= MaxSnapshotPayload);
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
@@ -23,7 +23,7 @@ constexpr u8 HealthFlag = 4;
 constexpr u8 ConditionsFlag = 8;
 constexpr u8 EquipmentFlag = 16;
 constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag | ConditionsFlag | EquipmentFlag;
-static_assert(ActorSnapshotSize == 40 + Coop::Detail::SurvivorConditionBytes + Coop::Detail::SurvivorEquipmentBytes);
+static_assert(ActorSnapshotSize == 40 + Coop::Detail::SurvivorConditionBytes + Coop::Detail::SurvivorEquipmentBytes + sizeof(u32));
 
 bool ValidAddress(const GameplayAddress& Address) noexcept
 {
@@ -168,6 +168,7 @@ ActorSnapshotPayload EncodeActorSnapshot(const ActorSnapshot& State) noexcept
 		std::ranges::copy(Coop::Detail::EncodeSurvivorEquipment(*State.Equipment),
 			Fields.subspan<Coop::Detail::SurvivorConditionBytes>().begin());
 	}
+	WriteLittleEndian(Fields.last<sizeof(u32)>(), State.WeaponProfileId);
 	return Bytes;
 }
 
@@ -315,7 +316,8 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 		return {};
 	}
 
-	const auto EquipmentBytes = Payload.last<Coop::Detail::SurvivorEquipmentBytes>();
+	const auto EquipmentBytes = Payload.subspan<sizeof(u32) + Coop::Detail::SurvivorConditionBytes,
+		Coop::Detail::SurvivorEquipmentBytes>();
 	if (Flags & EquipmentFlag)
 	{
 		State.Equipment = Coop::Detail::DecodeSurvivorEquipment(EquipmentBytes);
@@ -329,6 +331,7 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 		return {};
 	}
 
+	State.WeaponProfileId = ReadLittleEndian<u32>(Payload.last<sizeof(u32)>());
 	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
 	if (!std::ranges::all_of(State.Position, Finite) || !std::ranges::all_of(State.Velocity, Finite) ||
 		!Finite(State.Yaw) || !Finite(State.Pitch) || (Sequence && !State.LastAppliedInput))

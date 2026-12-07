@@ -70,6 +70,9 @@ bool CActor::ApplyCoopPose(const Multiplayer::Wire::PublicCombatantState& State)
 		mstate_real |= mcSprint;
 	}
 	spatial_move();
+#ifdef XR_MP_BUILD
+	ReplicaWeapon.SetProfile(State.WeaponProfileId);
+#endif
 	return true;
 }
 

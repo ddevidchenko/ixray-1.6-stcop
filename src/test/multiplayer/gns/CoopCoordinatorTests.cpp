@@ -706,6 +706,14 @@ bool CheckRenderedSessions(Client& A, Client& B)
 	{
 		return false;
 	}
+	if (!Expect("each rendered peer sees the other's equipped weapon profile",
+		Until(1500, [&] {
+			return First.Pump() && Second.Pump() && First.Actors[1].WeaponProfileId == 2046944162u &&
+				Second.Actors[0].WeaponProfileId == 4052507450u;
+		})))
+	{
+		return false;
+	}
 	const auto FirstItems = FixtureInventory(0);
 	const auto SecondItems = FixtureInventory(1);
 	if (!Expect("two real clients receive only their complete private inventories, including a full pack",
@@ -886,7 +894,8 @@ public:
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f,
-				.Conditions = Index == 0 ? FirstConditions : SecondConditions, .Equipment = Equipment[Index]};
+				.Conditions = Index == 0 ? FirstConditions : SecondConditions, .Equipment = Equipment[Index],
+				.WeaponProfileId = Index == 0 ? 4052507450u : 2046944162u};
 			return true;
 		}
 		return false;

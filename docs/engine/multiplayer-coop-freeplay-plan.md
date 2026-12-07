@@ -359,7 +359,13 @@ Version 3 survivor snapshots retain satiety across successful travel and rollbac
 
 The worker samples the active slot and the current primary magazine-fed firearm after committed simulation. The owner receives the weapon's object ID and birth, config section, magazine and chamber counts through the same map readiness and body checks as condition readings. An empty or non-firearm slot clears the firearm display. The client hides old equipment while changing maps and accepts newer ticks only. The co-op HUD uses the received weapon label and loaded count. [Worker sampling](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
-The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Public weapon presentation remains open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
+The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
+
+### Co-op third-person weapons
+
+The worker samples the content profile of the equipped magazine-fed firearm with the actor pose. The profile remains available when the weapon's current mode has no private ammo readout. The coordinator includes it in public baselines, catch-up and live poses, and clears it for holstered or dead bodies. The client resolves the profile against matching local settings and uses the weapon's authored third-person mesh, placement and torso animation. Unknown or colliding profiles leave the body unarmed. [Worker sample](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Public routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Render attachment](../../src/xrGame/Multiplayer/CoopWeaponPresentation.cpp)
+
+The public combatant record retains its existing layout. Use matching coordinator and worker builds for the extended worker pose record. The portable and GNS fixtures cover profile lookup, visibility to a late peer, holstering, and stale snapshots after travel. A live visual check remains pending.
 
 ### Co-op reserve ammunition
 

@@ -498,7 +498,18 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 
 	if (!M_torso)
 	{
-		if (_i != nullptr)
+		u32 ReplicaWeaponSlot = 0;
+#ifdef XR_MP_BUILD
+		if (IsCoopReplica())
+		{
+			ReplicaWeaponSlot = ReplicaWeapon.AnimationSlot();
+		}
+#endif
+		if (ReplicaWeaponSlot)
+		{
+			M_torso = ST->m_torso[ReplicaWeaponSlot - 1].moving[moving_idx];
+		}
+		else if (_i != nullptr)
 		{
 			if (CHudItem* H = _i->cast_hud_item())
 			{

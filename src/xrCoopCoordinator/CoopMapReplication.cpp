@@ -126,8 +126,9 @@ std::optional<Wire::HumanCombatantSnapshot> ToPublic(const Ipc::MapActorSample& 
 	constexpr f32 AngleUnits = 65536.f / FullTurn;
 	const auto Heading = static_cast<u16>(std::lround(std::fmod(Pose.Yaw, FullTurn) * AngleUnits));
 	const auto Pitch = static_cast<s16>(std::lround(std::clamp(Pose.Pitch, -.25f * FullTurn, .25f * FullTurn) * AngleUnits));
+	const u32 WeaponProfile = Pose.Alive ? Pose.WeaponProfileId : 0;
 	return Wire::HumanCombatantSnapshot{{{static_cast<u32>(Actor.Profile)}, Actor.Body, CoopSurvivorBodyProfile,
-		Pose.Position, Pose.Velocity, Heading, Heading, Pitch, Wire::SnapshotStance::Standing, 0, 0,
+		Pose.Position, Pose.Velocity, Heading, Heading, Pitch, Wire::SnapshotStance::Standing, 0, WeaponProfile,
 		Wire::SnapshotWeaponAction::Idle, 0, 0}};
 }
 }

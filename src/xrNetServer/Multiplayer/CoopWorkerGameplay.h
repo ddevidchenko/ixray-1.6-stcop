@@ -43,6 +43,7 @@ struct ActorSnapshot
 	std::optional<f32> Health;
 	std::optional<SurvivorConditions> Conditions;
 	std::optional<SurvivorEquipment> Equipment;
+	u32 WeaponProfileId = 0;
 
 	bool operator==(const ActorSnapshot&) const = default;
 };
@@ -57,7 +58,7 @@ struct GameplayReply
 	bool operator==(const GameplayReply&) const = default;
 };
 
-inline constexpr std::size_t ActorSnapshotSize = 140;
+inline constexpr std::size_t ActorSnapshotSize = 144;
 using ActorSnapshotPayload = xr_array<u8, ActorSnapshotSize>;
 
 [[nodiscard]] Frame EncodeGameplayRequest(const GameplayRequest&) noexcept;

@@ -657,11 +657,14 @@ bool CheckOwnerEquipmentRelay()
 	using Wire::MessageType;
 	const SurvivorEquipment Rifle{3, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_ak74"), 20, 1, 61}};
 	const SurvivorEquipment Pistol{2, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_pm"), 6, 0, 9}};
-	const auto Publish = [&](u32 Tick, const SurvivorEquipment& FirstEquipment) {
+	const auto Publish = [&](u32 Tick, const SurvivorEquipment& FirstEquipment, bool Alive = true) {
 		auto Own = Sample(1, First, Tick, 1);
 		auto Other = Sample(2, Second, Tick, 2);
 		Own.State.Equipment = FirstEquipment;
+		Own.State.Alive = Alive;
+		Own.State.WeaponProfileId = FirstEquipment.Firearm ? 2046944162u : 0;
 		Other.State.Equipment = Pistol;
+		Other.State.WeaponProfileId = 4052507450u;
 		const bool Published = Session.Publish(Capture(Tick, {Own, Other}), Host.Now);
 		Host.Pump();
 		return Published;
@@ -697,6 +700,11 @@ bool CheckOwnerEquipmentRelay()
 	}
 	const auto Repeated = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
 	const auto ReadyB = Wire::DecodeCoopPlayerEquipment(Network.Find(B, MessageType::CoopPlayerEquipment));
+	const auto Late = Host.Baseline(B);
+	Passed &= Expect("the late peer's public baseline shows both equipped weapons",
+		Late && Late->GetRecords().size() == 2 &&
+		Wire::GetPublicCombatantState(Late->GetRecords()[0]).WeaponProfileId == 2046944162u &&
+		Wire::GetPublicCombatantState(Late->GetRecords()[1]).WeaponProfileId == 4052507450u);
 	Passed &= Expect("the next capture repeats the depleted reserve and the late owner receives their own count",
 		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Repeated && Repeated->Tick == 11 &&
 		Repeated->Value == Depleted && Network.Count(B, MessageType::CoopPlayerEquipment) == 1 &&
@@ -709,6 +717,29 @@ bool CheckOwnerEquipmentRelay()
 	Passed &= Expect("holstering clears the firearm and its counts only for that owner",
 		Published && Holstered && Holstered->Value == SurvivorEquipment{} &&
 		Network.Count(B, MessageType::CoopPlayerEquipment) == 1 && OtherOwner && OtherOwner->Value == Pistol);
+	const auto HolsteredPublic = Wire::CombatantSnapshotBatch::Decode(Network.Find(B, MessageType::SnapshotBatch));
+	Passed &= Expect("the observer clears a holstered weapon and retains their own profile",
+		HolsteredPublic && HolsteredPublic->GetRecords().size() == 2 &&
+		Wire::GetPublicCombatantState(HolsteredPublic->GetRecords()[0]).WeaponProfileId == 0 &&
+		Wire::GetPublicCombatantState(HolsteredPublic->GetRecords()[1]).WeaponProfileId == 4052507450u);
+
+	Network.Frames.clear();
+	const bool PublishedDeath = Publish(13, Rifle, false);
+	const auto Dead = Wire::CombatantSnapshotBatch::Decode(Network.Find(B, MessageType::SnapshotBatch));
+	Passed &= Expect("a dead body's old equipment cannot reattach a public weapon",
+		PublishedDeath && Dead && Dead->GetRecords().size() == 2 &&
+		Wire::GetPublicCombatantState(Dead->GetRecords()[0]).WeaponProfileId == 0);
+
+	Network.Frames.clear();
+	auto VisualOnly = Sample(1, First, 14, 1);
+	VisualOnly.State.WeaponProfileId = 2046944162u;
+	const bool PublishedVisual = Session.Publish(Capture(14, {VisualOnly, Sample(2, Second, 14, 2)}), Host.Now);
+	Host.Pump();
+	const auto Attached = Wire::CombatantSnapshotBatch::Decode(Network.Find(B, MessageType::SnapshotBatch));
+	Passed &= Expect("a weapon profile remains visible when the worker cannot report private ammunition",
+		PublishedVisual && Attached && Attached->GetRecords().size() == 2 &&
+		Wire::GetPublicCombatantState(Attached->GetRecords()[0]).WeaponProfileId == 2046944162u &&
+		Network.Count(A, MessageType::CoopPlayerEquipment) == 0);
 	return Passed;
 }
 

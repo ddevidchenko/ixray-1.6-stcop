@@ -103,6 +103,9 @@ struct CreatureSteeringPlan
 {
 	CreatureSteeringMode Mode;
 	bool SyncScriptedPose = false;
+	// Physics alone moves the body, as during a monster jump, so it gets no AI control: on frames the movement update
+	// drives such a body with zero speed, which clears the control left from running.
+	bool ReleaseControl = false;
 
 	bool operator==(const CreatureSteeringPlan&) const = default;
 };
@@ -134,7 +137,8 @@ public:
 			ScriptedPosePending = true;
 			return {Mode, true};
 		}
-		return {Mode, Mode != CreatureSteeringMode::Unavailable && std::exchange(ScriptedPosePending, false)};
+		return {Mode, Mode != CreatureSteeringMode::Unavailable && std::exchange(ScriptedPosePending, false),
+			Mode == CreatureSteeringMode::PhysicsOnly};
 	}
 
 	[[nodiscard]] bool CanPublishSolved(CreatureSteeringMode Mode) const noexcept

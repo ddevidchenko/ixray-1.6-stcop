@@ -59,7 +59,7 @@ enum class MonsterAbility : u8
 {
 	return Ability == MonsterAbility::Telekinesis || Ability == MonsterAbility::PoltergeistTelekinesis || Ability == MonsterAbility::LiftedWeapons ||
 		   Ability == MonsterAbility::Flame || Ability == MonsterAbility::GraviWave ||
-		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp;
+		   Ability == MonsterAbility::WeaponSnatch || Ability == MonsterAbility::Stomp || Ability == MonsterAbility::Jump;
 }
 
 struct MonsterAbilityDecision

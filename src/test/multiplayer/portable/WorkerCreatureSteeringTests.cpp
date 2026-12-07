@@ -990,7 +990,10 @@ bool CheckMotionHandoff()
 	WorkerCreatureSteering Steering;
 	bool Passed = Expect("interactive bodies can steer and externally controlled bodies keep physics ownership",
 		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route} &&
-		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly});
+		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, false, true});
+	Passed &= Expect("a body that physics alone moves, such as a jumping monster, has no AI control on any such tick",
+		Steering.Plan(true, true, false, true).ReleaseControl && Steering.Plan(true, true, false, true).ReleaseControl &&
+		!Steering.Plan(true, true, false, false).ReleaseControl);
 	Passed &= Expect("scripted transforms synchronize the body and bypass the route motor",
 		Steering.Plan(true, false, true, false) == CreatureSteeringPlan{Scripted, true});
 	Steering.FinishScriptedMotion();
@@ -1004,7 +1007,7 @@ bool CheckMotionHandoff()
 		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route});
 	Steering.FinishScriptedMotion();
 	Passed &= Expect("a script that finishes between ticks still hands its pose to the physics controller",
-		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, true});
+		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, true, true});
 	return Passed;
 }
 

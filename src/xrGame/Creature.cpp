@@ -529,6 +529,10 @@ bool CCreature::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authori
 		{
 			RouteEligible = movement().StageWorkerRoute(Authority);
 		}
+		else if (Plan.ReleaseControl && CanRunWorkerTick() && Physics.PhysicsOnlyMode())
+		{
+			movement().ApplyWorkerSteering(Physics, Fvector().set(0.f, 0.f, 0.f));
+		}
 	});
 	return RouteEligible;
 }

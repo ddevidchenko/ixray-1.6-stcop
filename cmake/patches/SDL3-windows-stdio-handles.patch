@@ -1,0 +1,74 @@
+diff --git a/src/process/windows/SDL_windowsprocess.c b/src/process/windows/SDL_windowsprocess.c
+--- a/src/process/windows/SDL_windowsprocess.c
++++ b/src/process/windows/SDL_windowsprocess.c
+@@ -234,6 +234,60 @@
+     return true;
+ }
+ 
++static bool CreateProcessWithStdio(LPWSTR cmdline, LPWSTR environment, DWORD flags,
++                                   STARTUPINFOW *stdio_info, PROCESS_INFORMATION *process_info)
++{
++    const HANDLE stdio_handles[] = { stdio_info->hStdInput, stdio_info->hStdOutput, stdio_info->hStdError };
++    HANDLE handles[SDL_arraysize(stdio_handles)];
++    SIZE_T count = 0;
++    for (size_t i = 0; i < SDL_arraysize(stdio_handles); ++i) {
++        if (stdio_handles[i] != INVALID_HANDLE_VALUE && stdio_handles[i] != NULL) {
++            handles[count++] = stdio_handles[i];
++        }
++    }
++    if (count == 0) {
++        if (!CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, flags, environment, NULL, stdio_info, process_info)) {
++            return WIN_SetError("CreateProcess");
++        }
++        return true;
++    }
++
++    STARTUPINFOEXW startup_info;
++    SDL_zero(startup_info);
++    startup_info.StartupInfo = *stdio_info;
++    startup_info.StartupInfo.cb = sizeof(startup_info);
++
++    SIZE_T size = 0;
++    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
++    if (!size) {
++        return WIN_SetError("InitializeProcThreadAttributeList");
++    }
++    startup_info.lpAttributeList = SDL_malloc(size);
++    if (!startup_info.lpAttributeList) {
++        return false;
++    }
++    if (!InitializeProcThreadAttributeList(startup_info.lpAttributeList, 1, 0, &size)) {
++        WIN_SetError("InitializeProcThreadAttributeList");
++        SDL_free(startup_info.lpAttributeList);
++        return false;
++    }
++
++    bool result = false;
++    // A worker must not inherit the parent's sockets or any other unrelated handles.
++    if (!UpdateProcThreadAttribute(startup_info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
++                                   handles, count * sizeof(handles[0]), NULL, NULL)) {
++        WIN_SetError("UpdateProcThreadAttribute");
++    } else if (!CreateProcessW(NULL, cmdline, NULL, NULL, TRUE, flags | EXTENDED_STARTUPINFO_PRESENT,
++                               environment, NULL, &startup_info.StartupInfo, process_info)) {
++        WIN_SetError("CreateProcess");
++    } else {
++        result = true;
++    }
++    DeleteProcThreadAttributeList(startup_info.lpAttributeList);
++    SDL_free(startup_info.lpAttributeList);
++    return result;
++}
++
+ bool SDL_SYS_CreateProcessWithProperties(SDL_Process *process, SDL_PropertiesID props)
+ {
+     const char * const *args = SDL_GetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, NULL);
+@@ -428,8 +482,7 @@
+         }
+     }
+ 
+-    if (!CreateProcessW(NULL, createprocess_cmdline, NULL, NULL, TRUE, creation_flags, createprocess_env, NULL, &startup_info, &data->process_information)) {
+-        WIN_SetError("CreateProcess");
++    if (!CreateProcessWithStdio(createprocess_cmdline, createprocess_env, creation_flags, &startup_info, &data->process_information)) {
+         goto done;
+     }
+ 

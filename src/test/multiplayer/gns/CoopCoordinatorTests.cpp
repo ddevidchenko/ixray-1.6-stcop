@@ -128,9 +128,11 @@ bool CheckListener(const char* Executable)
 	Listener.Close();
 	Passed &= Expect("shutdown immediately clears the listener and its peers",
 		Listener.Peers().empty() && !Listener.Address());
-	Passed &= Expect("the closed listener releases the exact bind while the worker is still pending",
-		Until(2000, [&] { return Contender.Open(Address); }) &&
-		Worker.PollExchange().Status == WorkerExchangeStatus::Pending);
+	Passed &= Expect("the closed listener releases the exact bind",
+		Until(2000, [&] { return Contender.Open(Address); }) && Contender.Address() == Address);
+	Passed &= Expect("both workers are still alive with requests pending after listener shutdown",
+		!Worker.PollExit() && !GameplayWorker.PollExit() && Worker.PollExchange().Status == WorkerExchangeStatus::Pending &&
+		GameplayWorker.PollMapGameplay().Status == WorkerExchangeStatus::Pending);
 	GameplayWorker.RequestStop();
 	Passed &= Expect("shutdown cancels the gameplay request",
 		GameplayWorker.PollMapGameplay().Status == WorkerExchangeStatus::Failed && GameplayWorker.ForceStop(2000).has_value());

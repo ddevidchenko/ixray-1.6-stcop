@@ -11,7 +11,6 @@
 #include "../monster_corpse_manager.h"
 
 #include "../../../step_manager.h"
-#include "../../../Multiplayer/WorkerMonsterAbilities.h"
 #include "../../../Multiplayer/MonsterHitRecoil.h"
 #include "../monster_event_manager.h"
 #include "../melee_checker.h"
@@ -146,14 +145,9 @@ public:
 	virtual void			shedule_Update					(u32 dt);
 	// Advances the animation by the tick and publishes the pose the worker solved before stalkers sense it.
 	void PublishWorkerPose(u64 Tick);
-	// False for an ability the map worker fences. The worker logs the first skip of each ability in a life.
-	[[nodiscard]] bool CanUseAbility(Multiplayer::MonsterAbility Ability);
 	// Signals attack and other animation events, plays footsteps and runs ability attacks, once every pose of the tick
 	// is solved.
 	void FireWorkerAnimationEvents();
-
-private:
-	Multiplayer::WorkerMonsterAbilityFence WorkerAbilities;
 
 protected:
 	// Path, speed, turning and animation selection. Frames drive it on ordinary levels and fixed ticks on map workers.

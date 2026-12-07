@@ -128,6 +128,7 @@ public:
 private:
 	void Hide();
 	void Show();
+	void UpdateFlightHeight();
 
 	float m_height_change_velocity;
 	u32 m_height_change_min_time;

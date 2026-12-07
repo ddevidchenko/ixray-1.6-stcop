@@ -64,11 +64,6 @@ void CStateControllerControlHitAbstract::execute()
 TEMPLATE_SPECIALIZATION
 bool CStateControllerControlHitAbstract::check_start_conditions()
 {
-	if (!object->CanUseAbility(Multiplayer::MonsterAbility::PsyControl))
-	{
-		return false;
-	}
-
 	float dist = object->Position().distance_to(object->EnemyMan.get_enemy_position());
 	if (dist < GOOD_DISTANCE_FOR_CONTROL_HIT) return false;
 

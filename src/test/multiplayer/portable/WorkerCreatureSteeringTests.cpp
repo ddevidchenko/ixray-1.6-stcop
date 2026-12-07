@@ -989,25 +989,47 @@ bool CheckMotionHandoff()
 	using enum CreatureSteeringMode;
 	WorkerCreatureSteering Steering;
 	bool Passed = Expect("interactive bodies can steer and externally controlled bodies keep physics ownership",
-		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route} &&
-		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, false, true});
+		Steering.Plan(true, true, false, false, false) == CreatureSteeringPlan{Route} &&
+		Steering.Plan(true, true, false, true, false) == CreatureSteeringPlan{PhysicsOnly, false, true});
 	Passed &= Expect("a body that physics alone moves, such as a jumping monster, has no AI control on any such tick",
-		Steering.Plan(true, true, false, true).ReleaseControl && Steering.Plan(true, true, false, true).ReleaseControl &&
-		!Steering.Plan(true, true, false, false).ReleaseControl);
+		Steering.Plan(true, true, false, true, false).ReleaseControl && Steering.Plan(true, true, false, true, false).ReleaseControl &&
+		!Steering.Plan(true, true, false, false, false).ReleaseControl);
 	Passed &= Expect("scripted transforms synchronize the body and bypass the route motor",
-		Steering.Plan(true, false, true, false) == CreatureSteeringPlan{Scripted, true});
+		Steering.Plan(true, false, true, false, false) == CreatureSteeringPlan{Scripted, true});
 	Steering.FinishScriptedMotion();
 	Passed &= Expect("a missing or noninteractive body keeps the pending handoff",
-		Steering.Plan(false, false, false, false) == CreatureSteeringPlan{Unavailable} &&
-		Steering.Plan(true, false, false, false) == CreatureSteeringPlan{Unavailable} &&
+		Steering.Plan(false, false, false, false, false) == CreatureSteeringPlan{Unavailable} &&
+		Steering.Plan(true, false, false, false, false) == CreatureSteeringPlan{Unavailable} &&
 		!Steering.CanPublishSolved(Route));
 	Passed &= Expect("the next solver pass starts from the final scripted transform once",
-		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route, true} &&
+		Steering.Plan(true, true, false, false, false) == CreatureSteeringPlan{Route, true} &&
 		Steering.CanPublishSolved(Route) &&
-		Steering.Plan(true, true, false, false) == CreatureSteeringPlan{Route});
+		Steering.Plan(true, true, false, false, false) == CreatureSteeringPlan{Route});
 	Steering.FinishScriptedMotion();
 	Passed &= Expect("a script that finishes between ticks still hands its pose to the physics controller",
-		Steering.Plan(true, true, false, true) == CreatureSteeringPlan{PhysicsOnly, true, true});
+		Steering.Plan(true, true, false, true, false) == CreatureSteeringPlan{PhysicsOnly, true, true});
+	return Passed;
+}
+
+bool CheckFlight()
+{
+	using enum CreatureSteeringMode;
+	bool Passed = Expect("a creature without a body that flies glides along its route",
+		SelectCreatureSteeringMode(false, false, false, false, true) == Flight);
+	Passed &= Expect("a body takes over from flight once it exists",
+		SelectCreatureSteeringMode(true, true, false, false, true) == Route &&
+		SelectCreatureSteeringMode(true, true, false, true, true) == PhysicsOnly &&
+		SelectCreatureSteeringMode(true, false, true, false, true) == Scripted);
+	Passed &= Expect("a creature without a body that does not fly cannot steer",
+		SelectCreatureSteeringMode(false, false, false, false, false) == Unavailable);
+
+	WorkerCreatureSteering Steering;
+	Passed &= Expect("flight neither synchronizes a body nor releases AI control, and publishes its glide",
+		Steering.Plan(false, false, false, false, true) == CreatureSteeringPlan{Flight} && Steering.CanPublishSolved(Flight));
+	Steering.FinishScriptedMotion();
+	Passed &= Expect("flight keeps a scripted handoff for the body that comes back",
+		Steering.Plan(false, false, false, false, true) == CreatureSteeringPlan{Flight} && Steering.CanPublishSolved(Flight) &&
+		Steering.Plan(true, true, false, false, false) == CreatureSteeringPlan{Route, true});
 	return Passed;
 }
 
@@ -1118,6 +1140,7 @@ bool Run()
 	Passed &= CheckRouteRequestsInsideAttempt();
 	Passed &= CheckArenaRetryOwnership();
 	Passed &= CheckMotionHandoff();
+	Passed &= CheckFlight();
 	Passed &= CheckPreparePhase();
 	Passed &= CheckPartitionedFrames();
 	return Passed;

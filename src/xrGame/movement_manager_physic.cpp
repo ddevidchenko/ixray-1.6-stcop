@@ -335,6 +335,11 @@ Fvector CMovementManager::WorkerRouteVelocity(CPHMovementControl& Physics)
 	return Fvector().set(Step.Velocity.X, Step.Velocity.Y, Step.Velocity.Z);
 }
 
+Fvector CMovementManager::FlightPosition() const
+{
+	return object().Position();
+}
+
 void CMovementManager::ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity)
 {
 	m_speed = Velocity.magnitude();

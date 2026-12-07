@@ -129,7 +129,7 @@ void CStateBurerAttackTele<Object>::critical_finalize()
 template <typename Object>
 bool CStateBurerAttackTele<Object>::check_start_conditions()
 {
-	return this->object->CanUseAbility(Multiplayer::MonsterAbility::Telekinesis) && CheckTeleStart();
+	return CheckTeleStart();
 }
 
 template <typename Object>
@@ -458,9 +458,7 @@ void CStateBurerAttackTele<Object>::SelectObjects()
 			.hit_factors = {this->object->novice_difficulty_object_hit_factor, this->object->stalker_difficulty_object_hit_factor, this->object->veteran_difficulty_object_hit_factor, this->object->master_difficulty_object_hit_factor},
 		};
 
-		// A fenced burer lifts a weapon as a plain object.
-		if (object->cast_weapon_magazined() && this->object->shooting_from_weapon_enable &&
-			this->object->CanUseAbility(Multiplayer::MonsterAbility::LiftedWeapons))
+		if (object->cast_weapon_magazined() && this->object->shooting_from_weapon_enable)
 		{
 			size_t weapons_count = std::count_if(this->object->CTelekinesis::get_tele_objects().begin(), this->object->CTelekinesis::get_tele_objects().end(), [](STelekineticObject* tele_object)
 												 { return tele_object->cast_telekinetic_weapon_object(); });

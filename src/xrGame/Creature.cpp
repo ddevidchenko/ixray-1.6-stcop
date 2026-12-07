@@ -140,7 +140,7 @@ void CCreature::Load(const char* section)
 void CCreature::reinit		()
 {
 	WorkerSteering = {};
-	WorkerRouteSteeringStaged = false;
+	WorkerStagedSteering = Multiplayer::CreatureSteeringMode::Unavailable;
 	CScriptEntity::reinit		();
 	CEntityAlive::reinit		();
 
@@ -507,7 +507,7 @@ bool CCreature::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authori
 		auto& Physics = *character_physics_support()->movement();
 		using enum Multiplayer::CreatureSteeringMode;
 		const auto Plan = WorkerSteering.Plan(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
-			animation_movement_controlled(), Physics.PhysicsOnlyMode());
+			animation_movement_controlled(), Physics.PhysicsOnlyMode(), movement().FliesWithoutBody());
 		if (Plan.SyncScriptedPose)
 		{
 			Physics.SetPosition(Position());
@@ -518,14 +518,15 @@ bool CCreature::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authori
 		}
 
 		// Paths requested by the control pass build within this tick's attempt.
-		WorkerRouteSteeringStaged = Plan.Mode == Route;
-		if (WorkerRouteSteeringStaged)
+		const bool Staged = Plan.Mode == Route || Plan.Mode == Flight;
+		WorkerStagedSteering = Staged ? Plan.Mode : Unavailable;
+		if (Staged)
 		{
 			movement().BeginWorkerRoute(Authority);
 		}
 		m_client_update_delta = Multiplayer::WorkerFixedTickDriver::TickMilliseconds;
 		RunWorkerControl();
-		if (WorkerRouteSteeringStaged && CanRunWorkerTick())
+		if (Staged && CanRunWorkerTick())
 		{
 			RouteEligible = movement().StageWorkerRoute(Authority);
 		}
@@ -539,12 +540,25 @@ bool CCreature::StageWorkerSteering(const Multiplayer::AuthoritativeMap& Authori
 
 void CCreature::FinishWorkerSteering(const Multiplayer::AuthoritativeMap& Authority, const obstacles_query* DynamicCandidates)
 {
-	if (!std::exchange(WorkerRouteSteeringStaged, false))
+	using enum Multiplayer::CreatureSteeringMode;
+	const auto Staged = std::exchange(WorkerStagedSteering, Unavailable);
+	if (Staged == Unavailable)
 	{
 		return;
 	}
 
 	auto& Physics = *character_physics_support()->movement();
+	if (Staged == Flight)
+	{
+		if (!CanRunWorkerTick() || !movement().FliesWithoutBody())
+		{
+			movement().CancelWorkerRouteAttempt();
+			return;
+		}
+		movement().FlyWorkerRoute(movement().FinishWorkerRoute(Physics, Authority, DynamicCandidates));
+		return;
+	}
+
 	const auto CanSteer = [this, &Physics] {
 		return CanRunWorkerTick() && Physics.CanDriveArenaCharacter() && !animation_movement_controlled() && !Physics.PhysicsOnlyMode();
 	};
@@ -579,14 +593,21 @@ void CCreature::SyncWorkerSteeringPose()
 {
 	auto& Physics = *character_physics_support()->movement();
 	const auto Mode = Multiplayer::SelectCreatureSteeringMode(Physics.CharacterExist(), Physics.CanDriveArenaCharacter(),
-		animation_movement_controlled(), Physics.PhysicsOnlyMode());
+		animation_movement_controlled(), Physics.PhysicsOnlyMode(), movement().FliesWithoutBody());
 	if (!WorkerSteering.CanPublishSolved(Mode))
 	{
 		return;
 	}
 
 	Fvector Feet;
-	Physics.GetCharacterPosition(Feet);
+	if (Mode == Multiplayer::CreatureSteeringMode::Flight)
+	{
+		Feet = movement().FlightPosition();
+	}
+	else
+	{
+		Physics.GetCharacterPosition(Feet);
+	}
 	const bool Moved = !Position().similar(Feet, EPS_S);
 	if (m_update_rotation_on_frame)
 	{

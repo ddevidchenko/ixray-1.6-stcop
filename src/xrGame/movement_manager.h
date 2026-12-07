@@ -257,6 +257,12 @@ public:
 	[[nodiscard]] Fvector PredictWorkerRoute(f32 Seconds) const;
 	[[nodiscard]] Fvector WorkerRouteVelocity(CPHMovementControl& Physics);
 	void ApplyWorkerSteering(CPHMovementControl& Physics, const Fvector& Velocity);
+	// A creature without a body, such as a hidden poltergeist, that this manager flies along its route.
+	[[nodiscard]] virtual bool FliesWithoutBody() const { return false; }
+	// Flies one worker tick along the route, or hovers when the route cannot be followed.
+	virtual void FlyWorkerRoute(bool) {}
+	// Where the flight leaves the creature; PoseHistory publishes it.
+	[[nodiscard]] virtual Fvector FlightPosition() const;
 	std::optional<Multiplayer::ArenaNavigation::RoutePose> ArenaRoutePose() const;
 	Multiplayer::ArenaStalkerPose::Pose ArenaClimbPose() const { return ArenaLadder.Presentation; }
 	virtual	void	on_frame				(CPHMovementControl *movement_control, Fvector &dest_position);

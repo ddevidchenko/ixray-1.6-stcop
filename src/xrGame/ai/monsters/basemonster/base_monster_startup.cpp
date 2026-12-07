@@ -269,7 +269,6 @@ void CBaseMonster::reload	(const char* section)
 
 void CBaseMonster::reinit()
 {
-	WorkerAbilities.Reset();
 	inherited::reinit					();
 	CInventoryOwner::reinit				();
 

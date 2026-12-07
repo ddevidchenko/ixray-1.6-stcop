@@ -159,11 +159,6 @@ void CFlamePoltergeist::EndFlame(FlameEffect& Flame)
 void CFlamePoltergeist::update_schedule()
 {
 	inherited::update_schedule();
-	if (!poltergeist->CanUseAbility(Multiplayer::MonsterAbility::Flame))
-	{
-		return;
-	}
-
 	if (!poltergeist->UsesWorkerSteering())
 	{
 		AdvanceFlames();

@@ -16,6 +16,14 @@ public:
 
 	virtual	void	move_along_path				(CPHMovementControl *movement_control, Fvector &dest_position, float time_delta);
 
-			Fvector	CalculateRealPosition		();
+	[[nodiscard]] bool FliesWithoutBody() const override;
+	void FlyWorkerRoute(bool Follow) override;
+	[[nodiscard]] Fvector FlightPosition() const override { return CalculateRealPosition(); }
+
+			Fvector	CalculateRealPosition		() const;
+
+private:
+	// Glides the hidden poltergeist along its route for Seconds, on frames and on worker ticks alike.
+	void Glide(float Seconds);
 };
 

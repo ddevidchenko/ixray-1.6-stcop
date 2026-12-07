@@ -96,11 +96,6 @@ void CPsyDog::unregister_phantom(CPsyDogPhantom *phantom)
 
 bool CPsyDog::spawn_phantom()
 {
-	if (!CanUseAbility(Multiplayer::MonsterAbility::Phantoms))
-	{
-		return false;
-	}
-
 	u32 node;
 	if (!control().path_builder().get_node_in_radius(ai_location().level_vertex_id(), 4,8,5,node)) return false;
 	

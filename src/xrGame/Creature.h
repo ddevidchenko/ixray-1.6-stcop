@@ -234,7 +234,8 @@ private:
 	// True when the map worker owns a stalker or mutant with this locality.
 	[[nodiscard]] bool OwnsWorkerCreature(bool LocalLife);
 	Multiplayer::WorkerCreatureSteering WorkerSteering;
-	bool WorkerRouteSteeringStaged = false;
+	// The mode whose route this tick's control pass staged.
+	Multiplayer::CreatureSteeringMode WorkerStagedSteering = Multiplayer::CreatureSteeringMode::Unavailable;
 
 public:
 	virtual void				UpdatePositionAnimation	();

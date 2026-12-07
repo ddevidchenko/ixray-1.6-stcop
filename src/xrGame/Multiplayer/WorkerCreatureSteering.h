@@ -79,14 +79,15 @@ template <class Waypoint>
 	return {LastReached};
 }
 
-enum class CreatureSteeringMode { Unavailable, Scripted, PhysicsOnly, Route };
+// Flight moves a creature without a body, such as a hidden poltergeist, along its route without physics.
+enum class CreatureSteeringMode { Unavailable, Scripted, PhysicsOnly, Route, Flight };
 
 [[nodiscard]] constexpr CreatureSteeringMode SelectCreatureSteeringMode(bool HasBody, bool Interactive,
-	bool Scripted, bool PhysicsOnly) noexcept
+	bool Scripted, bool PhysicsOnly, bool FliesWithoutBody) noexcept
 {
 	if (!HasBody)
 	{
-		return CreatureSteeringMode::Unavailable;
+		return FliesWithoutBody ? CreatureSteeringMode::Flight : CreatureSteeringMode::Unavailable;
 	}
 	if (Scripted)
 	{
@@ -129,21 +130,25 @@ public:
 
 	void FinishScriptedMotion() noexcept { ScriptedPosePending = true; }
 
-	[[nodiscard]] CreatureSteeringPlan Plan(bool HasBody, bool Interactive, bool Scripted, bool PhysicsOnly) noexcept
+	[[nodiscard]] CreatureSteeringPlan Plan(bool HasBody, bool Interactive, bool Scripted, bool PhysicsOnly,
+		bool FliesWithoutBody) noexcept
 	{
-		const auto Mode = SelectCreatureSteeringMode(HasBody, Interactive, Scripted, PhysicsOnly);
+		const auto Mode = SelectCreatureSteeringMode(HasBody, Interactive, Scripted, PhysicsOnly, FliesWithoutBody);
 		if (Mode == CreatureSteeringMode::Scripted)
 		{
 			ScriptedPosePending = true;
 			return {Mode, true};
 		}
-		return {Mode, Mode != CreatureSteeringMode::Unavailable && std::exchange(ScriptedPosePending, false),
+		// A pending handoff waits for a body; flight has none to synchronize.
+		const bool HandsOff = Mode != CreatureSteeringMode::Unavailable && Mode != CreatureSteeringMode::Flight;
+		return {Mode, HandsOff && std::exchange(ScriptedPosePending, false),
 			Mode == CreatureSteeringMode::PhysicsOnly};
 	}
 
 	[[nodiscard]] bool CanPublishSolved(CreatureSteeringMode Mode) const noexcept
 	{
-		return !ScriptedPosePending && (Mode == CreatureSteeringMode::Route || Mode == CreatureSteeringMode::PhysicsOnly);
+		return Mode == CreatureSteeringMode::Flight ||
+			   (!ScriptedPosePending && (Mode == CreatureSteeringMode::Route || Mode == CreatureSteeringMode::PhysicsOnly));
 	}
 
 private:

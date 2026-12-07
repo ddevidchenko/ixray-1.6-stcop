@@ -278,7 +278,7 @@ CBaseMonster* CPoltergeist::get_self()
 
 void CPoltergeist::Hide()
 {
-	if (state_invisible || !CanUseAbility(Multiplayer::MonsterAbility::HiddenFlight))
+	if (state_invisible)
 	{
 		return;
 	}
@@ -322,15 +322,15 @@ void CPoltergeist::UpdateCL()
 {
 	inherited::UpdateCL();
 
-	// A worker-owned poltergeist updates its holds and detection on ticks.
+	// A worker-owned poltergeist updates its holds, detection and flight height on ticks.
 	if (!UsesWorkerSteering())
 	{
 		CTelekinesis::schedule_update();
 		UpdateDetection();
 		UpdateDetectionEffects();
+		UpdateFlightHeight();
 	}
 
-	def_lerp(m_height, target_height, m_height_change_velocity, client_update_fdelta());
 	ability()->update_frame();
 }
 
@@ -339,6 +339,13 @@ void CPoltergeist::RunWorkerControl()
 	inherited::RunWorkerControl();
 	CTelekinesis::schedule_update();
 	UpdateDetection();
+	UpdateFlightHeight();
+}
+
+void CPoltergeist::UpdateFlightHeight()
+{
+	// The update delta is the frame's, or the tick's in the worker control pass.
+	def_lerp(m_height, target_height, m_height_change_velocity, client_update_fdelta());
 }
 
 void CPoltergeist::RunWorkerAttacks()
@@ -389,12 +396,6 @@ bool CPoltergeist::net_Spawn(CSE_Abstract* DC)
 	setVisible(false);
 	ability()->on_hide();
 	tele_objects.reserve(64);
-
-	// Without hidden flight the poltergeist walks with a physics body.
-	if (g_Alive() && !CanUseAbility(Multiplayer::MonsterAbility::HiddenFlight))
-	{
-		Show();
-	}
 
 	return true;
 }

@@ -306,11 +306,6 @@ bool CController::net_Spawn(CSE_Abstract *DC)
 
 void CController::UpdateControlled()
 {
-	if (!CanUseAbility(Multiplayer::MonsterAbility::PsyControl))
-	{
-		return;
-	}
-
 	// если есть враг, проверить может ли быть враг взят под контроль
 	if (EnemyMan.get_enemy()) {
 		CControlledEntityBase *entity = smart_cast<CControlledEntityBase *>(const_cast<CEntityAlive *>(EnemyMan.get_enemy()));
@@ -499,7 +494,7 @@ void CController::shedule_Update(u32 dt)
 	// DEBUG
 	test_covers();
 
-	if (m_aura && CanUseAbility(Multiplayer::MonsterAbility::ControllerAura))
+	if (m_aura)
 	{
 		m_aura->update_schedule();
 	}

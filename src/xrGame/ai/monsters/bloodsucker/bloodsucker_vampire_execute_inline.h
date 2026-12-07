@@ -123,11 +123,6 @@ void CStateBloodsuckerVampireExecuteAbstract::critical_finalize()
 TEMPLATE_SPECIALIZATION
 bool CStateBloodsuckerVampireExecuteAbstract::check_start_conditions()
 {
-	if (!this->object->CanUseAbility(Multiplayer::MonsterAbility::Vampire))
-	{
-		return false;
-	}
-
 	const CEntityAlive	*enemy = this->object->EnemyMan.get_enemy();
 	
 	// проверить дистанцию

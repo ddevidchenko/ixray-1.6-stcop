@@ -100,10 +100,6 @@ void CStateBloodsuckerVampireAbstract::critical_finalize()
 TEMPLATE_SPECIALIZATION
 bool CStateBloodsuckerVampireAbstract::check_start_conditions()
 {
-	if (!this->object->CanUseAbility(Multiplayer::MonsterAbility::Vampire))
-	{
-		return false;
-	}
 	if (!this->object->WantVampire()) return false;
 	if (this->object->berserk_always) return false;
 	

@@ -433,16 +433,6 @@ void CBaseMonster::PublishWorkerPose(u64 Tick)
 	eye_pp_s0();
 }
 
-bool CBaseMonster::CanUseAbility(Multiplayer::MonsterAbility Ability)
-{
-	const auto Decision = WorkerAbilities.Check(UsesWorkerSteering(), Ability);
-	if (Decision.Report)
-	{
-		Msg("* Map worker monster %s (%u) skips %s", cName().c_str(), u32(ID()), Multiplayer::MonsterAbilityName(Ability));
-	}
-	return Decision.Allowed;
-}
-
 void CBaseMonster::FireWorkerAnimationEvents()
 {
 	if (!CanRunWorkerTick())

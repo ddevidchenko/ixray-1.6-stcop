@@ -13,6 +13,7 @@ public:
 	[[nodiscard]] bool Start(const Multiplayer::Coop::RenderedCoopJoin& Join) noexcept;
 	[[nodiscard]] bool Tick() noexcept;
 	[[nodiscard]] std::optional<f32> HealthFor(Multiplayer::EntityRef Body) const noexcept;
+	[[nodiscard]] std::optional<Multiplayer::Coop::SurvivorConditions> ConditionsFor(Multiplayer::EntityRef Body) const noexcept;
 	[[nodiscard]] bool IsLoading() const noexcept { return Loading != LoadState::Idle; }
 	void DetachLevel(CLevel&) noexcept;
 	void NoteRendered() noexcept;

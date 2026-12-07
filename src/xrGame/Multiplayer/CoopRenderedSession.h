@@ -8,6 +8,7 @@
 #include "../../xrNetServer/Multiplayer/ReliableSendQueue.h"
 #include "../../xrNetServer/Multiplayer/CoopViewCue.h"
 #include "../../xrNetServer/Multiplayer/CoopHealthMessage.h"
+#include "../../xrNetServer/Multiplayer/CoopConditionMessage.h"
 
 #include <memory>
 
@@ -67,6 +68,7 @@ public:
 	[[nodiscard]] RenderedCoopState State() const noexcept { return Phase; }
 	[[nodiscard]] std::optional<Wire::AdmissionRejectReason> Rejection() const noexcept { return RejectedByHost; }
 	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept;
+	[[nodiscard]] std::optional<SurvivorConditions> OwnConditions() const noexcept;
 	[[nodiscard]] bool HasPendingMap() const noexcept { return Phase == RenderedCoopState::LoadingMap; }
 	[[nodiscard]] bool HasMap() const noexcept { return MapOpen; }
 	[[nodiscard]] const ClientCatchUp* CatchUpState() const noexcept { return CatchUp ? &*CatchUp : nullptr; }
@@ -80,6 +82,8 @@ private:
 	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::StalkerCombatantSnapshot&) noexcept override { return false; }
 
 	[[nodiscard]] bool StageAssignment(xr_span<const u8>, u64 Now) noexcept;
+	[[nodiscard]] bool OwnBodyIsCurrent() const noexcept;
+	[[nodiscard]] bool IsCurrentOwnerSample(EntityRef Body, u32 Tick) const noexcept;
 	void ReleaseMap() noexcept;
 	[[nodiscard]] bool HandleBaseline(Wire::MessageType, xr_span<const u8>) noexcept;
 	[[nodiscard]] bool HandleBarrier(Wire::MessageType, xr_span<const u8>, u64 Now) noexcept;
@@ -103,6 +107,7 @@ private:
 	std::optional<BaselineBoundary> Boundary;
 	std::optional<JoinBarrier> SelectedBarrier;
 	std::optional<Wire::CoopPlayerHealth> Health;
+	std::optional<Wire::CoopPlayerConditions> Conditions;
 	xr_array<ReliableSendQueue::Slot, 1> ControlSlots;
 	ReliableSendQueue Control;
 	xr_array<u8, MaxCombatantBaselineBytes> BaselineBytes;

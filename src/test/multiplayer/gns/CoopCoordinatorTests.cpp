@@ -513,6 +513,7 @@ public:
 	}
 
 	[[nodiscard]] std::optional<f32> OwnHealth() const noexcept { return Session.OwnHealth(); }
+	[[nodiscard]] std::optional<SurvivorConditions> OwnConditions() const noexcept { return Session.OwnConditions(); }
 
 	bool Move(s8 Forward)
 	{
@@ -628,6 +629,9 @@ private:
 	u32 NextInput = 0;
 };
 
+constexpr SurvivorConditions FirstConditions{.75f, .125f, .5f, 1.f};
+constexpr SurvivorConditions SecondConditions{.5f, .25f, .75f, .875f};
+
 bool CheckRenderedSessions(Client& A, Client& B)
 {
 	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
@@ -661,9 +665,10 @@ bool CheckRenderedSessions(Client& A, Client& B)
 	{
 		return false;
 	}
-	if (!Expect("each owner receives its own worker health over the real GNS connection",
+	if (!Expect("each owner receives its own worker health and conditions over the real GNS connection",
 		Until(1500, [&] {
-			return First.Pump() && Second.Pump() && First.OwnHealth() == .75f && Second.OwnHealth() == .5f;
+			return First.Pump() && Second.Pump() && First.OwnHealth() == .75f && Second.OwnHealth() == .5f &&
+				First.OwnConditions() == FirstConditions && Second.OwnConditions() == SecondConditions;
 		})))
 	{
 		return false;
@@ -833,7 +838,8 @@ public:
 		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick());
 		case GameplayOperation::ReadActor:
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
-				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f};
+				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f,
+				.Conditions = Index == 0 ? FirstConditions : SecondConditions};
 			return true;
 		}
 		return false;

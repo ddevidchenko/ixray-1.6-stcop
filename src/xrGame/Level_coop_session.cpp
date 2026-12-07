@@ -95,6 +95,11 @@ std::optional<f32> CoopLanClient::HealthFor(EntityRef Body) const noexcept
 	return Body == OwnBody ? Session.OwnHealth() : std::nullopt;
 }
 
+std::optional<Coop::SurvivorConditions> CoopLanClient::ConditionsFor(EntityRef Body) const noexcept
+{
+	return Body == OwnBody ? Session.OwnConditions() : std::nullopt;
+}
+
 bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 {
 	if (MountedBefore)
@@ -423,6 +428,15 @@ std::optional<f32> CLevel::CoopHudHealth(EntityRef Body) const noexcept
 	if (CoopLanStartup && GamePersistent().CoopClient)
 	{
 		return GamePersistent().CoopClient->HealthFor(Body);
+	}
+	return {};
+}
+
+std::optional<Coop::SurvivorConditions> CLevel::CoopHudConditions(EntityRef Body) const noexcept
+{
+	if (CoopLanStartup && GamePersistent().CoopClient)
+	{
+		return GamePersistent().CoopClient->ConditionsFor(Body);
 	}
 	return {};
 }

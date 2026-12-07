@@ -209,14 +209,17 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 		}
 		break;
 	case Wire::MessageType::CoopPlayerHealth:
-		if (Phase == RenderedCoopState::Active)
+		if (const auto Sample = Wire::DecodeCoopPlayerHealth(Packet); Sample &&
+			IsCurrentOwnerSample(Sample->Body, Sample->Tick) && (!Health || IsSequenceNewer(Sample->Tick, Health->Tick)))
 		{
-			const auto Sample = Wire::DecodeCoopPlayerHealth(Packet);
-			if (Sample && Sample->Body == Target.Body && IsSequenceCurrentOrNewer(Sample->Tick, SelectedBarrier->SnapshotTick) &&
-				(!Health || IsSequenceNewer(Sample->Tick, Health->Tick)))
-			{
-				Health = *Sample;
-			}
+			Health = *Sample;
+		}
+		break;
+	case Wire::MessageType::CoopPlayerConditions:
+		if (const auto Sample = Wire::DecodeCoopPlayerConditions(Packet); Sample &&
+			IsCurrentOwnerSample(Sample->Body, Sample->Tick) && (!Conditions || IsSequenceNewer(Sample->Tick, Conditions->Tick)))
+		{
+			Conditions = *Sample;
 		}
 		break;
 	default:
@@ -225,14 +228,25 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 	return true;
 }
 
+bool RenderedCoopSession::OwnBodyIsCurrent() const noexcept
+{
+	return Phase == RenderedCoopState::Active &&
+		Replicas->Classify(Replicas->GetWorldIdentity(), LocalParticipant, Target.Body) == ReplicaBodyState::Current;
+}
+
+bool RenderedCoopSession::IsCurrentOwnerSample(EntityRef Body, u32 Tick) const noexcept
+{
+	return Body == Target.Body && OwnBodyIsCurrent() && IsSequenceCurrentOrNewer(Tick, SelectedBarrier->SnapshotTick);
+}
+
 std::optional<f32> RenderedCoopSession::OwnHealth() const noexcept
 {
-	if (Phase != RenderedCoopState::Active || !Health ||
-		Replicas->Classify(Replicas->GetWorldIdentity(), LocalParticipant, Target.Body) != ReplicaBodyState::Current)
-	{
-		return {};
-	}
-	return Health->Value;
+	return Health && OwnBodyIsCurrent() ? std::optional(Health->Value) : std::nullopt;
+}
+
+std::optional<SurvivorConditions> RenderedCoopSession::OwnConditions() const noexcept
+{
+	return Conditions && OwnBodyIsCurrent() ? std::optional(Conditions->Value) : std::nullopt;
 }
 
 bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
@@ -451,8 +465,7 @@ bool RenderedCoopSession::HandleConfirmation(xr_span<const u8> Packet) noexcept
 
 bool RenderedCoopSession::SendInput(ICoopClientPackets& Output, const CapturedActorInput& Input) noexcept
 {
-	if (Phase != RenderedCoopState::Active || Input.Assignment != Target ||
-		Replicas->Classify(Replicas->GetWorldIdentity(), LocalParticipant, Target.Body) != ReplicaBodyState::Current)
+	if (Input.Assignment != Target || !OwnBodyIsCurrent())
 	{
 		return true;
 	}
@@ -531,6 +544,7 @@ void RenderedCoopSession::ReleaseMap() noexcept
 	Boundary.reset();
 	SelectedBarrier.reset();
 	Health.reset();
+	Conditions.reset();
 }
 
 void RenderedCoopSession::Close() noexcept

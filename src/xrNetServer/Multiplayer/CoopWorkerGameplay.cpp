@@ -1,5 +1,6 @@
 #include "CoopWorkerGameplay.h"
 #include "CoopHealthMessage.h"
+#include "CoopConditionMessage.h"
 #include "WireEndian.h"
 
 #include <bit>
@@ -11,13 +12,15 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 2};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 3};
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
 constexpr u8 AliveFlag = 1;
 constexpr u8 AppliedFlag = 2;
 constexpr u8 HealthFlag = 4;
-constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag;
+constexpr u8 ConditionsFlag = 8;
+constexpr u8 ActorSnapshotFlagsMask = AliveFlag | AppliedFlag | HealthFlag | ConditionsFlag;
+static_assert(ActorSnapshotSize == 40 + Coop::Detail::SurvivorConditionBytes);
 
 bool ValidAddress(const GameplayAddress& Address) noexcept
 {
@@ -146,6 +149,10 @@ ActorSnapshotPayload EncodeActorSnapshot(const ActorSnapshot& State) noexcept
 	WriteLittleEndian(Fields.first<4>(), State.LastAppliedInput.value_or(0));
 	Fields = Fields.subspan(4);
 	WriteFloat(State.Health.value_or(0.f));
+	if (State.Conditions)
+	{
+		std::ranges::copy(Coop::Detail::EncodeSurvivorConditions(*State.Conditions), Fields.begin());
+	}
 	return Bytes;
 }
 
@@ -208,7 +215,8 @@ std::optional<UserCommand> ReadGameplayInput(xr_span<const u8, GameplayInputSize
 
 u8 ActorSnapshotFlags(const ActorSnapshot& State) noexcept
 {
-	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0) | (State.Health ? HealthFlag : 0);
+	return (State.Alive ? AliveFlag : 0) | (State.LastAppliedInput ? AppliedFlag : 0) |
+		(State.Health ? HealthFlag : 0) | (State.Conditions ? ConditionsFlag : 0);
 }
 
 std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const u8> Payload) noexcept
@@ -252,6 +260,20 @@ std::optional<ActorSnapshot> ReadActorSnapshot(u32 Tick, u8 Flags, xr_span<const
 		State.Health = Health;
 	}
 	else if (HealthBits)
+	{
+		return {};
+	}
+
+	const auto ConditionBytes = Payload.last<Coop::Detail::SurvivorConditionBytes>();
+	if (Flags & ConditionsFlag)
+	{
+		State.Conditions = Coop::Detail::DecodeSurvivorConditions(ConditionBytes);
+		if (!State.Conditions)
+		{
+			return {};
+		}
+	}
+	else if (!Zero(ConditionBytes))
 	{
 		return {};
 	}

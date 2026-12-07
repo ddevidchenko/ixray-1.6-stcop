@@ -339,9 +339,15 @@ Use a nonzero SHA-256 digest of the local content manifest on each machine. Pass
 
 ### Co-op survivor health
 
-**COOP-005 owner health implemented.** The worker reads normalized health in the completed-tick actor sample. The coordinator sends that value only to the client bound to the exact survivor and lease, after its readiness barrier. Each new capture can replace a dropped update. The rendered client rejects older ticks, foreign bodies and previous map assignments, and clears the value during travel. The local HUD reads that value without changing actor conditions. The private IPC version requires matching coordinator and worker builds. Other conditions, equipment, and durable profiles remain open. [Worker sample](../../src/xrGame/Actor_Worker.cpp) [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Client acceptance](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
+**COOP-005 owner health implemented.** The worker reads normalized health in the completed-tick actor sample. The coordinator sends that value only to the client bound to the exact survivor and lease, after its readiness barrier. Each new capture can replace a dropped update. The rendered client rejects older ticks, foreign bodies and previous map assignments, and clears the value during travel. The local HUD reads that value without changing actor conditions. The private IPC version requires matching coordinator and worker builds. [Worker sample](../../src/xrGame/Actor_Worker.cpp) [Coordinator routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [Client acceptance](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
 
 `Multiplayer.CoopWorkerIpc` covers the private worker records. `Multiplayer.CoopCoordinatorReplication` checks owner-only routing and the next capture after a drop. `Multiplayer.CoopRenderedSession` covers receiver fences and replacement maps. `Multiplayer.CoopRenderedSessionsGns` verifies that two real peers receive distinct health values from fixture workers.
+
+### Co-op survivor condition readings
+
+**COOP-005 owner condition readings implemented.** The worker samples normalized stamina, radiation, satiety and thirst together with the authoritative actor pose. The coordinator uses the existing owner and readiness checks and sends the four values together in a condition message. Health retains its existing message format. The client clears readings on map replacement and applies updates in worker-tick order. The existing stamina bar, self-radiation display, and hunger and thirst indicators read that sample when the owning actor has it. [Worker sampling](../../src/xrGame/Actor_Worker.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD reads](../../src/xrGame/ui/UIHudStatesWnd.cpp)
+
+The tests listed above now cover the condition values, late join, dropped frames, and travel. This slice reports the worker's existing condition values. Satiety decay for co-op still needs a survival capability in the worker because the current engine checks the legacy game type in `UpdateSatiety`. Equipment and durable profile state remain open. [Satiety rules](../../src/xrGame/ActorCondition.cpp)
 
 ### NPC and world synchronization
 

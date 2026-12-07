@@ -3,6 +3,7 @@
 #include "CombatantBarrier.h"
 #include "ViewCueMessage.h"
 #include "CoopHealthMessage.h"
+#include "CoopConditionMessage.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -562,6 +563,8 @@ bool CheckOwnerHealthRelay()
 		auto Other = Sample(2, Second, Tick, 2);
 		Own.State.Health = HealthA;
 		Other.State.Health = HealthB;
+		Own.State.Conditions = SurvivorConditions{HealthA, .125f, .25f, .5f};
+		Other.State.Conditions = SurvivorConditions{HealthB, .25f, .5f, .75f};
 		const bool Published = Session.Publish(Capture(Tick, {Own, Other}), Host.Now);
 		Host.Pump();
 		return Published;
@@ -590,7 +593,8 @@ bool CheckOwnerHealthRelay()
 	Host.Loaded(A);
 	bool Passed = Expect("private health is held while a peer loads and confirms its baseline",
 		Publish(9, .75f, .5f) && Network.Count(A, MessageType::CoopPlayerHealth) == 0 &&
-		Network.Count(B, MessageType::CoopPlayerHealth) == 0);
+		Network.Count(B, MessageType::CoopPlayerHealth) == 0 &&
+		Network.Count(A, MessageType::CoopPlayerConditions) == 0 && Network.Count(B, MessageType::CoopPlayerConditions) == 0);
 	if (!Bind(A))
 	{
 		return false;
@@ -599,6 +603,12 @@ bool CheckOwnerHealthRelay()
 	Passed &= Expect("a ready peer receives only the matching owner's value even when another body exists in the same capture",
 		Network.Count(A, MessageType::CoopPlayerHealth) == 1 && Network.Count(B, MessageType::CoopPlayerHealth) == 0 &&
 		Health && Health->Identity == Identity(A) && Health->Body == First && Health->Tick == 9 && Health->Value == .75f);
+
+	const auto Conditions = Wire::DecodeCoopPlayerConditions(Network.Find(A, MessageType::CoopPlayerConditions));
+	Passed &= Expect("only the ready owner receives its private conditions, from the same tick as its health",
+		Network.Count(A, MessageType::CoopPlayerConditions) == 1 && Network.Count(B, MessageType::CoopPlayerConditions) == 0 &&
+		Health && Conditions && Conditions->Identity == Identity(A) && Conditions->Body == First && Conditions->Tick == Health->Tick &&
+		Conditions->Value == SurvivorConditions{.75f, .125f, .25f, .5f});
 
 	Network.DropNext = std::pair(A, MessageType::CoopPlayerHealth);
 	Passed &= Expect("a lost health frame does not close the peer or back up its queue",
@@ -617,6 +627,22 @@ bool CheckOwnerHealthRelay()
 		Wire::DecodeCoopPlayerHealth(LatestA->Bytes).transform([](const auto& Value) { return Value.Value; }) == .25f &&
 		Network.Count(B, MessageType::CoopPlayerHealth) == 1 && HealthB && HealthB->Identity == Identity(B) &&
 		HealthB->Body == Second && HealthB->Tick == 11 && HealthB->Value == .5f);
+
+	const auto ConditionsB = Wire::DecodeCoopPlayerConditions(Network.Find(B, MessageType::CoopPlayerConditions));
+	Passed &= Expect("a late join receives only its own condition values",
+		Network.Count(B, MessageType::CoopPlayerConditions) == 1 && ConditionsB && ConditionsB->Identity == Identity(B) &&
+		ConditionsB->Body == Second && ConditionsB->Tick == 11 &&
+		ConditionsB->Value == SurvivorConditions{.5f, .25f, .5f, .75f});
+	Network.Frames.clear();
+	Network.DropNext = std::pair(A, MessageType::CoopPlayerConditions);
+	Passed &= Expect("dropping a condition frame leaves the connection and the health lane active",
+		Publish(12, .5f, .75f) && !Network.DropNext && Network.Closed.empty() &&
+		Network.Count(A, MessageType::CoopPlayerHealth) == 1 && Network.Count(A, MessageType::CoopPlayerConditions) == 0);
+	Passed &= Publish(13, .5f, .75f);
+	const auto Recovered = Wire::DecodeCoopPlayerConditions(Network.Find(A, MessageType::CoopPlayerConditions));
+	Passed &= Expect("the next capture repeats unchanged conditions after the drop",
+		Network.Count(A, MessageType::CoopPlayerConditions) == 1 && Recovered && Recovered->Tick == 13 &&
+		Recovered->Value == SurvivorConditions{.5f, .125f, .25f, .5f});
 	return Passed;
 }
 

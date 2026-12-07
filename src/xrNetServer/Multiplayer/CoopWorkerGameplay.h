@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SurvivorConditions.h"
+
 #include "CoopWorkerIpc.h"
 #include "PlayerInput.h"
 
@@ -37,6 +39,7 @@ struct ActorSnapshot
 	std::optional<u32> LastAppliedInput;
 	bool Alive = false;
 	std::optional<f32> Health;
+	std::optional<SurvivorConditions> Conditions;
 
 	bool operator==(const ActorSnapshot&) const = default;
 };
@@ -50,7 +53,7 @@ struct GameplayReply
 	bool operator==(const GameplayReply&) const = default;
 };
 
-inline constexpr std::size_t ActorSnapshotSize = 40;
+inline constexpr std::size_t ActorSnapshotSize = 56;
 using ActorSnapshotPayload = xr_array<u8, ActorSnapshotSize>;
 
 [[nodiscard]] Frame EncodeGameplayRequest(const GameplayRequest&) noexcept;

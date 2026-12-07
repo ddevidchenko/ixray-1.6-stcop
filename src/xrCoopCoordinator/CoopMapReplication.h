@@ -51,7 +51,12 @@ private:
 		u8 Count;
 		xr_array<Ipc::MapActor, Ipc::MaxWorkerSurvivors> Actors{};
 		xr_array<Wire::CombatantSnapshot, Ipc::MaxWorkerSurvivors> Records{};
-		xr_array<std::optional<f32>, Ipc::MaxWorkerSurvivors> Health{};
+		struct OwnerState
+		{
+			std::optional<f32> Health;
+			std::optional<SurvivorConditions> Conditions;
+		};
+		xr_array<OwnerState, Ipc::MaxWorkerSurvivors> PrivateStates{};
 
 		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(Count); }
 		[[nodiscard]] bool Contains(const Ipc::MapActor&) const noexcept;

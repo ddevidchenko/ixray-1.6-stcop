@@ -1,6 +1,7 @@
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "../../../xrNetServer/Multiplayer/CatchUpDespawn.h"
 #include "../../../xrNetServer/Multiplayer/CoopHealthMessage.h"
+#include "../../../xrNetServer/Multiplayer/CoopConditionMessage.h"
 #include "../../../xrNetServer/Multiplayer/ViewCueMessage.h"
 
 #include <algorithm>
@@ -486,6 +487,72 @@ bool CheckHealthWire()
 	return Passed;
 }
 
+bool CheckOwnerConditions()
+{
+	Fixture Client;
+	constexpr SurvivorConditions Initial{.125f, .25f, .5f, .75f};
+	constexpr SurvivorConditions Updated{.25f, .5f, .75f, .875f};
+	Wire::CoopPlayerConditions Sample{Connection, 2, First, Barrier.SnapshotTick, Initial};
+	const auto Deliver = [&](Wire::CoopPlayerConditions Value) {
+		return Client.Deliver(Value, Wire::EncodeCoopPlayerConditions);
+	};
+	bool Passed = Expect("conditions stay hidden during join and can arrive separately from health once ready",
+		Client.Load() && Deliver(Sample) && !Client.Session.OwnConditions() && Client.Ready() &&
+		Deliver(Sample) && Client.Session.OwnConditions() == Initial && !Client.Session.OwnHealth());
+	Passed &= Expect("health and conditions from the same tick do not suppress each other",
+		Client.Deliver(Wire::CoopPlayerHealth{Connection, 3, First, Sample.Tick, .5f}, Wire::EncodeCoopPlayerHealth) &&
+		Client.Session.OwnHealth() == .5f && Client.Session.OwnConditions() == Initial);
+	const auto Earlier = Sample;
+	Sample.Tick += 2;
+	Sample.MessageSequence += 2;
+	Sample.Value = Updated;
+	auto Duplicate = Sample;
+	++Duplicate.MessageSequence;
+	Duplicate.Value = Initial;
+	Passed &= Expect("a new sample replaces a missed update and delayed or duplicate ticks cannot undo it",
+		Deliver(Sample) && Deliver(Earlier) && Deliver(Duplicate) && Client.Session.OwnConditions() == Updated);
+	auto Wrong = Sample;
+	++Wrong.Tick;
+	++Wrong.Body.Generation;
+	Wrong.Value = {};
+	Passed &= Expect("values from a replaced body generation are ignored",
+		Deliver(Wrong) && Client.Session.OwnConditions() == Updated);
+
+	Client.Presentation.ExpectedMap = "mp_destination";
+	Client.Presentation.ExpectedAssignment = DestinationAssignment;
+	Passed &= Expect("the old conditions stop displaying as soon as the assignment changes",
+		Client.Assign(Destination, DestinationLease, "mp_destination") && !Client.Session.OwnConditions() &&
+		Client.Mount(Destination) && Client.Ready(Destination));
+	Passed &= Expect("a late source sample cannot restore the old conditions even if the body and tick match",
+		Deliver(Sample) && !Client.Session.OwnConditions());
+	auto DestinationSample = Earlier;
+	DestinationSample.Identity = Destination;
+	DestinationSample.Value = {};
+	Passed &= Expect("the destination can supply a new all-zero sample",
+		Deliver(DestinationSample) && Client.Session.OwnConditions() == SurvivorConditions{});
+	Client.Session.Close();
+	Passed &= Expect("closing removes the condition display", !Client.Session.OwnConditions());
+	return Passed;
+}
+
+bool CheckConditionWire()
+{
+	Wire::CoopPlayerConditions Message{Connection, 4, First, 0, {.125f, .25f, .5f, .75f}};
+	xr_array<u8, Wire::CoopPlayerConditionsFrameSize> Bytes;
+	const auto Size = Wire::EncodeCoopPlayerConditions(Message, Bytes);
+	bool Passed = Expect("the condition frame round-trips four distinct values and a tick of zero",
+		Size == Bytes.size() && Wire::DecodeCoopPlayerConditions(Bytes) == Message);
+	Passed &= Expect("the existing health decoder does not consume conditions and truncated condition frames are rejected",
+		!Wire::DecodeCoopPlayerHealth(Bytes) &&
+		!Wire::DecodeCoopPlayerConditions(xr_span(Bytes).first(Bytes.size() - 1)));
+	auto Corrupt = Bytes;
+	Corrupt.back() = 0xbf;
+	Passed &= Expect("the decoder rejects a negative thirst value from the wire", !Wire::DecodeCoopPlayerConditions(Corrupt));
+	Message.Value.Satiety = 1.01f;
+	Passed &= Expect("the encoder rejects an out-of-range condition", !Wire::EncodeCoopPlayerConditions(Message, Bytes));
+	return Passed;
+}
+
 bool CheckContentAdmission()
 {
 	Fixture Client;
@@ -580,6 +647,8 @@ bool Run()
 	Passed &= CheckContentAdmission();
 	Passed &= CheckHealthWire();
 	Passed &= CheckOwnerHealth();
+	Passed &= CheckConditionWire();
+	Passed &= CheckOwnerConditions();
 	Passed &= CheckViewCues();
 	return Passed;
 }

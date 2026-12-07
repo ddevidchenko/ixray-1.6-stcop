@@ -8,6 +8,7 @@
 #include "../CustomOutfit.h"
 #include "../ActorHelmet.h"
 #include "../Inventory.h"
+#include "../Level.h"
 #include "../RadioactiveZone.h"
 #include "../../xrUI/UIFontDefines.h"
 #include "../Grenade.h"
@@ -33,6 +34,17 @@
 
 namespace
 {
+
+std::optional<Multiplayer::Coop::SurvivorConditions> DisplayedSurvivorConditions([[maybe_unused]] const CActor& Actor)
+{
+#ifdef XR_MP_BUILD
+	if (Actor.IsCoopReplica())
+	{
+		return Level().CoopHudConditions(Actor.CoopBody());
+	}
+#endif
+	return {};
+}
 
 int PickStaticWpnIconXmlIndex(CUIXml& xml)
 {
@@ -668,7 +680,8 @@ void CUIHudStatesWnd::UpdateHealth( CActor* actor )
 
     if (m_ui_stamina_bar && !m_ui_stamina_bar->IsExpressionSystem)
     {
-        float cur_stamina = actor->conditions().GetPower();
+        const auto Conditions = DisplayedSurvivorConditions(*actor);
+        const float cur_stamina = Conditions ? Conditions->Stamina : actor->conditions().GetPower();
         m_ui_stamina_bar->SetProgressPos(iCeil(cur_stamina * 100.0f * 35.f) / 35.f);
         if (!actor->conditions().IsCantSprint())
         {
@@ -1599,7 +1612,8 @@ void CUIHudStatesWnd::UpdateZones()
     }
 
 
-    m_radia_self = actor->conditions().GetRadiation();
+    const auto Conditions = DisplayedSurvivorConditions(*actor);
+    m_radia_self = Conditions ? Conditions->Radiation : actor->conditions().GetRadiation();
 
     float zone_max_power = actor->conditions().GetZoneMaxPower(ALife::infl_rad);
     float power          = actor->conditions().GetInjuriousMaterialDamage();
@@ -1757,7 +1771,8 @@ void CUIHudStatesWnd::UpdateIndicators( CActor* actor )
 
 void CUIHudStatesWnd::UpdateSatiety(CActor* actor) 
 {
-    float satiety = actor->conditions().GetSatiety();
+    const auto Conditions = DisplayedSurvivorConditions(*actor);
+    const float satiety = Conditions ? Conditions->Satiety : actor->conditions().GetSatiety();
     float satiety_critical = actor->conditions().SatietyCritical();
     float satiety_koef = (satiety - satiety_critical) / (satiety >= satiety_critical ? 1 - satiety_critical : satiety_critical);
 
@@ -1790,7 +1805,8 @@ void CUIHudStatesWnd::UpdateThirst(CActor* actor)
 		return;
     }
 
-	float thirst = actor->conditions().GetThirst();
+	const auto Conditions = DisplayedSurvivorConditions(*actor);
+	const float thirst = Conditions ? Conditions->Thirst : actor->conditions().GetThirst();
 	float thirst_critical = actor->conditions().ThirstCritical();
 	float thirst_koef = (thirst - thirst_critical) / (thirst >= thirst_critical ? 1 - thirst_critical : thirst_critical);
 
@@ -2225,7 +2241,8 @@ void CUIHudStatesWnd::UpdateContextualTriggers(CActor* actor)
     }
 
     const float curHealth = actor->HudHealth();
-    const float curStamina = actor->conditions().GetPower();
+    const auto Conditions = DisplayedSurvivorConditions(*actor);
+    const float curStamina = Conditions ? Conditions->Stamina : actor->conditions().GetPower();
 
     if (m_context_stamina_for_track < 0.f)
     {

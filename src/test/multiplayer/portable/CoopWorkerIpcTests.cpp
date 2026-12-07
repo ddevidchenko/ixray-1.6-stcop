@@ -414,12 +414,27 @@ bool CheckGameplayWire()
 	auto Read = Address;
 	Read.Operation = GameplayOperation::ReadActor;
 	Read.ConnectionEpoch = 0;
-	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f};
+	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f,
+		SurvivorConditions{.875f, .125f, .5f, .25f}};
 	const GameplayReply Reply{Read, true, State};
 	const auto Header = EncodeGameplayReply(Reply);
 	const auto Bytes = EncodeActorSnapshot(State);
 	Passed &= Expect("an actor snapshot uses a fixed body and preserves serial zero as an applied command",
 		GameplayReplySize(Header, Read) == ActorSnapshotSize && DecodeGameplayReply(Header, Read, Bytes) == Reply);
+	auto WithoutConditions = Reply;
+	WithoutConditions.Snapshot->Conditions.reset();
+	auto ZeroConditions = Reply;
+	ZeroConditions.Snapshot->Conditions = SurvivorConditions{};
+	Passed &= Expect("zero conditions and missing conditions have distinct wire meanings",
+		DecodeGameplayReply(EncodeGameplayReply(ZeroConditions), Read, EncodeActorSnapshot(*ZeroConditions.Snapshot)) == ZeroConditions &&
+		DecodeGameplayReply(EncodeGameplayReply(WithoutConditions), Read, EncodeActorSnapshot(*WithoutConditions.Snapshot)) ==
+			WithoutConditions);
+	Passed &= Expect("condition bytes are rejected when their presence flag is clear",
+		!DecodeGameplayReply(EncodeGameplayReply(WithoutConditions), Read, Bytes));
+	auto InvalidConditions = State;
+	InvalidConditions.Conditions->Radiation = std::numeric_limits<f32>::infinity();
+	Passed &= Expect("invalid condition values cannot reach the coordinator",
+		!DecodeGameplayReply(Header, Read, EncodeActorSnapshot(InvalidConditions)));
 	auto WithoutHealth = Reply;
 	WithoutHealth.Snapshot->Health.reset();
 	auto Dead = Reply;
@@ -431,7 +446,7 @@ bool CheckGameplayWire()
 	Passed &= Expect("health bytes require the presence flag",
 		!DecodeGameplayReply(EncodeGameplayReply(WithoutHealth), Read, Bytes));
 	auto OldHeader = Header;
-	OldHeader[3] = 1;
+	OldHeader[3] = 2;
 	Passed &= Expect("an old pipe protocol cannot use the new fixed record length", !GameplayReplySize(OldHeader, Read));
 	auto WrongRead = Read;
 	++WrongRead.RequestId;
@@ -634,7 +649,8 @@ bool CheckPortalWire()
 	const MapGameplayKey Key{Survivor.World, Swamps, 42};
 	const MapGameplayRequest Request{Key, 0};
 	MapGameplayCapture Capture{7, 0, 2};
-	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true, .Health = .25f}, PortalName::Parse("exit_A")};
+	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true, .Health = .25f,
+		.Conditions = SurvivorConditions{.125f, .25f, .5f, .75f}}, PortalName::Parse("exit_A")};
 	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true, .Health = .75f}};
 	const auto Frame = EncodeMapGameplayReply({Key, Capture});
 	const auto Decoded = Frame ? DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload()) : std::nullopt;

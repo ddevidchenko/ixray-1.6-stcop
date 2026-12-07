@@ -1,6 +1,7 @@
 #include "CoopMapReplication.h"
 #include "ActionResultSend.h"
 #include "CoopHealthMessage.h"
+#include "CoopConditionMessage.h"
 #include "BaselineSend.h"
 #include "CatchUpDespawn.h"
 #include "CatchUpEventQueue.h"
@@ -348,33 +349,37 @@ struct MapReplicationSession::Peer
 		return Sent != ReliableSendAttempt::Failed;
 	}
 
-	bool SubmitHealth(IMapReplicationTransport& Network, const MapImage& Image) noexcept
+	bool SubmitOwnerState(IMapReplicationTransport& Network, const MapImage& Image) noexcept
 	{
-		if (LastHealthTick == Image.Tick)
+		if (LastOwnerStateTick == Image.Tick)
 		{
 			return true;
 		}
 		const auto Actors = xr_span(Image.Actors).first(Image.Count);
 		const auto Found = std::ranges::find(Actors, Actor());
-		if (Found == Actors.end() || !Image.Health[Found - Actors.begin()])
+		if (Found == Actors.end())
 		{
 			return true;
 		}
 
-		const auto Health = *Image.Health[Found - Actors.begin()];
-		xr_array<u8, Wire::CoopPlayerHealthFrameSize> Bytes;
-		const auto Size = Wire::EncodeCoopPlayerHealth({Identity, NextSequence, Body, Image.Tick, Health}, Bytes);
-		if (!Size)
-		{
-			return false;
-		}
-		LastHealthTick = Image.Tick;
-		const auto Sent = Network.SendSnapshot(Connection, xr_span(Bytes).first(*Size));
-		if (Sent == SnapshotSendAttempt::Accepted)
-		{
-			++NextSequence;
-		}
-		return Sent != SnapshotSendAttempt::Failed;
+		LastOwnerStateTick = Image.Tick;
+		const auto& State = Image.PrivateStates[Found - Actors.begin()];
+		const auto Send = [&](auto Encode, const auto& Value) {
+			xr_array<u8, Wire::CoopPlayerConditionsFrameSize> Bytes;
+			const auto Size = Encode({Identity, NextSequence, Body, Image.Tick, Value}, Bytes);
+			if (!Size)
+			{
+				return false;
+			}
+			const auto Sent = Network.SendSnapshot(Connection, xr_span(Bytes).first(*Size));
+			if (Sent == SnapshotSendAttempt::Accepted)
+			{
+				++NextSequence;
+			}
+			return Sent != SnapshotSendAttempt::Failed;
+		};
+		return (!State.Health || Send(Wire::EncodeCoopPlayerHealth, *State.Health)) &&
+			(!State.Conditions || Send(Wire::EncodeCoopPlayerConditions, *State.Conditions));
 	}
 
 	bool SubmitSnapshots(IMapReplicationTransport& Network, const MapImage& Image, u32 Watermark, u64 Now) noexcept
@@ -451,7 +456,7 @@ struct MapReplicationSession::Peer
 		{
 			return false;
 		}
-		return SubmitHealth(Network, *Image) && SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
+		return SubmitOwnerState(Network, *Image) && SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
 	}
 
 	TransportPeer Connection;
@@ -484,7 +489,7 @@ struct MapReplicationSession::Peer
 	ViewCueSend Cues;
 	SnapshotSendQueue Snapshots;
 	std::optional<u32> LastSnapshot;
-	std::optional<u32> LastHealthTick;
+	std::optional<u32> LastOwnerStateTick;
 	u32 BaselineId = 0;
 	u32 NextSequence = 1;
 	u32 NextCommand = 0;
@@ -609,13 +614,14 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 			[&](const Ipc::MapActor& Previous) { return Previous.Body == Sample.Actor.Body && Previous != Sample.Actor; });
 		if (!Record || Sample.State.Tick != Next.Tick || ConflictingLease ||
 			(Sample.State.Health && !IsValidHealth(*Sample.State.Health)) ||
+			(Sample.State.Conditions && !Sample.State.Conditions->IsValid()) ||
 			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster().first(Index)))
 		{
 			return false;
 		}
 		Next.Actors[Index] = Sample.Actor;
 		Next.Records[Index] = *Record;
-		Next.Health[Index] = Sample.State.Health;
+		Next.PrivateStates[Index] = {Sample.State.Health, Sample.State.Conditions};
 	}
 	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)

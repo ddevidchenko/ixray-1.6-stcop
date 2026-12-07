@@ -52,8 +52,12 @@ Multiplayer::Coop::Ipc::ActorSnapshot CActor::SampleWorkerActor(u32 Tick, std::o
 	{
 		Movement->GetCharacterVelocity(Velocity);
 	}
+	const auto& Condition = conditions();
+	const auto Normalize = [](f32 Value) { return std::clamp(Value, 0.f, 1.f); };
+	const Multiplayer::Coop::SurvivorConditions Personal{Normalize(Condition.GetPower()), Normalize(Condition.GetRadiation()),
+		Normalize(Condition.GetSatiety()), Normalize(Condition.GetThirst())};
 	return {Tick, {Position().x, Position().y, Position().z}, {Velocity.x, Velocity.y, Velocity.z},
-		r_torso.yaw, r_torso.pitch, LastAppliedInput, g_Alive(), std::clamp(conditions().GetHealth(), 0.f, 1.f)};
+		r_torso.yaw, r_torso.pitch, LastAppliedInput, g_Alive(), Normalize(Condition.GetHealth()), Personal};
 }
 
 bool CActor::SampleWorkerMuzzle(CWeaponMagazined& Weapon, Fvector& Origin, Fvector& Direction) noexcept

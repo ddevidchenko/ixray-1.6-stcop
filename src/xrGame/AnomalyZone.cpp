@@ -575,16 +575,17 @@ void CAnomalyZone::AdvanceZone()
 	}
 }
 
-void CAnomalyZone::AdvanceWorkerTick()
+std::optional<u32> CAnomalyZone::AdvanceWorkerTick()
 {
 	const auto Elapsed = Clock.Advance(ZoneTime());
 	if (!Elapsed)
 	{
-		return;
+		return std::nullopt;
 	}
 	UpdateContacts(*Elapsed);
 	UpdateWorkload(*Elapsed);
 	UpdateSchedule();
+	return Elapsed;
 }
 
 void CAnomalyZone::UpdateWorkload	(u32 dt)

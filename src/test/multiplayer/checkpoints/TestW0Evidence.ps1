@@ -11,6 +11,46 @@ function Assert-Result {
     if (!$Condition) { $Failures.Add($Description) }
 }
 
+$AnomalyRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
+$InvalidAnomalyMode = $null
+try { & $AnomalyRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerAnomalyDamage }
+catch { $InvalidAnomalyMode = $_.Exception.Message }
+Assert-Result ($InvalidAnomalyMode -ceq '-RuntimeCase MapWorkerAnomalyDamage requires -Mode BaselineRuntime.') 'The anomaly probe runs only as a baseline runtime case.'
+
+$AnomalyPrefix = 'COOP-004 worker anomaly damage: map=mp_w1_anomaly_damage'
+$AnomalyAdvanced = "$AnomalyPrefix phase=advanced tick=2 clients=0"
+$AnomalyBlowout = "$AnomalyPrefix phase=blowout tick=6 clients=0"
+$AnomalyDamaged = "$AnomalyPrefix phase=damage tick=6 clients=0"
+$AnomalyEvidence = "$AnomalyAdvanced`r`n$AnomalyBlowout`r`n$AnomalyDamaged"
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome $AnomalyEvidence 'mp_w1_anomaly_damage') -ceq 'ready') 'The collector accepts blowout damage on the same committed tick.'
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome "$AnomalyAdvanced`n$AnomalyDamaged" 'mp_w1_anomaly_damage') -ceq 'invalid') 'Damage without blowout does not prove the encounter.'
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome "$AnomalyAdvanced`n$AnomalyBlowout" 'mp_w1_anomaly_damage') -ceq 'pending') 'A blowout alone leaves damage pending.'
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome "$AnomalyAdvanced`n$AnomalyBlowout`n$AnomalyPrefix phase=missing tick=1202 clients=0" 'mp_w1_anomaly_damage') -ceq 'missing') 'The collector reports a committed deadline after blowout.'
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome ($AnomalyEvidence.Replace('clients=0', 'clients=1')) 'mp_w1_anomaly_damage') -ceq 'invalid') 'The anomaly evidence requires zero admitted clients.'
+Assert-Result ((Get-W0WorkerAnomalyDamageOutcome "$AnomalyEvidence`n[SteamNetServer] created on port 50000" 'mp_w1_anomaly_damage') -ceq 'network_started') 'Listener startup invalidates the worker-only anomaly check.'
+
+& {
+    $Bundle = $PSScriptRoot
+    $Report = @{ runtime = @{} }
+    $Settings = @{ serverTimeoutSeconds = 120; stalkerNavigation = [pscustomobject] @{ serverOption = 'bots=1' } }
+    function Start-W0Process($Name, $Executable, $Arguments, $Runtime) {
+        Assert-Result ($Name -ceq 'server' -and [IO.Path]::GetFileName($Executable) -ceq 'xrServerCLI.exe') 'The anomaly checkpoint starts only the dedicated server.'
+        Assert-Result ($Arguments.Count -eq 3 -and $Arguments[0] -ceq '-coop_map_worker_anomaly_damage_probe' -and
+            $Arguments[1] -ceq '-start' -and $Arguments[2] -cmatch '^server\(mp_w1_anomaly_damage/deathmatch/.+/bots=1/coop_map_worker=1\)$') 'The anomaly runner enables navigation and worker mode with no client arguments.'
+        return @{ entry = @{ stdout = 'fixture.stdout.log' } }
+    }
+    function Get-W0Log($Path) { return "W1 navigation: status=ready map=mp_w1_anomaly_damage`n$AnomalyEvidence" }
+    function Wait-W0Evidence($Description, $Timeout, $Check, $Children) {
+        Assert-Result ($Timeout -eq 120 -and (& $Check)) 'The anomaly runner requires navigation readiness and committed damage.'
+    }
+    function Complete-W0Processes($Children, $Runtime, [switch] $CaptureClientScreenshots) {
+        Assert-Result ($Children.Count -eq 1 -and !$CaptureClientScreenshots) 'The anomaly runner cleans up its one worker.'
+    }
+    $Status = Invoke-W0Runtime $PSScriptRoot 'mp_w1_anomaly_damage' $Settings 'MapWorkerAnomalyDamage' $PSScriptRoot
+    Assert-Result ($Status -ceq 'coop_worker_anomaly_damage_passed' -and $Report.runtime.startupPassed -and
+        $Report.runtime.workerAnomalyDamage -ceq 'ready') 'The collector records the native anomaly result.'
+}
+
 $GrenadeRunner = Join-Path $PSScriptRoot '../../../../scripts/multiplayer/windows/RunCheckpoint.ps1'
 $InvalidGrenadeMode = $null
 try { & $GrenadeRunner -Revision ('0' * 40) -Mode Portable -RuntimeCase MapWorkerGrenade }

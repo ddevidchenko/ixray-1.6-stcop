@@ -14,6 +14,7 @@
 #include "Multiplayer/WorkerStalkerCombatProbe.h"
 #include "Multiplayer/WorkerMutantMeleeProbe.h"
 #include "Multiplayer/WorkerGrenadeProbe.h"
+#include "Multiplayer/WorkerAnomalyDamageProbe.h"
 #include "Multiplayer/WorkerMonsterTicks.h"
 #include "Multiplayer/WorkerSoundPlayback.h"
 #include "Multiplayer/WorkerTargetHistory.h"
@@ -175,6 +176,8 @@ private:
 	bool SeedWorkerGrenadeProbe();
 	bool ArmWorkerGrenadeProbe(const Multiplayer::AuthoritativeMap& Authority);
 	bool PublishWorkerGrenadeProbe(u64 Tick);
+	bool SeedWorkerAnomalyDamageProbe();
+	bool PublishWorkerAnomalyDamageProbe(u64 Tick);
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
@@ -301,6 +304,7 @@ private:
 	std::optional<Multiplayer::WorkerStalkerCombatProbe> WorkerStalkerProbe;
 	std::optional<Multiplayer::WorkerMutantMeleeProbe> WorkerMutantMeleeProbe;
 	std::optional<Multiplayer::WorkerGrenadeProbe> GrenadeProbe;
+	std::optional<Multiplayer::WorkerAnomalyDamageProbe> AnomalyDamageProbe;
 
 	enum class ActorProbePhase { Inactive, Registered, Spawned, Ticked, FirstHit, SecondHit, Removed, Surviving, Continued, Complete };
 	struct

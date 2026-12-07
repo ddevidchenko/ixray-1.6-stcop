@@ -160,7 +160,7 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	{
 		FinalizeWorkerCreatureDeath(Target, *Victim, Attacker);
 	}
-	if (Damaged && Attacker && Weapon && (WorkerMutantMeleeProbe || GrenadeProbe) &&
+	if (Damaged && Attacker && Weapon && (WorkerMutantMeleeProbe || GrenadeProbe || AnomalyDamageProbe) &&
 		(Body->g_Alive() ? fsimilar(Creature->get_health(), Body->GetfHealth()) : !Creature->g_Alive()))
 	{
 		if (const auto* Authority = WorkerTickAuthority())
@@ -172,6 +172,10 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 			if (GrenadeProbe && Hit.hit_type == ALife::eHitTypeExplosion)
 			{
 				GrenadeProbe->ObserveBlast(*Authority, *Attacker, *Victim, *Weapon);
+			}
+			if (AnomalyDamageProbe && Hit.hit_type == ALife::eHitTypeLightBurn)
+			{
+				AnomalyDamageProbe->ObserveDamage(*Authority, *Attacker, *Victim, *Weapon);
 			}
 		}
 	}
@@ -225,6 +229,7 @@ void xrServer::FinalizeWorkerCreatureDeath(CSE_Abstract& Target, Multiplayer::Wo
 
 void xrServer::AdvanceWorkerZones()
 {
+	const auto* Authority = AnomalyDamageProbe ? WorkerTickAuthority() : nullptr;
 	auto& Objects = Level().Objects;
 	WorkerZones.clear();
 	for (u32 Index = 0; Index < Objects.o_count(); ++Index)
@@ -250,7 +255,10 @@ void xrServer::AdvanceWorkerZones()
 		auto* Object = Objects.net_Find(Life.Id);
 		if (auto* Zone = Object && !Object->getDestroy() ? smart_cast<CAnomalyZone*>(Object) : nullptr)
 		{
-			Zone->AdvanceWorkerTick();
+			if (const auto Elapsed = Zone->AdvanceWorkerTick(); Elapsed && Authority)
+			{
+				AnomalyDamageProbe->ObserveStep(*Authority, Life, *Elapsed, Zone->ZoneState() == CAnomalyZone::eZoneStateBlowout);
+			}
 		}
 	}
 }

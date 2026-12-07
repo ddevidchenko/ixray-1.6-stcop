@@ -279,7 +279,8 @@ bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 
 bool xrServer::PublishWorkerTick(u64 Completed) noexcept
 {
-	if (!PublishWorkerStalkerProbe(Completed) || !PublishWorkerMutantMeleeProbe(Completed) || !PublishWorkerGrenadeProbe(Completed))
+	if (!PublishWorkerStalkerProbe(Completed) || !PublishWorkerMutantMeleeProbe(Completed) ||
+		!PublishWorkerGrenadeProbe(Completed) || !PublishWorkerAnomalyDamageProbe(Completed))
 	{
 		return false;
 	}

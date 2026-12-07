@@ -100,6 +100,11 @@ set_target_properties(TestWorkerGrenadeProbe PROPERTIES CXX_STANDARD 23 CXX_STAN
 add_test(NAME Multiplayer.WorkerGrenadeProbe COMMAND TestWorkerGrenadeProbe)
 set_tests_properties(Multiplayer.WorkerGrenadeProbe PROPERTIES LABELS multiplayer)
 
+add_executable(TestWorkerAnomalyDamageProbe WorkerAnomalyDamageProbeTests.cpp)
+set_target_properties(TestWorkerAnomalyDamageProbe PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerAnomalyDamageProbe COMMAND TestWorkerAnomalyDamageProbe)
+set_tests_properties(Multiplayer.WorkerAnomalyDamageProbe PROPERTIES LABELS multiplayer)
+
 add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp

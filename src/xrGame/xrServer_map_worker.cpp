@@ -669,6 +669,10 @@ void xrServer::RunWorkerStalkerWeapons() noexcept
 
 bool xrServer::SeedWorkerProbe()
 {
+	if (strstr(Core.Params, "-coop_map_worker_anomaly_damage_probe"))
+	{
+		return SeedWorkerAnomalyDamageProbe();
+	}
 	if (strstr(Core.Params, "-coop_map_worker_grenade_probe"))
 	{
 		return SeedWorkerGrenadeProbe();

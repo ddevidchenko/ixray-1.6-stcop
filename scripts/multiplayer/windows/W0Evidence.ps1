@@ -126,6 +126,12 @@ function Get-W0WorkerCombatOutcome {
     return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker combat: ' @('queued', 'hit', 'death', 'stable')
 }
 
+function Get-W0WorkerAnomalyDamageOutcome {
+    param([string] $Output, [string] $Map)
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-004 worker anomaly damage: ' @('advanced', 'blowout', 'damage') `
+        -AllowGaps -AllowSharedTick -MissingAfterAnyPhase
+}
+
 function Get-W0WorkerGrenadeOutcome {
     param([string] $Output, [string] $Map)
     $Prefix = 'COOP-004 worker grenade: '

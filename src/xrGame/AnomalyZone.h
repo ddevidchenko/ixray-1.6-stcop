@@ -182,8 +182,8 @@ public:
 				void		ZoneEnable					();	
 				void		ZoneDisable					();
 	EZoneState				ZoneState					() const {return static_cast<EZoneState>(Cycle.State());}
-	// Advances one map worker tick: contacts at the solved positions, the cycle, then the schedule.
-				void		AdvanceWorkerTick			();
+	// Advances contacts, cycle and schedule, returning the zone time advanced.
+	[[nodiscard]] std::optional<u32> AdvanceWorkerTick();
 protected:
 
 

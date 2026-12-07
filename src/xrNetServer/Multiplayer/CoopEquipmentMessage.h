@@ -5,7 +5,7 @@
 
 namespace Multiplayer::Coop::Detail
 {
-inline constexpr std::size_t SurvivorEquipmentBytes = 16 + EquipmentSection::Capacity;
+inline constexpr std::size_t SurvivorEquipmentBytes = 20 + EquipmentSection::Capacity;
 using SurvivorEquipmentPayload = xr_array<u8, SurvivorEquipmentBytes>;
 
 [[nodiscard]] SurvivorEquipmentPayload EncodeSurvivorEquipment(const SurvivorEquipment&) noexcept;

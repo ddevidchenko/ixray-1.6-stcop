@@ -374,9 +374,9 @@ SurvivorEquipment FixtureEquipment(std::size_t Index)
 {
 	if (Index == 0)
 	{
-		return {2, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_pm"), 6, 1}};
+		return {2, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_pm"), 6, 1, 7}};
 	}
-	return {3, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_ak74"), 9, 0}};
+	return {3, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_ak74"), 9, 0, 51}};
 }
 
 bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, const Client& Observer)
@@ -417,7 +417,7 @@ bool CheckProcessedAction(const PlayablePeer& Player, const Client& Sender, cons
 	--AfterShot.Firearm->Magazine;
 	return Expect("a peer retry returns the cached outcome through the coordinator and subprocess",
 		Replay && Replay->Result == First->Result) &&
-		Expect("loaded ammo reflects exactly one committed shot even after a retry",
+		Expect("one committed shot consumes one loaded round and leaves reserve intact even after a retry",
 			ReceiveUntil(Sender, 1000, [&](xr_span<const u8> Frame) {
 				const auto Sample = Wire::DecodeCoopPlayerEquipment(Frame);
 				return Sample && Sample->Identity == Player.Identity && Sample->Body == Player.Body &&

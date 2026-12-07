@@ -557,16 +557,19 @@ bool CheckConditionWire()
 bool CheckEquipmentWire()
 {
 	Wire::CoopPlayerEquipment Message{Connection, 4, First, 0,
-		{2, EquippedFirearmState{14, 0x100000007ull, *EquipmentSection::Parse("wpn_pm"), 6, 1}}};
+		{2, EquippedFirearmState{14, 0x100000007ull, *EquipmentSection::Parse("wpn_pm"), 6, 1, 0xfedcba98}}};
 	xr_array<u8, Wire::CoopPlayerEquipmentFrameSize> Bytes;
 	const auto Size = Wire::EncodeCoopPlayerEquipment(Message, Bytes);
-	bool Passed = Expect("a weapon's full birth ID, active slot, section and both ammo counts round-trip",
+	bool Passed = Expect("a weapon's full birth ID, active slot, section and all ammo counts round-trip",
 		Size == Bytes.size() && Wire::DecodeCoopPlayerEquipment(Bytes) == Message);
 	Passed &= Expect("a truncated equipment frame is rejected",
 		!Wire::DecodeCoopPlayerEquipment(xr_span(Bytes).first(Bytes.size() - 1)));
 	auto TrailingGarbage = Bytes;
 	TrailingGarbage.back() = 'x';
 	Passed &= Expect("name padding must be zero", !Wire::DecodeCoopPlayerEquipment(TrailingGarbage));
+	Message.Value.Firearm->ReserveRounds = 0;
+	Passed &= Expect("an equipped weapon can report an exhausted reserve",
+		Wire::EncodeCoopPlayerEquipment(Message, Bytes).has_value() && Wire::DecodeCoopPlayerEquipment(Bytes) == Message);
 	Message.Value.ActiveSlot = 0;
 	Passed &= Expect("a holstered snapshot cannot contain a weapon", !Wire::EncodeCoopPlayerEquipment(Message, Bytes));
 	Message.Value.ActiveSlot = 2;
@@ -581,7 +584,7 @@ bool CheckEquipmentWire()
 bool CheckOwnerEquipment()
 {
 	Fixture Client;
-	const SurvivorEquipment Armed{2, EquippedFirearmState{14, 41, *EquipmentSection::Parse("wpn_pm"), 6, 1}};
+	const SurvivorEquipment Armed{2, EquippedFirearmState{14, 41, *EquipmentSection::Parse("wpn_pm"), 6, 1, 4}};
 	const Wire::CoopPlayerEquipment BeforeFire{Connection, 2, First, Barrier.SnapshotTick, Armed};
 	const auto Deliver = [&](Wire::CoopPlayerEquipment Frame) { return Client.Deliver(Frame, Wire::EncodeCoopPlayerEquipment); };
 	bool Passed = Expect("equipment waits for the current owner's readiness barrier",
@@ -594,28 +597,36 @@ bool CheckOwnerEquipment()
 	Passed &= Expect("a committed shot changes loaded ammo, and delayed updates cannot refill it",
 		Deliver(Fired) && Deliver(BeforeFire) && Client.Session.OwnEquipment() == Fired.Value);
 
-	auto Resupplied = Fired;
-	++Resupplied.Tick;
-	++Resupplied.MessageSequence;
-	Resupplied.Value.Firearm->Magazine = 8;
-	Resupplied.Value.Firearm->Chamber = 1;
-	Passed &= Expect("a newer owner sample can increase the loaded count",
-		Deliver(Resupplied) && Client.Session.OwnEquipment() == Resupplied.Value &&
+	auto ReserveChanged = Fired;
+	++ReserveChanged.Tick;
+	++ReserveChanged.MessageSequence;
+	ReserveChanged.Value.Firearm->ReserveRounds = 3;
+	Passed &= Expect("a newer reserve-only change wins over a delayed snapshot with the same loaded count",
+		Deliver(ReserveChanged) && Deliver(Fired) && Client.Session.OwnEquipment() == ReserveChanged.Value);
+
+	auto Reloaded = ReserveChanged;
+	++Reloaded.Tick;
+	++Reloaded.MessageSequence;
+	Reloaded.Value.Firearm->Magazine = 8;
+	Reloaded.Value.Firearm->Chamber = 1;
+	Reloaded.Value.Firearm->ReserveRounds = 0;
+	Passed &= Expect("loaded rounds and exhausted reserve arrive together in one complete sample",
+		Deliver(Reloaded) && Client.Session.OwnEquipment() == Reloaded.Value &&
 		Client.Session.OwnEquipment()->Firearm->LoadedRounds() == 9);
 
-	auto Wrong = Resupplied;
+	auto Wrong = Reloaded;
 	++Wrong.Tick;
 	Wrong.Body = Second;
 	Wrong.Value = {};
 	Passed &= Expect("another body's equipment cannot clear the owner's readout",
-		Deliver(Wrong) && Client.Session.OwnEquipment() == Resupplied.Value);
+		Deliver(Wrong) && Client.Session.OwnEquipment() == Reloaded.Value);
 
-	auto Holstered = Resupplied;
+	auto Holstered = Reloaded;
 	++Holstered.Tick;
 	++Holstered.MessageSequence;
 	Holstered.Value = {};
 	Passed &= Expect("a holster clears the active slot even when a delayed firearm update follows",
-		Deliver(Holstered) && Deliver(Resupplied) && Client.Session.OwnEquipment() == SurvivorEquipment{});
+		Deliver(Holstered) && Deliver(ReserveChanged) && Client.Session.OwnEquipment() == SurvivorEquipment{});
 
 	Client.Presentation.ExpectedMap = "mp_destination";
 	Client.Presentation.ExpectedAssignment = DestinationAssignment;
@@ -625,7 +636,8 @@ bool CheckOwnerEquipment()
 	auto DestinationSample = BeforeFire;
 	DestinationSample.Identity = Destination;
 	++DestinationSample.Value.Firearm->Birth;
-	Passed &= Expect("the destination can reuse the weapon object number with a new birth and a lower tick",
+	DestinationSample.Value.Firearm->ReserveRounds = 12;
+	Passed &= Expect("the destination can reuse the weapon object number with its own reserve and a lower tick",
 		Deliver(DestinationSample) && Client.Session.OwnEquipment() == DestinationSample.Value);
 	Client.Session.Close();
 	Passed &= Expect("closing removes the equipment readout", !Client.Session.OwnEquipment());

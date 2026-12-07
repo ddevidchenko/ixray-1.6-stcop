@@ -1537,13 +1537,34 @@ void CUIHudStatesWnd::UpdateActiveItemInfo(CActor* actor)
 			{
 				m_static_weapon->SetText(g_pStringTable->translate(pSettings->r_string(Section, "inv_name_short")).c_str());
 			}
-			auto* LoadedAmmo = m_use_adaptive_ammo_widget && m_ui_adaptive_clip ? m_ui_adaptive_clip : m_ui_weapon_cur_ammo;
-			if (LoadedAmmo)
+			const bool Adaptive = m_use_adaptive_ammo_widget && m_ui_adaptive_clip && m_ui_adaptive_total;
+			string64 Ammo;
+			if (!Adaptive && m_ui_weapon_sign_ammo)
 			{
-				string32 Ammo;
+				xr_sprintf(Ammo, "%u/%u", Weapon.LoadedRounds(), Weapon.ReserveRounds);
+				m_ui_weapon_sign_ammo->SetText(Ammo);
+				m_ui_weapon_sign_ammo->Show(true);
+				return;
+			}
+
+			if (auto* LoadedAmmo = Adaptive ? m_ui_adaptive_clip : m_ui_weapon_cur_ammo)
+			{
 				xr_sprintf(Ammo, "%u", Weapon.LoadedRounds());
 				LoadedAmmo->SetText(Ammo);
 				LoadedAmmo->Show(true);
+			}
+			if (auto* ReserveAmmo = Adaptive ? m_ui_adaptive_total : m_ui_weapon_fmj_ammo)
+			{
+				if (Adaptive && m_adaptive_total_separator[0])
+				{
+					xr_sprintf(Ammo, "%s %u", m_adaptive_total_separator, Weapon.ReserveRounds);
+				}
+				else
+				{
+					xr_sprintf(Ammo, "%u", Weapon.ReserveRounds);
+				}
+				ReserveAmmo->SetText(Ammo);
+				ReserveAmmo->Show(true);
 			}
 		}
     }
@@ -2302,9 +2323,9 @@ void CUIHudStatesWnd::UpdateContextualTriggers(CActor* actor)
 		if (Equipment && Equipment->Firearm)
 		{
 			const auto& Weapon = *Equipment->Firearm;
-			xr_sprintf(Signature, "%u:%llu:%u:%u:%u", static_cast<unsigned>(Equipment->ActiveSlot),
+			xr_sprintf(Signature, "%u:%llu:%u:%u:%u:%u", static_cast<unsigned>(Equipment->ActiveSlot),
 				static_cast<unsigned long long>(Weapon.Birth), static_cast<unsigned>(Weapon.ObjectId),
-				static_cast<unsigned>(Weapon.Magazine), static_cast<unsigned>(Weapon.Chamber));
+				static_cast<unsigned>(Weapon.Magazine), static_cast<unsigned>(Weapon.Chamber), Weapon.ReserveRounds);
 		}
 		if (xr_strcmp(Signature, m_context_ammo_signature) != 0)
 		{

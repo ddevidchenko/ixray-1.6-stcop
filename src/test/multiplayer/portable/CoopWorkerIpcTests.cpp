@@ -416,10 +416,12 @@ bool CheckGameplayWire()
 	Read.ConnectionEpoch = 0;
 	const ActorSnapshot State{25, {1, 2, 3}, {4, 5, 6}, .5f, -.25f, 0, true, .75f,
 		SurvivorConditions{.875f, .125f, .5f, .25f},
-		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1}}};
+		SurvivorEquipment{2, EquippedFirearmState{15, 71, *EquipmentSection::Parse("wpn_pm"), 6, 1, 120'432}}};
 	const GameplayReply Reply{Read, true, State};
 	const auto Header = EncodeGameplayReply(Reply);
 	const auto Bytes = EncodeActorSnapshot(State);
+	Passed &= Expect("the private actor snapshot carries four bytes for reserve ammo alongside the loaded rounds",
+		GameplayReplySize(Header, Read) == 140 && Bytes.size() == 140);
 	Passed &= Expect("an actor snapshot uses a fixed body and preserves serial zero as an applied command",
 		GameplayReplySize(Header, Read) == ActorSnapshotSize && DecodeGameplayReply(Header, Read, Bytes) == Reply);
 	auto WithoutConditions = Reply;
@@ -445,6 +447,10 @@ bool CheckGameplayWire()
 		DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, EncodeActorSnapshot(*WithoutEquipment.Snapshot)) == WithoutEquipment);
 	Passed &= Expect("equipment bytes require an explicit presence flag",
 		!DecodeGameplayReply(EncodeGameplayReply(WithoutEquipment), Read, Bytes));
+	auto HiddenReserve = EncodeActorSnapshot(*Holstered.Snapshot);
+	HiddenReserve[HiddenReserve.size() - EquipmentSection::Capacity - sizeof(u32)] = 1;
+	Passed &= Expect("a holstered survivor cannot carry an orphan reserve count",
+		!DecodeGameplayReply(EncodeGameplayReply(Holstered), Read, HiddenReserve));
 	auto NonFirearm = Reply;
 	NonFirearm.Snapshot->Equipment = SurvivorEquipment{6};
 	Passed &= Expect("an active non-firearm slot can be reported without inventing a weapon",
@@ -665,7 +671,7 @@ bool CheckPortalWire()
 	MapGameplayCapture Capture{7, 0, 2};
 	Capture.Roster[0] = {{117, 12, {1, 21, 13}}, {.Tick = 7, .Alive = true, .Health = .25f,
 		.Conditions = SurvivorConditions{.125f, .25f, .5f, .75f},
-		.Equipment = SurvivorEquipment{2, EquippedFirearmState{27, 15, *EquipmentSection::Parse("wpn_pm"), 7, 0}}}, PortalName::Parse("exit_A")};
+		.Equipment = SurvivorEquipment{2, EquippedFirearmState{27, 15, *EquipmentSection::Parse("wpn_pm"), 7, 0, 100'400}}}, PortalName::Parse("exit_A")};
 	Capture.Roster[1] = {{118, 13, {2, 22, 1}}, {.Tick = 7, .Alive = true, .Health = .75f}};
 	const auto Frame = EncodeMapGameplayReply({Key, Capture});
 	const auto Decoded = Frame ? DecodeMapGameplayReply(Frame->Header, Request, Frame->Payload()) : std::nullopt;

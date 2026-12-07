@@ -55,7 +55,7 @@ struct GameplayReply
 	bool operator==(const GameplayReply&) const = default;
 };
 
-inline constexpr std::size_t ActorSnapshotSize = 136;
+inline constexpr std::size_t ActorSnapshotSize = 140;
 using ActorSnapshotPayload = xr_array<u8, ActorSnapshotSize>;
 
 [[nodiscard]] Frame EncodeGameplayRequest(const GameplayRequest&) noexcept;

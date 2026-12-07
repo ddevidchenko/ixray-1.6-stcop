@@ -3,6 +3,8 @@
 #include "xrServer.h"
 #include "Inventory.h"
 #include "WeaponMagazined.h"
+#include "WeaponAmmo.h"
+#include "Multiplayer/CoopReserveAmmo.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "level_graph.h"
@@ -14,6 +16,24 @@
 #include <algorithm>
 #include <limits>
 #include <utility>
+
+namespace
+{
+u32 ReadReserveRounds(const CInventory& Inventory, const CWeaponMagazined& Firearm) noexcept
+{
+	using namespace Multiplayer::Coop;
+	return CountReserveRounds(Firearm.getAmmoTypes(), Inventory.m_belt, Inventory.m_ruck, [](PIItem Item)
+		-> std::optional<ReserveAmmoBox<shared_str>>
+	{
+		const auto* Ammo = Item->cast_weapon_ammo();
+		if (!Ammo || Ammo->getDestroy())
+		{
+			return {};
+		}
+		return ReserveAmmoBox<shared_str>{Ammo->cNameSect(), Ammo->m_boxCurr};
+	});
+}
+}
 
 Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 {
@@ -314,7 +334,8 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 			return true;
 		}
 
-		const auto Slot = Actor->inventory().GetActiveSlot();
+		const auto& Inventory = Actor->inventory();
+		const auto Slot = Inventory.GetActiveSlot();
 		if (Slot > MaxEquipmentSlot)
 		{
 			return true;
@@ -331,7 +352,7 @@ bool xrServer::WorkerSurvivors::ApplyGameplay(const Multiplayer::Coop::Ipc::Game
 			if (Section && std::in_range<u16>(Magazine) && std::in_range<u16>(Chamber))
 			{
 				Equipment.Firearm = EquippedFirearmState{Equipped->Binding.WeaponId, Equipped->Binding.WeaponBirth, *Section,
-					static_cast<u16>(Magazine), static_cast<u16>(Chamber)};
+					static_cast<u16>(Magazine), static_cast<u16>(Chamber), ReadReserveRounds(Inventory, Equipped->Weapon)};
 			}
 		}
 		return true;

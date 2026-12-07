@@ -16,7 +16,8 @@ SurvivorEquipmentPayload EncodeSurvivorEquipment(const SurvivorEquipment& State)
 		Wire::Detail::WriteLittleEndian(Fields.subspan<4, 8>(), Weapon->Birth);
 		Wire::Detail::WriteLittleEndian(Fields.subspan<12, 2>(), Weapon->Magazine);
 		Wire::Detail::WriteLittleEndian(Fields.subspan<14, 2>(), Weapon->Chamber);
-		std::ranges::copy(Weapon->Section.View(), Fields.subspan<16>().begin());
+		Wire::Detail::WriteLittleEndian(Fields.subspan<16, 4>(), Weapon->ReserveRounds);
+		std::ranges::copy(Weapon->Section.View(), Fields.subspan<20>().begin());
 	}
 	return Bytes;
 }
@@ -34,7 +35,7 @@ std::optional<SurvivorEquipment> DecodeSurvivorEquipment(xr_span<const u8, Survi
 		break;
 	case 1:
 	{
-		const auto Section = EquipmentSection::ParsePadded(Bytes.subspan<16>());
+		const auto Section = EquipmentSection::ParsePadded(Bytes.subspan<20>());
 		if (!Section)
 		{
 			return {};
@@ -42,7 +43,8 @@ std::optional<SurvivorEquipment> DecodeSurvivorEquipment(xr_span<const u8, Survi
 		State.Firearm = EquippedFirearmState{Wire::Detail::ReadLittleEndian<u16>(Bytes.subspan<2, 2>()),
 			Wire::Detail::ReadLittleEndian<u64>(Bytes.subspan<4, 8>()), *Section,
 			Wire::Detail::ReadLittleEndian<u16>(Bytes.subspan<12, 2>()),
-			Wire::Detail::ReadLittleEndian<u16>(Bytes.subspan<14, 2>())};
+			Wire::Detail::ReadLittleEndian<u16>(Bytes.subspan<14, 2>()),
+			Wire::Detail::ReadLittleEndian<u32>(Bytes.subspan<16, 4>())};
 		break;
 	}
 	default:

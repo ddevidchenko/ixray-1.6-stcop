@@ -13,7 +13,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 4};
+constexpr xr_array<u8, 4> GameplaySignature{'C', 'M', 'G', 5};
 constexpr u8 GameplayRequestKind = 1;
 constexpr u8 GameplayReplyKind = 2;
 constexpr u8 AliveFlag = 1;

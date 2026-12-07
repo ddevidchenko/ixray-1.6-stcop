@@ -16,6 +16,7 @@ struct EquippedFirearmState
 	EquipmentSection Section;
 	u16 Magazine = 0;
 	u16 Chamber = 0;
+	u32 ReserveRounds = 0;
 
 	[[nodiscard]] bool IsValid() const noexcept
 	{

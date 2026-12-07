@@ -19,6 +19,11 @@ namespace SurvivorSatietyTests
 bool Run();
 }
 
+namespace CoopReserveAmmoTests
+{
+bool Run();
+}
+
 namespace WorkerSurvivorSnapshotTests
 {
 bool Run();
@@ -496,6 +501,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--survivor-satiety") == 0)
 	{
 		return SurvivorSatietyTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-reserve-ammo") == 0)
+	{
+		return CoopReserveAmmoTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-survivor-snapshot") == 0)
 	{

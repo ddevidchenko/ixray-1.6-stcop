@@ -655,8 +655,8 @@ bool CheckOwnerEquipmentRelay()
 	auto& Session = Host.Session;
 	auto& Network = Host.Network;
 	using Wire::MessageType;
-	const SurvivorEquipment Rifle{3, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_ak74"), 20, 1}};
-	const SurvivorEquipment Pistol{2, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_pm"), 6, 0}};
+	const SurvivorEquipment Rifle{3, EquippedFirearmState{30, 81, *EquipmentSection::Parse("wpn_ak74"), 20, 1, 61}};
+	const SurvivorEquipment Pistol{2, EquippedFirearmState{38, 91, *EquipmentSection::Parse("wpn_pm"), 6, 0, 9}};
 	const auto Publish = [&](u32 Tick, const SurvivorEquipment& FirstEquipment) {
 		auto Own = Sample(1, First, Tick, 1);
 		auto Other = Sample(2, Second, Tick, 2);
@@ -684,21 +684,31 @@ bool CheckOwnerEquipmentRelay()
 		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Network.Count(B, MessageType::CoopPlayerEquipment) == 0 &&
 		ReadyA && ReadyA->Identity == Identity(A) && ReadyA->Body == First && ReadyA->Tick == 9 && ReadyA->Value == Rifle);
 
+	auto Depleted = Rifle;
+	Depleted.Firearm->ReserveRounds = 0;
 	Network.Frames.clear();
 	Network.DropNext = std::pair(A, MessageType::CoopPlayerEquipment);
-	Passed &= Expect("a dropped holster update leaves the peer active",
-		Publish(10, {}) && !Network.DropNext && Network.Closed.empty() && Network.Count(A, MessageType::CoopPlayerEquipment) == 0);
+	Passed &= Expect("dropping a reserve-only update leaves both peers active",
+		Publish(10, Depleted) && !Network.DropNext && Network.Closed.empty() && Network.Count(A, MessageType::CoopPlayerEquipment) == 0);
 	Host.Loaded(B);
-	if (!Publish(11, {}) || !Host.CompleteJoin(B))
+	if (!Publish(11, Depleted) || !Host.CompleteJoin(B))
 	{
 		return false;
 	}
-	const auto Holstered = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
+	const auto Repeated = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
 	const auto ReadyB = Wire::DecodeCoopPlayerEquipment(Network.Find(B, MessageType::CoopPlayerEquipment));
-	Passed &= Expect("the next capture repeats the holster, and the late owner only receives their own firearm",
-		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Holstered && Holstered->Tick == 11 &&
-		Holstered->Value == SurvivorEquipment{} && Network.Count(B, MessageType::CoopPlayerEquipment) == 1 &&
+	Passed &= Expect("the next capture repeats the depleted reserve and the late owner receives their own count",
+		Network.Count(A, MessageType::CoopPlayerEquipment) == 1 && Repeated && Repeated->Tick == 11 &&
+		Repeated->Value == Depleted && Network.Count(B, MessageType::CoopPlayerEquipment) == 1 &&
 		ReadyB && ReadyB->Identity == Identity(B) && ReadyB->Body == Second && ReadyB->Value == Pistol);
+
+	Network.Frames.clear();
+	const bool Published = Publish(12, {});
+	const auto Holstered = Wire::DecodeCoopPlayerEquipment(Network.Find(A, MessageType::CoopPlayerEquipment));
+	const auto OtherOwner = Wire::DecodeCoopPlayerEquipment(Network.Find(B, MessageType::CoopPlayerEquipment));
+	Passed &= Expect("holstering clears the firearm and its counts only for that owner",
+		Published && Holstered && Holstered->Value == SurvivorEquipment{} &&
+		Network.Count(B, MessageType::CoopPlayerEquipment) == 1 && OtherOwner && OtherOwner->Value == Pistol);
 	return Passed;
 }
 

@@ -160,6 +160,7 @@ add_executable(TestMultiplayerUnit
     WorkerCombatTests.cpp
     WorkerSurvivorSnapshotTests.cpp
     SurvivorSatietyTests.cpp
+    CoopReserveAmmoTests.cpp
     ../../../xrNetServer/Multiplayer/WorkerSurvivorSnapshot.cpp
     CoopWorkerIpcTests.cpp
     CoopActionIpcTests.cpp
@@ -249,6 +250,8 @@ add_test(NAME Multiplayer.WorkerCombat COMMAND TestMultiplayerUnit --worker-comb
 add_test(NAME Multiplayer.WorkerSurvivorSnapshot COMMAND TestMultiplayerUnit --worker-survivor-snapshot)
 add_test(NAME Multiplayer.SurvivorSatiety COMMAND TestMultiplayerUnit --survivor-satiety)
 set_tests_properties(Multiplayer.SurvivorSatiety PROPERTIES LABELS multiplayer)
+add_test(NAME Multiplayer.CoopReserveAmmo COMMAND TestMultiplayerUnit --coop-reserve-ammo)
+set_tests_properties(Multiplayer.CoopReserveAmmo PROPERTIES LABELS multiplayer)
 set_tests_properties(Multiplayer.CoopMapWorker Multiplayer.CoopMapTransfer Multiplayer.CoopWorkerIpc Multiplayer.CoopViewCue Multiplayer.CoopViewCueDelivery Multiplayer.AuthoritativeMap Multiplayer.LiveObjectLifecycle Multiplayer.WorkerObjectRegistry Multiplayer.WorkerLocalEvents Multiplayer.WorkerCombat Multiplayer.WorkerSurvivorSnapshot PROPERTIES LABELS multiplayer)
 add_test(NAME Multiplayer.LegacyClockSync COMMAND TestMultiplayerUnit --legacy-clock-sync)
 add_test(NAME Multiplayer.CoopActorControls COMMAND TestMultiplayerUnit --coop-actor-controls)

@@ -359,7 +359,13 @@ Version 3 survivor snapshots retain satiety across successful travel and rollbac
 
 The worker samples the active slot and the current primary magazine-fed firearm after committed simulation. The owner receives the weapon's object ID and birth, config section, magazine and chamber counts through the same map readiness and body checks as condition readings. An empty or non-firearm slot clears the firearm display. The client hides old equipment while changing maps and accepts newer ticks only. The co-op HUD uses the received weapon label and loaded count. [Worker sampling](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [Owner routing](../../src/xrCoopCoordinator/CoopMapReplication.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
 
-The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Reserve ammo, full inventory and public weapon presentation remain open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
+The equipment codec uses a bounded config section and an explicit holstered state. The private worker IPC version requires matching coordinator and worker builds. The portable and GNS fixtures cover owner isolation, ammo after a committed action and retry, dropped updates and stale equipment after travel. Full inventory and public weapon presentation remain open. [Equipment codec](../../src/xrNetServer/Multiplayer/CoopEquipmentMessage.cpp)
+
+### Co-op reserve ammunition
+
+The worker counts rounds in live ammo boxes on the survivor's belt and in their rucksack that match the equipped firearm's primary ammo sections. It reads the inventory on the same committed tick as the magazine and chamber, so loading a weapon or removing ammo updates both readings together. The owner sees the aggregate reserve alongside the loaded count in the classic and adaptive HUDs. Holstering or changing maps clears both readings. [Reserve count](../../src/xrGame/Multiplayer/CoopReserveAmmo.h) [Worker sample](../../src/xrGame/xrServer_worker_survivor_ipc.cpp) [HUD](../../src/xrGame/ui/UIHudStatesWnd.cpp)
+
+Version 5 worker IPC and the extended equipment frame require matching co-op coordinator, worker and game builds. `Multiplayer.CoopReserveAmmo` covers compatible boxes, duplicate ammo sections, removed rounds and counts above 65,535. The existing IPC, rendered-session and GNS fixtures cover owner isolation, ammo after a retried shot, depleted reserve and map replacement.
 
 ### NPC and world synchronization
 

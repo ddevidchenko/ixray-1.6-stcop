@@ -245,6 +245,12 @@ void CPseudoGigant::on_activate_control(ControlCom::EControlType type)
 	}
 }
 
+namespace
+{
+// The stomp throws its targets upwards.
+const Fvector StompDirection{0.f, 1.f, 0.f};
+} // namespace
+
 Multiplayer::StompParams CPseudoGigant::StompParameters() const
 {
 	return {m_kick_damage, m_threaten_dist_min, m_threaten_dist_max};
@@ -314,7 +320,7 @@ void CPseudoGigant::SendStompHit(const CActor& Target, float Power)
 	HS.GenHeader(GE_HIT, Target.ID());
 	HS.whoID = ID();
 	HS.weaponID = ID();
-	HS.dir = Fvector().set(0.f, 1.f, 0.f);
+	HS.dir = StompDirection;
 	HS.power = Power;
 	HS.boneID = PKinematics(Target.Visual())->LL_GetBoneRoot();
 	HS.p_in_bone_space = Fvector().set(0.f, 0.f, 0.f);
@@ -353,18 +359,7 @@ void CPseudoGigant::StompWorkerSurvivors()
 
 		const float Power = Multiplayer::StompPower(Params, Distance);
 		SendStompHit(*Survivor, Power);
-
-		Multiplayer::StompRecoilTarget Target;
-		Target.Stamina = Survivor->conditions().GetPower();
-		Target.Holding = Survivor->inventory().ActiveItem() != nullptr || Survivor->GetDevice() != nullptr;
-		Target.CanDropWeapon = m_bCanDropActorWeapon;
-		Target.Worker = true;
-		Target.GodMode = GodMode();
-		// Survivors only pay stamina; dropping and the kick stay with the local player.
-		if (const auto Recoil = Multiplayer::ResolveStompRecoil(Power, Target); Recoil.Stamina)
-		{
-			Survivor->conditions().SetPower(*Recoil.Stamina);
-		}
+		ApplyHitRecoil(*Survivor, Power, StompDirection, m_bCanDropActorWeapon);
 	}
 }
 
@@ -396,71 +391,7 @@ void CPseudoGigant::StompLocalEnemy()
 	// Нанести хит
 	SendStompHit(*pA, hit_value);
 
-	PIItem active_item = pA->inventory().ActiveItem();
-	CCustomDevice* device = pA->GetDevice();
-
-	Multiplayer::StompRecoilTarget Target;
-	Target.Stamina = pA->conditions().GetPower();
-	Target.Holding = active_item != nullptr || device != nullptr;
-	Target.CanDropWeapon = m_bCanDropActorWeapon;
-	Target.LocalActor = pA == Actor();
-	Target.GodMode = GodMode();
-	const auto Recoil = Multiplayer::ResolveStompRecoil(hit_value, Target);
-	if (Recoil.Stamina)
-	{
-		pA->conditions().SetPower(*Recoil.Stamina);
-	}
-
-	bool need_kick_animator = Recoil.Kick;
-	if (Recoil.DropChance > 0.f && ::Random.randF(0.0f, 1.0f) < Recoil.DropChance)
-	{
-		if (active_item != nullptr)
-		{
-			u16 slot = active_item->BaseSlot();
-			if (!pA->inventory().SlotIsPersistent(slot) && !pA->inventory().Action(kDROP, CMD_STOP))
-			{
-				pA->g_PerformDrop();
-				need_kick_animator = true;
-			}
-		}
-
-		if (device != nullptr)
-		{
-			device->SetDropManual(true);
-			need_kick_animator = true;
-		}
-	}
-
-	if (need_kick_animator && !pA->HudAnimator()->IsAnyAnimatorActive())
-	{
-		auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
-		{
-			return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
-		};
-
-		const Fvector dir = Fvector().set(0.f, 1.f, 0.f);
-		bool is_actor_see_monster = GetAngleCos(dir, Device.vCameraDirection) < 0.0f;
-
-		pA->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-
-		const shared_str& front_kick_animator = pA->m_sFrontKickAnimator;
-		const shared_str& back_kick_animator = pA->m_sBackKickAnimator;
-
-		if (is_actor_see_monster)
-		{
-			if (front_kick_animator.size() > 0)
-			{
-				pA->HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
-			}
-		}
-		else
-		{
-			if (back_kick_animator.size() > 0)
-			{
-				pA->HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
-			}
-		}
-	}
+	ApplyHitRecoil(*pA, hit_value, StompDirection, m_bCanDropActorWeapon);
 }
 
 void CPseudoGigant::StompClients()

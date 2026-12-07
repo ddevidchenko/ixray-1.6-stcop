@@ -28,6 +28,7 @@
 #include "../../../Inventory.h"
 #include "../snork/snork.h"
 #include "../pseudogigant/pseudo_gigant.h"
+#include "../../../Multiplayer/MonsterHitRecoil.h"
 
 void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr user_data, const Fvector &Position, float power)
 {
@@ -109,74 +110,12 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 		HS.Write_Packet(l_P);
 		u_EventSend	(l_P);
 		
-		if (pEntityNC == Actor() && !GodMode() && m_bCanDropActorWeapon && smart_cast<CSnork*>(this) == nullptr && smart_cast<CPseudoGigant*>(this) == nullptr)
+		// Snorks and pseudogiants do not knock items out of hands with melee; the pseudogiant's stomp does.
+		CActor* Struck = pEntityNC->cast_actor();
+		if (Struck && (Struck == Actor() || Struck->IsWorkerOwned()))
 		{
-			const float stamina = Actor()->conditions().GetPower();
-
-			bool need_kick_animator = false;
-
-			PIItem active_item = Actor()->inventory().ActiveItem();
-			CCustomDevice* device = Actor()->GetDevice();
-
-			if (stamina > HS.power)
-			{
-				Actor()->conditions().SetPower(stamina - HS.power);
-			}
-			else if (active_item != nullptr || device != nullptr)
-			{
-				if (::Random.randF(0.0f, 1.0f) < HS.power - stamina)
-				{
-					if (active_item != nullptr)
-					{
-						u16 slot = active_item->BaseSlot();
-						if (!Actor()->inventory().SlotIsPersistent(slot) && !Actor()->inventory().Action(kDROP, CMD_STOP))
-						{
-							Actor()->g_PerformDrop();
-							need_kick_animator = true;
-						}
-					}
-
-					if (device != nullptr)
-					{
-						device->SetDropManual(true);
-						need_kick_animator = true;
-					}
-				}
-			}
-			else
-			{
-				need_kick_animator = true;
-			}
-
-			if (need_kick_animator && !Actor()->HudAnimator()->IsAnyAnimatorActive())
-			{
-				auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
-				{
-					return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
-				};
-
-				bool is_actor_see_monster = GetAngleCos(HS.dir, Device.vCameraDirection) < 0.0f;
-
-				Actor()->inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-
-				const shared_str& front_kick_animator = Actor()->m_sFrontKickAnimator;
-				const shared_str& back_kick_animator = Actor()->m_sBackKickAnimator;
-
-				if (is_actor_see_monster)
-				{
-					if (front_kick_animator.size() > 0)
-					{
-						Actor()->HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
-					}
-				}
-				else
-				{
-					if (back_kick_animator.size() > 0)
-					{
-						Actor()->HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
-					}
-				}
-			}
+			ApplyHitRecoil(*Struck, HS.power, HS.dir,
+				m_bCanDropActorWeapon && smart_cast<CSnork*>(this) == nullptr && smart_cast<CPseudoGigant*>(this) == nullptr);
 		}
 
 		if ((OnClient() || IsGameTypeSingle()) && pEntityNC == Actor() && draw_hit_marks)
@@ -263,6 +202,77 @@ void CBaseMonster::HitEntity(const CEntity *pEntity, float fDamage, float impuls
 		Morale.on_attack_success();
 		
 		m_time_last_attack_success	= time();
+	}
+}
+
+void CBaseMonster::ApplyHitRecoil(CActor& Target, float Power, const Fvector& HitDirection, bool CanDropWeapon)
+{
+	PIItem active_item = Target.inventory().ActiveItem();
+	CCustomDevice* device = Target.GetDevice();
+
+	Multiplayer::MonsterHitRecoilTarget Recoiled;
+	Recoiled.Stamina = Target.conditions().GetPower();
+	Recoiled.Holding = active_item != nullptr || device != nullptr;
+	Recoiled.CanDropWeapon = CanDropWeapon;
+	Recoiled.LocalActor = &Target == Actor();
+	Recoiled.Worker = Level().IsStandaloneMapWorker();
+	Recoiled.GodMode = GodMode();
+	const auto Recoil = Multiplayer::ResolveMonsterHitRecoil(Power, Recoiled);
+	if (Recoil.Stamina)
+	{
+		Target.conditions().SetPower(*Recoil.Stamina);
+	}
+
+	bool need_kick_animator = Recoil.Kick;
+	if (Recoil.DropChance > 0.f && ::Random.randF(0.0f, 1.0f) < Recoil.DropChance)
+	{
+		if (active_item != nullptr)
+		{
+			u16 slot = active_item->BaseSlot();
+			if (!Target.inventory().SlotIsPersistent(slot) && !Target.inventory().Action(kDROP, CMD_STOP))
+			{
+				Target.g_PerformDrop();
+				need_kick_animator = true;
+			}
+		}
+
+		if (device != nullptr)
+		{
+			device->SetDropManual(true);
+			need_kick_animator = true;
+		}
+	}
+
+	if (!need_kick_animator || Target.HudAnimator()->IsAnyAnimatorActive())
+	{
+		return;
+	}
+
+	auto GetAngleCos = [&](const Fvector& v1, const Fvector& v2)
+	{
+		return v1.dotproduct(v2) / (v1.magnitude() * v2.magnitude());
+	};
+
+	bool is_actor_see_monster = GetAngleCos(HitDirection, Device.vCameraDirection) < 0.0f;
+
+	Target.inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+
+	const shared_str& front_kick_animator = Target.m_sFrontKickAnimator;
+	const shared_str& back_kick_animator = Target.m_sBackKickAnimator;
+
+	if (is_actor_see_monster)
+	{
+		if (front_kick_animator.size() > 0)
+		{
+			Target.HudAnimator()->ItemAnimator()->StartAnimator(front_kick_animator);
+		}
+	}
+	else
+	{
+		if (back_kick_animator.size() > 0)
+		{
+			Target.HudAnimator()->ItemAnimator()->StartAnimator(back_kick_animator);
+		}
 	}
 }
 

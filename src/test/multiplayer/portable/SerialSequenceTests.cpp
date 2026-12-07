@@ -297,6 +297,11 @@ namespace PseudogiantStompTests
 bool Run();
 }
 
+namespace MonsterHitRecoilTests
+{
+bool Run();
+}
+
 namespace WorkerCreatureSteeringTests
 {
 bool Run();
@@ -741,6 +746,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--pseudogiant-stomp") == 0)
 	{
 		return PseudogiantStompTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--monster-hit-recoil") == 0)
+	{
+		return MonsterHitRecoilTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--worker-creature-steering") == 0)
 	{

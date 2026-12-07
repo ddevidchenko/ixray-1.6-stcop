@@ -48,69 +48,12 @@ bool CheckReach()
 	return Expect("the stomp reaches targets on the ground within the authored ring", Correct);
 }
 
-StompRecoilTarget LocalPlayer(float Stamina, bool Holding)
-{
-	StompRecoilTarget Target;
-	Target.Stamina = Stamina;
-	Target.Holding = Holding;
-	Target.CanDropWeapon = true;
-	Target.LocalActor = true;
-	return Target;
-}
-
-bool CheckRecoil()
-{
-	// A rested player pays the power in stamina and keeps everything.
-	bool Correct = ResolveStompRecoil(0.3f, LocalPlayer(1.f, true)) == StompRecoil{0.7f, 0.f, false};
-	// A tired local player may drop what they hold, by how much the power exceeds their stamina.
-	const StompRecoil Tired = ResolveStompRecoil(0.5f, LocalPlayer(0.2f, true));
-	Correct &= !Tired.Stamina && Near(Tired.DropChance, 0.3f) && !Tired.Kick;
-	// Stamina equal to the power cannot pay it and leaves no chance to drop.
-	Correct &= ResolveStompRecoil(0.5f, LocalPlayer(0.5f, true)) == StompRecoil{};
-	// A tired local player with empty hands is kicked.
-	Correct &= ResolveStompRecoil(0.5f, LocalPlayer(0.2f, false)) == StompRecoil{std::nullopt, 0.f, true};
-
-	// A monster that does not drop weapons leaves stamina alone.
-	StompRecoilTarget Steady = LocalPlayer(1.f, true);
-	Steady.CanDropWeapon = false;
-	Correct &= ResolveStompRecoil(0.3f, Steady) == StompRecoil{};
-	return Expect("a stomp costs stamina, and a tired local player drops what they hold or is kicked", Correct);
-}
-
-bool CheckRecoilOwners()
-{
-	// A survivor on a worker and another player pay stamina but never drop or play the kick.
-	StompRecoilTarget Survivor = LocalPlayer(1.f, true);
-	Survivor.LocalActor = false;
-	Survivor.Worker = true;
-	bool Correct = ResolveStompRecoil(0.3f, Survivor) == StompRecoil{0.7f, 0.f, false};
-	Survivor.Stamina = 0.2f;
-	Correct &= ResolveStompRecoil(0.5f, Survivor) == StompRecoil{};
-	Survivor.Holding = false;
-	Correct &= ResolveStompRecoil(0.5f, Survivor) == StompRecoil{};
-	StompRecoilTarget Remote = LocalPlayer(0.2f, true);
-	Remote.LocalActor = false;
-	Correct &= ResolveStompRecoil(0.5f, Remote) == StompRecoil{};
-
-	// God mode protects only the local player on an ordinary level.
-	StompRecoilTarget Protected = LocalPlayer(1.f, true);
-	Protected.GodMode = true;
-	Correct &= ResolveStompRecoil(0.3f, Protected) == StompRecoil{};
-	StompRecoilTarget Exposed = LocalPlayer(1.f, true);
-	Exposed.LocalActor = false;
-	Exposed.Worker = true;
-	Exposed.GodMode = true;
-	Correct &= ResolveStompRecoil(0.3f, Exposed) == StompRecoil{0.7f, 0.f, false};
-	return Expect("only the local player on an ordinary level drops, is kicked or is protected by god mode", Correct);
-}
 } // namespace
 
 bool Run()
 {
 	bool Passed = CheckPower();
 	Passed &= CheckReach();
-	Passed &= CheckRecoil();
-	Passed &= CheckRecoilOwners();
 	if (Passed)
 	{
 		std::puts("Pseudogiant stomp checks passed");

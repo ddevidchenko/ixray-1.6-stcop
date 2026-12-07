@@ -217,6 +217,10 @@ public:
 
 	virtual	void			HitEntityInJump					(const CEntity *pEntity) {}
 
+	// The stamina, drop and kick that a monster's hit costs a player. A survivor on a worker pays stamina, and only the
+	// local player on an ordinary level drops what they hold or plays the kick, facing along the hit direction.
+			void			ApplyHitRecoil					(CActor& Target, float Power, const Fvector& HitDirection, bool CanDropWeapon);
+
 	virtual	void			on_before_sell					(CInventoryItem *item);
 	virtual bool			unlimited_ammo					() override { return false; }
 	virtual bool infinite_fire() override { return false; }

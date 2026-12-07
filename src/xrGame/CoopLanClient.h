@@ -28,6 +28,7 @@ private:
 	bool Retire(Multiplayer::EntityRef) noexcept override;
 	bool ApplyPose(const Multiplayer::Wire::SnapshotBatchHeader&, const Multiplayer::Wire::HumanCombatantSnapshot&) noexcept override;
 	bool EnableControls(Multiplayer::Coop::ActorAssignment, Multiplayer::JoinBarrier, const Multiplayer::ClientCatchUp&) noexcept override;
+	void PresentViewCues(Multiplayer::EntityRef, const Multiplayer::Coop::ViewCues&) noexcept override;
 	Multiplayer::ReliableSendAttempt SendControl(xr_span<const u8>) noexcept override;
 	Multiplayer::ReliableSendAttempt SendCommand(xr_span<const u8>) noexcept override;
 

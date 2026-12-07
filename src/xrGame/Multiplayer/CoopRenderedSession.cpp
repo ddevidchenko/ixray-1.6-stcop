@@ -1,6 +1,7 @@
 #include "CoopRenderedSession.h"
 #include "../../xrNetServer/Multiplayer/CatchUpDespawn.h"
 #include "../../xrNetServer/Multiplayer/SerialSequence.h"
+#include "../../xrNetServer/Multiplayer/ViewCueMessage.h"
 
 #include <algorithm>
 #include <charconv>
@@ -178,6 +179,15 @@ bool RenderedCoopSession::Receive(xr_span<const u8> Packet, u64 Now) noexcept
 				{
 					return Fail();
 				}
+			}
+		}
+		break;
+	case Wire::MessageType::ViewCues:
+		if (Phase == RenderedCoopState::Active)
+		{
+			if (const auto Felt = Wire::DecodeViewCues(Packet); Felt && Felt->Body == Target.Body)
+			{
+				World.PresentViewCues(Felt->Body, Felt->Cues);
 			}
 		}
 		break;

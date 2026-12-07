@@ -115,7 +115,7 @@ static bool CheckHeaderRejection()
 		auto Bytes = std::to_array(GoldenWelcome);
 		Bytes[6] = static_cast<u8>(Tag);
 		const auto Frame = DecodeEnvelope(Bytes);
-		if (Tag >= static_cast<u8>(MessageType::ClientHello) && Tag <= static_cast<u8>(MessageType::ActionResult))
+		if (Tag >= static_cast<u8>(MessageType::ClientHello) && Tag <= static_cast<u8>(MessageType::ViewCues))
 		{
 			Passed &= Expect("assigned message type", Frame && static_cast<u8>(Frame->Header.Type) == Tag);
 			continue;

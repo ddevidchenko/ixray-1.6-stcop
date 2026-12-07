@@ -340,6 +340,10 @@ namespace CoopViewCueTests
 {
 bool Run();
 }
+namespace CoopViewCueDeliveryTests
+{
+bool Run();
+}
 
 namespace WorkerCreatureSteeringTests
 {
@@ -817,6 +821,10 @@ int main(int ArgumentCount, char** Arguments)
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-view-cue") == 0)
 	{
 		return CoopViewCueTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
+	}
+	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--coop-view-cue-delivery") == 0)
+	{
+		return CoopViewCueDeliveryTests::Run() ? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (ArgumentCount == 2 && std::strcmp(Arguments[1], "--poltergeist-flight") == 0)
 	{

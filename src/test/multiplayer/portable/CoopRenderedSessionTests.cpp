@@ -1,8 +1,10 @@
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "../../../xrNetServer/Multiplayer/CatchUpDespawn.h"
+#include "../../../xrNetServer/Multiplayer/ViewCueMessage.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <vector>
 
 namespace CoopRenderedSessionTests
 {
@@ -114,7 +116,21 @@ public:
 		return Bound;
 	}
 
+	void PresentViewCues(EntityRef Body, const ViewCues& Cues) noexcept override
+	{
+		Felt.push_back({Body, Cues});
+	}
+
+	struct FeltCues
+	{
+		EntityRef Body;
+		ViewCues Cues;
+
+		bool operator==(const FeltCues&) const = default;
+	};
+
 	xr_array<std::optional<Wire::PublicCombatantState>, 2> Bodies;
+	std::vector<FeltCues> Felt;
 	unsigned Opens = 0, Closes = 0, Baselines = 0, Barriers = 0, Binds = 0;
 	xr_string_view ExpectedMap = "mp_source";
 	ActorAssignment ExpectedAssignment = Assignment;
@@ -231,6 +247,11 @@ public:
 		const auto Size = Snapshot ? Wire::EncodeSnapshotBatch({Peer, Tick, Tick, Tick, 0, Watermark},
 			xr_span(&*Snapshot, 1), Bytes) : std::unexpected(Wire::BoundMessageError::InvalidPayload);
 		return Size && Session.Receive(xr_span(Bytes).first(*Size), ++Now);
+	}
+
+	bool Cue(const ViewCues& Cues, EntityRef Body = First, JoinIdentity Peer = Connection)
+	{
+		return Deliver(Wire::PlayerViewCues{Peer, 30, Body, Cues}, Wire::EncodeViewCues);
 	}
 
 	TestWorld Presentation;
@@ -405,6 +426,44 @@ bool CheckLoadingFailure()
 }
 }
 
+bool CheckViewCues()
+{
+	Fixture Client;
+	ViewCues Felt;
+	(void)Felt.Record({*EffectorSection::Parse("controller_control_effector"), 1.f});
+	(void)Felt.Record({*EffectorSection::Parse("pseudogiant_threaten_effector"), .5f});
+	if (!Client.Load())
+	{
+		return false;
+	}
+	(void)Client.Cue(Felt);
+	if (!Client.Baseline() || !Client.SendBarrier())
+	{
+		return false;
+	}
+	(void)Client.Cue(Felt);
+	if (!Client.Session.PumpOutput(Client.Packets, ++Client.Now) || !Client.Confirm() || !Client.Presentation.Bound)
+	{
+		return false;
+	}
+	bool Passed = Expect("cues before the client takes control are not presented", Client.Presentation.Felt.empty());
+	Passed &= Expect("the controlled body's cues are presented once, in order",
+		Client.Cue(Felt) && Client.Presentation.Felt == std::vector<TestWorld::FeltCues>{{First, Felt}});
+	Passed &= Expect("cues for another body or from another connection epoch are ignored",
+		Client.Cue(Felt, Second) && Client.Cue(Felt, First, {45, 7, 8}) && Client.Presentation.Felt.size() == 1);
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Size = Wire::EncodeViewCues({Connection, 31, First, Felt}, Bytes);
+	if (Size)
+	{
+		Bytes[Wire::EnvelopeHeaderSize + Wire::MinViewCuesPayloadSize + sizeof(u16)] = ' ';
+	}
+	Passed &= Expect("a malformed cue frame is ignored without failing the session",
+		Size && Client.Session.Receive(xr_span(Bytes).first(*Size), ++Client.Now) && Client.Presentation.Felt.size() == 1 &&
+		Client.Session.State() == RenderedCoopState::Active);
+	Client.Session.Close();
+	return Passed && Expect("a closed session presents no cues", Client.Cue(Felt) && Client.Presentation.Felt.size() == 1);
+}
+
 bool Run()
 {
 	bool Passed = CheckAssignmentIsDeferred();
@@ -413,6 +472,7 @@ bool Run()
 	Passed &= CheckReplacementFailure();
 	Passed &= CheckLoadingFailure();
 	Passed &= CheckJoinOptions();
+	Passed &= CheckViewCues();
 	return Passed;
 }
 }

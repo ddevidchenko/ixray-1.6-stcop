@@ -31,6 +31,7 @@ enum class MessageType : u8
 	CoopMapAssignment = 0x0f,
 	CoopControlReady = 0x10,
 	ActionResult = 0x11,
+	ViewCues = 0x12,
 };
 
 enum class EnvelopeError

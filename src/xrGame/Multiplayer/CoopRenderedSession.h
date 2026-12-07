@@ -6,6 +6,7 @@
 #include "ReplicaSnapshotQueue.h"
 #include "../../xrNetServer/Multiplayer/CoopMapMessages.h"
 #include "../../xrNetServer/Multiplayer/ReliableSendQueue.h"
+#include "../../xrNetServer/Multiplayer/CoopViewCue.h"
 
 #include <memory>
 
@@ -31,6 +32,8 @@ public:
 	virtual bool Retire(EntityRef) noexcept = 0;
 	virtual bool ApplyPose(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot&) noexcept = 0;
 	virtual bool EnableControls(ActorAssignment, JoinBarrier, const ClientCatchUp&) noexcept = 0;
+	// Plays the monster view effects the controlled body felt on the worker. Cues are lossy and cosmetic.
+	virtual void PresentViewCues(EntityRef Body, const ViewCues&) noexcept = 0;
 };
 
 class ICoopClientPackets

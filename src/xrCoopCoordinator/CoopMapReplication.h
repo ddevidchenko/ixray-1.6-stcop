@@ -14,6 +14,7 @@ class IMapReplicationTransport
 public:
 	virtual ~IMapReplicationTransport() = default;
 	virtual ReliableSendAttempt SendReliable(TransportPeer, xr_span<const u8>) noexcept = 0;
+	// Submits an unreliable live frame: a snapshot batch or a survivor's view cues.
 	virtual SnapshotSendAttempt SendSnapshot(TransportPeer, xr_span<const u8>) noexcept = 0;
 	virtual void ClosePeer(TransportPeer) noexcept = 0;
 };

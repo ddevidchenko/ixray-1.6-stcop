@@ -6,6 +6,7 @@
 #include "ui/UILoadingScreen.h"
 #include "Actor.h"
 #include "ai_space.h"
+#include "ai/monsters/MonsterViewEffect.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../xrEngine/x_ray.h"
 #include "../xrPhysics/phvalide.h"
@@ -275,6 +276,22 @@ bool CoopLanClient::EnableControls(Coop::ActorAssignment Assignment, JoinBarrier
 		OwnBody.Generation, Barrier.BaselineId, Barrier.BarrierId, Barrier.SnapshotTick);
 	xrLogger::FlushLog();
 	return true;
+}
+
+void CoopLanClient::PresentViewCues(EntityRef Body, const Coop::ViewCues& Cues) noexcept
+{
+	auto* Viewer = Level->FindCoopReplica(Body);
+	if (!Viewer || Level->CurrentViewEntity() != Viewer)
+	{
+		return;
+	}
+	for (const auto& Cue : Cues.View())
+	{
+		if (const auto Effect = MonsterViewEffect::Find(Cue.Effector))
+		{
+			Effect->Play(*Viewer, Cue.Scale);
+		}
+	}
 }
 
 ReliableSendAttempt CoopLanClient::SendControl(xr_span<const u8> Packet) noexcept

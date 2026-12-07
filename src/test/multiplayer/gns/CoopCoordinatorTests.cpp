@@ -594,6 +594,8 @@ private:
 		return CatchUp.GetAppliedBarrier() == Barrier;
 	}
 
+	void PresentViewCues(EntityRef, const ViewCues&) noexcept override {}
+
 	bool WritePose(const Wire::PublicCombatantState& State) noexcept
 	{
 		if (!State.Participant.Value || State.Participant.Value > Actors.size())

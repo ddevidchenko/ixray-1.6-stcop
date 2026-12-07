@@ -7,6 +7,7 @@
 #include "CommandReceiveWindow.h"
 #include "PeerJoin.h"
 #include "SerialSequence.h"
+#include "ViewCueSend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,7 +141,7 @@ struct MapReplicationSession::Peer
 		: Connection(Connection), Identity(Assignment.Peer()), Subject(Assignment.Grant.Survivor),
 		  Lease(Assignment.Grant.Lease), Body(Assignment.Body), Join(Identity, At(Now)),
 		  Control(ControlSlots, ControlSlots.size() * Wire::MaxMessageSize, ReliableDeadlineMs),
-		  ActionSender(Identity, Body, ReliableDeadlineMs), Snapshots(Identity, SnapshotAgeMs)
+		  ActionSender(Identity, Body, ReliableDeadlineMs), Cues(Identity, Body, SnapshotAgeMs), Snapshots(Identity, SnapshotAgeMs)
 	{
 	}
 
@@ -413,6 +414,13 @@ struct MapReplicationSession::Peer
 		{
 			return false;
 		}
+		const auto Felt = Cues.SubmitNext(NextSequence, Now, [&](xr_span<const u8> Bytes) noexcept {
+			return Network.SendSnapshot(Connection, Bytes);
+		});
+		if (Felt == SnapshotSendResult::CloseRequired)
+		{
+			return false;
+		}
 		return SubmitSnapshots(Network, *Image, Events->GetSubmittedWatermark(), Now);
 	}
 
@@ -443,6 +451,7 @@ struct MapReplicationSession::Peer
 	std::optional<UserCommand> PendingInput;
 	ActionRelay Actions;
 	ActionResultSend ActionSender;
+	ViewCueSend Cues;
 	SnapshotSendQueue Snapshots;
 	std::optional<u32> LastSnapshot;
 	u32 BaselineId = 0;
@@ -594,6 +603,7 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 			{
 				Entry->Closing = !Entry->Actions.Observe(Head);
 			}
+			Entry->Cues.Stage(Actor->Cues, Now);
 		}
 	}
 	// Retire old references before adding replacements that may reuse object numbers.

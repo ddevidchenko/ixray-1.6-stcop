@@ -26,6 +26,7 @@ std::optional<OutgoingTraffic> GetOutgoingTraffic(Wire::MessageType Type) noexce
 		case Wire::MessageType::PlayerInput:
 			return OutgoingTraffic::Command;
 		case Wire::MessageType::SnapshotBatch:
+		case Wire::MessageType::ViewCues:
 			return OutgoingTraffic::Snapshot;
 	}
 	return std::nullopt;

@@ -43,6 +43,7 @@ static bool IsSupportedType(MessageType Type) noexcept
 	case MessageType::CoopMapAssignment:
 	case MessageType::CoopControlReady:
 	case MessageType::ActionResult:
+	case MessageType::ViewCues:
 		return true;
 	}
 	return false;

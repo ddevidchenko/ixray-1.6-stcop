@@ -1,9 +1,11 @@
 #include "CoopMapReplication.h"
 #include "CatchUpDespawn.h"
 #include "CombatantBarrier.h"
+#include "ViewCueMessage.h"
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <vector>
 
 namespace CoopMapReplicationTests
@@ -47,11 +49,21 @@ public:
 
 	SnapshotSendAttempt SendSnapshot(TransportPeer Peer, xr_span<const u8> Bytes) noexcept override
 	{
-		Frames.push_back({Peer, Wire::MessageType::SnapshotBatch, {Bytes.begin(), Bytes.end()}});
+		const auto Frame = Wire::DecodeEnvelope(Bytes);
+		if (!Frame)
+		{
+			return SnapshotSendAttempt::Failed;
+		}
+		Frames.push_back({Peer, Frame->Header.Type, {Bytes.begin(), Bytes.end()}});
 		return SnapshotSendAttempt::Accepted;
 	}
 
 	void ClosePeer(TransportPeer Peer) noexcept override { Closed.push_back(Peer); }
+
+	std::size_t Count(TransportPeer Peer, Wire::MessageType Type) const
+	{
+		return std::ranges::count_if(Frames, [&](const SentFrame& Item) { return Item.Peer == Peer && Item.Type == Type; });
+	}
 
 	xr_span<const u8> Find(TransportPeer Peer, Wire::MessageType Type) const
 	{
@@ -449,6 +461,89 @@ bool CheckActionRelay()
 	return Passed;
 }
 
+ViewCues Felt(std::initializer_list<const char*> Sections)
+{
+	ViewCues Cues;
+	for (const char* Section : Sections)
+	{
+		(void)Cues.Record({*EffectorSection::Parse(Section), .5f});
+	}
+	return Cues;
+}
+
+bool CheckViewCueRelay()
+{
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	auto Publish = [&](u32 Tick, ViewCues Own, ViewCues Other) {
+		auto Pose = Sample(1, First, Tick, static_cast<f32>(Tick));
+		auto Neighbour = Sample(2, Second, Tick, static_cast<f32>(Tick) + 5);
+		Pose.Cues = Own;
+		Neighbour.Cues = Other;
+		return Session.Publish(Capture(Tick, {Pose, Neighbour}), Host.Now);
+	};
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	if (!Publish(9, Felt({"joining"}), Felt({"other"})))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Barrier = Wire::DecodeServerJoinBarrier(Network.Find(A, Wire::MessageType::ServerJoinBarrier));
+	if (!Barrier)
+	{
+		return false;
+	}
+	Host.Ready(A, Barrier->Barrier);
+	const auto Binding = Session.BeginInputBind(95);
+	if (!Binding)
+	{
+		return false;
+	}
+	Session.CompleteInputBind({Binding->Address, true});
+	Host.Pump();
+	bool Passed = Expect("cues felt before the survivor's client takes control are not sent",
+		Network.Count(A, Wire::MessageType::ViewCues) == 0 && Network.Count(B, Wire::MessageType::ViewCues) == 0);
+
+	Network.Frames.clear();
+	Passed &= Publish(10, Felt({"a", "b"}), Felt({"other"}));
+	Host.Pump();
+	const auto Cues = Wire::DecodeViewCues(Network.Find(A, Wire::MessageType::ViewCues));
+	Passed &= Expect("the owning client receives its own body's cues once",
+		Network.Count(A, Wire::MessageType::ViewCues) == 1 && Cues && Cues->Identity == Identity(A) && Cues->Body == First &&
+		Cues->Cues == Felt({"a", "b"}));
+	Passed &= Expect("a survivor whose client is still joining gets no cues",
+		Network.Count(B, Wire::MessageType::ViewCues) == 0);
+	std::vector<u32> Sequences;
+	for (const auto& Frame : Network.Frames)
+	{
+		if (Frame.Peer == A)
+		{
+			Sequences.push_back(Wire::DecodeEnvelope(Frame.Bytes)->Header.MessageSequence);
+		}
+	}
+	Passed &= Expect("cues and snapshots share the peer's message sequence",
+		Sequences.size() >= 2 && std::ranges::adjacent_find(Sequences, std::greater_equal{}) == Sequences.end());
+
+	Network.Frames.clear();
+	Passed &= Publish(11, Felt({"late"}), {});
+	Host.Now += 200;
+	Host.Pump();
+	Passed &= Expect("cues older than the live snapshot age are discarded without closing the peer",
+		Network.Count(A, Wire::MessageType::ViewCues) == 0 && Network.Closed.empty());
+	Passed &= Publish(12, Felt({"fresh"}), {});
+	Host.Pump();
+	const auto Fresh = Wire::DecodeViewCues(Network.Find(A, Wire::MessageType::ViewCues));
+	Passed &= Expect("discarded cues are not sent with later ones",
+		Network.Count(A, Wire::MessageType::ViewCues) == 1 && Fresh && Fresh->Cues == Felt({"fresh"}));
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -476,6 +571,7 @@ bool Run()
 {
 	const bool Replicated = CheckReplication();
 	const bool Relayed = CheckActionRelay();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed;
+	const bool Felt = CheckViewCueRelay();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt;
 }
 }

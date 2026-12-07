@@ -11,6 +11,7 @@
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerStalkerSight.h"
+#include "Multiplayer/WorkerStalkerCombatProbe.h"
 #include "Multiplayer/WorkerMonsterTicks.h"
 #include "Multiplayer/WorkerSoundPlayback.h"
 #include "Multiplayer/WorkerTargetHistory.h"
@@ -165,7 +166,8 @@ private:
 	bool TickWorkerEventProbe();
 	bool SeedWorkerCombatProbe(bool Autonomous);
 	bool TickWorkerCombatProbe();
-	bool TickWorkerStalkerProbe();
+	void ObserveWorkerStalkerWeapons();
+	bool PublishWorkerStalkerProbe(u64 Tick);
 	bool SeedWorkerActorProbe();
 	bool TickWorkerActorProbe();
 	bool TickWorkerSnapshotProbe();
@@ -276,8 +278,8 @@ private:
 		xr_vector<Resident> Residents;
 		u32 Tick = 0;
 	} WorkerIpcSurvivors{*this};
-	void ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon);
-	void TraceWorkerStalkerProbe(const char* Phase);
+	void ObserveWorkerStalkerHit(Multiplayer::WorkerCombatant Attacker, Multiplayer::WorkerCombatant Victim,
+		const CObject& Source, CObject& Weapon);
 	enum class CombatProbePhase { Inactive, Initial, Hit, Death, Stable, Complete };
 	struct
 	{
@@ -289,21 +291,7 @@ private:
 		u64 DeathTime = 0;
 	} WorkerCombatProbe;
 
-	enum class StalkerProbePhase { Inactive, WaitingForWeapons, Armed, Hit, Complete };
-	struct StalkerProbeObservation
-	{
-		u16 Body = u16(-1);
-		bool HitByOpponent = false;
-		u32 PendingSince = 0;
-		u16 PendingWeapon = u16(-1);
-		u8 PendingState = 0;
-	};
-	struct
-	{
-		StalkerProbePhase Phase = StalkerProbePhase::Inactive;
-		u32 Tick = 0;
-		StalkerProbeObservation Stalkers[2];
-	} WorkerStalkerProbe;
+	std::optional<Multiplayer::WorkerStalkerCombatProbe> WorkerStalkerProbe;
 
 	enum class ActorProbePhase { Inactive, Registered, Spawned, Ticked, FirstHit, SecondHit, Removed, Surviving, Continued, Complete };
 	struct
@@ -538,7 +526,7 @@ public:
 	[[nodiscard]] std::optional<Multiplayer::Coop::WorkerProjectileLaunch> SampleWorkerProjectile(CWeaponMagazined& Weapon, u64 Tick);
 	[[nodiscard]] bool CommitWorkerProjectile(CWeaponMagazined& Weapon, const Multiplayer::Coop::WorkerProjectileLaunch& Sample,
 		const Fvector& Origin, const Fvector& Direction);
-	void PublishWorkerTick(u64 Completed) noexcept;
+	[[nodiscard]] bool PublishWorkerTick(u64 Completed) noexcept;
 	[[nodiscard]] bool IsWorkerFirearmBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;
 	// A lifted weapon has no parent, and its binding names the lifting monster.
 	[[nodiscard]] bool IsWorkerLiftBindingCurrent(const Multiplayer::Coop::WorkerFirearmBinding&) noexcept;

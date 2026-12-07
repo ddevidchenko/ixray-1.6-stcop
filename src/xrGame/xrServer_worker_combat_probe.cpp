@@ -8,6 +8,35 @@
 #include "inventory.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
+namespace
+{
+CAI_Stalker* FindStalkerProbeBody(u16 Body)
+{
+	auto* Object = Level().Objects.net_Find(Body);
+	return Object && Object->Local() && !Object->getDestroy() ? Object->cast_stalker() : nullptr;
+}
+
+CWeaponMagazined* FindStalkerProbeFirearm(CAI_Stalker& Stalker)
+{
+	const auto Firearm = [&](CInventoryItem* Item) -> CWeaponMagazined* {
+		auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
+		return Weapon && Weapon->Local() && !Weapon->getDestroy() && Weapon->H_Parent() == &Stalker ? Weapon : nullptr;
+	};
+	if (auto* Active = Firearm(Stalker.inventory().ActiveItem()))
+	{
+		return Active;
+	}
+	for (auto* Item : Stalker.inventory().m_all)
+	{
+		if (auto* Weapon = Firearm(Item))
+		{
+			return Weapon;
+		}
+	}
+	return nullptr;
+}
+}
+
 bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
 {
 	xr_vector<u16> Stalkers;
@@ -27,9 +56,14 @@ bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
 	std::ranges::sort(Stalkers);
 	if (Autonomous)
 	{
-		WorkerStalkerProbe.Stalkers[0].Body = Stalkers.front();
-		WorkerStalkerProbe.Stalkers[1].Body = Stalkers.back();
-		WorkerStalkerProbe.Phase = StalkerProbePhase::WaitingForWeapons;
+		const auto First = WorkerCombatantAt(Stalkers.front(), u64(-1));
+		const auto Second = WorkerCombatantAt(Stalkers.back(), u64(-1));
+		if (!First || !Second)
+		{
+			Msg("! Native worker combat requires two registered stalker lives");
+			return false;
+		}
+		WorkerStalkerProbe.emplace(Multiplayer::WorkerStalkerCombatProbe::Pair{*First, *Second});
 	}
 	else
 	{
@@ -40,156 +74,119 @@ bool xrServer::SeedWorkerCombatProbe(bool Autonomous)
 	return true;
 }
 
-void xrServer::TraceWorkerStalkerProbe(const char* Phase)
+void xrServer::ObserveWorkerStalkerWeapons()
 {
-	Msg("COOP-003 worker stalkers: map=%s phase=%s tick=%u clients=%u",
-		PreparedMapDescription.map_name, Phase, WorkerStalkerProbe.Tick, GetClientsCount());
-	xrLogger::FlushLog();
-}
-
-void xrServer::ObserveWorkerStalkerHit(const CObject* Source, const CObject& Victim, CObject& Weapon)
-{
-	const auto Phase = WorkerStalkerProbe.Phase;
-	if ((Phase != StalkerProbePhase::Armed && Phase != StalkerProbePhase::Hit) || !Source ||
-		Weapon.H_Parent() != Source || !Weapon.Local())
+	if (!WorkerStalkerProbe || !WorkerStalkerProbe->WaitingForWeapons())
 	{
 		return;
 	}
+	const auto& [First, Second] = WorkerStalkerProbe->Participants();
+	auto* FirstStalker = FindStalkerProbeBody(First.Id);
+	auto* SecondStalker = FindStalkerProbeBody(Second.Id);
+	if (FirstStalker && SecondStalker && FirstStalker->g_Alive() && SecondStalker->g_Alive() &&
+		FirstStalker->is_relation_enemy(SecondStalker) && SecondStalker->is_relation_enemy(FirstStalker) &&
+		FindStalkerProbeFirearm(*FirstStalker) && FindStalkerProbeFirearm(*SecondStalker))
+	{
+		if (const auto* Authority = WorkerTickAuthority())
+		{
+			WorkerStalkerProbe->ObserveArmed(*Authority);
+		}
+	}
+}
 
+void xrServer::ObserveWorkerStalkerHit(Multiplayer::WorkerCombatant Attacker, Multiplayer::WorkerCombatant Victim,
+	const CObject& Source, CObject& Weapon)
+{
+	if (Weapon.H_Parent() != &Source || !Weapon.Local())
+	{
+		return;
+	}
 	auto* Object = Weapon.cast_game_object();
 	if (!Object || !Object->cast_weapon_magazined())
 	{
 		return;
 	}
-	auto& Stalkers = WorkerStalkerProbe.Stalkers;
-	for (u32 Side = 0; Side < 2; ++Side)
+	if (const auto* Authority = WorkerTickAuthority())
 	{
-		if (Victim.ID() == Stalkers[Side].Body && Source->ID() == Stalkers[1 - Side].Body)
-		{
-			Stalkers[Side].HitByOpponent = true;
-			return;
-		}
+		WorkerStalkerProbe->ObserveHit(*Authority, Attacker, Victim);
 	}
 }
 
-bool xrServer::TickWorkerStalkerProbe()
+bool xrServer::PublishWorkerStalkerProbe(u64 Tick)
 {
-	using enum StalkerProbePhase;
-	auto& Probe = WorkerStalkerProbe;
-	if (Probe.Phase == Complete)
+	using Probe = Multiplayer::WorkerStalkerCombatProbe;
+	if (!WorkerStalkerProbe || WorkerStalkerProbe->IsComplete())
 	{
 		return true;
 	}
 
-	++Probe.Tick;
-	CAI_Stalker* Stalkers[2]{};
-	for (u32 Side = 0; Side < 2; ++Side)
+	const auto& Lives = WorkerStalkerProbe->Participants();
+	const xr_array<CAI_Stalker*, 2> Stalkers{FindStalkerProbeBody(Lives[0].Id), FindStalkerProbeBody(Lives[1].Id)};
+	if (!Stalkers[0] || !Stalkers[1])
 	{
-		auto* Object = Level().Objects.net_Find(Probe.Stalkers[Side].Body);
-		Stalkers[Side] = Object ? Object->cast_stalker() : nullptr;
-		if (!Stalkers[Side] || !Object->Local() || Object->getDestroy())
+		Msg("! Native worker stalker combat lost an authored stalker body");
+		return false;
+	}
+	if (WorkerStalkerProbe->WaitingForWeapons() && Stalkers[0]->g_Alive() && Stalkers[1]->g_Alive() &&
+		(!Stalkers[0]->is_relation_enemy(Stalkers[1]) || !Stalkers[1]->is_relation_enemy(Stalkers[0])))
+	{
+		Msg("! Native worker stalker combat requires two mutually hostile stalkers");
+		return false;
+	}
+	Probe::Bodies Bodies{};
+	for (std::size_t Side = 0; Side < Lives.size(); ++Side)
+	{
+		const auto& Life = Lives[Side];
+		const auto Current = WorkerCombatantAt(Life.Id, u64(-1));
+		if (!Current)
 		{
+			Msg("! Native worker stalker combat lost an authored stalker life");
 			return false;
 		}
-	}
-
-	if (Probe.Phase == WaitingForWeapons || Probe.Phase == Armed)
-	{
-		const auto FindFirearm = [](CAI_Stalker& Stalker) -> CWeaponMagazined* {
-			const auto Firearm = [&](CInventoryItem* Item) -> CWeaponMagazined* {
-				auto* Weapon = Item ? Item->cast_weapon_magazined() : nullptr;
-				return Weapon && Weapon->Local() && !Weapon->getDestroy() && Weapon->H_Parent() == &Stalker ? Weapon : nullptr;
-			};
-			if (auto* Active = Firearm(Stalker.inventory().ActiveItem()))
+		auto& Body = Bodies[Side];
+		Body.Life = *Current;
+		auto* Stalker = Stalkers[Side];
+		if (Stalker->g_Alive())
+		{
+			if (const auto* Weapon = FindStalkerProbeFirearm(*Stalker); Weapon && Weapon->GetNextState() != Weapon->GetState())
 			{
-				return Active;
-			}
-			for (auto* Item : Stalker.inventory().m_all)
-			{
-				if (auto* Weapon = Firearm(Item))
+				if (const auto WeaponLife = WorkerCombatantAt(Weapon->ID(), u64(-1)))
 				{
-					return Weapon;
+					Body.Pending = Probe::WeaponTransition{*WeaponLife, Weapon->GetNextState()};
 				}
 			}
-			return nullptr;
-		};
-		CWeaponMagazined* Weapons[]{FindFirearm(*Stalkers[0]), FindFirearm(*Stalkers[1])};
-		if (Probe.Phase == WaitingForWeapons)
-		{
-			if (!Stalkers[0]->g_Alive() || !Stalkers[1]->g_Alive() ||
-				!Stalkers[0]->is_relation_enemy(Stalkers[1]) || !Stalkers[1]->is_relation_enemy(Stalkers[0]))
-			{
-				Msg("! Native worker stalker combat requires two live mutually hostile stalkers");
-				return false;
-			}
-			if (Weapons[0] && Weapons[1])
-			{
-				TraceWorkerStalkerProbe("armed");
-				Probe.Phase = Armed;
-			}
-			return true;
-		}
-
-		if (Probe.Stalkers[0].HitByOpponent || Probe.Stalkers[1].HitByOpponent)
-		{
-			TraceWorkerStalkerProbe("hit");
-			Probe.Phase = Hit;
-			return true;
-		}
-
-		for (u32 Side = 0; Side < 2; ++Side)
-		{
-			auto& Observation = Probe.Stalkers[Side];
-			const auto* Weapon = Weapons[Side];
-			if (!Weapon || Weapon->GetNextState() == Weapon->GetState())
-			{
-				Observation.PendingWeapon = u16(-1);
-				continue;
-			}
-			if (Observation.PendingWeapon != Weapon->ID() || Observation.PendingState != Weapon->GetNextState())
-			{
-				Observation.PendingWeapon = Weapon->ID();
-				Observation.PendingState = Weapon->GetNextState();
-				Observation.PendingSince = Device.dwTimeGlobal;
-			}
-			else if (Device.dwTimeGlobal - Observation.PendingSince >= 2000)
-			{
-				TraceWorkerStalkerProbe("missing");
-				Probe.Phase = Complete;
-				return true;
-			}
-		}
-		return true;
-	}
-
-	for (u32 Side = 0; Side < 2; ++Side)
-	{
-		if (Stalkers[Side]->g_Alive())
-		{
 			continue;
 		}
-		const auto& Victim = Probe.Stalkers[Side];
-		const u16 Killer = Probe.Stalkers[1 - Side].Body;
-		auto* Record = ID_to_entity(Victim.Body);
+		const auto& Killer = Lives[1 - Side];
+		auto* Record = ID_to_entity(Life.Id);
 		const auto* Creature = Record ? Record->cast_creature_abstract() : nullptr;
-		const auto VictimLife = WorkerCombatantAt(Victim.Body, u64(-1));
-		const auto KillerLife = WorkerCombatantAt(Killer, u64(-1));
-		if (!Victim.HitByOpponent || !Creature || Creature->g_Alive() ||
-			Creature->get_killer_id() != Killer || Stalkers[Side]->killer_id() != Killer ||
-			!Stalkers[Side]->AlreadyDie() || !VictimLife || !KillerLife)
+		const auto VictimScore = WorkerCombat.Score(Life);
+		const auto KillerScore = WorkerCombat.Score(Killer);
+		const bool Scored = Creature && !Creature->g_Alive() && Creature->get_killer_id() == Killer.Id &&
+			Stalker->killer_id() == Killer.Id && Stalker->AlreadyDie() && VictimScore && VictimScore->Deaths == 1 &&
+			VictimScore->SelfDeaths == 0 && KillerScore && KillerScore->Kills == 1 && KillerScore->SelfDeaths == 0;
+		Body.Death = Scored ? Probe::Body::DeathState::Scored : Probe::Body::DeathState::Invalid;
+	}
+	const auto* Authority = WorkerTickAuthority();
+	const auto Evidence = Authority ? WorkerStalkerProbe->Publish(*Authority, Tick, Bodies) : std::nullopt;
+	if (!Evidence)
+	{
+		Msg("! Native worker stalker combat lost a participant or lacked committed firearm damage and score evidence");
+		return false;
+	}
+	for (const auto Mark : *Evidence)
+	{
+		const char* Phase = "";
+		switch (Mark)
 		{
-			return false;
+		case Probe::Mark::Armed: Phase = "armed"; break;
+		case Probe::Mark::Hit: Phase = "hit"; break;
+		case Probe::Mark::Death: Phase = "death"; break;
+		case Probe::Mark::Missing: Phase = "missing"; break;
 		}
-		const auto VictimScore = WorkerCombat.Score(*VictimLife);
-		const auto KillerScore = WorkerCombat.Score(*KillerLife);
-		if (!VictimScore || VictimScore->Deaths != 1 || VictimScore->SelfDeaths != 0 ||
-			!KillerScore || KillerScore->Kills != 1 || KillerScore->SelfDeaths != 0)
-		{
-			return false;
-		}
-		TraceWorkerStalkerProbe("death");
-		Probe.Phase = Complete;
-		return true;
+		Msg("COOP-003 worker stalkers: map=%s phase=%s tick=%llu clients=%u",
+			PreparedMapDescription.map_name, Phase, static_cast<unsigned long long>(Tick), GetClientsCount());
+		xrLogger::FlushLog();
 	}
 	return true;
 }

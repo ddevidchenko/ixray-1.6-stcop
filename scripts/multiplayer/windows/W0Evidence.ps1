@@ -128,7 +128,7 @@ function Get-W0WorkerCombatOutcome {
 
 function Get-W0WorkerStalkerOutcome {
     param([string] $Output, [string] $Map)
-    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker stalkers: ' @('armed', 'hit', 'death') -AllowGaps
+    return Get-W0WorkerPhasesOutcome $Output $Map 'COOP-003 worker stalkers: ' @('armed', 'hit', 'death') -AllowGaps -AllowSharedTick
 }
 
 function Get-W0WorkerActorOutcome {
@@ -149,11 +149,11 @@ function Get-W0WorkerLocalEventsOutcome {
 }
 
 function Get-W0WorkerPhasesOutcome {
-    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases, [switch] $AllowGaps)
+    param([string] $Output, [string] $Map, [string] $Prefix, [string[]] $Phases, [switch] $AllowGaps, [switch] $AllowSharedTick)
 
     $Pattern = '^' + [regex]::Escape("${Prefix}map=$Map phase=") + '([a-z]+) tick=([0-9]+) clients=0$'
     $Next = 0
-    $PreviousTick = [uint32] 0
+    $PreviousTick = [uint64] 0
     $Missing = $false
     foreach ($Line in ($Output -split '\r?\n')) {
         if ($Line.StartsWith('[SteamNetServer] created on port ', [StringComparison]::Ordinal) -or
@@ -163,8 +163,9 @@ function Get-W0WorkerPhasesOutcome {
         if ($Line -ceq "COOP-003 native worker: map=$Map phase=failed") { return 'failed' }
         if (!$Line.StartsWith($Prefix, [StringComparison]::Ordinal)) { continue }
         if ($Missing -or $Next -ge $Phases.Count -or $Line -cnotmatch $Pattern) { return 'invalid' }
-        $Tick = [uint32] 0
-        if (![uint32]::TryParse($Matches[2], [ref] $Tick) -or $Tick -le $PreviousTick -or
+        $Tick = [uint64] 0
+        if (![uint64]::TryParse($Matches[2], [ref] $Tick) -or !$Tick -or $Tick -lt $PreviousTick -or
+            ($Tick -eq $PreviousTick -and (!$AllowSharedTick -or $Matches[1] -ceq 'missing')) -or
             ($Next -and !$AllowGaps -and $Tick -ne ($PreviousTick + 1))) {
             return 'invalid'
         }

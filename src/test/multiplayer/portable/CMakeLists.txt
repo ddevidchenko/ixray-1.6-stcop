@@ -85,6 +85,11 @@ set_target_properties(TestWorkerEmissionShelters PROPERTIES CXX_STANDARD 23 CXX_
 add_test(NAME Multiplayer.WorkerEmissionShelters COMMAND TestWorkerEmissionShelters)
 set_tests_properties(Multiplayer.WorkerEmissionShelters PROPERTIES LABELS multiplayer)
 
+add_executable(TestWorkerStalkerCombatProbe WorkerStalkerCombatProbeTests.cpp)
+set_target_properties(TestWorkerStalkerCombatProbe PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+add_test(NAME Multiplayer.WorkerStalkerCombatProbe COMMAND TestWorkerStalkerCombatProbe)
+set_tests_properties(Multiplayer.WorkerStalkerCombatProbe PROPERTIES LABELS multiplayer)
+
 add_executable(TestMultiplayerUnit
     SerialSequenceTests.cpp
     MapSyncWaitTests.cpp

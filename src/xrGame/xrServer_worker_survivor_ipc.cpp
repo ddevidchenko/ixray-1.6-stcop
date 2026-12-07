@@ -24,7 +24,7 @@ Multiplayer::Coop::Ipc::WorkerPoll xrServer::PollWorkerIpc() noexcept
 	}
 
 	// The autonomous combat checkpoint also exercises the reference-only fixture leases.
-	auto* Survivors = WorkerStalkerProbe.Phase == StalkerProbePhase::Inactive ? &WorkerIpcSurvivors : nullptr;
+	auto* Survivors = WorkerStalkerProbe ? nullptr : &WorkerIpcSurvivors;
 	return PollNativeWorkerTransport(Grid->header().vertex_count(), Survivors);
 }
 
@@ -54,6 +54,7 @@ void xrServer::CaptureWorkerPoses(u64 Tick) noexcept
 
 void xrServer::RunWorkerWeapons() noexcept
 {
+	ObserveWorkerStalkerWeapons();
 	WorkerIpcSurvivors.RunWeapons();
 	RunWorkerStalkerWeapons();
 	RunWorkerLiftedWeapons();

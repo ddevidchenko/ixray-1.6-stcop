@@ -726,7 +726,12 @@ bool CLevel::AdvanceWorkerFrame()
 				Emission ? &Emission->Scheduler : nullptr, Tick, WorkerEmissionShelterNames.has_value());
 			return Server->ResolveWorkerCombat(Impact);
 		},
-		[this](u64 Tick) { Server->PublishWorkerTick(Tick); }).has_value();
+		[this](u64 Tick) {
+			if (!Server->PublishWorkerTick(Tick))
+			{
+				WorkerTicks->Stop();
+			}
+		}).has_value();
 }
 
 void CLevel::OnFrame()

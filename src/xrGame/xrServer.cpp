@@ -277,9 +277,14 @@ bool xrServer::PrepareWorkerFrame(u64 CompletedTick)
 	return TickWorkerProbe(CompletedTick);
 }
 
-void xrServer::PublishWorkerTick(u64 Completed) noexcept
+bool xrServer::PublishWorkerTick(u64 Completed) noexcept
 {
+	if (!PublishWorkerStalkerProbe(Completed))
+	{
+		return false;
+	}
 	WorkerIpcSurvivors.PublishTick(Completed);
+	return true;
 }
 
 void xrServer::AdvanceMapRules()

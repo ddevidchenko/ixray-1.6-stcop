@@ -210,7 +210,11 @@ Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerPrefix phase=
 Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerPrefix phase=missing tick=550 clients=0" 'mp_atp') -ceq 'invalid') 'An unarmed or missing fixture cannot reproduce a lost weapon transition.'
 Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerCombat`n$InternalJoin" 'mp_atp') -ceq 'network_started') 'No client connection may participate in stalker combat.'
 Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerDeath`n$StalkerHit" 'mp_atp') -ceq 'invalid') 'A death must follow weapon damage.'
-Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('tick=600', 'tick=450')) 'mp_atp') -ceq 'invalid') 'Death confirmation follows the damage observation on a later tick.'
+Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('tick=600', 'tick=450')) 'mp_atp') -ceq 'ready') 'A scored death can commit on the same tick as the hit.'
+$StalkerSameTick = $StalkerCombat.Replace('tick=600', 'tick=450').Replace('tick=40 ', 'tick=450 ')
+Assert-Result ((Get-W0WorkerStalkerOutcome $StalkerSameTick 'mp_atp') -ceq 'ready') 'The worker can enter Weapons armed and commit a lethal shot on the same tick.'
+Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('tick=600', 'tick=449')) 'mp_atp') -ceq 'invalid') 'A death cannot predate the hit.'
+Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerArmed`n$StalkerArmed`n$StalkerHit`n$StalkerDeath" 'mp_atp') -ceq 'invalid') 'Repeated evidence cannot advance the checkpoint.'
 Assert-Result ((Get-W0WorkerStalkerOutcome ($StalkerCombat.Replace('clients=0', 'clients=1')) 'mp_atp') -ceq 'invalid') 'Each observation requires zero admitted clients.'
 Assert-Result ((Get-W0WorkerStalkerOutcome $StalkerCombat 'mp_other') -ceq 'invalid') 'Evidence must come from the requested map.'
 Assert-Result ((Get-W0WorkerStalkerOutcome "$StalkerCombat`nCOOP-003 native worker: map=mp_atp phase=failed" 'mp_atp') -ceq 'failed') 'A worker failure cannot be hidden behind completed evidence.'

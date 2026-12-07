@@ -752,10 +752,6 @@ bool xrServer::TickWorkerProbe(u64 CompletedTick)
 {
 	const bool ProbeSnapshot = WorkerSnapshotProbe.Phase != SnapshotProbePhase::Inactive;
 	const bool ProbeActors = WorkerActorProbe.Phase != ActorProbePhase::Inactive;
-	if (!ProbeSnapshot && !ProbeActors && WorkerStalkerProbe.Phase != StalkerProbePhase::Inactive)
-	{
-		return TickWorkerStalkerProbe();
-	}
 	// The probes that enqueue events observe the results after a committed tick.
 	if (LastWorkerProbeTick == CompletedTick)
 	{

@@ -146,9 +146,9 @@ void xrServer::ApplyWorkerHit(CSE_Abstract& Target, const Multiplayer::WorkerLoc
 	if (Body->GetfHealth() < Health)
 	{
 		WorkerCombat.NoteDamage(*Victim, Attacker);
-		if (WeaponObject && Hit.hit_type == ALife::eHitTypeFireWound)
+		if (WorkerStalkerProbe && Attacker && Source && WeaponObject && Hit.hit_type == ALife::eHitTypeFireWound)
 		{
-			ObserveWorkerStalkerHit(Source, *Body, *WeaponObject);
+			ObserveWorkerStalkerHit(*Attacker, *Victim, *Source, *WeaponObject);
 		}
 	}
 	if (Body->g_Alive())

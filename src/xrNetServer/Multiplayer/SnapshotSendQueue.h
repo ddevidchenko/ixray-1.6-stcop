@@ -91,9 +91,9 @@ public:
 	}
 
 private:
-	static_assert(Wire::HumanCombatantRecordSize <= Wire::StalkerCombatantRecordSize && MaxCombatants <= Wire::MaxSnapshotRecords);
+	static_assert(MaxCombatants <= Wire::MaxSnapshotRecords);
 	static constexpr std::size_t MaxSizedRecordsPerDatagram = Wire::SnapshotBatchRecordBudget /
-		(Wire::PayloadRecordHeaderSize + Wire::StalkerCombatantRecordSize);
+		(Wire::PayloadRecordHeaderSize + Wire::MaxCombatantRecordSize);
 	static_assert(MaxSizedRecordsPerDatagram > 0);
 	static constexpr std::size_t MaxDatagrams = (MaxCombatants + MaxSizedRecordsPerDatagram - 1) / MaxSizedRecordsPerDatagram;
 

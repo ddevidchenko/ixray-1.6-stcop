@@ -418,6 +418,12 @@ locomotion_3 = norm_walk_fwd_0
 
 The presenter samples a known action first, then a known locomotion cycle, then the authored idle pose. Death samples the end of the authored death cycle. An unavailable animation leaves the model static when there is no applicable fallback. An unavailable mesh leaves the body in the replica roster so it can still receive lifecycle events. Interpolation, weapon attachments, and traversal presentation remain separate work.
 
+### Co-op typed mutant replication
+
+The dedicated mutant record carries the authoritative transform and velocity, aim, body pitch and roll, animation profile, semantic locomotion and action channels, root motion, and the death flag. Baselines, readiness barriers, and live batches can hold all three combatant types. The receiver applies reliable mutant death to the current lifetime and discards older poses. Late join can import the corpse directly from the capture. [Wire contract](multiplayer-implementation-contracts.md#public-combatant-record-bodies) [Portable receiver tests](../../src/test/multiplayer/portable/CoopRenderedSessionTests.cpp)
+
+Worker capture and publication, coordinator interest, and native client presentation for mutants remain open.
+
 ### ALife synchronization
 
 The existing online/offline checks compare each object with one actor. Co-op changes that test to consider every eligible player on the map, with separate enter and leave distances to limit repeated switching. The host runs one logical ALife simulation. Clients receive live NPC outcomes and any needed world summaries, such as squad or faction updates for the PDA. [Current ALife switch rules](../../src/xrGame/alife_dynamic_object.cpp)

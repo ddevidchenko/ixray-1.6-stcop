@@ -23,7 +23,7 @@ std::expected<std::size_t, SnapshotStageError> SnapshotSendQueue::Stage(Wire::Sn
 		return std::unexpected(SnapshotStageError::InvalidCapture);
 	}
 
-	xr_array<xr_array<u8, Wire::StalkerCombatantRecordSize>, MaxCombatants> Bodies;
+	xr_array<xr_array<u8, Wire::MaxCombatantRecordSize>, MaxCombatants> Bodies;
 	xr_array<Wire::SnapshotRecordView, MaxCombatants> Views;
 	for (std::size_t Index = 0; Index < Records.size(); ++Index)
 	{

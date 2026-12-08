@@ -3,6 +3,7 @@
 #include "CombatantIdentity.h"
 #include "SnapshotBatch.h"
 
+#include <algorithm>
 #include <variant>
 
 namespace Multiplayer::Wire
@@ -17,6 +18,7 @@ inline constexpr u8 SnapshotAirborne = 0x01;
 inline constexpr u8 SnapshotSprinting = 0x02;
 inline constexpr u8 SnapshotSpawnProtected = 0x04;
 inline constexpr u8 SnapshotStalkerDead = 0x08;
+inline constexpr u8 SnapshotMutantDead = 0x08;
 
 enum class SnapshotWeaponAction : u8
 {
@@ -90,7 +92,21 @@ struct StalkerCombatantSnapshot
 	bool operator==(const StalkerCombatantSnapshot&) const = default;
 };
 
-using CombatantSnapshot = std::variant<HumanCombatantSnapshot, StalkerCombatantSnapshot>;
+struct MutantCombatantSnapshot
+{
+	PublicCombatantState State;
+	u32 AnimationProfileId;
+	SnapshotAnimationChannel Locomotion;
+	SnapshotAnimationChannel Action;
+	SnapshotRootMotion RootMotion;
+	s16 BodyPitch;
+	s16 BodyRoll;
+
+	[[nodiscard]] bool IsDead() const noexcept { return (State.Flags & SnapshotMutantDead) != 0; }
+	bool operator==(const MutantCombatantSnapshot&) const = default;
+};
+
+using CombatantSnapshot = std::variant<HumanCombatantSnapshot, StalkerCombatantSnapshot, MutantCombatantSnapshot>;
 
 [[nodiscard]] inline const PublicCombatantState& GetPublicCombatantState(const CombatantSnapshot& Snapshot) noexcept
 {
@@ -109,6 +125,20 @@ enum class CombatantRecordError
 
 inline constexpr std::size_t HumanCombatantRecordSize = 63;
 inline constexpr std::size_t StalkerCombatantRecordSize = 89;
+inline constexpr std::size_t MutantCombatantRecordSize = 88;
+inline constexpr std::size_t MaxCombatantRecordSize =
+	std::max({HumanCombatantRecordSize, StalkerCombatantRecordSize, MutantCombatantRecordSize});
+
+[[nodiscard]] constexpr std::size_t CombatantRecordBodySize(SnapshotRecordKind Kind) noexcept
+{
+	switch (Kind)
+	{
+	case SnapshotRecordKind::HumanCombatant: return HumanCombatantRecordSize;
+	case SnapshotRecordKind::StalkerCombatant: return StalkerCombatantRecordSize;
+	case SnapshotRecordKind::MutantCombatant: return MutantCombatantRecordSize;
+	}
+	return 0;
+}
 
 [[nodiscard]] std::expected<CombatantSnapshot, CombatantRecordError> DecodeCombatantSnapshot(SnapshotRecordView Record) noexcept;
 
@@ -116,6 +146,9 @@ inline constexpr std::size_t StalkerCombatantRecordSize = 89;
 [[nodiscard]] std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(const HumanCombatantSnapshot& Snapshot,
 	xr_span<u8> Output) noexcept;
 [[nodiscard]] std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(const StalkerCombatantSnapshot& Snapshot,
+	xr_span<u8> Output) noexcept;
+
+[[nodiscard]] std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(const MutantCombatantSnapshot& Snapshot,
 	xr_span<u8> Output) noexcept;
 
 class CombatantSnapshotBatch

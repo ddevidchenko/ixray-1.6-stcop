@@ -117,7 +117,7 @@ static bool CheckMalformedRecords()
 	Bytes[50] = 3;
 	Passed &= ExpectError("a batch with missing records exposes no cursor", SnapshotBatch::Decode(Bytes), BoundMessageError::TruncatedPayload);
 
-	for (const u8 InvalidKind : {u8{0}, u8{3}, u8{0xff}})
+	for (const u8 InvalidKind : {u8{0}, u8{4}, u8{0xff}})
 	{
 		Bytes = std::to_array(Golden);
 		Bytes[57] = InvalidKind;

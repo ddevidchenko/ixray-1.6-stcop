@@ -9,7 +9,30 @@ namespace Multiplayer::Wire
 constexpr std::size_t ChunkHeaderSize = Detail::BarrierPayloadSize + sizeof(u32) + 2 * sizeof(u16);
 constexpr std::size_t MaxChunkPayloadSize = ChunkHeaderSize + MaxBaselineChunkBytes;
 static_assert(ChunkHeaderSize == 24 && MaxChunkPayloadSize <= MaxPayloadSize);
-static_assert(StalkerCombatantRecordSize > HumanCombatantRecordSize);
+static_assert(StalkerCombatantRecordSize > HumanCombatantRecordSize && MutantCombatantRecordSize > HumanCombatantRecordSize);
+
+static bool IsPossibleRosterSize(u16 RecordCount, u32 ByteCount) noexcept
+{
+	const auto MinBytes = RecordCount * (PayloadRecordHeaderSize + HumanCombatantRecordSize);
+	const auto MaxBytes = RecordCount * (PayloadRecordHeaderSize + MaxCombatantRecordSize);
+	if (RecordCount > MaxCombatants || ByteCount < MinBytes || ByteCount > MaxBytes)
+	{
+		return false;
+	}
+
+	constexpr auto StalkerExtra = StalkerCombatantRecordSize - HumanCombatantRecordSize;
+	constexpr auto MutantExtra = MutantCombatantRecordSize - HumanCombatantRecordSize;
+	const auto ExtraBytes = ByteCount - MinBytes;
+	for (u16 Mutants = 0; Mutants <= RecordCount && Mutants * MutantExtra <= ExtraBytes; ++Mutants)
+	{
+		const auto Remaining = ExtraBytes - Mutants * MutantExtra;
+		if (Remaining % StalkerExtra == 0 && Remaining / StalkerExtra <= static_cast<std::size_t>(RecordCount - Mutants))
+		{
+			return true;
+		}
+	}
+	return false;
+}
 
 static bool HasValidChunkData(const CombatantBarrierChunk& Chunk) noexcept
 {
@@ -17,11 +40,7 @@ static bool HasValidChunkData(const CombatantBarrierChunk& Chunk) noexcept
 	{
 		return Chunk.ByteCount == 0 && Chunk.ChunkIndex == 0 && Chunk.Data.empty();
 	}
-	const auto MinBytes = Chunk.RecordCount * (PayloadRecordHeaderSize + HumanCombatantRecordSize);
-	const auto MaxBytes = Chunk.RecordCount * (PayloadRecordHeaderSize + StalkerCombatantRecordSize);
-	constexpr auto StalkerExtensionBytes = StalkerCombatantRecordSize - HumanCombatantRecordSize;
-	if (Chunk.RecordCount > MaxCombatants || Chunk.ByteCount < MinBytes || Chunk.ByteCount > MaxBytes ||
-		(Chunk.ByteCount - MinBytes) % StalkerExtensionBytes != 0)
+	if (!IsPossibleRosterSize(Chunk.RecordCount, Chunk.ByteCount))
 	{
 		return false;
 	}

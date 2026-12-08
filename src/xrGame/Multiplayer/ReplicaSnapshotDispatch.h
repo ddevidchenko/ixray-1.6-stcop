@@ -16,6 +16,7 @@ public:
 	virtual ~ICombatantReplicaApplier() = default;
 	virtual bool ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept = 0;
 	virtual bool ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::StalkerCombatantSnapshot& Snapshot) noexcept = 0;
+	virtual bool ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::MutantCombatantSnapshot& Snapshot) noexcept = 0;
 };
 
 enum class ReplicaSnapshotBatchError

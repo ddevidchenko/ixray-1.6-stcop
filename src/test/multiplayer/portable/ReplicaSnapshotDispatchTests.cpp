@@ -114,6 +114,8 @@ public:
 		return true;
 	}
 
+	bool ApplySnapshot(const SnapshotBatchHeader&, const MutantCombatantSnapshot&) noexcept override { return false; }
+
 	bool ApplySnapshot(const SnapshotBatchHeader& Header, const StalkerCombatantSnapshot& Snapshot) noexcept override
 	{
 		++StalkerAttempts;

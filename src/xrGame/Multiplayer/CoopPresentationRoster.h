@@ -11,6 +11,7 @@ enum class CoopReplicaKind
 {
 	Survivor,
 	Stalker,
+	Mutant,
 };
 
 class ICoopReplicaPresentation
@@ -117,7 +118,15 @@ private:
 
 	[[nodiscard]] static CoopReplicaKind KindOf(const Wire::CombatantSnapshot& Snapshot) noexcept
 	{
-		return std::holds_alternative<Wire::HumanCombatantSnapshot>(Snapshot) ? CoopReplicaKind::Survivor : CoopReplicaKind::Stalker;
+		if (std::holds_alternative<Wire::HumanCombatantSnapshot>(Snapshot))
+		{
+			return CoopReplicaKind::Survivor;
+		}
+		if (std::holds_alternative<Wire::StalkerCombatantSnapshot>(Snapshot))
+		{
+			return CoopReplicaKind::Stalker;
+		}
+		return CoopReplicaKind::Mutant;
 	}
 
 	[[nodiscard]] bool CanApply(const Wire::CombatantSnapshot& Snapshot, bool Existing) noexcept

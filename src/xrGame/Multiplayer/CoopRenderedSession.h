@@ -84,6 +84,7 @@ private:
 	bool ApplyBarrier(JoinIdentity, JoinBarrier) noexcept override { return false; }
 	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::HumanCombatantSnapshot&) noexcept override;
 	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::StalkerCombatantSnapshot&) noexcept override;
+	bool ApplySnapshot(const Wire::SnapshotBatchHeader&, const Wire::MutantCombatantSnapshot&) noexcept override;
 
 	[[nodiscard]] bool StageAssignment(xr_span<const u8>, u64 Now) noexcept;
 	[[nodiscard]] bool OwnBodyIsCurrent() const noexcept;

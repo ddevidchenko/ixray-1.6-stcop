@@ -442,7 +442,7 @@ The lane uses held fire from the command applied in `Prepare` on that tick and r
 
 ### Human and native-NPC state
 
-Use distinct typed human and stalker records under a common combatant envelope; do not serialize either class's memory layout or call the actor importer on a stalker. A first record contains:
+Human, stalker, and mutant combatants use distinct records under a common envelope. The codec writes portable fields. Each recipient routes the decoded record to the matching body type. A public record contains:
 
 - Participant/entity/life reference and body/profile identity.
 - Authoritative position/velocity as three checked `f32` values each for the initial prototype; body yaw and aim yaw/pitch encoded as bounded angles.
@@ -460,7 +460,7 @@ Live batches may update complete entities independently rather than require ever
 
 #### Public combatant record bodies
 
-The `0x01` human record has exactly 63 body bytes. The `0x02` stalker record starts with those shared fields and has exactly 89 body bytes including its extension.
+The `0x01` human record has exactly 63 body bytes. The `0x02` stalker and `0x03` mutant records start with the same fields and have exactly 89 and 88 body bytes respectively, including their extensions.
 
 | Shared field in order | Encoding |
 | --- | --- |
@@ -470,7 +470,7 @@ The `0x01` human record has exactly 63 body bytes. The `0x02` stalker record sta
 | Body yaw and aim yaw | Two `u16` values, 65,536 units per turn |
 | Aim pitch | `s16` in −16,384 through 16,384 inclusive, where the endpoints represent −90° and 90° |
 | Stance | `u8` with 0 for standing and 1 for crouched |
-| Public flags | `u8` with bits 0 for airborne, 1 for sprinting, and 2 for spawn protection. Stalker records use bit 3 for death. Other bits are reserved. |
+| Public flags | `u8` with bits 0 for airborne, 1 for sprinting, and 2 for spawn protection. Stalker and mutant records use bit 3 for death. Mutant records support bits 0 and 3. Other bits are reserved. |
 | Equipped weapon profile | `u32` content profile ID, with 0 for unarmed |
 | Public weapon action | `u8` with 0 for idle, 1 for firing, 2 for reloading, 3 for equipping and 4 for holstering. Unarmed bodies use idle. |
 | Weapon action start tick | `u32` |
@@ -483,6 +483,14 @@ The `0x01` human record has exactly 63 body bytes. The `0x02` stalker record sta
 | Root-motion mode | `u8` with 0 for simulation and 1 for animation-driven. Animation-driven motion requires an active channel. Simulation can use the profile's default pose with both channels inactive. |
 | Traversal state | `u8` with 0 for none, 1 for climbing up and 2 for climbing down |
 | Traversal link | `u32`, nonzero for climbing and zero otherwise |
+
+| Mutant extension in order | Encoding |
+| --- | --- |
+| Animation profile, locomotion and action channels, root-motion mode | The same fields, order, and validation as in the stalker extension |
+| Body pitch | `s16` in −16,384 through 16,384 inclusive, where the endpoints represent −90° and 90° |
+| Body roll | `s16` with 65,536 units per turn and −32,768 representing −180° |
+
+Mutants encode standing, idle, and zero weapon profile, action start tick, and protection end tick in the shared fields. They use the typed combatant stream for baseline and barrier rosters and live snapshots. Reliable catch-up uses tag `6` for spawn and `7` for death. A death event requires the death flag and updates the existing body. A spawn or capture can introduce an existing corpse to a peer.
 
 These encodings are portable protocol values. The game maps native engine states to them and resolves body, weapon, animation, and traversal IDs against the loaded content and current world before applying state. The wire codec validates field widths, finite transforms, reserved values, and legal field combinations. The typed batch decoder owns its result and rejects a repeated participant or object slot anywhere in the same datagram. [Typed codec](../../src/xrNetServer/Multiplayer/CombatantSnapshot.h), [golden and batch tests](../../src/test/multiplayer/portable/CombatantSnapshotTests.cpp).
 

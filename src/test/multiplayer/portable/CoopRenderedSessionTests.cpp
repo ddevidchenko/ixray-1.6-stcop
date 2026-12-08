@@ -64,6 +64,8 @@ public:
 		++Closes;
 		Mounted = false;
 		Bodies.fill({});
+		Npc.reset();
+		Mutant.reset();
 		Bound = false;
 	}
 
@@ -72,6 +74,7 @@ public:
 		Initial ? ++Baselines : ++Barriers;
 		Bodies.fill({});
 		Npc.reset();
+		Mutant.reset();
 		for (const auto& Entry : Records)
 		{
 			if (!Spawn(Entry))
@@ -93,6 +96,15 @@ public:
 			Npc = *Stalker;
 			return true;
 		}
+		if (const auto* Creature = std::get_if<Wire::MutantCombatantSnapshot>(&Snapshot))
+		{
+			if (Mutant)
+			{
+				return false;
+			}
+			Mutant = *Creature;
+			return true;
+		}
 		const auto& State = Wire::GetPublicCombatantState(Snapshot);
 		auto& Body = Bodies[State.Participant.Value - 1];
 		if (Body)
@@ -108,6 +120,11 @@ public:
 		if (Npc && Npc->State.Body == Body)
 		{
 			Npc.reset();
+			return true;
+		}
+		if (Mutant && Mutant->State.Body == Body)
+		{
+			Mutant.reset();
 			return true;
 		}
 		for (auto& Record : Bodies)
@@ -131,6 +148,16 @@ public:
 			}
 			Npc = *Stalker;
 			++NpcPoseUpdates;
+			return true;
+		}
+		if (const auto* Creature = std::get_if<Wire::MutantCombatantSnapshot>(&Snapshot))
+		{
+			if (!Mutant || Mutant->State.Body != Creature->State.Body)
+			{
+				return false;
+			}
+			Mutant = *Creature;
+			++MutantPoseUpdates;
 			return true;
 		}
 		const auto& State = Wire::GetPublicCombatantState(Snapshot);
@@ -165,7 +192,9 @@ public:
 
 	xr_array<std::optional<Wire::PublicCombatantState>, 2> Bodies;
 	std::optional<Wire::StalkerCombatantSnapshot> Npc;
+	std::optional<Wire::MutantCombatantSnapshot> Mutant;
 	unsigned NpcPoseUpdates = 0;
+	unsigned MutantPoseUpdates = 0;
 	std::vector<FeltCues> Felt;
 	unsigned Opens = 0, Closes = 0, Baselines = 0, Barriers = 0, Binds = 0;
 	xr_string_view ExpectedMap = "mp_source";
@@ -242,15 +271,15 @@ public:
 			Wire::DecodeClientMapLoaded(Packets.LastPacket()).transform([](auto Map) { return Map.Identity; }) == Peer;
 	}
 
-	bool Ready(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
+	bool Ready(JoinIdentity Peer = Connection, const std::optional<Wire::CombatantSnapshot>& Npc = {})
 	{
 		return Baseline(Peer, Npc) && SendBarrier(Peer, Npc) && Session.PumpOutput(Packets, ++Now) && Confirm(Peer) && Presentation.Bound;
 	}
 
-	bool Baseline(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
+	bool Baseline(JoinIdentity Peer = Connection, const std::optional<Wire::CombatantSnapshot>& Npc = {})
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
-		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 1), Npc.value_or(Wire::StalkerCombatantSnapshot{})};
+		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 1), Npc.value_or(Wire::CombatantSnapshot{})};
 		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, 10, Barrier.EventWatermark},
 			xr_span(Records).first(Npc ? 2 : 1), Bytes);
 		return Manifest &&
@@ -259,10 +288,10 @@ public:
 			Deliver(Wire::BaselineEnd{Peer, 3, Barrier.BaselineId}, Wire::EncodeBaselineEnd);
 	}
 
-	bool SendBarrier(JoinIdentity Peer = Connection, const std::optional<Wire::StalkerCombatantSnapshot>& Npc = {})
+	bool SendBarrier(JoinIdentity Peer = Connection, const std::optional<Wire::CombatantSnapshot>& Npc = {})
 	{
 		xr_array<u8, MaxCombatantBaselineBytes> Bytes;
-		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 2), Npc.value_or(Wire::StalkerCombatantSnapshot{})};
+		const xr_array<Wire::CombatantSnapshot, 2> Records{Survivor({1}, First, 2), Npc.value_or(Wire::CombatantSnapshot{})};
 		const auto Manifest = EncodeCombatantBaseline({Barrier.BaselineId, Barrier.SnapshotTick, Barrier.EventWatermark},
 			xr_span(Records).first(Npc ? 2 : 1), Bytes);
 		return Manifest &&
@@ -285,7 +314,7 @@ public:
 
 	bool PoseRecord(const Wire::CombatantSnapshot& Record, u32 Tick, u32 Watermark, JoinIdentity Peer = Connection)
 	{
-		xr_array<u8, Wire::StalkerCombatantRecordSize> RecordBytes;
+		xr_array<u8, Wire::MaxCombatantRecordSize> RecordBytes;
 		const auto Snapshot = std::visit([&](const auto& Body) { return Wire::EncodeCombatantSnapshot(Body, RecordBytes); }, Record);
 		xr_array<u8, Wire::MaxMessageSize> Bytes;
 		const auto Size = Snapshot ? Wire::EncodeSnapshotBatch({Peer, Tick, Tick, Tick, 0, Watermark},
@@ -308,6 +337,51 @@ Wire::StalkerCombatantSnapshot Stalker(EntityRef Body, f32 X)
 {
 	return {{.Participant = {31}, .Body = Body, .BodyProfileId = 7, .Position = {X, 2, 3}}, 9,
 		{3, 21, 12}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
+}
+
+Wire::MutantCombatantSnapshot Mutant(EntityRef Body)
+{
+	return {{.Participant = CoopNpcParticipant(Body.ObjectId), .Body = Body, .BodyProfileId = 12, .Position = {8, 2, 3}}, 19,
+		{3, 21, 10}, {}, Wire::SnapshotRootMotion::Simulation, -12, 398};
+}
+
+bool CheckMutantCatchUpAndLive()
+{
+	constexpr EntityRef Body{40, 4, 1};
+	const auto BaselineBody = Mutant(Body);
+	auto Corpse = BaselineBody;
+	Corpse.State.Flags = Wire::SnapshotMutantDead;
+	Corpse.Action = {4, 0, 15};
+
+	auto LateCorpse = Corpse;
+	LateCorpse.Action.StartTick = 10;
+	Fixture Late;
+	bool Passed = Expect("a late join imports the mutant corpse from its baseline",
+		Late.Load() && Late.Baseline(Connection, LateCorpse) && Late.Presentation.Mutant == LateCorpse);
+	Passed &= Expect("the barrier and ready confirmation preserve the mutant corpse",
+		Late.SendBarrier(Connection, LateCorpse) && Late.Session.PumpOutput(Late.Packets, ++Late.Now) &&
+		Late.Confirm() && Late.Presentation.Bound && Late.Presentation.Mutant == LateCorpse && !Late.Presentation.Npc);
+
+	Fixture Client;
+	if (!Expect("the active receiver accepts a typed mutant spawn into an empty slot",
+		Client.Load() && Client.Ready() &&
+		Client.Deliver(CatchUpSpawn{Connection, 9, Barrier.BaselineId, 9, 9, 13, BaselineBody}, EncodeCatchUpSpawn) &&
+		Client.Presentation.Mutant == BaselineBody && !Client.Presentation.Npc))
+	{
+		return false;
+	}
+	auto Moving = BaselineBody;
+	Moving.State.Position[0] = 9;
+	Passed &= Expect("a live mutant snapshot reaches the mutant body through typed dispatch",
+		Client.PoseRecord(Moving, 14, 9) && Client.Presentation.Mutant == Moving && Client.Presentation.MutantPoseUpdates == 1);
+
+	const CatchUpCombatantEvent Death{Connection, 10, Barrier.BaselineId, 10, 10, 15, Corpse, CatchUpCombatantChange::MutantDeath};
+	Passed &= Expect("reliable mutant death fences stale live poses and duplicate death frames",
+		Client.Deliver(Death, EncodeCatchUpCombatant) && Client.Presentation.Mutant == Corpse &&
+		Client.Deliver(Death, EncodeCatchUpCombatant) && Client.PoseRecord(Moving, 14, 9) &&
+		Client.Presentation.Mutant == Corpse && Client.Presentation.MutantPoseUpdates == 2 &&
+		Client.Session.State() == RenderedCoopState::Active);
+	return Passed;
 }
 
 bool CheckStalkerSpawnWire()
@@ -531,6 +605,28 @@ bool CheckMixedPresentationRoster()
 	Passed &= Expect("rollback releases an already spawned stalker when a later survivor spawn fails",
 		!ReverseTransaction.ApplyRoster(Reversed, true) && RejectSurvivor.Retired == CoopReplicaKind::Stalker &&
 		RejectSurvivor.Bodies.empty());
+	return Passed;
+}
+
+bool CheckMutantPresentationKind()
+{
+	PresentationBackend Backend;
+	CoopPresentationRoster Roster(Backend);
+	constexpr EntityRef Body{40, 4, 1};
+	auto Creature = Mutant(Body);
+	auto Npc = Stalker(Body, 8.f);
+	Npc.State.Participant = Creature.State.Participant;
+	if (!Expect("the roster assigns a presentation slot to the mutant", Roster.Spawn(Creature)))
+	{
+		return false;
+	}
+	bool Passed = Expect("a stalker pose cannot use the mutant's slot even with the same body reference",
+		!Roster.ApplyPose(Npc) && Backend.Applied == 0);
+	Creature.BodyRoll = 400;
+	Passed &= Expect("a mutant can update its own slot",
+		Roster.ApplyPose(Creature) && Backend.Applied == 1 && Backend.Bodies[0] == Wire::CombatantSnapshot{Creature});
+	Passed &= Expect("a retire request reaches the backend as a mutant",
+		Roster.Retire(Body) && Backend.Retired == CoopReplicaKind::Mutant && Backend.Bodies.empty());
 	return Passed;
 }
 
@@ -1170,7 +1266,9 @@ bool Run()
 	Passed &= CheckStalkerSpawnWire();
 	Passed &= CheckStalkerLifetime();
 	Passed &= CheckStalkerVisibilityAndDeath();
+	Passed &= CheckMutantCatchUpAndLive();
 	Passed &= CheckMixedPresentationRoster();
+	Passed &= CheckMutantPresentationKind();
 	Passed &= CheckStalkerMotionSelection();
 	Passed &= CheckStalkerCannotOwnControls();
 	return Passed;

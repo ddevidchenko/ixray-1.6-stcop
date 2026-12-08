@@ -2,7 +2,6 @@
 
 namespace Multiplayer
 {
-static_assert(Wire::HumanCombatantRecordSize <= Wire::StalkerCombatantRecordSize);
 static_assert(MaxCombatantBaselineBytes <= Wire::MaxBaselineBytes && MaxCombatants <= Wire::MaxBaselineRecords);
 
 class CombatantBaselineSchema final : public IBaselineRecordSchema
@@ -10,14 +9,8 @@ class CombatantBaselineSchema final : public IBaselineRecordSchema
 public:
 	bool Validate(BaselineRecordView Record) const noexcept override
 	{
-		switch (static_cast<Wire::SnapshotRecordKind>(Record.Kind))
-		{
-		case Wire::SnapshotRecordKind::HumanCombatant:
-			return Record.Payload.size() == Wire::HumanCombatantRecordSize;
-		case Wire::SnapshotRecordKind::StalkerCombatant:
-			return Record.Payload.size() == Wire::StalkerCombatantRecordSize;
-		}
-		return false;
+		const auto Size = Wire::CombatantRecordBodySize(static_cast<Wire::SnapshotRecordKind>(Record.Kind));
+		return Size != 0 && Record.Payload.size() == Size;
 	}
 };
 
@@ -72,7 +65,7 @@ std::expected<Wire::BaselineManifest, CombatantBaselineEncodeError> EncodeCombat
 
 	xr_array<u8, MaxCombatantBaselineBytes> Stream;
 	Wire::PayloadWriter Writer(Stream);
-	xr_array<u8, Wire::StalkerCombatantRecordSize> Body;
+	xr_array<u8, Wire::MaxCombatantRecordSize> Body;
 	for (std::size_t Index = 0; Index < Records.size(); ++Index)
 	{
 		const auto& Record = Records[Index];

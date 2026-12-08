@@ -118,6 +118,29 @@ static bool CheckWireRejection()
 	return Passed;
 }
 
+static bool CheckMixedRecordSizes()
+{
+	// Three record slots with body-plus-header sizes of 66, 91 and 92 bytes.
+	struct RosterSize
+	{
+		u32 Bytes;
+		bool Possible;
+	};
+	constexpr RosterSize Sizes[]{{247, false}, {248, true}, {249, true}, {250, true}, {251, false}};
+	xr_array<u8, 251> Data{};
+	xr_array<u8, 320> Frame;
+	bool Passed = true;
+	for (const auto& Size : Sizes)
+	{
+		const CombatantBarrierChunk Mixed{Identity, MessageSequence, Barrier, Size.Bytes, 3, 0, xr_span(Data).first(Size.Bytes)};
+		const auto Encoded = EncodeCombatantBarrierChunk(Mixed, Frame);
+		Passed &= Expect("the barrier accepts exactly the possible byte totals near a three-kind roster",
+			Size.Possible ? Encoded && DecodeCombatantBarrierChunk(xr_span(Frame).first(*Encoded)).has_value() :
+				HasError(Encoded, BoundMessageError::InvalidPayload));
+	}
+	return Passed;
+}
+
 static bool CheckEncodeAndLimits()
 {
 	xr_array<u8, 1100> Output;
@@ -346,6 +369,7 @@ bool Run()
 {
 	bool Passed = CheckGolden();
 	Passed &= CheckWireRejection();
+	Passed &= CheckMixedRecordSizes();
 	Passed &= CheckEncodeAndLimits();
 	Passed &= CheckStaging();
 	Passed &= CheckEmptyAndInvalidRecords();

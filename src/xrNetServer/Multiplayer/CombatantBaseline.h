@@ -5,7 +5,7 @@
 
 namespace Multiplayer
 {
-inline constexpr std::size_t MaxCombatantBaselineBytes = MaxCombatants * (Wire::PayloadRecordHeaderSize + Wire::StalkerCombatantRecordSize);
+inline constexpr std::size_t MaxCombatantBaselineBytes = MaxCombatants * (Wire::PayloadRecordHeaderSize + Wire::MaxCombatantRecordSize);
 
 enum class CombatantBaselineEncodeError
 {

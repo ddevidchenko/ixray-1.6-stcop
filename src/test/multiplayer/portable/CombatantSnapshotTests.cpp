@@ -1,4 +1,6 @@
 #include "CombatantBaseline.h"
+#include "CoopMapMessages.h"
+#include "SnapshotSendQueue.h"
 
 #include <algorithm>
 #include <bit>
@@ -30,6 +32,20 @@ constexpr auto GoldenStalker = []
 	return Bytes;
 }();
 
+// Numeric tags and offsets are part of the compatibility fixture.
+constexpr auto MutantKind = static_cast<SnapshotRecordKind>(0x03);
+static_assert(SnapshotRecordKind::MutantCombatant == MutantKind);
+constexpr u8 GoldenMutant[] = {
+	0x08, 0x03, 0x02, 0x01, 0x50, 0x12, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 0xcc, 0xbb, 0xaa, 0x99,
+	0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x20, 0xc0, 0x00, 0x00, 0x00, 0x80,
+	0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x90, 0x40, 0x00, 0x00, 0x40, 0xbf,
+	0x23, 0x81, 0xfe, 0xff, 0x00, 0xc0, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x24, 0x23, 0x22, 0x21, 0x43, 0x32, 0x65, 0x54, 0x04, 0x03, 0x02, 0x01,
+	0x87, 0x76, 0xa9, 0x98, 0x08, 0x07, 0x06, 0x05, 0x01, 0x00, 0x40, 0x00, 0x80,
+};
+static_assert(sizeof(GoldenMutant) == 88);
+
 constexpr HumanCombatantSnapshot Human{{
 	{0x01020304}, {0x1234, 0x11223344, 0x55667788}, 0x99aabbcc, {1.0f, -2.5f, -0.0f},
 	{std::bit_cast<f32>(u32{1}), 4.5f, -0.75f}, 0x8123, 0xfffe, -16384, SnapshotStance::Crouched,
@@ -41,6 +57,20 @@ constexpr StalkerCombatantSnapshot Stalker = []
 		{0x7687, 0x98a9, 0x05060708}, SnapshotRootMotion::AnimationDriven, SnapshotTraversal::ClimbingDown, 0x090a0b0c};
 	Result.State.Participant.Value = 0x01020306;
 	Result.State.Body.ObjectId = 0x1248;
+	return Result;
+}();
+
+constexpr MutantCombatantSnapshot Mutant = []
+{
+	MutantCombatantSnapshot Result{Human.State, 0x21222324, {0x3243, 0x5465, 0x01020304},
+		{0x7687, 0x98a9, 0x05060708}, SnapshotRootMotion::AnimationDriven, 16384, -32768};
+	Result.State.Participant.Value = 0x01020308;
+	Result.State.Body.ObjectId = 0x1250;
+	Result.State.Stance = SnapshotStance::Standing;
+	Result.State.Flags = SnapshotAirborne;
+	Result.State.WeaponProfileId = 0;
+	Result.State.WeaponAction = SnapshotWeaponAction::Idle;
+	Result.State.WeaponActionStartTick = 0;
 	return Result;
 }();
 
@@ -157,6 +187,53 @@ static bool CheckInvalidFields()
 	std::ranges::fill(xr_span(NoChannels).subspan(67, 16), u8{0});
 	Passed &= ExpectError("animation-driven root motion with no active channels is rejected on decode",
 		DecodeCombatantSnapshot({SnapshotRecordKind::StalkerCombatant, NoChannels}), CombatantRecordError::InvalidFields);
+	return Passed;
+}
+
+static bool CheckMutantFields()
+{
+	constexpr FieldMutation Fields[] = {
+		{6, 4, 0, "a mutant needs a body generation"},
+		{30, 4, 0x7f800000, "a mutant cannot have infinite velocity"},
+		{48, 1, 1, "a mutant cannot carry human crouch state"},
+		{49, 1, 2, "a mutant cannot carry human sprint state"},
+		{49, 1, 4, "a mutant cannot carry human spawn protection"},
+		{49, 1, 0x80, "reserved mutant flag bits are rejected"},
+		{50, 4, 1, "a mutant cannot carry a human weapon profile"},
+		{54, 1, 1, "a mutant cannot carry a human weapon action"},
+		{55, 4, 1, "a mutant cannot carry a human weapon action timer"},
+		{59, 4, 1, "a mutant cannot carry a human protection timer"},
+		{63, 4, 0, "a mutant needs an animation profile"},
+		{67, 2, 0, "absent mutant locomotion cannot carry a phase or tick"},
+		{75, 2, 0, "absent mutant action cannot carry a phase or tick"},
+		{83, 1, 2, "unknown mutant root motion is rejected"},
+		{84, 2, 0x4001, "mutant body pitch above positive 90 degrees is rejected"},
+		{84, 2, 0xbfff, "mutant body pitch below negative 90 degrees is rejected"},
+	};
+	bool Passed = CheckFields(GoldenMutant, MutantKind, Fields);
+	auto DefaultPose = Mutant;
+	DefaultPose.Locomotion = {};
+	DefaultPose.Action = {};
+	xr_array<u8, sizeof(GoldenMutant)> Output;
+	Output.fill(0xb7);
+	const auto Before = Output;
+	Passed &= ExpectError("undersized mutant output is rejected", EncodeCombatantSnapshot(Mutant, xr_span(Output).first(87)),
+		CombatantRecordError::OutputTooSmall);
+	Passed &= ExpectError("animation-driven mutant state needs an active channel", EncodeCombatantSnapshot(DefaultPose, Output),
+		CombatantRecordError::InvalidFields);
+	auto BadMutant = Mutant;
+	BadMutant.State.SpawnProtectionEndTick = 1;
+	Passed &= ExpectError("invalid local mutant state is rejected on encode", EncodeCombatantSnapshot(BadMutant, Output),
+		CombatantRecordError::InvalidFields);
+	Passed &= Expect("rejected mutant encodes preserve caller storage", Output == Before);
+	DefaultPose.RootMotion = SnapshotRootMotion::Simulation;
+	DefaultPose.State.Flags |= SnapshotMutantDead;
+	DefaultPose.BodyPitch = -16384;
+	DefaultPose.BodyRoll = 32767;
+	const auto Encoded = EncodeCombatantSnapshot(DefaultPose, Output);
+	const auto Decoded = Encoded ? DecodeCombatantSnapshot(*Encoded) : std::unexpected(CombatantRecordError::InvalidFields);
+	Passed &= Expect("a corpse can use a profile fallback pose and full-range roll",
+		Decoded && *Decoded == CombatantSnapshot{DefaultPose} && std::get<MutantCombatantSnapshot>(*Decoded).IsDead());
 	return Passed;
 }
 
@@ -286,6 +363,122 @@ static bool CheckGoldenBaseline()
 	Passed &= Expect("encoded public baseline matches independent record headers and payloads",
 		Manifest && *Manifest == GoldenManifest && std::ranges::equal(Bytes, GoldenBaseline));
 	Passed &= Expect("baseline encoding preserves the surrounding bytes", Output.front() == Canary && Output.back() == Canary);
+	return Passed;
+}
+
+static bool CheckMutantWirePaths()
+{
+	constexpr CombatantSnapshot Typed[] = {Human, Stalker, Mutant};
+	SnapshotRecordView Records[] = {
+		{SnapshotRecordKind::HumanCombatant, GoldenHuman},
+		{SnapshotRecordKind::StalkerCombatant, GoldenStalker},
+		{MutantKind, GoldenMutant},
+	};
+	xr_array<u8, MaxMessageSize> Bytes;
+	constexpr SnapshotBatchHeader Header{BaselineReceiver, 5, 6, 8, 200, 0};
+	const auto Written = EncodeSnapshotBatch(Header, Records, Bytes);
+	const auto Batch = Written ? CombatantSnapshotBatch::Decode(xr_span(Bytes).first(*Written)) :
+		std::unexpected(BoundMessageError::InvalidPayload);
+	bool Passed = Expect("a live batch accepts human, stalker and mutant together in stream order",
+		Batch && std::ranges::equal(Batch->GetRecords(), Typed));
+
+	SnapshotSendQueue SendQueue(BaselineReceiver, 100);
+	const auto Count = SendQueue.Stage(Header, Typed, 10);
+	bool SentMixed = false;
+	const auto Submit = SendQueue.SubmitNext(11, [&](xr_span<const u8> Packet) noexcept
+	{
+		const auto Sent = CombatantSnapshotBatch::Decode(Packet);
+		SentMixed = Sent && Sent->GetHeader() == Header && std::ranges::equal(Sent->GetRecords(), Typed);
+		return SnapshotSendAttempt::Accepted;
+	});
+	Passed &= Expect("the live send queue stages and submits all three kinds", Count && *Count == 1 &&
+		Submit == SnapshotSendResult::Submitted && SentMixed);
+
+	auto ConflictingMutant = std::to_array(GoldenMutant);
+	ConflictingMutant[0] = GoldenHuman[0];
+	Records[2].Payload = ConflictingMutant;
+	const auto Conflict = EncodeSnapshotBatch(Header, Records, Bytes);
+	Passed &= ExpectError("a mutant cannot reuse a survivor participant in the same live batch",
+		Conflict ? CombatantSnapshotBatch::Decode(xr_span(Bytes).first(*Conflict)) : std::unexpected(BoundMessageError::InvalidEnvelope),
+		BoundMessageError::InvalidPayload);
+
+	auto BaselineBytes = xr_span(Bytes);
+	std::ranges::copy(GoldenBaseline, BaselineBytes.begin());
+	const auto Offset = GoldenBaseline.size();
+	BaselineBytes[Offset] = 0x03;
+	BaselineBytes[Offset + 1] = 88;
+	BaselineBytes[Offset + 2] = 0;
+	std::ranges::copy(GoldenMutant, BaselineBytes.begin() + Offset + 3);
+	auto Manifest = GoldenManifest;
+	Manifest.ByteCount += 3 + sizeof(GoldenMutant);
+	++Manifest.RecordCount;
+	const auto Staged = BaselineBytes.first(Manifest.ByteCount);
+	const auto Baseline = CombatantBaseline::Decode({BaselineReceiver, Manifest, Staged}, BaselineReceiver, Capture);
+	xr_array<u8, MaxCombatantBaselineBytes> Encoded;
+	const auto EncodedManifest = EncodeCombatantBaseline(Capture, Typed, Encoded);
+	Passed &= Expect("the mixed baseline encoder matches the independent stream",
+		EncodedManifest && *EncodedManifest == Manifest && std::ranges::equal(xr_span(Encoded).first(Manifest.ByteCount), Staged));
+	Staged[Offset + 3 + 4] = GoldenStalker[4];
+	Staged[Offset + 3 + 6] = 0x45;
+	Passed &= ExpectError("a mutant cannot reuse a stalker's object slot even with a distinct generation",
+		CombatantBaseline::Decode({BaselineReceiver, Manifest, Staged}, BaselineReceiver, Capture), BaselineRecordsError::InvalidRecord);
+	std::ranges::fill(Staged, u8{0});
+	Passed &= Expect("the mixed baseline owns its typed records after its buffer is overwritten",
+		Baseline && std::ranges::equal(Baseline->GetRecords(), Typed));
+	return Passed;
+}
+
+static bool CheckMutantCatchUp()
+{
+	using namespace Multiplayer::Coop;
+	xr_array<u8, CatchUpSpawnHeaderSize + sizeof(GoldenMutant)> Payload;
+	PayloadWriter Writer(Payload);
+	const auto HeaderWritten = Writer.WriteInteger(u32{17}) && Writer.WriteInteger(u32{9}) && Writer.WriteInteger(u64{71}) &&
+		Writer.WriteInteger(u32{101}) && Writer.WriteInteger(u8{6}) && Writer.WriteBytes(GoldenMutant);
+	if (!Expect("mutant catch-up fixture fits its payload", HeaderWritten))
+	{
+		return false;
+	}
+	xr_array<u8, MaxMessageSize> Bytes;
+	const auto Frame = [&]
+	{
+		const auto Size = Multiplayer::Wire::Detail::EncodeBoundMessage(MessageType::CatchUpStateEvent, BaselineReceiver, 12, Payload, Bytes);
+		return Size ? xr_span<const u8>(Bytes).first(*Size) : xr_span<const u8>{};
+	};
+	const auto SpawnFrame = Frame();
+	const auto Spawn = DecodeCatchUpSpawn(SpawnFrame);
+	const CatchUpCombatantEvent Event{BaselineReceiver, 12, 17, 9, 71, 101, Mutant};
+	xr_array<u8, MaxMessageSize> Encoded;
+	const auto SpawnSize = EncodeCatchUpSpawn(Event, Encoded);
+	bool Passed = Expect("the mutant spawn tag enters the spawn path and encodes the exact frame",
+		Spawn && Spawn->Snapshot == Event.Snapshot && Spawn->Identity == Event.Identity && Spawn->MessageSequence == Event.MessageSequence &&
+		Spawn->BaselineId == 17 && Spawn->StateEventSequence == 9 && Spawn->EventId == 71 && Spawn->ServerTick == 101 &&
+		SpawnSize && std::ranges::equal(SpawnFrame, xr_span(Encoded).first(*SpawnSize)));
+	Payload[20] = 7;
+	Passed &= Expect("the mutant death tag rejects a live body", !DecodeCatchUpCombatant(Frame()));
+	Payload[CatchUpSpawnHeaderSize + 49] = 0x08;
+	const auto DeathFrame = Frame();
+	const auto Death = DecodeCatchUpCombatant(DeathFrame);
+	auto Corpse = Mutant;
+	Corpse.State.Flags = SnapshotMutantDead;
+	auto DeathEvent = Event;
+	DeathEvent.Snapshot = Corpse;
+	DeathEvent.Change = CatchUpCombatantChange::MutantDeath;
+	const auto DeathSize = EncodeCatchUpCombatant(DeathEvent, Encoded);
+	Passed &= Expect("a flagged mutant corpse enters the reliable death path and encodes the exact frame", Death &&
+		Death->Change == DeathEvent.Change && Death->Snapshot == DeathEvent.Snapshot && !DecodeCatchUpSpawn(DeathFrame) &&
+		DeathSize && std::ranges::equal(DeathFrame, xr_span(Encoded).first(*DeathSize)) && !EncodeCatchUpSpawn(DeathEvent, Encoded));
+	DeathEvent.Snapshot = Mutant;
+	Passed &= Expect("the encoder rejects a live mutant death event", !EncodeCatchUpCombatant(DeathEvent, Encoded));
+	auto DeadStalker = Stalker;
+	DeadStalker.State.Flags |= SnapshotStalkerDead;
+	DeathEvent.Snapshot = DeadStalker;
+	Passed &= Expect("the encoder rejects a stalker corpse passed as a mutant death", !EncodeCatchUpCombatant(DeathEvent, Encoded));
+	DeathEvent.Snapshot = Corpse;
+	DeathEvent.Change = CatchUpCombatantChange::StalkerDeath;
+	Passed &= Expect("the encoder rejects a mutant corpse passed as a stalker death", !EncodeCatchUpCombatant(DeathEvent, Encoded));
+	Payload[20] = 4;
+	Passed &= Expect("a mutant body cannot pass through the stalker death tag", !DecodeCatchUpCombatant(Frame()));
 	return Passed;
 }
 
@@ -498,6 +691,11 @@ bool Run()
 	Passed &= CheckInvalidFields();
 	Passed &= CheckBoundariesAndAtomicWrites();
 	Passed &= CheckMixedBatch();
+	Passed &= CheckGolden(Mutant, MutantKind, xr_span(GoldenMutant));
+	Passed &= CheckShape(GoldenMutant, MutantKind, SnapshotRecordKind::StalkerCombatant);
+	Passed &= CheckMutantFields();
+	Passed &= CheckMutantWirePaths();
+	Passed &= CheckMutantCatchUp();
 	if (!Passed)
 	{
 		return false;

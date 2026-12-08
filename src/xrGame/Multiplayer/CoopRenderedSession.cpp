@@ -528,7 +528,7 @@ bool RenderedCoopSession::ApplyEvent(const CatchUpEvent& Event) noexcept
 	if (const auto Combatant = DecodeCatchUpCombatant(Event.Bytes))
 	{
 		const auto& State = Wire::GetPublicCombatantState(Combatant->Snapshot);
-		if (Combatant->Change == CatchUpCombatantChange::StalkerDeath)
+		if (Combatant->Change != CatchUpCombatantChange::Spawn)
 		{
 			const auto PreviousEvent = Event.Sequence - 1;
 			const Wire::SnapshotBatchHeader Header{Combatant->Identity, Combatant->MessageSequence, Combatant->ServerTick,
@@ -570,6 +570,11 @@ bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header,
 }
 
 bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::StalkerCombatantSnapshot& Snapshot) noexcept
+{
+	return World.ApplyPose(Header, Snapshot);
+}
+
+bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::MutantCombatantSnapshot& Snapshot) noexcept
 {
 	return World.ApplyPose(Header, Snapshot);
 }

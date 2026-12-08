@@ -4,13 +4,20 @@
 
 namespace Multiplayer::Wire
 {
-constexpr s16 MaxAimPitch = 16384;
-constexpr u8 SupportedFlags = SnapshotAirborne | SnapshotSprinting | SnapshotSpawnProtected;
+constexpr s16 MaxPitch = 16384;
+constexpr u8 HumanFlags = SnapshotAirborne | SnapshotSprinting | SnapshotSpawnProtected;
+constexpr u8 StalkerFlags = HumanFlags | SnapshotStalkerDead;
+constexpr u8 MutantFlags = SnapshotAirborne | SnapshotMutantDead;
+
+static bool IsValidPitch(s16 Pitch) noexcept
+{
+	return Pitch >= -MaxPitch && Pitch <= MaxPitch;
+}
 
 static bool IsValidPublicState(const PublicCombatantState& State, u8 Flags) noexcept
 {
 	return State.Participant.IsAssigned() && State.Body.IsAssigned() && State.BodyProfileId != 0 &&
-		State.AimPitch >= -MaxAimPitch && State.AimPitch <= MaxAimPitch && State.Stance <= SnapshotStance::Crouched &&
+		IsValidPitch(State.AimPitch) && State.Stance <= SnapshotStance::Crouched &&
 		(State.Flags & ~Flags) == 0 && State.WeaponAction <= SnapshotWeaponAction::Holstering &&
 		(State.WeaponProfileId != 0 || State.WeaponAction == SnapshotWeaponAction::Idle);
 }
@@ -20,13 +27,26 @@ static bool IsValidChannel(const SnapshotAnimationChannel& Channel) noexcept
 	return Channel.SemanticId != 0 || (Channel.Phase == 0 && Channel.StartTick == 0);
 }
 
-static bool IsValidStalkerExtension(const StalkerCombatantSnapshot& Snapshot) noexcept
+static bool IsValidNpcAnimation(const auto& Snapshot) noexcept
 {
 	const bool HasChannel = Snapshot.Locomotion.SemanticId != 0 || Snapshot.Action.SemanticId != 0;
-	const bool IsClimbing = Snapshot.Traversal != SnapshotTraversal::None;
 	return Snapshot.AnimationProfileId != 0 && IsValidChannel(Snapshot.Locomotion) && IsValidChannel(Snapshot.Action) &&
-		Snapshot.RootMotion <= SnapshotRootMotion::AnimationDriven && (HasChannel || Snapshot.RootMotion == SnapshotRootMotion::Simulation) &&
-		Snapshot.Traversal <= SnapshotTraversal::ClimbingDown && IsClimbing == (Snapshot.TraversalLinkId != 0);
+		Snapshot.RootMotion <= SnapshotRootMotion::AnimationDriven && (HasChannel || Snapshot.RootMotion == SnapshotRootMotion::Simulation);
+}
+
+static bool IsValidStalkerExtension(const StalkerCombatantSnapshot& Snapshot) noexcept
+{
+	const bool IsClimbing = Snapshot.Traversal != SnapshotTraversal::None;
+	return IsValidNpcAnimation(Snapshot) && Snapshot.Traversal <= SnapshotTraversal::ClimbingDown &&
+		IsClimbing == (Snapshot.TraversalLinkId != 0);
+}
+
+static bool IsValidMutantExtension(const MutantCombatantSnapshot& Snapshot) noexcept
+{
+	const auto& State = Snapshot.State;
+	return IsValidNpcAnimation(Snapshot) && IsValidPitch(Snapshot.BodyPitch) && State.Stance == SnapshotStance::Standing &&
+		State.WeaponProfileId == 0 && State.WeaponAction == SnapshotWeaponAction::Idle &&
+		State.WeaponActionStartTick == 0 && State.SpawnProtectionEndTick == 0;
 }
 
 // The record decoder checks the exact body size before reading fixed-width fields.
@@ -101,16 +121,9 @@ static bool WriteChannel(PayloadWriter& Writer, const SnapshotAnimationChannel& 
 
 std::expected<CombatantSnapshot, CombatantRecordError> DecodeCombatantSnapshot(SnapshotRecordView Record) noexcept
 {
-	std::size_t ExpectedSize;
-	switch (Record.Kind)
+	const auto ExpectedSize = CombatantRecordBodySize(Record.Kind);
+	if (ExpectedSize == 0)
 	{
-	case SnapshotRecordKind::HumanCombatant:
-		ExpectedSize = HumanCombatantRecordSize;
-		break;
-	case SnapshotRecordKind::StalkerCombatant:
-		ExpectedSize = StalkerCombatantRecordSize;
-		break;
-	default:
 		return std::unexpected(CombatantRecordError::UnknownKind);
 	}
 
@@ -118,9 +131,15 @@ std::expected<CombatantSnapshot, CombatantRecordError> DecodeCombatantSnapshot(S
 	{
 		return std::unexpected(CombatantRecordError::InvalidSize);
 	}
+	u8 Flags = HumanFlags;
+	switch (Record.Kind)
+	{
+	case SnapshotRecordKind::HumanCombatant: break;
+	case SnapshotRecordKind::StalkerCombatant: Flags = StalkerFlags; break;
+	case SnapshotRecordKind::MutantCombatant: Flags = MutantFlags; break;
+	}
 	PayloadReader Reader(Record.Payload);
-	const auto State = ReadPublicState(Reader, Record.Kind == SnapshotRecordKind::StalkerCombatant
-		? SupportedFlags | SnapshotStalkerDead : SupportedFlags);
+	const auto State = ReadPublicState(Reader, Flags);
 	if (!State)
 	{
 		return std::unexpected(CombatantRecordError::InvalidFields);
@@ -128,6 +147,24 @@ std::expected<CombatantSnapshot, CombatantRecordError> DecodeCombatantSnapshot(S
 	if (Record.Kind == SnapshotRecordKind::HumanCombatant)
 	{
 		return HumanCombatantSnapshot{*State};
+	}
+
+	if (Record.Kind == SnapshotRecordKind::MutantCombatant)
+	{
+		const MutantCombatantSnapshot Snapshot{
+			*State,
+			*Reader.ReadInteger<u32>(),
+			ReadChannel(Reader),
+			ReadChannel(Reader),
+			static_cast<SnapshotRootMotion>(*Reader.ReadInteger<u8>()),
+			*Reader.ReadInteger<s16>(),
+			*Reader.ReadInteger<s16>(),
+		};
+		if (!IsValidMutantExtension(Snapshot))
+		{
+			return std::unexpected(CombatantRecordError::InvalidFields);
+		}
+		return Snapshot;
 	}
 
 	const StalkerCombatantSnapshot Snapshot{
@@ -162,7 +199,7 @@ std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(
 {
 	xr_array<u8, HumanCombatantRecordSize> Bytes;
 	PayloadWriter Writer(Bytes);
-	if (!WritePublicState(Writer, Snapshot.State, SupportedFlags))
+	if (!WritePublicState(Writer, Snapshot.State, HumanFlags))
 	{
 		return std::unexpected(CombatantRecordError::InvalidFields);
 	}
@@ -174,7 +211,7 @@ std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(
 {
 	xr_array<u8, StalkerCombatantRecordSize> Bytes;
 	PayloadWriter Writer(Bytes);
-	if (!IsValidStalkerExtension(Snapshot) || !WritePublicState(Writer, Snapshot.State, SupportedFlags | SnapshotStalkerDead) ||
+	if (!IsValidStalkerExtension(Snapshot) || !WritePublicState(Writer, Snapshot.State, StalkerFlags) ||
 		!Writer.WriteInteger(Snapshot.AnimationProfileId) ||
 		!WriteChannel(Writer, Snapshot.Locomotion) || !WriteChannel(Writer, Snapshot.Action) ||
 		!Writer.WriteInteger(static_cast<u8>(Snapshot.RootMotion)) || !Writer.WriteInteger(static_cast<u8>(Snapshot.Traversal)) ||
@@ -183,6 +220,22 @@ std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(
 		return std::unexpected(CombatantRecordError::InvalidFields);
 	}
 	return PublishRecord(SnapshotRecordKind::StalkerCombatant, Writer.Written(), Output);
+}
+
+std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(const MutantCombatantSnapshot& Snapshot,
+	xr_span<u8> Output) noexcept
+{
+	xr_array<u8, MutantCombatantRecordSize> Bytes;
+	PayloadWriter Writer(Bytes);
+	if (!IsValidMutantExtension(Snapshot) || !WritePublicState(Writer, Snapshot.State, MutantFlags) ||
+		!Writer.WriteInteger(Snapshot.AnimationProfileId) ||
+		!WriteChannel(Writer, Snapshot.Locomotion) || !WriteChannel(Writer, Snapshot.Action) ||
+		!Writer.WriteInteger(static_cast<u8>(Snapshot.RootMotion)) ||
+		!Writer.WriteInteger(Snapshot.BodyPitch) || !Writer.WriteInteger(Snapshot.BodyRoll))
+	{
+		return std::unexpected(CombatantRecordError::InvalidFields);
+	}
+	return PublishRecord(SnapshotRecordKind::MutantCombatant, Writer.Written(), Output);
 }
 
 bool HasCombatantIdentityConflict(const PublicCombatantState& State, xr_span<const CombatantSnapshot> Records) noexcept

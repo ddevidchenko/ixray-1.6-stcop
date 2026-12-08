@@ -27,6 +27,7 @@ enum class SnapshotRecordKind : u8
 {
 	HumanCombatant = 0x01,
 	StalkerCombatant = 0x02,
+	MutantCombatant = 0x03,
 };
 
 struct SnapshotRecordView

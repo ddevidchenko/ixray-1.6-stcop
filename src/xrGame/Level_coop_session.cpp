@@ -174,7 +174,8 @@ bool CoopLanClient::CanPresent(const Wire::CombatantSnapshot& Snapshot, bool Exi
 	{
 		return State.Participant == Coop::CoopNpcParticipant(State.Body.ObjectId) && Stalker->AnimationProfileId != 0;
 	}
-	return State.BodyProfileId == Coop::CoopSurvivorBodyProfile && Coop::IsCoopSurvivorProfile(State.Participant.Value) &&
+	return std::holds_alternative<Wire::HumanCombatantSnapshot>(Snapshot) &&
+		State.BodyProfileId == Coop::CoopSurvivorBodyProfile && Coop::IsCoopSurvivorProfile(State.Participant.Value) &&
 		(!Existing || Level->FindCoopReplica(State.Body));
 }
 
@@ -184,7 +185,12 @@ bool CoopLanClient::SpawnPresentation(const Wire::CombatantSnapshot& Snapshot) n
 	{
 		return Stalkers.Spawn(*Stalker);
 	}
-	const auto& State = Wire::GetPublicCombatantState(Snapshot);
+	const auto* Human = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
+	if (!Human)
+	{
+		return false;
+	}
+	const auto& State = Human->State;
 	auto* Record = F_entity_Create("mp_actor");
 	if (!Record)
 	{
@@ -223,7 +229,8 @@ bool CoopLanClient::ApplyPresentation(const Wire::CombatantSnapshot& Snapshot) n
 		Stalkers.Apply(*Stalker);
 		return true;
 	}
-	return Level->ApplyCoopActorPose(Wire::GetPublicCombatantState(Snapshot));
+	const auto* Human = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
+	return Human && Level->ApplyCoopActorPose(Human->State);
 }
 
 bool CoopLanClient::RetirePresentation(EntityRef Body, Coop::CoopReplicaKind Kind) noexcept
@@ -233,7 +240,7 @@ bool CoopLanClient::RetirePresentation(EntityRef Body, Coop::CoopReplicaKind Kin
 		Stalkers.Retire(Body);
 		return true;
 	}
-	if (!Level->RemoveCoopActorReplica(Body))
+	if (Kind != Coop::CoopReplicaKind::Survivor || !Level->RemoveCoopActorReplica(Body))
 	{
 		return false;
 	}

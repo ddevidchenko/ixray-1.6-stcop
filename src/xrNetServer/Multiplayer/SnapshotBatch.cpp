@@ -11,6 +11,7 @@ static bool IsSupportedKind(SnapshotRecordKind Kind) noexcept
 	{
 	case SnapshotRecordKind::HumanCombatant:
 	case SnapshotRecordKind::StalkerCombatant:
+	case SnapshotRecordKind::MutantCombatant:
 		return true;
 	}
 	return false;

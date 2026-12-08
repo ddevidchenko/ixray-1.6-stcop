@@ -174,6 +174,7 @@ public:
 	}
 
 	bool ApplySnapshot(const SnapshotBatchHeader&, const StalkerCombatantSnapshot&) noexcept override { return false; }
+	bool ApplySnapshot(const SnapshotBatchHeader&, const MutantCombatantSnapshot&) noexcept override { return false; }
 
 	[[nodiscard]] xr_span<const CombatantSnapshot> GetRecords() const noexcept { return xr_span(Records).first(Count); }
 

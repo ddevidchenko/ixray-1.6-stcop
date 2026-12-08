@@ -30,12 +30,13 @@ struct LanMapAssignment
 
 inline constexpr std::size_t CatchUpSpawnHeaderSize = 3 * sizeof(u32) + sizeof(u64) + sizeof(u8);
 inline constexpr std::size_t MaxCatchUpSpawnFrameSize =
-	Wire::EnvelopeHeaderSize + CatchUpSpawnHeaderSize + Wire::StalkerCombatantRecordSize;
+	Wire::EnvelopeHeaderSize + CatchUpSpawnHeaderSize + Wire::MaxCombatantRecordSize;
 
 enum class CatchUpCombatantChange
 {
 	Spawn,
 	StalkerDeath,
+	MutantDeath,
 };
 
 struct CatchUpCombatantEvent

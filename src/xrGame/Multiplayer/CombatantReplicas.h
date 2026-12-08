@@ -180,19 +180,14 @@ public:
 
 	[[nodiscard]] bool Despawn(WorldIdentity World, ParticipantId Participant, EntityRef Body) noexcept
 	{
-		if (!HasValidIdentity(World, Participant, Body))
-		{
-			return false;
-		}
-		const auto Slot = FindSlot(Body.ObjectId);
-		if (!Slot || !Active[*Slot].Matches(Participant, Body))
-		{
-			return false;
-		}
+		return Remove(World, Participant, Body, true);
+	}
 
-		RetiredGenerations[Body.ObjectId] = Body.Generation;
-		Active[*Slot] = {};
-		return true;
+	// Reliable visibility exits release the presentation slot. A subsequent
+	// reliable spawn sets the pose tick fence for the returning lifetime.
+	[[nodiscard]] bool Hide(WorldIdentity World, ParticipantId Participant, EntityRef Body) noexcept
+	{
+		return Remove(World, Participant, Body, false);
 	}
 
 	// Read the identity state before applying snapshot data.
@@ -292,6 +287,26 @@ public:
 	}
 
 private:
+	bool Remove(WorldIdentity World, ParticipantId Participant, EntityRef Body, bool Retire) noexcept
+	{
+		if (!HasValidIdentity(World, Participant, Body))
+		{
+			return false;
+		}
+		const auto Slot = FindSlot(Body.ObjectId);
+		if (!Slot || !Active[*Slot].Matches(Participant, Body))
+		{
+			return false;
+		}
+
+		if (Retire)
+		{
+			RetiredGenerations[Body.ObjectId] = Body.Generation;
+		}
+		Active[*Slot] = {};
+		return true;
+	}
+
 	struct Entry
 	{
 		ParticipantId Participant;

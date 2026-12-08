@@ -470,7 +470,7 @@ The `0x01` human record has exactly 63 body bytes. The `0x02` stalker record sta
 | Body yaw and aim yaw | Two `u16` values, 65,536 units per turn |
 | Aim pitch | `s16` in −16,384 through 16,384 inclusive, where the endpoints represent −90° and 90° |
 | Stance | `u8` with 0 for standing and 1 for crouched |
-| Public flags | `u8` with bits 0 for airborne, 1 for sprinting and 2 for spawn protection. Other bits are reserved. |
+| Public flags | `u8` with bits 0 for airborne, 1 for sprinting, and 2 for spawn protection. Stalker records use bit 3 for death. Other bits are reserved. |
 | Equipped weapon profile | `u32` content profile ID, with 0 for unarmed |
 | Public weapon action | `u8` with 0 for idle, 1 for firing, 2 for reloading, 3 for equipping and 4 for holstering. Unarmed bodies use idle. |
 | Weapon action start tick | `u32` |

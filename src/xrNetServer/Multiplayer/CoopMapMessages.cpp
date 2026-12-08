@@ -18,6 +18,7 @@ constexpr std::size_t NameLengthOffset = ObjectOffset + sizeof(u16) + sizeof(u32
 constexpr std::size_t AssignmentHeader = NameLengthOffset + 2;
 constexpr u8 HumanSpawnKind = 2;
 constexpr u8 StalkerSpawnKind = 3;
+constexpr u8 StalkerDeathKind = 4;
 
 bool ValidMapName(xr_string_view Name) noexcept
 {
@@ -108,7 +109,7 @@ std::optional<Wire::ServerJoinBarrier> DecodeCoopControlReady(xr_span<const u8> 
 		std::optional(Wire::ServerJoinBarrier{Frame->Identity, Frame->MessageSequence, Barrier}) : std::nullopt;
 }
 
-std::optional<std::size_t> EncodeCatchUpSpawn(const CatchUpSpawn& Event, xr_span<u8> Output) noexcept
+std::optional<std::size_t> EncodeCatchUpCombatant(const CatchUpCombatantEvent& Event, xr_span<u8> Output) noexcept
 {
 	if (!Event.BaselineId || !Event.EventId)
 	{
@@ -127,13 +128,29 @@ std::optional<std::size_t> EncodeCatchUpSpawn(const CatchUpSpawn& Event, xr_span
 	{
 		return {};
 	}
-	Bytes[20] = Record->Kind == Wire::SnapshotRecordKind::HumanCombatant ? HumanSpawnKind : StalkerSpawnKind;
+	if (Event.Change == CatchUpCombatantChange::StalkerDeath)
+	{
+		const auto* Npc = std::get_if<Wire::StalkerCombatantSnapshot>(&Event.Snapshot);
+		if (!Npc || !Npc->IsDead())
+		{
+			return {};
+		}
+		Bytes[20] = StalkerDeathKind;
+	}
+	else if (Event.Change == CatchUpCombatantChange::Spawn)
+	{
+		Bytes[20] = Record->Kind == Wire::SnapshotRecordKind::HumanCombatant ? HumanSpawnKind : StalkerSpawnKind;
+	}
+	else
+	{
+		return {};
+	}
 	const auto Size = Wire::Detail::EncodeBoundMessage(Wire::MessageType::CatchUpStateEvent,
 		Event.Identity, Event.MessageSequence, Bytes.first(CatchUpSpawnHeaderSize + Record->Payload.size()), Output);
 	return Size ? std::optional(*Size) : std::nullopt;
 }
 
-std::optional<CatchUpSpawn> DecodeCatchUpSpawn(xr_span<const u8> Bytes) noexcept
+std::optional<CatchUpCombatantEvent> DecodeCatchUpCombatant(xr_span<const u8> Bytes) noexcept
 {
 	const auto Frame = Wire::Detail::DecodeBoundMessage(Bytes, Wire::MessageType::CatchUpStateEvent,
 		CatchUpSpawnHeaderSize + Wire::HumanCombatantRecordSize, CatchUpSpawnHeaderSize + Wire::StalkerCombatantRecordSize);
@@ -146,7 +163,8 @@ std::optional<CatchUpSpawn> DecodeCatchUpSpawn(xr_span<const u8> Bytes) noexcept
 	switch (Fields[20])
 	{
 	case HumanSpawnKind: Kind = Wire::SnapshotRecordKind::HumanCombatant; break;
-	case StalkerSpawnKind: Kind = Wire::SnapshotRecordKind::StalkerCombatant; break;
+	case StalkerSpawnKind:
+	case StalkerDeathKind: Kind = Wire::SnapshotRecordKind::StalkerCombatant; break;
 	default: return {};
 	}
 	const auto Snapshot = Wire::DecodeCombatantSnapshot({Kind, Fields.subspan<CatchUpSpawnHeaderSize>()});
@@ -156,7 +174,24 @@ std::optional<CatchUpSpawn> DecodeCatchUpSpawn(xr_span<const u8> Bytes) noexcept
 	{
 		return {};
 	}
-	return CatchUpSpawn{Frame->Identity, Frame->MessageSequence, BaselineId, ReadLittleEndian<u32>(Fields.subspan<4, 4>()),
-		EventId, ReadLittleEndian<u32>(Fields.subspan<16, 4>()), *Snapshot};
+	const bool Death = Fields[20] == StalkerDeathKind;
+	if (Death && !std::get<Wire::StalkerCombatantSnapshot>(*Snapshot).IsDead())
+	{
+		return {};
+	}
+	return CatchUpCombatantEvent{Frame->Identity, Frame->MessageSequence, BaselineId, ReadLittleEndian<u32>(Fields.subspan<4, 4>()),
+		EventId, ReadLittleEndian<u32>(Fields.subspan<16, 4>()), *Snapshot,
+		Death ? CatchUpCombatantChange::StalkerDeath : CatchUpCombatantChange::Spawn};
+}
+
+std::optional<std::size_t> EncodeCatchUpSpawn(const CatchUpSpawn& Event, xr_span<u8> Output) noexcept
+{
+	return Event.Change == CatchUpCombatantChange::Spawn ? EncodeCatchUpCombatant(Event, Output) : std::nullopt;
+}
+
+std::optional<CatchUpSpawn> DecodeCatchUpSpawn(xr_span<const u8> Bytes) noexcept
+{
+	const auto Event = DecodeCatchUpCombatant(Bytes);
+	return Event && Event->Change == CatchUpCombatantChange::Spawn ? Event : std::nullopt;
 }
 }

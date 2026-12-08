@@ -11,7 +11,8 @@
 namespace Multiplayer::Coop::Ipc
 {
 inline constexpr u8 MaxWorkerSurvivors = 16;
-inline constexpr u8 MaxWorkerStalkers = MaxCombatants - MaxWorkerSurvivors;
+// The map capture and one client's roster have independent limits.
+inline constexpr u8 MaxWorkerStalkers = 128;
 
 struct MapGameplayKey
 {

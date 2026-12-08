@@ -128,6 +128,7 @@ public:
 				return false;
 			}
 			Npc = *Stalker;
+			++NpcPoseUpdates;
 			return true;
 		}
 		const auto& State = Wire::GetPublicCombatantState(Snapshot);
@@ -162,6 +163,7 @@ public:
 
 	xr_array<std::optional<Wire::PublicCombatantState>, 2> Bodies;
 	std::optional<Wire::StalkerCombatantSnapshot> Npc;
+	unsigned NpcPoseUpdates = 0;
 	std::vector<FeltCues> Felt;
 	unsigned Opens = 0, Closes = 0, Baselines = 0, Barriers = 0, Binds = 0;
 	xr_string_view ExpectedMap = "mp_source";
@@ -355,6 +357,75 @@ bool CheckStalkerLifetime()
 	Passed &= Expect("a typed replacement can reuse the object slot without accepting the retired pose",
 		Client.Deliver(CatchUpSpawn{Connection, 10, Barrier.BaselineId, 10, 10, 16, Fresh}, EncodeCatchUpSpawn) &&
 		Client.PoseRecord(Moved, 18, 10) && Client.Presentation.Npc == Fresh);
+	return Passed;
+}
+
+bool CheckStalkerVisibilityAndDeath()
+{
+	Fixture Client;
+	constexpr EntityRef Body{40, 4, 1};
+	auto Npc = Stalker(Body, 8.f);
+	Npc.State.Participant = {0x80000000u | Body.ObjectId};
+	if (!Client.Load() || !Client.Ready(Connection, Npc))
+	{
+		return false;
+	}
+	xr_array<u8, Wire::MaxMessageSize> Bytes;
+	const auto Hide = Wire::EncodeCatchUpDespawn({Connection, 9, Barrier.BaselineId, 9, 9, 13,
+		Npc.State.Participant, Body}, Bytes);
+	if (!Hide)
+	{
+		return false;
+	}
+	constexpr std::size_t Kind = Wire::EnvelopeHeaderSize + 20;
+	Bytes[Kind] = 5;
+	const auto HideFrame = xr_span(Bytes).first(*Hide);
+	const auto DecodedHide = Wire::DecodeCatchUpRemoval(HideFrame);
+	xr_array<u8, Wire::MaxMessageSize> RoundTrip;
+	const auto EncodedHide = DecodedHide ? Wire::EncodeCatchUpRemoval(DecodedHide->GetMessage(), RoundTrip) :
+		std::unexpected(Wire::BoundMessageError::InvalidPayload);
+	bool Passed = Expect("the visibility event round-trips separately from permanent despawn",
+		DecodedHide && DecodedHide->GetMessage().VisibilityOnly && EncodedHide && !Wire::DecodeCatchUpDespawn(HideFrame) &&
+		std::ranges::equal(HideFrame, xr_span(RoundTrip).first(*EncodedHide)));
+	if (!Expect("a reliable visibility exit retires the presentation without retiring the lifetime",
+		Client.Session.Receive(HideFrame, ++Client.Now) && !Client.Presentation.Npc &&
+		Client.Session.State() == RenderedCoopState::Active))
+	{
+		return false;
+	}
+	auto Entered = Npc;
+	Entered.State.Position[0] = 14.f;
+	Passed &= Expect("the original birth can re-enter and delayed poses from its prior visit are discarded",
+		Client.PoseRecord(Npc, 12, 8) &&
+		Client.Deliver(CatchUpSpawn{Connection, 10, Barrier.BaselineId, 10, 10, 15, Entered}, EncodeCatchUpSpawn) &&
+		Client.PoseRecord(Npc, 14, 8) && Client.Presentation.Npc == Entered);
+
+	const auto Death = EncodeCatchUpSpawn({Connection, 11, Barrier.BaselineId, 11, 11, 17, Entered}, Bytes);
+	if (!Death)
+	{
+		return false;
+	}
+	constexpr std::size_t Flags = Wire::EnvelopeHeaderSize + 21 + 49;
+	Bytes[Kind] = 4;
+	const auto DeathFrame = xr_span(Bytes).first(*Death);
+	Passed &= Expect("a live stalker and a human record cannot carry a stalker death",
+		!DecodeCatchUpCombatant(DeathFrame) &&
+		!EncodeCatchUpCombatant({Connection, 11, Barrier.BaselineId, 11, 11, 17, Survivor({1}, First, 2),
+			CatchUpCombatantChange::StalkerDeath}, RoundTrip));
+	Bytes[Flags] = 1u << 3;
+	auto Corpse = Entered;
+	Corpse.State.Flags = Wire::SnapshotStalkerDead;
+	const auto DecodedDeath = DecodeCatchUpCombatant(DeathFrame);
+	const auto EncodedDeath = DecodedDeath ? EncodeCatchUpCombatant(*DecodedDeath, RoundTrip) : std::nullopt;
+	Passed &= Expect("the reliable death frame round-trips without decoding as a spawn",
+		DecodedDeath && DecodedDeath->Change == CatchUpCombatantChange::StalkerDeath && EncodedDeath &&
+		!DecodeCatchUpSpawn(DeathFrame) && std::ranges::equal(DeathFrame, xr_span(RoundTrip).first(*EncodedDeath)));
+	const auto Updates = Client.Presentation.NpcPoseUpdates;
+	Passed &= Expect("reliable death updates the current body exactly once and fences older live poses",
+		Client.Session.Receive(DeathFrame, ++Client.Now) && Client.Presentation.Npc == Corpse &&
+		Client.Session.Receive(DeathFrame, ++Client.Now) && Client.PoseRecord(Npc, 16, 10) &&
+		Client.Presentation.Npc == Corpse && Client.Presentation.NpcPoseUpdates == Updates + 1 &&
+		Client.Session.State() == RenderedCoopState::Active);
 	return Passed;
 }
 
@@ -948,6 +1019,7 @@ bool Run()
 	Passed &= CheckViewCues();
 	Passed &= CheckStalkerSpawnWire();
 	Passed &= CheckStalkerLifetime();
+	Passed &= CheckStalkerVisibilityAndDeath();
 	Passed &= CheckStalkerCannotOwnControls();
 	return Passed;
 }

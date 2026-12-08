@@ -16,6 +16,7 @@ enum class SnapshotStance : u8
 inline constexpr u8 SnapshotAirborne = 0x01;
 inline constexpr u8 SnapshotSprinting = 0x02;
 inline constexpr u8 SnapshotSpawnProtected = 0x04;
+inline constexpr u8 SnapshotStalkerDead = 0x08;
 
 enum class SnapshotWeaponAction : u8
 {
@@ -85,6 +86,7 @@ struct StalkerCombatantSnapshot
 	SnapshotTraversal Traversal;
 	u32 TraversalLinkId;
 
+	[[nodiscard]] bool IsDead() const noexcept { return (State.Flags & SnapshotStalkerDead) != 0; }
 	bool operator==(const StalkerCombatantSnapshot&) const = default;
 };
 

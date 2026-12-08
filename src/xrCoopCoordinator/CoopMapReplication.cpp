@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <numbers>
 
 namespace Multiplayer::Coop
@@ -25,6 +24,15 @@ constexpr u64 ReliableDeadlineMs = 8000;
 constexpr u64 SnapshotAgeMs = 150;
 constexpr std::size_t MembershipCapacity = 4 * MaxCombatants;
 constexpr std::size_t MembershipFrameSize = MaxCatchUpSpawnFrameSize;
+constexpr std::size_t MaxPeerStalkers = MaxCombatants - Ipc::MaxWorkerSurvivors;
+
+const Wire::CombatantSnapshot* FindBody(xr_span<const Wire::CombatantSnapshot> Roster, EntityRef Body) noexcept
+{
+	const auto Found = std::ranges::find(Roster, Body, [](const Wire::CombatantSnapshot& Record) {
+		return Wire::GetPublicCombatantState(Record).Body;
+	});
+	return Found == Roster.end() ? nullptr : &*Found;
+}
 
 // One map-worker binding owns the queue of retries and the result handoff.
 class ActionRelay
@@ -116,7 +124,7 @@ std::optional<Wire::HumanCombatantSnapshot> ToPublic(const Ipc::MapActorSample& 
 	const auto& Actor = Sample.Actor;
 	const auto& Pose = Sample.State;
 	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
-	if (!Actor.Profile || Actor.Profile > std::numeric_limits<u32>::max() || !Actor.LeaseGeneration ||
+	if (!IsCoopSurvivorProfile(Actor.Profile) || !Actor.LeaseGeneration ||
 		!Actor.Body.IsAssigned() || !Finite(Pose.Yaw) || !Finite(Pose.Pitch) ||
 		!std::ranges::all_of(Pose.Position, Finite) || !std::ranges::all_of(Pose.Velocity, Finite))
 	{
@@ -142,11 +150,7 @@ const MapReplicationSession::MapImage::OwnerState* MapReplicationSession::MapIma
 
 const Wire::CombatantSnapshot* MapReplicationSession::MapImage::FindPublic(EntityRef Body) const noexcept
 {
-	const auto Public = Roster();
-	const auto Found = std::ranges::find(Public, Body, [](const Wire::CombatantSnapshot& Record) {
-		return Wire::GetPublicCombatantState(Record).Body;
-	});
-	return Found == Public.end() ? nullptr : &*Found;
+	return FindBody(Roster(), Body);
 }
 
 struct MapReplicationSession::Peer
@@ -168,10 +172,10 @@ struct MapReplicationSession::Peer
 		return Size && Control.Enqueue(xr_span(Bytes).first(*Size), Now) == ReliableEnqueueResult::Queued;
 	}
 
-	bool SelectBaseline(const MapImage& Image, u32 Id, u32 Watermark, u64 Now) noexcept
+	bool SelectBaseline(u32 Tick, u32 Id, u64 Now) noexcept
 	{
-		const BaselineBoundary Boundary{Id, Image.Tick, Watermark};
-		const auto Manifest = EncodeCombatantBaseline(Boundary, Image.Roster(), BaselineBytes);
+		const BaselineBoundary Boundary{Id, Tick, static_cast<u32>(EventId)};
+		const auto Manifest = EncodeCombatantBaseline(Boundary, Roster(), BaselineBytes);
 		if (!Manifest || !Join.SelectBaseline(Identity, Boundary, At(Now)))
 		{
 			return false;
@@ -182,23 +186,84 @@ struct MapReplicationSession::Peer
 		return true;
 	}
 
-	void Membership(const Wire::CombatantSnapshot& Snapshot, u32 Tick, u64 Event, bool Spawn) noexcept
+	xr_span<const Wire::CombatantSnapshot> Roster() const noexcept
 	{
-		if (!Events || Closing)
+		return xr_span(Visible).first(VisibleCount);
+	}
+
+	void UpdateView(const MapImage& Image, const CoopNpcRegistry& Npcs) noexcept
+	{
+		const auto* Origin = Image.FindPublic(Body);
+		if (!Origin)
 		{
 			return;
 		}
-		xr_array<u8, MembershipFrameSize> Bytes;
+		xr_array<Wire::CombatantSnapshot, MaxCombatants> Next;
+		const auto Humans = Image.Roster();
+		std::ranges::copy(Humans, Next.begin());
+		const auto Count = Humans.size() + Npcs.SelectNearby(Wire::GetPublicCombatantState(*Origin).Position,
+			xr_span(Next).subspan(Humans.size(), MaxPeerStalkers));
+		const auto Selected = xr_span(Next).first(Count);
+
+		if (Events)
+		{
+			for (const auto& Old : Roster())
+			{
+				const auto& State = Wire::GetPublicCombatantState(Old);
+				const auto* PreviousNpc = std::get_if<Wire::StalkerCombatantSnapshot>(&Old);
+				const auto* CurrentNpc = PreviousNpc ? Npcs.Find(State.Body) : nullptr;
+				if (CurrentNpc && CurrentNpc->IsDead() && !PreviousNpc->IsDead())
+				{
+					QueueCombatant(*CurrentNpc, Image.Tick, CatchUpCombatantChange::StalkerDeath);
+				}
+				if (!FindBody(Selected, State.Body))
+				{
+					QueueRemoval(State, Image.Tick, CurrentNpc != nullptr);
+				}
+			}
+			for (const auto& Record : Selected)
+			{
+				if (!FindBody(Roster(), Wire::GetPublicCombatantState(Record).Body))
+				{
+					QueueCombatant(Record, Image.Tick, CatchUpCombatantChange::Spawn);
+				}
+			}
+		}
+
+		std::ranges::copy(Selected, Visible.begin());
+		VisibleCount = Count;
+	}
+
+	template <class Encoder>
+	void QueueEvent(Encoder Encode) noexcept
+	{
+		if (Closing)
+		{
+			return;
+		}
+		const u64 Event = ++EventId;
 		const u32 Sequence = static_cast<u32>(Event);
-		const auto& State = Wire::GetPublicCombatantState(Snapshot);
-		const auto Size = Spawn
-			? EncodeCatchUpSpawn({Identity, 0, BaselineId, Sequence, Event, Tick, Snapshot}, Bytes).value_or(0)
-			: Wire::EncodeCatchUpDespawn({Identity, 0, BaselineId, Sequence, Event, Tick,
-				State.Participant, State.Body}, Bytes).value_or(0);
-		if (!Size || !Events->Append({Identity, BaselineId, Sequence, xr_span(Bytes).first(Size)}))
+		xr_array<u8, MembershipFrameSize> Bytes;
+		const auto Size = Encode(Sequence, Event, xr_span(Bytes));
+		if (!Size || !Events->Append({Identity, BaselineId, Sequence, xr_span(Bytes).first(*Size)}))
 		{
 			Closing = true;
 		}
+	}
+
+	void QueueCombatant(const Wire::CombatantSnapshot& Snapshot, u32 Tick, CatchUpCombatantChange Change) noexcept
+	{
+		QueueEvent([&](u32 Sequence, u64 Event, xr_span<u8> Bytes) {
+			return EncodeCatchUpCombatant({Identity, 0, BaselineId, Sequence, Event, Tick, Snapshot, Change}, Bytes);
+		});
+	}
+
+	void QueueRemoval(const Wire::PublicCombatantState& State, u32 Tick, bool VisibilityOnly) noexcept
+	{
+		QueueEvent([&](u32 Sequence, u64 Event, xr_span<u8> Bytes) {
+			return Wire::EncodeCatchUpRemoval({Identity, 0, BaselineId, Sequence, Event, Tick,
+				State.Participant, State.Body, VisibilityOnly}, Bytes);
+		});
 	}
 
 	void Receive(xr_span<const u8> Packet, u64 Now) noexcept
@@ -270,7 +335,7 @@ struct MapReplicationSession::Peer
 	bool SelectBarrier(const MapImage& Image, u32 Watermark, u64 Now) noexcept
 	{
 		const JoinBarrier Selected{BaselineId, BaselineId, Image.Tick, Watermark};
-		const auto Manifest = EncodeCombatantBaseline({BaselineId, Image.Tick, Watermark}, Image.Roster(), BarrierBytes);
+		const auto Manifest = EncodeCombatantBaseline({BaselineId, Image.Tick, Watermark}, Roster(), BarrierBytes);
 		if (!Manifest || !Join.DeclareBarrier(Identity, Selected, At(Now)))
 		{
 			return false;
@@ -434,7 +499,7 @@ struct MapReplicationSession::Peer
 	{
 		if (IsSequenceNewer(Image.Tick, LastSnapshot.value_or(Barrier->SnapshotTick)))
 		{
-			const auto Count = Snapshots.Stage({Identity, NextSequence, Image.Tick, Image.Tick, Now, Watermark}, Image.Roster(), Now);
+			const auto Count = Snapshots.Stage({Identity, NextSequence, Image.Tick, Image.Tick, Now, Watermark}, Roster(), Now);
 			if (!Count)
 			{
 				return false;
@@ -541,6 +606,9 @@ struct MapReplicationSession::Peer
 	ActionResultSend ActionSender;
 	ViewCueSend Cues;
 	SnapshotSendQueue Snapshots;
+	xr_array<Wire::CombatantSnapshot, MaxCombatants> Visible{};
+	std::size_t VisibleCount = 0;
+	u64 EventId = 0;
 	std::optional<u32> LastSnapshot;
 	std::optional<u32> LastOwnerStateTick;
 	u32 BaselineId = 0;
@@ -564,7 +632,7 @@ MapReplicationSession::Peer* MapReplicationSession::Find(TransportPeer Connectio
 bool MapReplicationSession::Admit(TransportPeer Connection, const LanGrant& Grant, EntityRef Body, u64 Now) noexcept
 {
 	if (!Connection.Handle || !Connection.Generation || !Grant.ConnectionEpoch || Grant.Survivor.World != World ||
-		Grant.Lease.Worker != Worker || Grant.Survivor.Profile > std::numeric_limits<u32>::max() || !Body.IsAssigned() || Body.LifeId != Grant.Survivor.Life)
+		Grant.Lease.Worker != Worker || !IsCoopSurvivorProfile(Grant.Survivor.Profile) || !Body.IsAssigned() || Body.LifeId != Grant.Survivor.Life)
 	{
 		return false;
 	}
@@ -638,18 +706,6 @@ void MapReplicationSession::Receive(TransportPeer Connection, xr_span<const u8> 
 	}
 }
 
-void MapReplicationSession::PublishMembership(const Wire::CombatantSnapshot& Snapshot, u32 Tick, bool Spawn) noexcept
-{
-	++EventId;
-	for (const auto& Entry : Peers)
-	{
-		if (Entry)
-		{
-			Entry->Membership(Snapshot, Tick, EventId, Spawn);
-		}
-	}
-}
-
 bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now) noexcept
 {
 	if (Reply.Key.World != World || Reply.Key.Worker != Worker || !Reply.Capture ||
@@ -659,21 +715,7 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		return false;
 	}
 	const auto& Capture = *Reply.Capture;
-	MapImage Next{Capture.Tick, Capture.Count};
-	const auto AddPublic = [&](const Wire::CombatantSnapshot& Record) {
-		const auto& State = Wire::GetPublicCombatantState(Record);
-		if (Wire::HasCombatantIdentityConflict(State, Next.Roster()))
-		{
-			return false;
-		}
-		const auto* Prior = Image ? Image->FindPublic(State.Body) : nullptr;
-		if (Prior && (Prior->index() != Record.index() || Wire::GetPublicCombatantState(*Prior).Participant != State.Participant))
-		{
-			return false;
-		}
-		Next.Records[Next.PublicCount++] = Record;
-		return true;
-	};
+	MapImage Next{Capture.Tick};
 	for (std::size_t Index = 0; Index < Capture.Count; ++Index)
 	{
 		const auto& Sample = Capture.Roster[Index];
@@ -685,20 +727,21 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 			(Sample.State.Health && !IsValidHealth(*Sample.State.Health)) ||
 			(Sample.State.Conditions && !Sample.State.Conditions->IsValid()) ||
 			(Sample.State.Equipment && !Sample.State.Equipment->IsValidFor(Sample.Actor.Body)) ||
-			!AddPublic(*Record))
+			Wire::HasCombatantIdentityConflict(Record->State, Next.Roster()) || Npcs.Find(Sample.Actor.Body))
 		{
 			return false;
 		}
 		Next.Survivors[Index] = {Sample.Actor, Sample.State.Health, Sample.State.Conditions, Sample.State.Equipment};
+		Next.Records[Next.SurvivorCount++] = *Record;
 	}
-	for (const auto& Stalker : Capture.Stalkers())
+	const bool ChangedKind = Image && std::ranges::any_of(Capture.Stalkers(), [&](const auto& Stalker) {
+		return Image->FindPublic(Stalker.State.Body) != nullptr;
+	});
+	if (ChangedKind || !Npcs.Commit(Capture.Stalkers(), Next.Roster()))
 	{
-		xr_array<u8, Wire::StalkerCombatantRecordSize> Bytes;
-		if (!Wire::EncodeCombatantSnapshot(Stalker, Bytes) || !AddPublic(Stalker))
-		{
-			return false;
-		}
+		return false;
 	}
+	Image = std::move(Next);
 	const auto Actors = Capture.Actors();
 	for (const auto& Entry : Peers)
 	{
@@ -710,8 +753,9 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		if (Actor == Actors.end())
 		{
 			Entry->Closing = true;
+			continue;
 		}
-		else if (Entry->InputWindow)
+		if (Entry->InputWindow)
 		{
 			const auto& Head = Actor->ActionResult;
 			if (!Head || (Head->Body == Entry->Body && Head->ConnectionEpoch == Entry->Identity.ConnectionEpoch))
@@ -720,35 +764,18 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 			}
 			Entry->Cues.Stage(Actor->Cues, Now);
 		}
-	}
-	// Retire old references before adding replacements that may reuse object numbers.
-	if (Image)
-	{
-		for (const auto& Record : Image->Roster())
+		if (Entry->Closing || (!Entry->Baseline && Entry->Join.GetState() != PeerJoinState::Synchronizing))
 		{
-			if (!Next.FindPublic(Wire::GetPublicCombatantState(Record).Body))
-			{
-				PublishMembership(Record, Next.Tick, false);
-			}
+			continue;
 		}
-	}
-	for (const auto& Record : Next.Roster())
-	{
-		if (!Image || !Image->FindPublic(Wire::GetPublicCombatantState(Record).Body))
-		{
-			PublishMembership(Record, Next.Tick, true);
-		}
-	}
-	Image = std::move(Next);
-	for (const auto& Entry : Peers)
-	{
-		if (Entry && !Entry->Closing && !Entry->Baseline && Entry->Join.GetState() == PeerJoinState::Synchronizing)
+		Entry->UpdateView(*Image, Npcs);
+		if (!Entry->Baseline)
 		{
 			if (++LastBaseline == 0)
 			{
 				++LastBaseline;
 			}
-			Entry->Closing = !Entry->SelectBaseline(*Image, LastBaseline, static_cast<u32>(EventId), Now);
+			Entry->Closing = !Entry->SelectBaseline(Image->Tick, LastBaseline, Now);
 		}
 	}
 	return true;

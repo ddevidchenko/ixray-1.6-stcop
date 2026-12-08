@@ -693,7 +693,7 @@ constexpr EntityRef FixtureStalkerBody{101, 15, 2};
 
 Wire::StalkerCombatantSnapshot FixtureStalker(u32 Tick)
 {
-	return {{.Participant = {31}, .Body = FixtureStalkerBody, .BodyProfileId = 7,
+	return {{.Participant = CoopNpcParticipant(FixtureStalkerBody.ObjectId), .Body = FixtureStalkerBody, .BodyProfileId = 7,
 		.Position = {6.f + static_cast<f32>(Tick % 32) / 8.f, 2.f, 3.f}, .Velocity = {1.f, 0.f, 0.f}}, 9,
 		{3, static_cast<u16>(Tick), 0}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
 }

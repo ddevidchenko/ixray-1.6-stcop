@@ -161,7 +161,7 @@ std::optional<LanReply> LanAdmissions::Receive(TransportPeer Peer, xr_span<const
 	{
 		return Reject(Wire::AdmissionRejectReason::ServerBusy);
 	}
-	if (!Free || LastProfile == std::numeric_limits<u64>::max())
+	if (!Free || !IsCoopSurvivorProfile(LastProfile + 1))
 	{
 		return Reject(Wire::AdmissionRejectReason::ServerFull);
 	}

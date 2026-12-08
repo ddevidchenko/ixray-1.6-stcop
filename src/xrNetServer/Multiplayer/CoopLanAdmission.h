@@ -11,6 +11,17 @@
 namespace Multiplayer::Coop
 {
 inline constexpr std::size_t MaxLanSurvivors = 16;
+inline constexpr u32 CoopNpcParticipantBase = 0x80000000u;
+
+[[nodiscard]] constexpr bool IsCoopSurvivorProfile(u64 Profile) noexcept
+{
+	return Profile != 0 && Profile < CoopNpcParticipantBase;
+}
+
+[[nodiscard]] constexpr ParticipantId CoopNpcParticipant(u16 ObjectId) noexcept
+{
+	return {CoopNpcParticipantBase | ObjectId};
+}
 inline constexpr Wire::CompatibilityId LanAdmissionRules{'C', 'O', 'O', 'P', 1};
 using LanJoinKey = xr_array<u8, 16>;
 

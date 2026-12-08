@@ -278,7 +278,7 @@ const OwnerInventoryRevision* RenderedCoopSession::OwnInventory() const noexcept
 bool RenderedCoopSession::StageAssignment(xr_span<const u8> Packet, u64 Now) noexcept
 {
 	const auto Admission = DecodeLanMapAssignment(Packet);
-	if (!Admission || Admission->Grant.Survivor.Profile > std::numeric_limits<u32>::max())
+	if (!Admission || !IsCoopSurvivorProfile(Admission->Grant.Survivor.Profile))
 	{
 		return false;
 	}
@@ -453,11 +453,11 @@ bool RenderedCoopSession::HandleEvent(xr_span<const u8> Packet) noexcept
 		return false;
 	}
 	CatchUpEvent Event;
-	if (const auto Spawn = DecodeCatchUpSpawn(Packet))
+	if (const auto Combatant = DecodeCatchUpCombatant(Packet))
 	{
-		Event = {Spawn->Identity, Spawn->BaselineId, Spawn->StateEventSequence, Packet};
+		Event = {Combatant->Identity, Combatant->BaselineId, Combatant->StateEventSequence, Packet};
 	}
-	else if (const auto Retire = Wire::DecodeCatchUpDespawn(Packet))
+	else if (const auto Retire = Wire::DecodeCatchUpRemoval(Packet))
 	{
 		Event = Retire->AsEvent();
 	}
@@ -525,28 +525,43 @@ bool RenderedCoopSession::ApplyBarrier(const CombatantBarrierSnapshot& Snapshot)
 bool RenderedCoopSession::ApplyEvent(const CatchUpEvent& Event) noexcept
 {
 	const auto Identity = Replicas->GetWorldIdentity();
-	if (const auto Spawn = DecodeCatchUpSpawn(Event.Bytes))
+	if (const auto Combatant = DecodeCatchUpCombatant(Event.Bytes))
 	{
-		const auto& State = Wire::GetPublicCombatantState(Spawn->Snapshot);
-		if (Replicas->Classify(Identity, State.Participant, State.Body) != ReplicaBodyState::Unknown || !World.Spawn(Spawn->Snapshot))
+		const auto& State = Wire::GetPublicCombatantState(Combatant->Snapshot);
+		if (Combatant->Change == CatchUpCombatantChange::StalkerDeath)
+		{
+			const auto PreviousEvent = Event.Sequence - 1;
+			const Wire::SnapshotBatchHeader Header{Combatant->Identity, Combatant->MessageSequence, Combatant->ServerTick,
+				Combatant->ServerTick, 0, PreviousEvent};
+			return State.Participant == CoopNpcParticipant(State.Body.ObjectId) &&
+				Replicas->ApplyLiveSnapshot(Target.Peer, CatchUp->GetAppliedWatermark(),
+					{Combatant->Identity, State.Participant, State.Body, Combatant->ServerTick, PreviousEvent},
+					[&]() noexcept { return World.ApplyPose(Header, Combatant->Snapshot); }).has_value();
+		}
+		if (Replicas->Classify(Identity, State.Participant, State.Body) != ReplicaBodyState::Unknown || !World.Spawn(Combatant->Snapshot))
 		{
 			return false;
 		}
-		if (!Replicas->RegisterBody(Identity, State.Participant, State.Body, Spawn->ServerTick))
+		if (!Replicas->RegisterBody(Identity, State.Participant, State.Body, Combatant->ServerTick))
 		{
 			(void)World.Retire(State.Body);
 			return false;
 		}
 		return true;
 	}
-	const auto EventRecord = Wire::DecodeCatchUpDespawn(Event.Bytes);
+	const auto EventRecord = Wire::DecodeCatchUpRemoval(Event.Bytes);
 	if (!EventRecord)
 	{
 		return false;
 	}
 	const auto& Retire = EventRecord->GetMessage();
-	return Replicas->Classify(Identity, Retire.Participant, Retire.Body) == ReplicaBodyState::Current &&
-		World.Retire(Retire.Body) && Replicas->Despawn(Identity, Retire.Participant, Retire.Body);
+	if ((Retire.VisibilityOnly && Retire.Participant != CoopNpcParticipant(Retire.Body.ObjectId)) ||
+		Replicas->Classify(Identity, Retire.Participant, Retire.Body) != ReplicaBodyState::Current || !World.Retire(Retire.Body))
+	{
+		return false;
+	}
+	return Retire.VisibilityOnly ? Replicas->Hide(Identity, Retire.Participant, Retire.Body) :
+		Replicas->Despawn(Identity, Retire.Participant, Retire.Body);
 }
 
 bool RenderedCoopSession::ApplySnapshot(const Wire::SnapshotBatchHeader& Header, const Wire::HumanCombatantSnapshot& Snapshot) noexcept

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoopMapMessages.h"
+#include "CoopNpcRegistry.h"
 #include "CoopWorkerMapGameplay.h"
 #include "ReliableSendQueue.h"
 #include "SnapshotSendQueue.h"
@@ -58,12 +59,11 @@ private:
 		};
 
 		u32 Tick;
-		u8 SurvivorCount;
-		u8 PublicCount = 0;
+		u8 SurvivorCount = 0;
 		xr_array<OwnerState, Ipc::MaxWorkerSurvivors> Survivors{};
-		xr_array<Wire::CombatantSnapshot, MaxCombatants> Records{};
+		xr_array<Wire::CombatantSnapshot, Ipc::MaxWorkerSurvivors> Records{};
 
-		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(PublicCount); }
+		[[nodiscard]] xr_span<const Wire::CombatantSnapshot> Roster() const noexcept { return xr_span(Records).first(SurvivorCount); }
 		[[nodiscard]] xr_span<const OwnerState> Owners() const noexcept { return xr_span(Survivors).first(SurvivorCount); }
 		[[nodiscard]] const OwnerState* FindSurvivor(const Ipc::MapActor&) const noexcept;
 		[[nodiscard]] bool Contains(const Ipc::MapActor& Actor) const noexcept { return FindSurvivor(Actor) != nullptr; }
@@ -71,15 +71,13 @@ private:
 	};
 	struct Peer;
 	[[nodiscard]] Peer* Find(TransportPeer) noexcept;
-	void PublishMembership(const Wire::CombatantSnapshot&, u32 Tick, bool Spawn) noexcept;
-
 	WorldIdentity World;
 	MapWorker Worker;
 	xr_string_view Map;
 	xr_string_view Version;
 	xr_array<std::unique_ptr<Peer>, MaxLanSurvivors> Peers;
 	std::optional<MapImage> Image;
-	u64 EventId = 0;
+	CoopNpcRegistry Npcs;
 	u32 LastBaseline = 0;
 	std::size_t InventoryCursor = 0;
 	u64 NextInventoryRead = 0;

@@ -840,7 +840,7 @@ bool CheckMixedPublicRoster()
 	}
 
 	constexpr EntityRef NpcBody{40, 4, 1};
-	const Wire::StalkerCombatantSnapshot Npc{{.Participant = {31}, .Body = NpcBody, .BodyProfileId = 7,
+	const Wire::StalkerCombatantSnapshot Npc{{.Participant = CoopNpcParticipant(NpcBody.ObjectId), .Body = NpcBody, .BodyProfileId = 7,
 		.Position = {8.f, 2.f, 3.f}}, 9, {3, 21, 12}, {}, Wire::SnapshotRootMotion::Simulation, Wire::SnapshotTraversal::None, 0};
 	const auto Mixed = [&](u32 Tick, const Wire::StalkerCombatantSnapshot& Stalker) {
 		auto Reply = CapturePlayers(Tick);
@@ -890,6 +890,187 @@ bool CheckMixedPublicRoster()
 	return Passed;
 }
 
+Wire::StalkerCombatantSnapshot NpcAt(u16 Object, f32 X, u32 Generation = 1)
+{
+	return {{.Participant = CoopNpcParticipant(Object), .Body = {Object, Generation, Generation}, .BodyProfileId = 7,
+		.Position = {X, 2.f, 3.f}}, 9};
+}
+
+MapGameplayReply CaptureNpcs(u32 Tick, xr_span<const Wire::StalkerCombatantSnapshot> Npcs, f32 PositionA = 0.f)
+{
+	auto Reply = Capture(Tick, {Sample(1, First, Tick, PositionA), Sample(2, Second, Tick, 1000.f)});
+	Reply.Capture->StalkerCount = static_cast<u8>(Npcs.size());
+	std::ranges::copy(Npcs, Reply.Capture->PublicStalkers.begin());
+	return Reply;
+}
+
+bool HasBody(const CombatantBaseline& Baseline, EntityRef Body)
+{
+	return std::ranges::any_of(Baseline.GetRecords(), [&](const auto& Record) {
+		return Wire::GetPublicCombatantState(Record).Body == Body;
+	});
+}
+
+bool CheckNpcPeerViews()
+{
+	using Wire::MessageType;
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	Host.Loaded(B);
+	xr_array<Wire::StalkerCombatantSnapshot, 17> Npcs;
+	for (u16 Index = 0; Index < Npcs.size(); ++Index)
+	{
+		Npcs[Index] = NpcAt(static_cast<u16>(40 + Index), static_cast<f32>(Index));
+	}
+	Npcs.back().State.Position[0] = 1000.f;
+	if (!Expect("a committed map roster can contain more stalkers than fit in one peer view",
+		Session.Publish(CaptureNpcs(10, Npcs), Host.Now)))
+	{
+		return false;
+	}
+	const auto Near = Npcs.front().State.Body;
+	const auto Far = Npcs.back().State.Body;
+	Host.Pump();
+	const auto FirstView = Host.Baseline(A);
+	const auto SecondView = Host.Baseline(B);
+	bool Passed = Expect("peers get bounded baselines selected around their own survivor",
+		FirstView && SecondView && FirstView->GetRecords().size() == 18 && SecondView->GetRecords().size() == 18 &&
+		HasBody(*FirstView, Near) && !HasBody(*FirstView, Far) && !HasBody(*SecondView, Near) && HasBody(*SecondView, Far));
+	if (!Host.CompleteJoin(A) || !Host.CompleteJoin(B))
+	{
+		return false;
+	}
+
+	Network.Frames.clear();
+	Network.Blocked = std::pair(A, MessageType::CatchUpStateEvent);
+	Passed &= Expect("moving one survivor can change only its visible roster", Session.Publish(CaptureNpcs(11, Npcs, 1000.f), Host.Now));
+	Host.Pump();
+	Passed &= Expect("a peer waiting for a visibility change cannot block the other peer's live poses",
+		Network.Count(A, MessageType::SnapshotBatch) == 0 && Network.Count(B, MessageType::SnapshotBatch) > 0);
+	Network.Blocked.reset();
+	Host.Pump();
+	const auto Hidden = Wire::DecodeCatchUpRemoval(Network.Find(A, MessageType::CatchUpStateEvent));
+	const auto Entered = std::ranges::find_if(Network.Frames, [&](const SentFrame& Frame) {
+		const auto Spawn = DecodeCatchUpSpawn(Frame.Bytes);
+		return Frame.Peer == A && Spawn && Wire::GetPublicCombatantState(Spawn->Snapshot).Body == Far;
+	});
+	const auto Spawned = Entered == Network.Frames.end() ? std::nullopt : DecodeCatchUpSpawn(Entered->Bytes);
+	const auto LiveA = Wire::CombatantSnapshotBatch::Decode(Network.Find(A, MessageType::SnapshotBatch));
+	const auto LiveB = Wire::CombatantSnapshotBatch::Decode(Network.Find(B, MessageType::SnapshotBatch));
+	Passed &= Expect("peer visibility exit and entry advance only that peer's reliable frontier",
+		Hidden && Hidden->GetMessage().Body == Near && Hidden->GetMessage().VisibilityOnly && Spawned &&
+		Spawned->StateEventSequence == Hidden->GetMessage().StateEventSequence + 1 &&
+		LiveA && LiveA->GetHeader().RequiredEventWatermark == Spawned->StateEventSequence &&
+		LiveB && LiveB->GetHeader().RequiredEventWatermark == 0 &&
+		Network.Count(A, MessageType::CatchUpStateEvent) == 2 && Network.Count(B, MessageType::CatchUpStateEvent) == 0);
+
+	Network.Frames.clear();
+	Passed &= Expect("a stalker that left view still exists in the same map lifetime",
+		Session.Publish(CaptureNpcs(12, Npcs), Host.Now));
+	Host.Pump();
+	Passed &= Expect("an old interest exit permits re-entry with the original birth",
+		std::ranges::any_of(Network.Frames, [&](const SentFrame& Frame) {
+			const auto Spawn = DecodeCatchUpSpawn(Frame.Bytes);
+			return Frame.Peer == A && Spawn && Wire::GetPublicCombatantState(Spawn->Snapshot).Body == Near;
+		}) && Network.Count(B, MessageType::CatchUpStateEvent) == 0 && Network.Closed.empty());
+	return Passed;
+}
+
+bool CheckNpcCommittedLifecycle()
+{
+	using Wire::MessageType;
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	const auto Npc = NpcAt(40, 4.f);
+	bool Passed = Expect("survivor profiles cannot occupy the reserved NPC participant space",
+		!Session.Admit(C, Grant(C, CoopNpcParticipantBase), Third, Host.Now));
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	if (!Session.Publish(CaptureNpcs(10, xr_span(&Npc, 1)), Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	if (!Host.CompleteJoin(A))
+	{
+		return false;
+	}
+	Host.Loaded(B);
+	Network.Blocked = std::pair(B, MessageType::BaselineEnd);
+	if (!Session.Publish(CaptureNpcs(11, xr_span(&Npc, 1)), Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	auto Corpse = Npc;
+	Corpse.State.Flags = Wire::SnapshotStalkerDead;
+	Network.DropNext = std::pair(A, MessageType::SnapshotBatch);
+	if (Expect("the committed tick can mark a visible stalker dead and retain its body",
+		Session.Publish(CaptureNpcs(12, xr_span(&Corpse, 1)), Host.Now)))
+	{
+		Network.Blocked.reset();
+		Host.Pump();
+		const auto Late = Host.Baseline(B);
+		const auto DeathA = DecodeCatchUpCombatant(Network.Find(A, MessageType::CatchUpStateEvent));
+		const auto DeathB = DecodeCatchUpCombatant(Network.Find(B, MessageType::CatchUpStateEvent));
+		Passed &= Expect("an in-flight baseline catches up the death even when the live pose was dropped",
+			Late && HasBody(*Late, Npc.State.Body) && DeathA && DeathB &&
+			DeathA->Change == CatchUpCombatantChange::StalkerDeath && DeathB->Change == CatchUpCombatantChange::StalkerDeath &&
+			DeathA->Snapshot == Wire::CombatantSnapshot(Corpse) && DeathB->Snapshot == DeathA->Snapshot &&
+			Network.Count(A, MessageType::CatchUpStateEvent) == 1 && Network.Count(B, MessageType::CatchUpStateEvent) == 1 &&
+			Network.Closed.empty());
+		Passed &= Expect("death is irreversible for the same map lifetime",
+			!Session.Publish(CaptureNpcs(13, xr_span(&Npc, 1)), Host.Now) &&
+			Session.Publish(CaptureNpcs(13, xr_span(&Corpse, 1)), Host.Now));
+		Host.Pump();
+		Passed &= Expect("later corpse poses do not send another death event",
+			Network.Count(A, MessageType::CatchUpStateEvent) == 1);
+	}
+	else
+	{
+		Passed = false;
+	}
+
+	Passed &= Expect("the worker can explicitly remove the old lifetime", Session.Publish(CaptureNpcs(14, {}), Host.Now));
+	Passed &= Expect("a removed map lifetime cannot reappear in a newer capture",
+		!Session.Publish(CaptureNpcs(15, xr_span(&Npc, 1)), Host.Now));
+	const auto Replacement = NpcAt(Npc.State.Body.ObjectId, 5.f, Npc.State.Body.Generation + 1);
+	auto Invalid = NpcAt(41, 5.f);
+	Invalid.AnimationProfileId = 0;
+	const xr_array InvalidCapture{Replacement, Invalid};
+	Passed &= Expect("a malformed record rejects the entire capture",
+		!Session.Publish(CaptureNpcs(15, InvalidCapture), Host.Now));
+	Passed &= Expect("a rejected capture leaves its tick and all valid births available for retry",
+		Session.Publish(CaptureNpcs(15, xr_span(&Replacement, 1)), Host.Now));
+	Host.Pump();
+
+	Network.Frames.clear();
+	const auto Next = NpcAt(Npc.State.Body.ObjectId, 6.f, Replacement.State.Body.Generation + 1);
+	Passed &= Expect("a new birth may occupy a slot in the same commit that removes its predecessor",
+		Session.Publish(CaptureNpcs(16, xr_span(&Next, 1)), Host.Now));
+	Host.Pump();
+	const auto Retired = Wire::DecodeCatchUpDespawn(Network.Find(A, MessageType::CatchUpStateEvent));
+	const auto Spawned = std::ranges::find_if(Network.Frames, [](const auto& Frame) {
+		return Frame.Peer == A && DecodeCatchUpSpawn(Frame.Bytes).has_value();
+	});
+	Passed &= Expect("same-tick slot reuse retires the predecessor before spawning its successor",
+		Retired && Retired->GetMessage().Body == Replacement.State.Body && Spawned != Network.Frames.end() &&
+		DecodeCatchUpSpawn(Spawned->Bytes)->Snapshot == Wire::CombatantSnapshot(Next));
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -922,6 +1103,8 @@ bool Run()
 	const bool Equipment = CheckOwnerEquipmentRelay();
 	const bool Inventory = CheckOwnerInventoryRelay();
 	const bool Mixed = CheckMixedPublicRoster();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory && Mixed;
+	const bool Views = CheckNpcPeerViews();
+	const bool Lifetimes = CheckNpcCommittedLifecycle();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory && Mixed && Views && Lifetimes;
 }
 }

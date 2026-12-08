@@ -32,7 +32,13 @@ inline constexpr std::size_t CatchUpSpawnHeaderSize = 3 * sizeof(u32) + sizeof(u
 inline constexpr std::size_t MaxCatchUpSpawnFrameSize =
 	Wire::EnvelopeHeaderSize + CatchUpSpawnHeaderSize + Wire::StalkerCombatantRecordSize;
 
-struct CatchUpSpawn
+enum class CatchUpCombatantChange
+{
+	Spawn,
+	StalkerDeath,
+};
+
+struct CatchUpCombatantEvent
 {
 	JoinIdentity Identity;
 	u32 MessageSequence;
@@ -41,7 +47,13 @@ struct CatchUpSpawn
 	u64 EventId;
 	u32 ServerTick;
 	Wire::CombatantSnapshot Snapshot;
+	CatchUpCombatantChange Change = CatchUpCombatantChange::Spawn;
 };
+
+using CatchUpSpawn = CatchUpCombatantEvent;
+
+[[nodiscard]] std::optional<std::size_t> EncodeCatchUpCombatant(const CatchUpCombatantEvent&, xr_span<u8>) noexcept;
+[[nodiscard]] std::optional<CatchUpCombatantEvent> DecodeCatchUpCombatant(xr_span<const u8>) noexcept;
 
 [[nodiscard]] std::optional<std::size_t> EncodeCatchUpSpawn(const CatchUpSpawn&, xr_span<u8>) noexcept;
 [[nodiscard]] std::optional<CatchUpSpawn> DecodeCatchUpSpawn(xr_span<const u8>) noexcept;

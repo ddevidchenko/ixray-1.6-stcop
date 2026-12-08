@@ -7,11 +7,11 @@ namespace Multiplayer::Wire
 constexpr s16 MaxAimPitch = 16384;
 constexpr u8 SupportedFlags = SnapshotAirborne | SnapshotSprinting | SnapshotSpawnProtected;
 
-static bool IsValidPublicState(const PublicCombatantState& State) noexcept
+static bool IsValidPublicState(const PublicCombatantState& State, u8 Flags) noexcept
 {
 	return State.Participant.IsAssigned() && State.Body.IsAssigned() && State.BodyProfileId != 0 &&
 		State.AimPitch >= -MaxAimPitch && State.AimPitch <= MaxAimPitch && State.Stance <= SnapshotStance::Crouched &&
-		(State.Flags & ~SupportedFlags) == 0 && State.WeaponAction <= SnapshotWeaponAction::Holstering &&
+		(State.Flags & ~Flags) == 0 && State.WeaponAction <= SnapshotWeaponAction::Holstering &&
 		(State.WeaponProfileId != 0 || State.WeaponAction == SnapshotWeaponAction::Idle);
 }
 
@@ -30,7 +30,7 @@ static bool IsValidStalkerExtension(const StalkerCombatantSnapshot& Snapshot) no
 }
 
 // The record decoder checks the exact body size before reading fixed-width fields.
-static std::optional<PublicCombatantState> ReadPublicState(PayloadReader& Reader) noexcept
+static std::optional<PublicCombatantState> ReadPublicState(PayloadReader& Reader, u8 Flags) noexcept
 {
 	PublicCombatantState State{};
 	State.Participant = {*Reader.ReadInteger<u32>()};
@@ -58,16 +58,16 @@ static std::optional<PublicCombatantState> ReadPublicState(PayloadReader& Reader
 	State.WeaponAction = static_cast<SnapshotWeaponAction>(*Reader.ReadInteger<u8>());
 	State.WeaponActionStartTick = *Reader.ReadInteger<u32>();
 	State.SpawnProtectionEndTick = *Reader.ReadInteger<u32>();
-	if (!IsValidPublicState(State))
+	if (!IsValidPublicState(State, Flags))
 	{
 		return std::nullopt;
 	}
 	return State;
 }
 
-static bool WritePublicState(PayloadWriter& Writer, const PublicCombatantState& State) noexcept
+static bool WritePublicState(PayloadWriter& Writer, const PublicCombatantState& State, u8 Flags) noexcept
 {
-	if (!IsValidPublicState(State) || !Writer.WriteInteger(State.Participant.Value) || !Writer.WriteInteger(State.Body.ObjectId) ||
+	if (!IsValidPublicState(State, Flags) || !Writer.WriteInteger(State.Participant.Value) || !Writer.WriteInteger(State.Body.ObjectId) ||
 		!Writer.WriteInteger(State.Body.Generation) || !Writer.WriteInteger(State.Body.LifeId) || !Writer.WriteInteger(State.BodyProfileId))
 	{
 		return false;
@@ -119,7 +119,8 @@ std::expected<CombatantSnapshot, CombatantRecordError> DecodeCombatantSnapshot(S
 		return std::unexpected(CombatantRecordError::InvalidSize);
 	}
 	PayloadReader Reader(Record.Payload);
-	const auto State = ReadPublicState(Reader);
+	const auto State = ReadPublicState(Reader, Record.Kind == SnapshotRecordKind::StalkerCombatant
+		? SupportedFlags | SnapshotStalkerDead : SupportedFlags);
 	if (!State)
 	{
 		return std::unexpected(CombatantRecordError::InvalidFields);
@@ -161,7 +162,7 @@ std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(
 {
 	xr_array<u8, HumanCombatantRecordSize> Bytes;
 	PayloadWriter Writer(Bytes);
-	if (!WritePublicState(Writer, Snapshot.State))
+	if (!WritePublicState(Writer, Snapshot.State, SupportedFlags))
 	{
 		return std::unexpected(CombatantRecordError::InvalidFields);
 	}
@@ -173,7 +174,8 @@ std::expected<SnapshotRecordView, CombatantRecordError> EncodeCombatantSnapshot(
 {
 	xr_array<u8, StalkerCombatantRecordSize> Bytes;
 	PayloadWriter Writer(Bytes);
-	if (!IsValidStalkerExtension(Snapshot) || !WritePublicState(Writer, Snapshot.State) || !Writer.WriteInteger(Snapshot.AnimationProfileId) ||
+	if (!IsValidStalkerExtension(Snapshot) || !WritePublicState(Writer, Snapshot.State, SupportedFlags | SnapshotStalkerDead) ||
+		!Writer.WriteInteger(Snapshot.AnimationProfileId) ||
 		!WriteChannel(Writer, Snapshot.Locomotion) || !WriteChannel(Writer, Snapshot.Action) ||
 		!Writer.WriteInteger(static_cast<u8>(Snapshot.RootMotion)) || !Writer.WriteInteger(static_cast<u8>(Snapshot.Traversal)) ||
 		!Writer.WriteInteger(Snapshot.TraversalLinkId))

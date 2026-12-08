@@ -1,6 +1,7 @@
 #include "CoopLanListener.h"
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "../../../xrGame/Multiplayer/FixedTickPlayerActions.h"
+#include "../../../xrGame/Multiplayer/WorkerStalkerCapture.h"
 #include "CoopLanAdmission.h"
 #include "CoopMapMessages.h"
 #include "CoopWorkerInputState.h"
@@ -689,7 +690,7 @@ constexpr SurvivorConditions FirstConditions{.75f, .125f, .5f, 1.f};
 constexpr SurvivorConditions SecondConditions{.5f, .25f, .75f, .875f};
 
 constexpr char StalkerFixtureMap[] = "stalker_source";
-constexpr EntityRef FixtureStalkerBody{101, 15, 2};
+constexpr EntityRef FixtureStalkerBody{101, 15, 15};
 
 Wire::StalkerCombatantSnapshot FixtureStalker(u32 Tick)
 {
@@ -876,13 +877,10 @@ bool CheckRenderedReplacementGns()
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
-	FixtureActors(bool Playable, bool WithStalker) noexcept : Playable(Playable)
+	FixtureActors(bool Playable, bool WithStalker) noexcept : Playable(Playable), WithStalker(WithStalker)
 	{
 		(void)Map.Initialize([] { return true; });
-		if (WithStalker)
-		{
-			Stalker = FixtureStalker(Tick());
-		}
+		PublishStalker(Map.CompletedFixedTick());
 	}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
@@ -912,8 +910,7 @@ public:
 
 	xr_span<const Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
 	{
-		return Stalker && Completed == Tick() ? xr_span<const Wire::StalkerCombatantSnapshot>(&*Stalker, 1)
-			: xr_span<const Wire::StalkerCombatantSnapshot>{};
+		return Stalkers.Read(Completed);
 	}
 
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
@@ -1002,11 +999,7 @@ public:
 				}
 			}
 			return true;
-		}, [](u64) {});
-		if (Stalker)
-		{
-			Stalker = FixtureStalker(Tick());
-		}
+		}, [this](u64 Completed) { PublishStalker(Completed); });
 	}
 
 	std::size_t RestoreCount = 0;
@@ -1014,8 +1007,25 @@ public:
 private:
 	[[nodiscard]] u32 Tick() const noexcept { return static_cast<u32>(Map.CompletedFixedTick()); }
 
+	void PublishStalker(u64 Completed) noexcept
+	{
+		if (!WithStalker)
+		{
+			return;
+		}
+		const auto Phase = static_cast<f32>(static_cast<u16>(Completed)) / 65535.f;
+		const WorkerStalkerObservation Sample{.Life = {FixtureStalkerBody.ObjectId, FixtureStalkerBody.Generation},
+			.Profile = {7, 9}, .Position = {6.f + static_cast<f32>(Completed % 32) / 8.f, 2.f, 3.f},
+			.Velocity = {1.f, 0.f, 0.f}, .Locomotion = {3, Phase, &Stalkers, 1}};
+		if (!Stalkers.Commit(Completed, xr_span(&Sample, 1)))
+		{
+			Map.Stop();
+		}
+	}
+
 	bool Playable;
-	std::optional<Wire::StalkerCombatantSnapshot> Stalker;
+	bool WithStalker;
+	WorkerStalkerCapture Stalkers;
 	xr_array<TransferSubject, 2> Survivors{};
 	xr_array<WorkerInputState, 2> Inputs;
 	AuthoritativeMap Map{AuthoritativeMap::TickMode::FixedStep};

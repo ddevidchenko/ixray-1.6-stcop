@@ -1,10 +1,12 @@
 #include "CoopWorkerIpc.h"
 #include "CoopWorkerEndpoint.h"
 #include "CoopWorkerInputState.h"
+#include "../../../xrGame/Multiplayer/WorkerStalkerCapture.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <limits>
+#include <numbers>
 
 namespace CoopActionIpcTests { bool Run(); }
 
@@ -763,6 +765,123 @@ Multiplayer::Wire::StalkerCombatantSnapshot SampleStalker(u16 Index)
 		{3, 21, 12}, {}, SnapshotRootMotion::Simulation, SnapshotTraversal::None, 0};
 }
 
+WorkerStalkerObservation ObserveStalker(Multiplayer::WorkerObjectLifetime Life = {40, 4})
+{
+	return {.Life = Life, .Profile = {7, 9}, .Position = {1, 2, 3}, .Velocity = {4, 5, 6},
+		.BodyYaw = -std::numbers::pi_v<f32> / 2, .AimYaw = std::numbers::pi_v<f32>, .AimPitch = 2,
+		.Stance = Multiplayer::Wire::SnapshotStance::Crouched, .Alive = true, .AnimationDriven = true};
+}
+
+bool CheckStalkerProfileKeys()
+{
+	bool Passed = Expect("native profile IDs match the client's canonical nonzero decimal keys",
+		ParseCoopStalkerProfileId("7") == 7 && ParseCoopStalkerProfileId("4294967295") == u32(-1) &&
+		!ParseCoopStalkerProfileId("07") && !ParseCoopStalkerProfileId("0") && !ParseCoopStalkerProfileId("4294967296") &&
+		!ParseCoopStalkerProfileId("7x") && !ParseCoopStalkerProfileId(""));
+	Passed &= Expect("a mesh can match by case, path separator and optional OGF extension only",
+		CoopStalkerModelMatches("Actors/Example/Skin", "actors\\example\\skin.OGF") &&
+		!CoopStalkerModelMatches("actors/anotherskin", "actors/skin") && !CoopStalkerModelMatches("", ".ogf"));
+	return Passed;
+}
+
+bool CheckCommittedStalkerCapture()
+{
+	using namespace Multiplayer;
+	WorkerStalkerCapture Capture;
+	auto Native = ObserveStalker();
+	int LegsBlend = 1, ActionBlend = 2;
+	Native.Locomotion = {3, .5f, &LegsBlend, 1};
+	Native.Action = {4, .25f, &ActionBlend, 7};
+	constexpr u64 BeforeWrap = std::numeric_limits<u32>::max();
+	const bool Published = Capture.Commit(BeforeWrap, xr_span(&Native, 1));
+	const auto First = Capture.Read(static_cast<u32>(BeforeWrap));
+	if (!Expect("only the exact committed worker tick exposes a stalker capture",
+		Published && First.size() == 1 && Capture.Read(0).empty()))
+	{
+		return false;
+	}
+	const auto Original = First.front();
+	bool Passed = Expect("native body birth, view, solved motion and authored tracks survive the sample",
+		Original.State.Participant == CoopNpcParticipant(Native.Life.Id) && Original.State.Body == EntityRef{40, 4, 4} &&
+		Original.State.BodyProfileId == 7 && Original.AnimationProfileId == 9 &&
+		Original.State.Position == Native.Position && Original.State.Velocity == Native.Velocity &&
+		Original.State.BodyYaw == 49152 && Original.State.AimYaw == 32768 && Original.State.AimPitch == 16384 &&
+		Original.State.Stance == Wire::SnapshotStance::Crouched && Original.RootMotion == Wire::SnapshotRootMotion::AnimationDriven &&
+		Original.Locomotion == Wire::SnapshotAnimationChannel{3, 32768, u32(-1)} &&
+		Original.Action == Wire::SnapshotAnimationChannel{4, 16384, u32(-1)});
+
+	Native.Position[0] = 9;
+	Native.Profile = {12, 14};
+	Native.Action.PlaybackGeneration++;
+	Passed &= Expect("a new play on the same blend restarts the action tick across wire wrap",
+		Capture.Commit(BeforeWrap + 1, xr_span(&Native, 1)) && Capture.Read(u32(-1)).empty());
+	const auto Wrapped = Capture.Read(0);
+	if (!Expect("continuing locomotion retains its start tick and the same birth keeps its published profiles",
+		Wrapped.size() == 1 && Wrapped.front().State.Position[0] == 9 && Wrapped.front().Locomotion == Original.Locomotion &&
+		Wrapped.front().Action == Wire::SnapshotAnimationChannel{4, 16384, 0} &&
+		Wrapped.front().State.BodyProfileId == 7 && Wrapped.front().AnimationProfileId == 9))
+	{
+		return false;
+	}
+
+	Native.Alive = false;
+	Passed &= Expect("death at commit keeps the body and clears its active motion channels",
+		Capture.Commit(BeforeWrap + 2, xr_span(&Native, 1)));
+	const auto Death = Capture.Read(1);
+	Passed &= Expect("the corpse retains the same body until it leaves the authoritative roster",
+		Death.size() == 1 && Death.front().State.Body == Original.State.Body && Death.front().IsDead() &&
+		Death.front().Locomotion.SemanticId == 0 && Death.front().Action.SemanticId == 0 &&
+		Death.front().RootMotion == Wire::SnapshotRootMotion::Simulation);
+	Native.Alive = true;
+	Passed &= Expect("a dead birth stays dead and an empty committed roster removes it",
+		Capture.Commit(BeforeWrap + 3, xr_span(&Native, 1)) && Capture.Read(2).size() == 1 &&
+		Capture.Read(2).front().IsDead() && Capture.Commit(BeforeWrap + 4, {}) && !Capture.Find(Native.Life));
+	auto Replacement = ObserveStalker({40, 5});
+	Replacement.Locomotion = {3, .2f, &LegsBlend, 1};
+	Replacement.Profile = {8, 10};
+	Passed &= Expect("slot reuse starts a new live birth and motion timeline",
+		Capture.Commit(BeforeWrap + 5, xr_span(&Replacement, 1)));
+	const auto NewBody = Capture.Read(4);
+	return Expect("replacement is independent of the retired corpse and prior skin",
+		NewBody.size() == 1 && !NewBody.front().IsDead() && NewBody.front().State.Body == EntityRef{40, 5, 5} &&
+		NewBody.front().State.BodyProfileId == 8 && NewBody.front().Locomotion.StartTick == 4) && Passed;
+}
+
+bool CheckInvalidStalkerCaptureIsAtomic()
+{
+	WorkerStalkerCapture Capture;
+	auto Native = ObserveStalker();
+	if (!Expect("a valid first capture can be committed", Capture.Commit(1, xr_span(&Native, 1))))
+	{
+		return false;
+	}
+	auto Invalid = ObserveStalker({41, 5});
+	Invalid.Position[0] = std::numeric_limits<f32>::infinity();
+	xr_array InvalidRoster{Native, Invalid};
+	xr_array<WorkerStalkerObservation, MaxWorkerStalkers + 1> Overflow{};
+	for (u16 Index = 0; Index < Overflow.size(); ++Index)
+	{
+		Overflow[Index] = ObserveStalker({static_cast<u16>(100 + Index), u64(1000) + Index});
+	}
+	const auto Prior = Capture.Read(1).front();
+	Native.Position[0] = 10;
+	InvalidRoster.front() = Native;
+	bool Passed = Expect("non-finite pose and over-capacity captures leave the previous image and tick intact",
+		!Capture.Commit(2, InvalidRoster) && !Capture.Commit(2, Overflow) && Capture.Read(2).empty() &&
+		Capture.Read(1).size() == 1 && Capture.Read(1).front() == Prior);
+	InvalidRoster[1] = ObserveStalker({Native.Life.Id, Native.Life.Birth + 1});
+	Passed &= Expect("the same object slot cannot appear twice in a commit", !Capture.Commit(2, InvalidRoster));
+	InvalidRoster[1] = ObserveStalker({41, u64(1) << 32});
+	Passed &= Expect("a birth outside the wire's range is rejected without narrowing", !Capture.Commit(2, InvalidRoster));
+	Native.Action = {5, std::numeric_limits<f32>::quiet_NaN(), &Prior, 1};
+	Passed &= Expect("invalid optional animation does not suppress a valid body or require a new tick",
+		Capture.Commit(2, xr_span(&Native, 1)) && Capture.Read(2).size() == 1 &&
+		Capture.Read(2).front().Action.SemanticId == 0 && !Capture.Commit(2, {}) && !Capture.Commit(1, {}));
+	Passed &= Expect("the complete configured roster limit fits without dropping any valid birth",
+		Capture.Commit(3, xr_span(Overflow).first(MaxWorkerStalkers)) && Capture.Read(3).size() == MaxWorkerStalkers);
+	return Passed;
+}
+
 bool CheckMapGameplayWire()
 {
 	using namespace Multiplayer;
@@ -847,10 +966,8 @@ public:
 	std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 	xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
 	{
-		return Completed == 0 ? xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot>(&Stalker, 1)
-			: xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot>{};
+		return Stalkers.Read(Completed);
 	}
-	const Multiplayer::Wire::StalkerCombatantSnapshot Stalker = SampleStalker(0);
 	bool Restore(const WorkerCommand& Command, xr_span<const u8>) noexcept override
 	{
 		Inputs[Command.Subject.Profile - 1] = {};
@@ -878,16 +995,22 @@ public:
 		}
 		return false;
 	}
-	void Advance()
+	bool Advance()
 	{
 		++Tick;
 		for (auto& Lane : Inputs)
 		{
 			(void)Lane.Consume(Tick);
 		}
+		return Stalkers.Commit(++FullTick, Present ? xr_span<const WorkerStalkerObservation>(&Stalker, 1) :
+			xr_span<const WorkerStalkerObservation>{});
 	}
 	xr_array<WorkerInputState, MaxWorkerSurvivors> Inputs;
+	WorkerStalkerCapture Stalkers;
+	WorkerStalkerObservation Stalker = ObserveStalker();
+	u64 FullTick = u32(-1);
 	u32 Tick = u32(-1);
+	bool Present = true;
 	u32 StageCalls = 0;
 	u64 DeadProfile = 0;
 };
@@ -964,13 +1087,14 @@ bool CheckMapGameplayRouting()
 		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting &&
 		Backend.StageCalls == MaxWorkerSurvivors && !Backend.Inputs[0].LastApplied() &&
 		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting);
-	Backend.Advance();
 	Passed &= Expect("the tick after input staging completes the reply, including tick wrap",
-		Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+		Backend.Advance() && Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	auto Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
 	Passed &= Expect("the capture contains every actor at tick zero with its own applied serial",
 		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors && Reply->Capture->StagedInputs == u16(-1) &&
-		Reply->Capture->Stalkers().size() == 1 && Reply->Capture->Stalkers().front() == Backend.Stalker &&
+		Reply->Capture->Stalkers().size() == 1 && !Reply->Capture->Stalkers().front().IsDead() &&
+		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
+		Reply->Capture->Stalkers().front().State.Position == Backend.Stalker.Position &&
 		std::ranges::all_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) {
 			return Actor.State.Tick == 0 && Actor.State.LastAppliedInput == Actor.Actor.Profile - 1;
 		}));
@@ -994,10 +1118,17 @@ bool CheckMapGameplayRouting()
 	}
 	Passed &= Expect("a mix of valid, duplicate, stale and out-of-order inputs still stages valid movement",
 		Send(Mixed->Header, Mixed->Payload()) == WorkerPoll::Waiting);
-	Backend.Advance();
+	Backend.Stalker.Alive = false;
+	Passed &= Expect("a death recorded while input is pending waits for the next committed tick",
+		Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting &&
+		Backend.ReadPublicStalkers(0).size() == 1 && !Backend.ReadPublicStalkers(0).front().IsDead());
 	Passed &= Expect("the mixed batch replies at the next tick",
-		Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+		Backend.Advance() && Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
+	Passed &= Expect("the next worker reply carries the committed corpse under the original birth",
+		Reply && Reply->Capture && Reply->Capture->Stalkers().size() == 1 &&
+		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
+		Reply->Capture->Stalkers().front().IsDead());
 	Passed &= Expect("stale entries cannot suppress valid input or make the roster omit the new body",
 		Reply && Reply->Capture && Reply->Capture->StagedInputs == u16(1u << (MaxWorkerSurvivors - 1)) &&
 		std::ranges::any_of(Reply->Capture->Actors(), [&](const MapActorSample& Sample) {
@@ -1016,12 +1147,12 @@ bool CheckMapGameplayRouting()
 	}
 	Passed &= Expect("a roster-only request also waits for a new worker tick",
 		Send(Sample->Header, Sample->Payload()) == WorkerPoll::Waiting);
-	Backend.Advance();
+	Backend.Present = false;
 	Passed &= Expect("the roster-only request completes after the tick",
-		Poll(Sample->Header, Sample->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
+		Backend.Advance() && Poll(Sample->Header, Sample->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	Reply = DecodeMapGameplayReply(Receipt, {Key, 0}, Payload);
-	Passed &= Expect("the next capture omits the fenced survivor but retains the other 15",
-		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors - 1 &&
+	Passed &= Expect("the next capture omits the removed corpse and fenced survivor while retaining the other 15 survivors",
+		Reply && Reply->Capture && Reply->Capture->Stalkers().empty() && Reply->Capture->Count == MaxWorkerSurvivors - 1 &&
 		std::ranges::none_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) { return Actor.Actor.Profile == 1; }));
 
 	auto Invalid = *Batch;
@@ -1050,6 +1181,9 @@ bool Run()
 	Passed &= CheckPortalContacts();
 	Passed &= CheckPortalWire();
 	Passed &= CheckMapGameplayWire();
+	Passed &= CheckStalkerProfileKeys();
+	Passed &= CheckCommittedStalkerCapture();
+	Passed &= CheckInvalidStalkerCaptureIsAtomic();
 	Passed &= CheckMapGameplayRouting();
 	Passed &= CoopActionIpcTests::Run();
 	if (Passed)

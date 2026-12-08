@@ -58,4 +58,5 @@ private:
 	LoadState Loading = LoadState::Idle;
 	bool Rendered = false;
 	bool Probe = false;
+	bool StalkerProbe = false;
 };

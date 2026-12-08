@@ -13,8 +13,9 @@ param(
     [string] $GameDataRoot,
     [ValidatePattern('^[a-z0-9_-]{1,63}$')]
     [string] $Map,
-    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'RenderedMapLifecycle', 'ActorPresentation', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerMutantMelee', 'MapWorkerGrenade', 'MapWorkerAnomalyDamage', 'MapWorkerEncounter', 'MapWorkerActors', 'MapWorkerSnapshot', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests')]
+    [ValidateSet('Join', 'ListenerFailure', 'Observe', 'MapAuthority', 'MapObjects', 'RenderedMapLifecycle', 'ActorPresentation', 'MapWorker', 'MapWorkerEvents', 'MapWorkerCombat', 'MapWorkerStalkerCombat', 'MapWorkerMutantMelee', 'MapWorkerGrenade', 'MapWorkerAnomalyDamage', 'MapWorkerEncounter', 'MapWorkerActors', 'MapWorkerSnapshot', 'StalkerNavigation', 'StalkerGameplay', 'CoopLanHost', 'CoopLanGuests', 'CoopRenderedStalkers')]
     [string] $RuntimeCase = 'Join',
+    [string] $StalkerProfiles,
     [ValidateSet('None', 'MissingGrid', 'MissingPackage', 'CorruptPackage')]
     [string] $NavigationFault = 'None',
     [switch] $Shipping,
@@ -41,6 +42,13 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $LanCase = $RuntimeCase -in @('CoopLanHost', 'CoopLanGuests')
+$RenderedStalkerCase = $RuntimeCase -eq 'CoopRenderedStalkers'
+if ($RenderedStalkerCase -and ($Mode -ne 'BaselineRuntime' -or !$GameDataRoot -or !$Map -or !$StalkerProfiles)) {
+    throw 'CoopRenderedStalkers requires BaselineRuntime, -GameDataRoot, -Map and -StalkerProfiles.'
+}
+if (!$RenderedStalkerCase -and $StalkerProfiles) {
+    throw '-StalkerProfiles requires -RuntimeCase CoopRenderedStalkers.'
+}
 if ($LanCase -and ($Mode -ne 'BaselineRuntime' -or !$LanHostAddress -or !$LanGuestAddress -or !$WanIsolated)) {
     throw 'CoopLanHost and CoopLanGuests require BaselineRuntime, both LAN IPv4 addresses and -WanIsolated.'
 }
@@ -260,7 +268,7 @@ try {
             if ($RuntimeCase -eq 'StalkerGameplay' -and !$Config.PSObject.Properties['stalkerGameplay']) {
                 throw 'The requested revision has no W1 stalker gameplay scenario definition.'
             }
-            $RuntimeScripts = if ($LanCase) { Join-Path $Source 'scripts/multiplayer/windows' } else { $PSScriptRoot }
+            $RuntimeScripts = if ($LanCase -or $RenderedStalkerCase) { Join-Path $Source 'scripts/multiplayer/windows' } else { $PSScriptRoot }
             . (Join-Path $RuntimeScripts 'W0Runtime.ps1')
             if ($LanCase) {
                 . (Join-Path $RuntimeScripts 'W0Evidence.ps1')
@@ -271,7 +279,16 @@ try {
                 if ($RuntimeCase -eq 'CoopLanHost') { Confirm-CoopLanInterfaces $LanHostAddress $LanGuestAddress }
                 else { Confirm-CoopLanInterfaces $LanGuestAddress $LanHostAddress }
             }
-            $RuntimeRoot = Initialize-W0Runtime $GameDataRoot $Map $Config $Workspace
+            if ($RenderedStalkerCase) {
+                if (!$Config.PSObject.Properties['coopRenderedStalkers']) {
+                    throw 'The requested revision has no rendered stalker checkpoint definition.'
+                }
+                $Report.workItems = $Config.coopRenderedStalkers.workItems
+                . (Join-Path $RuntimeScripts 'CoopRenderedLan.ps1')
+                . (Join-Path $RuntimeScripts 'CoopRenderedStalkers.ps1')
+                . (Join-Path $RuntimeScripts 'CoopTwoMap.ps1')
+            }
+            $RuntimeRoot = Initialize-W0Runtime $GameDataRoot $Map $Config $Workspace -StalkerProfiles $StalkerProfiles
         }
         $Configure = @('-S', $Source, '-B', $Build, '-A', 'x64', '-DIXRAY_MP=ON', '-DIXRAY_MP_SQL=OFF')
         if ($Shipping) { $Configure += '-DDEVIXRAY_ENABLE_SHIPPING=ON' }
@@ -279,12 +296,17 @@ try {
             $Configure += @('-DIXRAY_TESTS=ON', '-DIXRAY_MULTIPLAYER_VERIFY_TEST_FAILURE=ON')
         }
         $null = Invoke-CheckpointStep 'configure' $CMake $Configure $Source $EngineBuild.configureTimeoutSeconds
-        $BuildArguments = @('--build', $Build, '--config', $EngineConfiguration, '--parallel', '--target') + $EngineBuild.targets
+        $Targets = @($EngineBuild.targets)
+        if ($RenderedStalkerCase) { $Targets = @($Targets + @('CoopCoordinator', 'xrEngine', 'xrRender_R2') | Select-Object -Unique) }
+        $BuildArguments = @('--build', $Build, '--config', $EngineConfiguration, '--parallel', '--target') + $Targets
         $null = Invoke-CheckpointStep 'build' $CMake $BuildArguments $Source $EngineBuild.buildTimeoutSeconds
         if ($Mode -eq 'BaselineRuntime') {
             $BinaryDirectory = Join-Path $Build "bin/$EngineConfiguration"
             if ($LanCase) {
                 $Report.status = Invoke-CoopLanRuntime $RuntimeRoot $Map $Config $RuntimeCase $BinaryDirectory $LanHostAddress $LanGuestAddress $LanPort
+            }
+            elseif ($RenderedStalkerCase) {
+                $Report.status = Invoke-CoopRenderedStalkerCheckpoint $RuntimeRoot $Map $BinaryDirectory $Config.coopRenderedStalkers
             }
             else {
                 $Report.status = Invoke-W0Runtime $RuntimeRoot $Map $Config $RuntimeCase $BinaryDirectory $NavigationFault

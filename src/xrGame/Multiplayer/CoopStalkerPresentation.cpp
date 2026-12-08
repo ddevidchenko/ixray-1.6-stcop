@@ -102,6 +102,7 @@ public:
 
 	void Apply(const Wire::StalkerCombatantSnapshot& Snapshot)
 	{
+		ProbeSample.reset();
 		const auto& State = Snapshot.State;
 		constexpr f32 WireAngleRadians = PI_MUL_2 / 65536.f;
 		renderable.xform.rotateY(-State.BodyYaw * WireAngleRadians);
@@ -140,10 +141,28 @@ public:
 		}
 	}
 
+	void ProbeDraw(const Wire::StalkerCombatantSnapshot& Snapshot, u64 Owner, u32 Epoch, u32 Tick) noexcept
+	{
+		xr_array<u8, Wire::StalkerCombatantRecordSize> Bytes;
+		if (const auto Record = Wire::EncodeCombatantSnapshot(Snapshot, Bytes))
+		{
+			ProbeSample = {Owner, Epoch, Tick, crc32(Record->Payload.data(), Record->Payload.size()), Snapshot.IsDead()};
+		}
+	}
+
 	void renderable_Render() override
 	{
 		::Render->set_Transform(&renderable.xform);
 		::Render->add_Visual(renderable.visual);
+		if (ProbeSample && ::Render->phase == IRender_interface::PHASE_NORMAL && !::Render->get_HUD())
+		{
+			const auto& Sample = *ProbeSample;
+			Msg("COOP-005a stalker draw owner=%llu epoch=%u body=%u generation=%u life=%u tick=%u dead=%u pose=%08x",
+				static_cast<unsigned long long>(Sample.Owner), Sample.Epoch, static_cast<unsigned>(Ref.ObjectId),
+				Ref.Generation, Ref.LifeId, Sample.Tick, static_cast<unsigned>(Sample.Dead), Sample.Digest);
+			ProbeSample.reset();
+			xrLogger::FlushLog();
+		}
 	}
 
 	bool renderable_ShadowGenerate() override { return true; }
@@ -152,6 +171,16 @@ public:
 	const EntityRef Ref;
 
 private:
+	struct DrawSample
+	{
+		u64 Owner;
+		u32 Epoch;
+		u32 Tick;
+		u32 Digest;
+		bool Dead;
+	};
+
+	std::optional<DrawSample> ProbeSample;
 	bool Registered = false;
 };
 
@@ -204,6 +233,14 @@ void CoopStalkerPresentation::Apply(const Wire::StalkerCombatantSnapshot& Snapsh
 	if (auto* Visual = Find(Snapshot.State.Body))
 	{
 		(*Visual)->Apply(Snapshot);
+	}
+}
+
+void CoopStalkerPresentation::ProbeDraw(const Wire::StalkerCombatantSnapshot& Snapshot, u64 Owner, u32 Epoch, u32 Tick) noexcept
+{
+	if (auto* Visual = Find(Snapshot.State.Body))
+	{
+		(*Visual)->ProbeDraw(Snapshot, Owner, Epoch, Tick);
 	}
 }
 

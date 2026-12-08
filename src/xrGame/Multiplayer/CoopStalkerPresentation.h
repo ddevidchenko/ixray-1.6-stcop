@@ -19,6 +19,7 @@ public:
 
 	[[nodiscard]] bool Spawn(const Wire::StalkerCombatantSnapshot&) noexcept;
 	void Apply(const Wire::StalkerCombatantSnapshot&) noexcept;
+	void ProbeDraw(const Wire::StalkerCombatantSnapshot&, u64 Owner, u32 Epoch, u32 Tick) noexcept;
 	void Retire(EntityRef) noexcept;
 	void Reset() noexcept;
 

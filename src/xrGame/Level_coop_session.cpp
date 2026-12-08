@@ -44,7 +44,8 @@ CoopLanClient::~CoopLanClient()
 
 bool CoopLanClient::Start(const Coop::RenderedCoopJoin& Join) noexcept
 {
-	Probe = std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
+	StalkerProbe = std::strstr(Core.Params, "-coop_rendered_stalker_probe") != nullptr;
+	Probe = StalkerProbe || std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
 	if (!Transport.Open(Join.IPv4, Join.Port) || !Session.Start(Join.Key, SDL_GetTicks(), Join.Content))
 	{
 		return false;
@@ -286,6 +287,15 @@ bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, 
 			Msg("COOP-003 rendered LAN phase=baseline-body owner=%llu body=%u generation=%u x=%.3f z=%.3f",
 				static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId),
 				State.Body.Generation, State.Position[0], State.Position[2]);
+			if (StalkerProbe)
+			{
+				if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Record))
+				{
+					Msg("COOP-005a stalker baseline owner=%llu epoch=%u body=%u generation=%u life=%u dead=%u",
+						static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(State.Body.ObjectId),
+						State.Body.Generation, State.Body.LifeId, static_cast<unsigned>(Stalker->IsDead()));
+				}
+			}
 		}
 	}
 	return true;
@@ -298,6 +308,13 @@ bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wir
 		return false;
 	}
 	const auto& State = Wire::GetPublicCombatantState(Snapshot);
+	if (StalkerProbe)
+	{
+		if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+		{
+			Stalkers.ProbeDraw(*Stalker, Profile, Identity.ConnectionEpoch, Header.ServerTick);
+		}
+	}
 	if (Probe && Presentation.NoteMovement(State.Body, State.Position))
 	{
 		Msg("COOP-003 rendered LAN phase=motion owner=%llu body=%u generation=%u tick=%u",

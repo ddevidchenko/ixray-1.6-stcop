@@ -40,12 +40,13 @@ function Get-W0CoopDamageProbe {
 }
 
 function Initialize-W0Runtime {
-    param([string] $GameDataRoot, [string] $Map, $Config, [string] $Workspace)
+    param([string] $GameDataRoot, [string] $Map, $Config, [string] $Workspace, [string] $StalkerProfiles)
 
     if (!$IsWindows -or ![Environment]::UserInteractive) { throw 'W0 runtime requires an interactive Windows desktop.' }
     $StalkerGameplay = $RuntimeCase -eq 'StalkerGameplay'
+    $RenderedStalkers = $RuntimeCase -eq 'CoopRenderedStalkers'
     $DamageProbe = Get-W0CoopDamageProbe $RuntimeCase
-    $StalkerFixture = $DamageProbe -or $RuntimeCase -in @('StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat')
+    $StalkerFixture = $RenderedStalkers -or $DamageProbe -or $RuntimeCase -in @('StalkerGameplay', 'MapWorkerCombat', 'MapWorkerStalkerCombat')
     $ActorFixture = $RuntimeCase -in @('MapWorkerActors', 'MapWorkerSnapshot')
     if (($RuntimeCase -eq 'Observe' -or $StalkerGameplay) -and [Console]::IsInputRedirected) {
         throw "Run $RuntimeCase from a PowerShell terminal with keyboard input."
@@ -121,14 +122,44 @@ function Initialize-W0Runtime {
         $MapFiles += $WalkGrid
     }
 
+    if ($RenderedStalkers) {
+        $ProfileAsset = Get-Item -LiteralPath $StalkerProfiles -ErrorAction SilentlyContinue
+        $SystemSettings = Get-Item -LiteralPath (Join-Path $Install 'gamedata/configs/system.ltx') -ErrorAction SilentlyContinue
+        if ($ProfileAsset -isnot [IO.FileInfo] -or !$ProfileAsset.Length -or $SystemSettings -isnot [IO.FileInfo] -or !$SystemSettings.Length) {
+            $Report.runtime.fixtureStatus = 'missing'
+            throw 'The rendered stalker checkpoint needs a local profile LTX and loose gamedata/configs/system.ltx in the game-data copy.'
+        }
+        $ProfileText = Get-Content -LiteralPath $ProfileAsset.FullName -Raw
+        if ($ProfileText -cnotmatch '(?m)^[ \t]*\[coop_stalker_native_profiles\][ \t]*(?:;[^\r\n]*)?\r?$' -or
+            $ProfileText -cnotmatch '(?m)^[ \t]*\[coop_stalker_bodies\][ \t]*(?:;[^\r\n]*)?\r?$') {
+            $Report.runtime.fixtureStatus = 'invalid'
+            throw 'The checkpoint profile LTX must contain coop_stalker_bodies and coop_stalker_native_profiles.'
+        }
+        $MapFiles += $SystemSettings.FullName
+        if ([Console]::IsInputRedirected) {
+            throw 'Run CoopRenderedStalkers from a PowerShell terminal with keyboard input.'
+        }
+    }
+
     $Runtime = (New-Item -ItemType Directory -Path (Join-Path $Workspace 'runtime')).FullName
     Copy-W0RuntimeAssets $Install $Runtime $Config
+    if ($RenderedStalkers) {
+        $StagedProfile = 'gamedata/configs/coop_stalker_checkpoint.ltx'
+        $Target = Join-Path $Runtime $StagedProfile
+        if (Test-Path -LiteralPath $Target) { throw 'The game-data copy already contains coop_stalker_checkpoint.ltx.' }
+        Copy-Item -LiteralPath $ProfileAsset.FullName -Destination $Target
+        Add-Content -LiteralPath (Join-Path $Runtime 'gamedata/configs/system.ltx') -Value @('', '#include "coop_stalker_checkpoint.ltx"') -Encoding ascii
+    }
 
     $Report.runtime.inputFiles = @($MapFiles | Select-Object -Unique | ForEach-Object {
         $RelativePath = [IO.Path]::GetRelativePath($Install, $_)
         $Hash = (Get-FileHash -LiteralPath (Join-Path $Runtime $RelativePath) -Algorithm SHA256).Hash
         [ordered] @{ path = $RelativePath; sha256 = $Hash }
     })
+    if ($RenderedStalkers) {
+        $Report.runtime.inputFiles += [ordered] @{ path = $StagedProfile; sha256 = (Get-FileHash -LiteralPath $Target -Algorithm SHA256).Hash }
+        Copy-Item -LiteralPath $Target -Destination $Bundle
+    }
     if ($StalkerFixture) {
         $Report.runtime.fixtureStatus = 'staged'
         $Report.runtime.fixtureManifest = 'w1-fixture.json'

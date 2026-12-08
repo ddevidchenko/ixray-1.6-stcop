@@ -480,6 +480,15 @@
                 ]
             }
         },
+        "coopRenderedStalkers": {
+            "workItems": ["COOP-005a"],
+            "runSeconds": 900,
+            "serverTimeoutSeconds": 120,
+            "clientTimeoutSeconds": 180,
+            "encounterTimeoutSeconds": 180,
+            "sharedPoseTimeoutSeconds": 120,
+            "observationTimeoutSeconds": 45
+        },
         "mapAuthority": {
             "workItems": ["COOP-003"],
             "serverOption": "coop_map_lifecycle_probe=1",

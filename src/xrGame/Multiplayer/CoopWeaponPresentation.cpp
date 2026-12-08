@@ -2,38 +2,18 @@
 #include "CoopWeaponPresentation.h"
 
 #ifdef XR_MP_BUILD
+#include "CoopPresentationAssets.h"
 #include "../Actor.h"
 #include "../Level.h"
 #include "../actor_anim_defs.h"
 #include "../inventory_item.h"
 #include "../../Include/xrRender/Kinematics.h"
-#include "../../xrCore/Platform/Platform.h"
 #include "../../xrEngine/Render.h"
 #include "../../xrNetServer/Multiplayer/CoopWeaponProfile.h"
 #include "../../xrPhysics/phvalide.h"
 
 namespace Multiplayer::Coop
 {
-namespace
-{
-bool ModelExists(const char* Name)
-{
-	if (!Name || !*Name)
-	{
-		return false;
-	}
-	const xr_string Path = Platform::ValidPath(Name);
-	xr_string Mesh = Path;
-	if (!strext(Mesh.c_str()))
-	{
-		Mesh += ".ogf";
-	}
-	string_path Resolved;
-	return FS.exist(Path.c_str()) || FS.exist(Resolved, "$level$", Mesh.c_str()) ||
-		FS.exist(Resolved, _game_meshes_, Mesh.c_str());
-}
-}
-
 CoopWeaponPresentation::~CoopWeaponPresentation()
 {
 	Reset();
@@ -72,7 +52,7 @@ void CoopWeaponPresentation::SetProfile(u32 NextProfile)
 	const u32 Animation = READ_IF_EXISTS(pSettings, r_u32, Name, "animation_slot", 0);
 	const s32 Hands = READ_IF_EXISTS(pSettings, r_s32, Name, "hand_dependence", hdNone);
 	const char* Mesh = READ_IF_EXISTS(pSettings, r_string, Name, "visual", nullptr);
-	if (!Animation || Animation > _total_anim_slots_ || (Hands != hd1Hand && Hands != hd2Hand) || !ModelExists(Mesh))
+	if (!Animation || Animation > _total_anim_slots_ || (Hands != hd1Hand && Hands != hd2Hand) || !CoopPresentationModelExists(Mesh))
 	{
 		return;
 	}

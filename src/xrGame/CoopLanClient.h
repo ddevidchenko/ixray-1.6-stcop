@@ -1,11 +1,14 @@
 #pragma once
 
 #include "Multiplayer/CoopRenderedSession.h"
+#include "Multiplayer/CoopPresentationRoster.h"
+#include "Multiplayer/CoopStalkerPresentation.h"
 #include "../xrNetServer/CoopClientTransport.h"
 
 class CLevel;
 
-class CoopLanClient final : private Multiplayer::Coop::ICoopRenderedWorld, private Multiplayer::Coop::ICoopClientPackets
+class CoopLanClient final : private Multiplayer::Coop::ICoopRenderedWorld, private Multiplayer::Coop::ICoopClientPackets,
+	private Multiplayer::Coop::ICoopReplicaPresentation
 {
 public:
 	explicit CoopLanClient(CLevel& Level) noexcept;
@@ -36,16 +39,16 @@ private:
 	Multiplayer::ReliableSendAttempt SendControl(xr_span<const u8>) noexcept override;
 	Multiplayer::ReliableSendAttempt SendCommand(xr_span<const u8>) noexcept override;
 
-	struct PresentedBody
-	{
-		Multiplayer::EntityRef Ref;
-		xr_array<f32, 3> TracePosition{};
-	};
+	bool CanPresent(const Multiplayer::Wire::CombatantSnapshot&, bool Existing) noexcept override;
+	bool SpawnPresentation(const Multiplayer::Wire::CombatantSnapshot&) noexcept override;
+	bool ApplyPresentation(const Multiplayer::Wire::CombatantSnapshot&) noexcept override;
+	bool RetirePresentation(Multiplayer::EntityRef, Multiplayer::Coop::CoopReplicaKind) noexcept override;
 
 	CLevel* Level;
 	Multiplayer::Coop::CoopClientTransport Transport;
 	Multiplayer::Coop::RenderedCoopSession Session;
-	xr_array<PresentedBody, Multiplayer::MaxCombatants> Presented{};
+	Multiplayer::Coop::CoopPresentationRoster Presentation;
+	Multiplayer::Coop::CoopStalkerPresentation Stalkers;
 	Multiplayer::EntityRef OwnBody;
 	Multiplayer::JoinIdentity Identity;
 	u64 Profile = 0;

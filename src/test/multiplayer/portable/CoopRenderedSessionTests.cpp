@@ -1,4 +1,6 @@
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
+#include "../../../xrGame/Multiplayer/CoopPresentationRoster.h"
+#include "../../../xrGame/Multiplayer/CoopStalkerMotion.h"
 #include "../../../xrNetServer/Multiplayer/CatchUpDespawn.h"
 #include "../../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 #include "../../../xrNetServer/Multiplayer/CoopConditionMessage.h"
@@ -426,6 +428,154 @@ bool CheckStalkerVisibilityAndDeath()
 		Client.Session.Receive(DeathFrame, ++Client.Now) && Client.PoseRecord(Npc, 16, 10) &&
 		Client.Presentation.Npc == Corpse && Client.Presentation.NpcPoseUpdates == Updates + 1 &&
 		Client.Session.State() == RenderedCoopState::Active);
+	return Passed;
+}
+
+class PresentationBackend final : public ICoopReplicaPresentation
+{
+public:
+	bool CanPresent(const Wire::CombatantSnapshot& Record, bool) noexcept override
+	{
+		return Wire::GetPublicCombatantState(Record).Body != InvalidPose;
+	}
+
+	bool SpawnPresentation(const Wire::CombatantSnapshot& Record) noexcept override
+	{
+		if (Wire::GetPublicCombatantState(Record).Body == Refused)
+		{
+			return false;
+		}
+		Bodies.push_back(Record);
+		return true;
+	}
+
+	bool ApplyPresentation(const Wire::CombatantSnapshot& Record) noexcept override
+	{
+		const auto Body = Wire::GetPublicCombatantState(Record).Body;
+		const auto Entry = std::ranges::find(Bodies, Body, [](const auto& Item) { return Wire::GetPublicCombatantState(Item).Body; });
+		if (Entry == Bodies.end())
+		{
+			return false;
+		}
+		*Entry = Record;
+		++Applied;
+		return true;
+	}
+
+	bool RetirePresentation(EntityRef Body, CoopReplicaKind Kind) noexcept override
+	{
+		Retired = Kind;
+		return std::erase_if(Bodies, [&](const auto& Item) { return Wire::GetPublicCombatantState(Item).Body == Body; }) == 1;
+	}
+
+	std::vector<Wire::CombatantSnapshot> Bodies;
+	EntityRef Refused;
+	EntityRef InvalidPose;
+	std::optional<CoopReplicaKind> Retired;
+	u32 Applied = 0;
+};
+
+bool CheckMixedPresentationRoster()
+{
+	PresentationBackend Backend;
+	CoopPresentationRoster Roster(Backend);
+	constexpr EntityRef NpcBody{40, 4, 1};
+	auto Npc = Stalker(NpcBody, 8.f);
+	Npc.AnimationProfileId = 9999;
+	Npc.State.Participant = CoopNpcParticipant(NpcBody.ObjectId);
+	const xr_array<Wire::CombatantSnapshot, 2> Mixed{Survivor({1}, First, 2), Npc};
+	if (!Expect("an unknown stalker animation profile preserves the survivor and stalker presentation slots",
+		Roster.ApplyRoster(Mixed, true) && std::ranges::equal(Backend.Bodies, Mixed)))
+	{
+		return false;
+	}
+
+	Backend.InvalidPose = NpcBody;
+	bool Passed = Expect("a bad member of a repeated roster is rejected before applying any poses",
+		!Roster.ApplyRoster(Mixed, false) && Backend.Applied == 0);
+	Backend.InvalidPose = {};
+	Passed &= Expect("a complete mixed barrier updates both existing presentation kinds",
+		Roster.ApplyRoster(Mixed, false) && Backend.Applied == Mixed.size());
+	Passed &= Expect("a survivor update cannot target the stalker's presentation slot",
+		!Roster.ApplyPose(Survivor(Npc.State.Participant, NpcBody, 8)) && Backend.Applied == Mixed.size());
+	auto Conflicting = Npc;
+	Conflicting.State.Body.ObjectId = 41;
+	Conflicting.State.Participant = {1};
+	Passed &= Expect("a different object cannot claim a participant that already has a presentation",
+		!Roster.Spawn(Conflicting));
+	Conflicting = Npc;
+	++Conflicting.State.Body.Generation;
+	Passed &= Expect("a replacement cannot reuse the object slot before the old presentation retires",
+		!Roster.Spawn(Conflicting));
+	Passed &= Expect("visibility exit releases only the stalker slot and allows the same life to return",
+		Roster.Retire(NpcBody) && Backend.Retired == CoopReplicaKind::Stalker && Backend.Bodies.size() == 1 &&
+		Roster.Spawn(Npc) && std::ranges::equal(Backend.Bodies, Mixed));
+
+	PresentationBackend RollbackBackend;
+	RollbackBackend.Refused = NpcBody;
+	CoopPresentationRoster Transaction(RollbackBackend);
+	Passed &= Expect("a failed stalker spawn rolls back earlier models and allows baseline retry",
+		!Transaction.ApplyRoster(Mixed, true) && RollbackBackend.Bodies.empty());
+	RollbackBackend.Refused = {};
+	Passed &= Expect("baseline retry installs both records once",
+		Transaction.ApplyRoster(Mixed, true) && std::ranges::equal(RollbackBackend.Bodies, Mixed));
+	RollbackBackend.Bodies.clear();
+	Transaction.Clear();
+	Passed &= Expect("a new map can use the same object and generation with a clean presentation roster",
+		Transaction.ApplyRoster(Mixed, true) && std::ranges::equal(RollbackBackend.Bodies, Mixed));
+
+	PresentationBackend RejectSurvivor;
+	RejectSurvivor.Refused = First;
+	CoopPresentationRoster ReverseTransaction(RejectSurvivor);
+	const xr_array Reversed{Mixed[1], Mixed[0]};
+	Passed &= Expect("rollback releases an already spawned stalker when a later survivor spawn fails",
+		!ReverseTransaction.ApplyRoster(Reversed, true) && RejectSurvivor.Retired == CoopReplicaKind::Stalker &&
+		RejectSurvivor.Bodies.empty());
+	return Passed;
+}
+
+bool CheckStalkerMotionSelection()
+{
+	auto Npc = Stalker({40, 4, 1}, 8.f);
+	Npc.Locomotion = {2, 400, 10};
+	Npc.Action = {3, 500, 11};
+	const auto Lookup = [](StalkerMotionChannel Channel, u16 Semantic) -> std::optional<int> {
+		switch (Channel)
+		{
+		case StalkerMotionChannel::Action: return Semantic == 3 ? std::optional(1) : std::nullopt;
+		case StalkerMotionChannel::Locomotion: return Semantic == 2 ? std::optional(2) : std::nullopt;
+		case StalkerMotionChannel::Idle: return 3;
+		case StalkerMotionChannel::CrouchIdle: return 5;
+		case StalkerMotionChannel::Death: return 4;
+		}
+		return {};
+	};
+	const auto Action = SelectCoopStalkerMotion(Npc, Lookup);
+	bool Passed = Expect("an authored action takes priority and uses the reported phase", Action.Motion == 1 && Action.Phase == 500);
+	Passed &= Expect("normalized phase spans the entire authored cycle",
+		CoopStalkerPhaseFraction(0) == 0.f && CoopStalkerPhaseFraction(65535) == 1.f &&
+		CoopStalkerPhaseFraction(32768) > .5f && CoopStalkerPhaseFraction(32767) < .5f);
+	Npc.Action.SemanticId = 5;
+	const auto Moving = SelectCoopStalkerMotion(Npc, Lookup);
+	Passed &= Expect("an unsupported action falls back to the authored locomotion and its own phase",
+		Moving.Motion == 2 && Moving.Phase == 400);
+	Npc.Locomotion = {};
+	const auto Idle = SelectCoopStalkerMotion(Npc, Lookup);
+	Passed &= Expect("an unsupported motion uses the authored idle pose", Idle.Motion == 3 && Idle.Phase == 0);
+	Npc.State.Stance = Wire::SnapshotStance::Crouched;
+	const auto Crouch = SelectCoopStalkerMotion(Npc, Lookup);
+	Passed &= Expect("a crouched stalker with no active motion uses the authored crouch pose", Crouch.Motion == 5 && Crouch.Phase == 0);
+	const auto Missing = SelectCoopStalkerMotion(Npc, [](StalkerMotionChannel, u16) -> std::optional<int> { return {}; });
+	Passed &= Expect("an unknown animation profile can leave the model in a static pose", !Missing.Motion);
+
+	Npc.State.Flags = Wire::SnapshotStalkerDead;
+	Npc.Action.SemanticId = 3;
+	const auto Dead = SelectCoopStalkerMotion(Npc, Lookup);
+	Passed &= Expect("a corpse uses the terminal authored death pose instead of its previous action", Dead.Motion == 4 && Dead.Phase == 65535);
+	const auto DeadMissing = SelectCoopStalkerMotion(Npc, [&](StalkerMotionChannel Channel, u16 Semantic) -> std::optional<int> {
+		return Channel == StalkerMotionChannel::Death ? std::nullopt : Lookup(Channel, Semantic);
+	});
+	Passed &= Expect("a model without an authored death pose never presents a living action after death", !DeadMissing.Motion);
 	return Passed;
 }
 
@@ -1020,6 +1170,8 @@ bool Run()
 	Passed &= CheckStalkerSpawnWire();
 	Passed &= CheckStalkerLifetime();
 	Passed &= CheckStalkerVisibilityAndDeath();
+	Passed &= CheckMixedPresentationRoster();
+	Passed &= CheckStalkerMotionSelection();
 	Passed &= CheckStalkerCannotOwnControls();
 	return Passed;
 }

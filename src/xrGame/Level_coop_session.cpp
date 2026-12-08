@@ -25,7 +25,7 @@ bool ValidCoopPose(const Wire::PublicCombatantState& State) noexcept
 {
 	Fvector Position;
 	Position.set(State.Position[0], State.Position[1], State.Position[2]);
-	return State.Body.IsAssigned() && State.BodyProfileId == Coop::CoopSurvivorBodyProfile &&
+	return State.Body.IsAssigned() && State.BodyProfileId != 0 &&
 		_valid(Position) && valid_pos(Position) &&
 		std::ranges::all_of(State.Velocity, [](f32 Value) { return std::isfinite(Value); }) &&
 		State.AimPitch >= -16384 && State.AimPitch <= 16384 &&
@@ -33,7 +33,7 @@ bool ValidCoopPose(const Wire::PublicCombatantState& State) noexcept
 }
 }
 
-CoopLanClient::CoopLanClient(CLevel& Level) noexcept : Level(&Level), Session(*this)
+CoopLanClient::CoopLanClient(CLevel& Level) noexcept : Level(&Level), Session(*this), Presentation(*this)
 {
 }
 
@@ -152,28 +152,38 @@ bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 
 void CoopLanClient::CloseMap() noexcept
 {
+	Stalkers.Reset();
+	Presentation.Clear();
 	if (Level && Level->CloseClientMap())
 	{
 		ai().StopArenaNavigation();
 	}
-	Presented.fill({});
 	LastInputAt = 0;
 	Rendered = false;
 }
 
-bool CoopLanClient::Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept
+bool CoopLanClient::CanPresent(const Wire::CombatantSnapshot& Snapshot, bool Existing) noexcept
 {
-	const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
-	if (!Survivor)
+	const auto& State = Wire::GetPublicCombatantState(Snapshot);
+	if (!Level || !ValidCoopPose(State))
 	{
 		return false;
 	}
-	const auto& State = Survivor->State;
-	const auto Slot = std::ranges::find(Presented, EntityRef{}, &PresentedBody::Ref);
-	if (Slot == Presented.end() || !ValidCoopPose(State))
+	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
 	{
-		return false;
+		return State.Participant == Coop::CoopNpcParticipant(State.Body.ObjectId) && Stalker->AnimationProfileId != 0;
 	}
+	return State.BodyProfileId == Coop::CoopSurvivorBodyProfile && Coop::IsCoopSurvivorProfile(State.Participant.Value) &&
+		(!Existing || Level->FindCoopReplica(State.Body));
+}
+
+bool CoopLanClient::SpawnPresentation(const Wire::CombatantSnapshot& Snapshot) noexcept
+{
+	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+	{
+		return Stalkers.Spawn(*Stalker);
+	}
+	const auto& State = Wire::GetPublicCombatantState(Snapshot);
 	auto* Record = F_entity_Create("mp_actor");
 	if (!Record)
 	{
@@ -202,11 +212,45 @@ bool CoopLanClient::Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept
 		Level->Objects.FlushDestroyedObjects();
 		return false;
 	}
-	*Slot = {State.Body, State.Position};
+	return true;
+}
+
+bool CoopLanClient::ApplyPresentation(const Wire::CombatantSnapshot& Snapshot) noexcept
+{
+	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+	{
+		Stalkers.Apply(*Stalker);
+		return true;
+	}
+	return Level->ApplyCoopActorPose(Wire::GetPublicCombatantState(Snapshot));
+}
+
+bool CoopLanClient::RetirePresentation(EntityRef Body, Coop::CoopReplicaKind Kind) noexcept
+{
+	if (Kind == Coop::CoopReplicaKind::Stalker)
+	{
+		Stalkers.Retire(Body);
+		return true;
+	}
+	if (!Level->RemoveCoopActorReplica(Body))
+	{
+		return false;
+	}
+	Level->Objects.FlushDestroyedObjects();
+	return true;
+}
+
+bool CoopLanClient::Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept
+{
+	if (!Presentation.Spawn(Snapshot))
+	{
+		return false;
+	}
 	if (Probe && Session.State() == Coop::RenderedCoopState::Active)
 	{
+		const auto Body = Wire::GetPublicCombatantState(Snapshot).Body;
 		Msg("COOP-003 rendered LAN phase=spawn owner=%llu epoch=%u body=%u generation=%u",
-			static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(State.Body.ObjectId), State.Body.Generation);
+			static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(Body.ObjectId), Body.Generation);
 		xrLogger::FlushLog();
 	}
 	return true;
@@ -214,13 +258,10 @@ bool CoopLanClient::Spawn(const Wire::CombatantSnapshot& Snapshot) noexcept
 
 bool CoopLanClient::Retire(EntityRef Body) noexcept
 {
-	const auto Slot = std::ranges::find(Presented, Body, &PresentedBody::Ref);
-	if (Slot == Presented.end() || !Level->RemoveCoopActorReplica(Body))
+	if (!Presentation.Retire(Body))
 	{
 		return false;
 	}
-	*Slot = {};
-	Level->Objects.FlushDestroyedObjects();
 	if (Probe && Session.State() == Coop::RenderedCoopState::Active)
 	{
 		Msg("COOP-003 rendered LAN phase=retire owner=%llu epoch=%u body=%u generation=%u",
@@ -232,30 +273,13 @@ bool CoopLanClient::Retire(EntityRef Body) noexcept
 
 bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, bool Initial) noexcept
 {
-	const auto Valid = [&](const Wire::CombatantSnapshot& Record) {
-		const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Record);
-		return Survivor && ValidCoopPose(Survivor->State) &&
-			(Initial || Level->FindCoopReplica(Survivor->State.Body));
-	};
-	if (!std::ranges::all_of(Records, Valid))
+	if (!Presentation.ApplyRoster(Records, Initial))
 	{
 		return false;
 	}
 
 	if (Initial)
 	{
-		auto Applied = Records.begin();
-		for (; Applied != Records.end(); ++Applied)
-		{
-			if (!Spawn(*Applied))
-			{
-				for (auto Previous = Records.begin(); Previous != Applied; ++Previous)
-				{
-					(void)Retire(Wire::GetPublicCombatantState(*Previous).Body);
-				}
-				return false;
-			}
-		}
 		for (const auto& Record : Records)
 		{
 			const auto& State = Wire::GetPublicCombatantState(Record);
@@ -263,40 +287,19 @@ bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, 
 				static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId),
 				State.Body.Generation, State.Position[0], State.Position[2]);
 		}
-		return true;
-	}
-
-	const auto Count = std::ranges::count_if(Presented, [](const PresentedBody& Body) { return Body.Ref.IsAssigned(); });
-	if (static_cast<std::size_t>(Count) != Records.size())
-	{
-		return false;
-	}
-	for (const auto& Record : Records)
-	{
-		if (!Level->ApplyCoopActorPose(Wire::GetPublicCombatantState(Record)))
-		{
-			return false;
-		}
 	}
 	return true;
 }
 
 bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wire::CombatantSnapshot& Snapshot) noexcept
 {
-	const auto* Survivor = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
-	if (!Survivor)
+	if (!Presentation.ApplyPose(Snapshot))
 	{
 		return false;
 	}
-	const auto& State = Survivor->State;
-	const auto Slot = std::ranges::find(Presented, State.Body, &PresentedBody::Ref);
-	if (Slot == Presented.end() || !Level->ApplyCoopActorPose(State))
+	const auto& State = Wire::GetPublicCombatantState(Snapshot);
+	if (Probe && Presentation.NoteMovement(State.Body, State.Position))
 	{
-		return false;
-	}
-	if (Probe && std::hypot(State.Position[0] - Slot->TracePosition[0], State.Position[2] - Slot->TracePosition[2]) > .25f)
-	{
-		Slot->TracePosition = State.Position;
 		Msg("COOP-003 rendered LAN phase=motion owner=%llu body=%u generation=%u tick=%u",
 			static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId), State.Body.Generation, Header.ServerTick);
 		xrLogger::FlushLog();

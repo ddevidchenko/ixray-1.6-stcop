@@ -395,7 +395,23 @@ A completed worker capture carries up to 128 public stalker records alongside it
 
 A committed death sends a reliable update and keeps the corpse in the map roster until the worker removes it. A visibility exit releases only the peer's replica and permits re-entry with the same birth. When an object number is reused, the peer retires the old body before spawning its replacement. The replica fences delayed poses at re-entry. [Rendered session](../../src/xrGame/Multiplayer/CoopRenderedSession.cpp)
 
-The fixture worker supplies the stalker records. `Multiplayer.CoopWorkerIpc` exercises the full capture. `Multiplayer.CoopCoordinatorReplication` and `Multiplayer.CoopRenderedSession` cover distinct peer views, reliable death during late join, visibility re-entry, and stale lifetimes. `Multiplayer.CoopRenderedSessionsGns` exercises typed delivery over real peers. Version 8 map IPC requires matching worker and coordinator builds. Native stalker capture, engine presentation, and the Windows gameplay checkpoint remain open.
+The fixture worker supplies the stalker records. `Multiplayer.CoopWorkerIpc` exercises the full capture. `Multiplayer.CoopCoordinatorReplication` and `Multiplayer.CoopRenderedSession` cover distinct peer views, reliable death during late join, visibility re-entry, and stale lifetimes. `Multiplayer.CoopRenderedSessionsGns` exercises typed delivery over real peers. Version 8 map IPC requires matching worker and coordinator builds. Native stalker capture and the Windows gameplay checkpoint remain open.
+
+#### Rendered stalker presentation
+
+The client routes stalkers in mixed baselines, catch-up events, readiness barriers, and live poses to map-owned renderables. Each one uses the host's position and body yaw. Visuals are released at interest exit or map teardown. The renderables have no gameplay object, AI, physics, or animation notifies. [Roster](../../src/xrGame/Multiplayer/CoopPresentationRoster.h) [Renderable](../../src/xrGame/Multiplayer/CoopStalkerPresentation.cpp)
+
+Add the profile mappings to the content pack's loaded settings. The body profile maps an ID to a mesh. The animation profile maps action and locomotion semantic IDs to full-body cycles on that mesh. `idle`, `idle_crouch`, and `death` are optional fallback poses. The following entries illustrate the IDs carried by the fixture worker.
+
+```ini
+[coop_stalker_bodies]
+7 = actors\stalker_hero\stalker_hero_1.ogf
+
+[coop_stalker_animation_9]
+locomotion_3 = norm_walk_fwd_0
+```
+
+The presenter samples a known action first, then a known locomotion cycle, then the authored idle pose. Death samples the end of the authored death cycle. An unavailable animation leaves the model static when there is no applicable fallback. An unavailable mesh leaves the body in the replica roster so it can still receive lifecycle events. Interpolation and live native animation capture remain separate work.
 
 ### ALife synchronization
 

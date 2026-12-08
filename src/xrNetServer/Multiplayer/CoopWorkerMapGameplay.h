@@ -12,7 +12,13 @@ namespace Multiplayer::Coop::Ipc
 {
 inline constexpr u8 MaxWorkerSurvivors = 16;
 // The map capture and one client's roster have independent limits.
-inline constexpr u8 MaxWorkerStalkers = 128;
+inline constexpr u8 MaxWorkerNpcs = 128;
+inline constexpr u8 MaxWorkerStalkers = MaxWorkerNpcs;
+
+[[nodiscard]] constexpr bool FitsWorkerNpcRoster(std::size_t Stalkers, std::size_t Mutants) noexcept
+{
+	return Stalkers <= MaxWorkerNpcs && Mutants <= MaxWorkerNpcs - Stalkers;
+}
 
 struct MapGameplayKey
 {
@@ -102,9 +108,12 @@ struct MapGameplayCapture
 	xr_array<MapActorSample, MaxWorkerSurvivors> Roster{};
 	u8 StalkerCount = 0;
 	xr_array<Wire::StalkerCombatantSnapshot, MaxWorkerStalkers> PublicStalkers{};
+	u8 MutantCount = 0;
+	xr_array<Wire::MutantCombatantSnapshot, MaxWorkerNpcs> PublicMutants{};
 
 	[[nodiscard]] xr_span<const MapActorSample> Actors() const noexcept { return xr_span(Roster).first(Count); }
 	[[nodiscard]] xr_span<const Wire::StalkerCombatantSnapshot> Stalkers() const noexcept { return xr_span(PublicStalkers).first(StalkerCount); }
+	[[nodiscard]] xr_span<const Wire::MutantCombatantSnapshot> Mutants() const noexcept { return xr_span(PublicMutants).first(MutantCount); }
 };
 
 struct MapGameplayReply
@@ -125,7 +134,7 @@ inline constexpr u16 MaxMapGameplayRequestBytes =
 inline constexpr u16 MapViewCueSize = 1 + EffectorSection::Capacity + sizeof(f32);
 inline constexpr u16 MaxMapGameplayReplyBytes =
 	MaxWorkerSurvivors * (MapActorSampleSize + MapPortalSampleSize + MapActionResultSize + MaxViewCues * MapViewCueSize) +
-	MaxWorkerStalkers * Wire::StalkerCombatantRecordSize;
+	MaxWorkerNpcs * std::max(Wire::StalkerCombatantRecordSize, Wire::MutantCombatantRecordSize);
 inline constexpr u16 MaxMapGameplayPacketBytes = std::max(MaxMapGameplayRequestBytes, MaxMapGameplayReplyBytes);
 
 struct MapGameplayPacket

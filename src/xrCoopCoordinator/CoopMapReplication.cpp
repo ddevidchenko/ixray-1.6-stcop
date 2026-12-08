@@ -24,7 +24,7 @@ constexpr u64 ReliableDeadlineMs = 8000;
 constexpr u64 SnapshotAgeMs = 150;
 constexpr std::size_t MembershipCapacity = 4 * MaxCombatants;
 constexpr std::size_t MembershipFrameSize = MaxCatchUpSpawnFrameSize;
-constexpr std::size_t MaxPeerStalkers = MaxCombatants - Ipc::MaxWorkerSurvivors;
+constexpr std::size_t MaxPeerNpcs = MaxCombatants - Ipc::MaxWorkerSurvivors;
 
 const Wire::CombatantSnapshot* FindBody(xr_span<const Wire::CombatantSnapshot> Roster, EntityRef Body) noexcept
 {
@@ -32,6 +32,19 @@ const Wire::CombatantSnapshot* FindBody(xr_span<const Wire::CombatantSnapshot> R
 		return Wire::GetPublicCombatantState(Record).Body;
 	});
 	return Found == Roster.end() ? nullptr : &*Found;
+}
+
+std::optional<CatchUpCombatantChange> NpcDeathChange(const Wire::CombatantSnapshot& Snapshot) noexcept
+{
+	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot); Stalker && Stalker->IsDead())
+	{
+		return CatchUpCombatantChange::StalkerDeath;
+	}
+	if (const auto* Mutant = std::get_if<Wire::MutantCombatantSnapshot>(&Snapshot); Mutant && Mutant->IsDead())
+	{
+		return CatchUpCombatantChange::MutantDeath;
+	}
+	return {};
 }
 
 // One map-worker binding owns the queue of retries and the result handoff.
@@ -202,7 +215,7 @@ struct MapReplicationSession::Peer
 		const auto Humans = Image.Roster();
 		std::ranges::copy(Humans, Next.begin());
 		const auto Count = Humans.size() + Npcs.SelectNearby(Wire::GetPublicCombatantState(*Origin).Position,
-			xr_span(Next).subspan(Humans.size(), MaxPeerStalkers));
+			xr_span(Next).subspan(Humans.size(), MaxPeerNpcs));
 		const auto Selected = xr_span(Next).first(Count);
 
 		if (Events)
@@ -210,11 +223,11 @@ struct MapReplicationSession::Peer
 			for (const auto& Old : Roster())
 			{
 				const auto& State = Wire::GetPublicCombatantState(Old);
-				const auto* PreviousNpc = std::get_if<Wire::StalkerCombatantSnapshot>(&Old);
-				const auto* CurrentNpc = PreviousNpc ? Npcs.Find(State.Body) : nullptr;
-				if (CurrentNpc && CurrentNpc->IsDead() && !PreviousNpc->IsDead())
+				const auto* CurrentNpc = std::holds_alternative<Wire::HumanCombatantSnapshot>(Old) ? nullptr : Npcs.Find(State.Body);
+				const auto Death = CurrentNpc ? NpcDeathChange(*CurrentNpc) : std::nullopt;
+				if (Death && !NpcDeathChange(Old))
 				{
-					QueueCombatant(*CurrentNpc, Image.Tick, CatchUpCombatantChange::StalkerDeath);
+					QueueCombatant(*CurrentNpc, Image.Tick, *Death);
 				}
 				if (!FindBody(Selected, State.Body))
 				{
@@ -709,7 +722,8 @@ void MapReplicationSession::Receive(TransportPeer Connection, xr_span<const u8> 
 bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now) noexcept
 {
 	if (Reply.Key.World != World || Reply.Key.Worker != Worker || !Reply.Capture ||
-		Reply.Capture->Count > Ipc::MaxWorkerSurvivors || Reply.Capture->StalkerCount > Ipc::MaxWorkerStalkers ||
+		Reply.Capture->Count > Ipc::MaxWorkerSurvivors ||
+		!Ipc::FitsWorkerNpcRoster(Reply.Capture->StalkerCount, Reply.Capture->MutantCount) ||
 		(Image && !IsSequenceNewer(Reply.Capture->Tick, Image->Tick)))
 	{
 		return false;
@@ -734,10 +748,10 @@ bool MapReplicationSession::Publish(const Ipc::MapGameplayReply& Reply, u64 Now)
 		Next.Survivors[Index] = {Sample.Actor, Sample.State.Health, Sample.State.Conditions, Sample.State.Equipment};
 		Next.Records[Next.SurvivorCount++] = *Record;
 	}
-	const bool ChangedKind = Image && std::ranges::any_of(Capture.Stalkers(), [&](const auto& Stalker) {
-		return Image->FindPublic(Stalker.State.Body) != nullptr;
-	});
-	if (ChangedKind || !Npcs.Commit(Capture.Stalkers(), Next.Roster()))
+	const auto ReusesSurvivorBirth = [this](const auto& Npc) { return Image->FindPublic(Npc.State.Body) != nullptr; };
+	const bool ChangedKind = Image && (std::ranges::any_of(Capture.Stalkers(), ReusesSurvivorBirth) ||
+		std::ranges::any_of(Capture.Mutants(), ReusesSurvivorBirth));
+	if (ChangedKind || !Npcs.Commit(Capture.Stalkers(), Capture.Mutants(), Next.Roster()))
 	{
 		return false;
 	}

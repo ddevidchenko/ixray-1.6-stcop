@@ -379,12 +379,15 @@ std::optional<MapGameplayReply> WorkerEndpoint::CaptureMap(const PendingMapCaptu
 	}
 	MapGameplayReply Reply{Pending.Key, MapGameplayCapture{Tick, Pending.StagedInputs}};
 	const auto Stalkers = Backend.ReadPublicStalkers(Tick);
-	if (Stalkers.size() > Reply.Capture->PublicStalkers.size())
+	const auto Mutants = Backend.ReadPublicMutants(Tick);
+	if (!FitsWorkerNpcRoster(Stalkers.size(), Mutants.size()))
 	{
 		return {};
 	}
 	std::ranges::copy(Stalkers, Reply.Capture->PublicStalkers.begin());
 	Reply.Capture->StalkerCount = static_cast<u8>(Stalkers.size());
+	std::ranges::copy(Mutants, Reply.Capture->PublicMutants.begin());
+	Reply.Capture->MutantCount = static_cast<u8>(Mutants.size());
 	for (const auto& Slot : Residents)
 	{
 		if (!Slot || !Slot->Body)

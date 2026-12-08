@@ -11,7 +11,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 8};
+constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 9};
 constexpr u8 MapRequestKind = 1;
 constexpr u8 MapReplyKind = 2;
 constexpr std::size_t MapActorSize = 26;
@@ -20,6 +20,7 @@ constexpr std::size_t ActionCountOffset = 43;
 constexpr std::size_t ReceiptCountOffset = 44;
 constexpr std::size_t ViewCueCountOffset = 45;
 constexpr std::size_t StalkerCountOffset = 46;
+constexpr std::size_t MutantCountOffset = 47;
 
 static_assert(MapGameplayInputSize == MapActorSize + sizeof(u32) + Detail::GameplayInputSize);
 static_assert(MapActorSampleSize == MapActorSize + sizeof(u8) + ActorSnapshotSize);
@@ -55,8 +56,8 @@ std::optional<MapGameplayKey> DecodeKey(const Frame& Packet, u8 Kind) noexcept
 {
 	const auto Bytes = xr_span(Packet);
 	if (!std::ranges::equal(Bytes.first<4>(), MapSignature) || Bytes[4] != Kind || Bytes[5] ||
-		Bytes[7] > MaxWorkerSurvivors || !Zero(Bytes.subspan<StalkerCountOffset + 1>()) ||
-		(Kind == MapRequestKind && Bytes[StalkerCountOffset]))
+		Bytes[7] > MaxWorkerSurvivors || !Zero(Bytes.subspan<MutantCountOffset + 1>()) ||
+		(Kind == MapRequestKind && (Bytes[StalkerCountOffset] || Bytes[MutantCountOffset])))
 	{
 		return {};
 	}
@@ -66,6 +67,40 @@ std::optional<MapGameplayKey> DecodeKey(const Frame& Packet, u8 Kind) noexcept
 		ReadLittleEndian<u32>(Bytes.subspan<32, 4>())
 	};
 	return ValidKey(Key) ? std::optional(Key) : std::nullopt;
+}
+
+template <class Snapshot>
+bool WriteNpcRecords(xr_span<const Snapshot> Records, xr_span<u8>& Bytes) noexcept
+{
+	for (const auto& Record : Records)
+	{
+		const auto Encoded = Wire::EncodeCombatantSnapshot(Record, Bytes);
+		if (!Encoded)
+		{
+			return false;
+		}
+		Bytes = Bytes.subspan(Encoded->Payload.size());
+	}
+	return true;
+}
+
+// The reply header fixes the byte count for each typed section before decoding starts.
+template <class Snapshot>
+bool ReadNpcRecords(xr_span<Snapshot> Records, Wire::SnapshotRecordKind Kind, xr_span<const u8>& Bytes) noexcept
+{
+	const auto BodySize = Wire::CombatantRecordBodySize(Kind);
+	for (auto& Record : Records)
+	{
+		const auto Decoded = Wire::DecodeCombatantSnapshot({Kind, Bytes.first(BodySize)});
+		const auto* Typed = Decoded ? std::get_if<Snapshot>(&*Decoded) : nullptr;
+		if (!Typed)
+		{
+			return false;
+		}
+		Record = *Typed;
+		Bytes = Bytes.subspan(BodySize);
+	}
+	return true;
 }
 
 bool ValidActor(const MapActor& Actor) noexcept
@@ -293,7 +328,7 @@ std::optional<MapGameplayInputs> DecodeMapGameplayBatch(const MapGameplayRequest
 std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& Reply) noexcept
 {
 	if (!ValidKey(Reply.Key) || (Reply.Capture &&
-		(Reply.Capture->Count > MaxWorkerSurvivors || Reply.Capture->StalkerCount > MaxWorkerStalkers)))
+		(Reply.Capture->Count > MaxWorkerSurvivors || !FitsWorkerNpcRoster(Reply.Capture->StalkerCount, Reply.Capture->MutantCount))))
 	{
 		return {};
 	}
@@ -372,13 +407,10 @@ std::optional<MapGameplayPacket> EncodeMapGameplayReply(const MapGameplayReply& 
 		}
 	}
 	Packet.Header[StalkerCountOffset] = Capture.StalkerCount;
-	for (const auto& Stalker : Capture.Stalkers())
+	Packet.Header[MutantCountOffset] = Capture.MutantCount;
+	if (!WriteNpcRecords(Capture.Stalkers(), Bytes) || !WriteNpcRecords(Capture.Mutants(), Bytes))
 	{
-		if (!Wire::EncodeCombatantSnapshot(Stalker, Bytes.first<Wire::StalkerCombatantRecordSize>()))
-		{
-			return {};
-		}
-		Bytes = Bytes.subspan(Wire::StalkerCombatantRecordSize);
+		return {};
 	}
 	Packet.Size = static_cast<u16>(Packet.Bytes.size() - Bytes.size());
 	return Packet;
@@ -394,18 +426,19 @@ std::optional<u16> MapGameplayReplySize(const Frame& Packet, const MapGameplayRe
 	const auto Header = xr_span(Packet);
 	if (!Packet[6])
 	{
-		return !Packet[7] && Zero(Header.subspan<36, 8>()) && !Packet[ViewCueCountOffset] && !Packet[StalkerCountOffset]
+		return !Packet[7] && Zero(Header.subspan<36>())
 			? std::optional<u16>(0) : std::nullopt;
 	}
 	if (Packet[PortalCountOffset] > Packet[7] || Packet[ActionCountOffset] > Packet[7] ||
-		Packet[ViewCueCountOffset] > Packet[7] * MaxViewCues || Packet[StalkerCountOffset] > MaxWorkerStalkers ||
+		Packet[ViewCueCountOffset] > Packet[7] * MaxViewCues ||
+		!FitsWorkerNpcRoster(Packet[StalkerCountOffset], Packet[MutantCountOffset]) ||
 		(static_cast<u32>(ReadLittleEndian<u16>(Header.subspan<40, 2>())) >> Request.InputCount))
 	{
 		return {};
 	}
 	return static_cast<u16>(Packet[7] * MapActorSampleSize + Packet[PortalCountOffset] * MapPortalSampleSize +
 		Packet[ActionCountOffset] * MapActionResultSize + Packet[ViewCueCountOffset] * MapViewCueSize +
-		Packet[StalkerCountOffset] * Wire::StalkerCombatantRecordSize);
+		Packet[StalkerCountOffset] * Wire::StalkerCombatantRecordSize + Packet[MutantCountOffset] * Wire::MutantCombatantRecordSize);
 }
 
 std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, const MapGameplayRequest& Request,
@@ -477,16 +510,11 @@ std::optional<MapGameplayReply> DecodeMapGameplayReply(const Frame& Packet, cons
 		Payload = Payload.subspan(MapViewCueSize);
 	}
 	Capture.StalkerCount = Packet[StalkerCountOffset];
-	for (auto& Stalker : xr_span(Capture.PublicStalkers).first(Capture.StalkerCount))
+	Capture.MutantCount = Packet[MutantCountOffset];
+	if (!ReadNpcRecords(xr_span(Capture.PublicStalkers).first(Capture.StalkerCount), Wire::SnapshotRecordKind::StalkerCombatant, Payload) ||
+		!ReadNpcRecords(xr_span(Capture.PublicMutants).first(Capture.MutantCount), Wire::SnapshotRecordKind::MutantCombatant, Payload))
 	{
-		const auto Record = Wire::DecodeCombatantSnapshot(
-			{Wire::SnapshotRecordKind::StalkerCombatant, Payload.first<Wire::StalkerCombatantRecordSize>()});
-		if (!Record)
-		{
-			return {};
-		}
-		Stalker = std::get<Wire::StalkerCombatantSnapshot>(*Record);
-		Payload = Payload.subspan(Wire::StalkerCombatantRecordSize);
+		return {};
 	}
 	return Reply;
 }

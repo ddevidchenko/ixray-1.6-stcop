@@ -397,7 +397,7 @@ A committed death sends a reliable update and keeps the corpse in the map roster
 
 The native worker reads the registered stalker roster after combat commits, including corpses until the worker removes them. It samples position, character velocity, body yaw, aim, stance and authored motion channels. A restarted native blend gets a new channel start tick. IPC reads the exact committed tick and rejects oversized or invalid captures before replacing the image. [Native sampling](../../src/xrGame/xrServer_worker_stalker_ipc.cpp) [Committed capture](../../src/xrGame/Multiplayer/WorkerStalkerCapture.h)
 
-`Multiplayer.CoopWorkerIpc` exercises the native capture rules and carries committed death and removal through the worker endpoint. `Multiplayer.CoopCoordinatorReplication` and `Multiplayer.CoopRenderedSession` cover distinct peer views, reliable death during late join, visibility re-entry, and stale lifetimes. `Multiplayer.CoopRenderedSessionsGns` exercises the same capture code in a fixture worker over real GNS connections. Version 8 map IPC requires matching worker and coordinator builds. The [live Windows checkpoint](multiplayer-checkpoints/w0.md#coop-005a-native-stalker-presentation-and-late-join) checks native draw submissions and a late corpse baseline. A live gameplay result remains open.
+`Multiplayer.CoopWorkerIpc` exercises the native capture rules and carries committed death and removal through the worker endpoint. `Multiplayer.CoopCoordinatorReplication` and `Multiplayer.CoopRenderedSession` cover distinct peer views, reliable death during late join, visibility re-entry, and stale lifetimes. `Multiplayer.CoopRenderedSessionsGns` exercises the same capture code in a fixture worker over real GNS connections. Version 9 map IPC requires matching worker and coordinator builds. The [live Windows checkpoint](multiplayer-checkpoints/w0.md#coop-005a-native-stalker-presentation-and-late-join) checks native draw submissions and a late corpse baseline. A live gameplay result remains open.
 
 #### Rendered stalker presentation
 
@@ -422,7 +422,9 @@ The presenter samples a known action first, then a known locomotion cycle, then 
 
 The dedicated mutant record carries the authoritative transform and velocity, aim, body pitch and roll, animation profile, semantic locomotion and action channels, root motion, and the death flag. Baselines, readiness barriers, and live batches can hold all three combatant types. The receiver applies reliable mutant death to the current lifetime and discards older poses. Late join can import the corpse directly from the capture. [Wire contract](multiplayer-implementation-contracts.md#public-combatant-record-bodies) [Portable receiver tests](../../src/test/multiplayer/portable/CoopRenderedSessionTests.cpp)
 
-Worker capture and publication, coordinator interest, and native client presentation for mutants remain open.
+Worker IPC accepts authored mutant records from the same committed tick as the survivor and stalker records. The coordinator stores both NPC kinds in one map registry with a shared limit of 128 and selects the nearest 16 NPCs for each peer. Mutants use the same visibility and lifetime rules as stalkers, including irreversible death per birth and a fresh generation for slot reuse. Fixture tests cover the worker reply, mixed interest, and reliable mutant death during late join. [IPC contract](multiplayer-implementation-contracts.md#worker-npc-capture-ipc) [Coordinator tests](../../src/test/multiplayer/gns/CoopMapReplicationTests.cpp)
+
+Native worker sampling and native client presentation for mutants remain open.
 
 ### ALife synchronization
 

@@ -765,6 +765,15 @@ Multiplayer::Wire::StalkerCombatantSnapshot SampleStalker(u16 Index)
 		{3, 21, 12}, {}, SnapshotRootMotion::Simulation, SnapshotTraversal::None, 0};
 }
 
+Multiplayer::Wire::MutantCombatantSnapshot SampleMutant(u16 Index)
+{
+	using namespace Multiplayer::Wire;
+	const auto Object = static_cast<u16>(900 + Index);
+	return {{.Participant = CoopNpcParticipant(Object), .Body = {Object, 4, 4},
+		.BodyProfileId = 19, .Position = {static_cast<f32>(Index), 3.f, -5.f}}, 32,
+		{3, 21, 12}, {}, SnapshotRootMotion::Simulation, 200, -500};
+}
+
 WorkerStalkerObservation ObserveStalker(Multiplayer::WorkerObjectLifetime Life = {40, 4})
 {
 	return {.Life = Life, .Profile = {7, 9}, .Position = {1, 2, 3}, .Velocity = {4, 5, 6},
@@ -960,6 +969,90 @@ bool CheckMapGameplayWire()
 	return Passed;
 }
 
+bool CheckMixedNpcReply()
+{
+	using namespace Multiplayer;
+	const MapGameplayKey Key{Survivor.World, Swamps, 42};
+	const MapGameplayRequest Request{Key, 0};
+	MapGameplayCapture Capture{7};
+	Capture.StalkerCount = 1;
+	Capture.PublicStalkers[0] = SampleStalker(0);
+	const auto WithoutMutant = EncodeMapGameplayReply({Key, Capture});
+	const auto EmptyRequest = EncodeMapGameplayRequest(Key, {});
+	if (!Expect("the existing stalker frame and request fit", WithoutMutant && EmptyRequest))
+	{
+		return false;
+	}
+
+	auto Mutant = SampleMutant(0);
+	Mutant.State.Flags = Wire::SnapshotMutantDead;
+	auto Frame = *WithoutMutant;
+	Frame.Header[3] = 9;
+	Frame.Header[47] = 1;
+	const auto MutantOffset = Frame.Size;
+	const auto Body = Wire::EncodeCombatantSnapshot(Mutant, xr_span(Frame.Bytes).subspan(MutantOffset));
+	if (!Expect("the mutant fixture body fits the reply buffer", Body.has_value()))
+	{
+		return false;
+	}
+	Frame.Size += 88;
+	Capture.MutantCount = 1;
+	Capture.PublicMutants[0] = Mutant;
+	const auto Decoded = DecodeMapGameplayReply(Frame.Header, Request, Frame.Payload());
+	const auto Encoded = EncodeMapGameplayReply({Key, Capture});
+	bool Passed = Expect("v9 reads the exact byte count of a stalker followed by a mutant corpse",
+		MapGameplayReplySize(Frame.Header, Request) == Frame.Size && Decoded && Decoded->Capture &&
+		Decoded->Capture->Tick == 7 && std::ranges::equal(Decoded->Capture->Stalkers(), Capture.Stalkers()) &&
+		std::ranges::equal(Decoded->Capture->Mutants(), Capture.Mutants()));
+	Passed &= Expect("mixed IPC encoding matches the fixture header and both fixed-width bodies",
+		Encoded && Encoded->Header == Frame.Header && std::ranges::equal(Encoded->Payload(), Frame.Payload()));
+
+	auto Header = EmptyRequest->Header;
+	Passed &= Expect("a current request uses v9 and cannot carry a mutant count",
+		Header[3] == 9 && DecodeMapGameplayRequest(Header).has_value());
+	Header[47] = 1;
+	Passed &= Expect("a request with a mutant count is rejected", !DecodeMapGameplayRequest(Header));
+	Header[47] = 0;
+	Header[3] = 8;
+	auto OldReply = Frame.Header;
+	OldReply[3] = 8;
+	Passed &= Expect("v8 requests and replies cannot enter the v9 IPC path",
+		!DecodeMapGameplayRequest(Header) && !MapGameplayReplySize(OldReply, Request));
+
+	auto Invalid = Frame.Header;
+	Invalid[46] = MaxWorkerNpcs;
+	Passed &= Expect("stalkers and mutants share the same bounded capacity",
+		!MapGameplayReplySize(Invalid, Request));
+	Invalid = Frame.Header;
+	Invalid[6] = 0;
+	Invalid[46] = 0;
+	Invalid[36] = 0;
+	Passed &= Expect("a rejection cannot carry a mutant roster", !MapGameplayReplySize(Invalid, Request));
+	Invalid = Frame.Header;
+	Invalid[48] = 1;
+	Passed &= Expect("the remaining reserved header bytes stay zero", !MapGameplayReplySize(Invalid, Request));
+	Passed &= Expect("a short or overlong mixed payload is rejected",
+		!DecodeMapGameplayReply(Frame.Header, Request, Frame.Payload().first(Frame.Size - 1)) &&
+		!DecodeMapGameplayReply(Frame.Header, Request, xr_span(Frame.Bytes).first(Frame.Size + 1U)));
+	Frame.Bytes[MutantOffset + 49] = Wire::SnapshotSpawnProtected;
+	Capture.PublicMutants[0].State.Flags = Wire::SnapshotSpawnProtected;
+	Passed &= Expect("an invalid mutant makes the whole capture unreadable and fails local encoding",
+		!DecodeMapGameplayReply(Frame.Header, Request, Frame.Payload()) && !EncodeMapGameplayReply({Key, Capture}));
+
+	Capture.MutantCount = MaxWorkerNpcs;
+	for (u16 Index = 0; Index < MaxWorkerNpcs; ++Index)
+	{
+		Capture.PublicMutants[Index] = SampleMutant(Index);
+	}
+	Passed &= Expect("encoding rejects one record past the shared bound", !EncodeMapGameplayReply({Key, Capture}));
+	--Capture.MutantCount;
+	const auto Full = EncodeMapGameplayReply({Key, Capture});
+	const auto All = Full ? DecodeMapGameplayReply(Full->Header, Request, Full->Payload()) : std::nullopt;
+	Passed &= Expect("the mixed reply at capacity keeps every authored mutant",
+		All && All->Capture && std::ranges::equal(All->Capture->Mutants(), Capture.Mutants()));
+	return Passed;
+}
+
 class MapGameplayBackend final : public IWorkerSurvivors
 {
 public:
@@ -967,6 +1060,10 @@ public:
 	xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
 	{
 		return Stalkers.Read(Completed);
+	}
+	xr_span<const Multiplayer::Wire::MutantCombatantSnapshot> ReadPublicMutants(u32 Completed) const noexcept override
+	{
+		return Completed == Tick && PublishedMutant ? xr_span(&*PublishedMutant, 1) : xr_span<const Multiplayer::Wire::MutantCombatantSnapshot>{};
 	}
 	bool Restore(const WorkerCommand& Command, xr_span<const u8>) noexcept override
 	{
@@ -1002,12 +1099,19 @@ public:
 		{
 			(void)Lane.Consume(Tick);
 		}
-		return Stalkers.Commit(++FullTick, Present ? xr_span<const WorkerStalkerObservation>(&Stalker, 1) :
-			xr_span<const WorkerStalkerObservation>{});
+		if (!Stalkers.Commit(++FullTick, Present ? xr_span<const WorkerStalkerObservation>(&Stalker, 1) :
+			xr_span<const WorkerStalkerObservation>{}))
+		{
+			return false;
+		}
+		PublishedMutant = Present ? std::optional(Mutant) : std::nullopt;
+		return true;
 	}
 	xr_array<WorkerInputState, MaxWorkerSurvivors> Inputs;
 	WorkerStalkerCapture Stalkers;
 	WorkerStalkerObservation Stalker = ObserveStalker();
+	Multiplayer::Wire::MutantCombatantSnapshot Mutant = SampleMutant(0);
+	std::optional<Multiplayer::Wire::MutantCombatantSnapshot> PublishedMutant;
 	u64 FullTick = u32(-1);
 	u32 Tick = u32(-1);
 	bool Present = true;
@@ -1090,11 +1194,12 @@ bool CheckMapGameplayRouting()
 	Passed &= Expect("the tick after input staging completes the reply, including tick wrap",
 		Backend.Advance() && Poll(Batch->Header, Batch->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	auto Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
-	Passed &= Expect("the capture contains every actor at tick zero with its own applied serial",
+	Passed &= Expect("the capture contains both public NPC types and every actor's applied serial at tick zero",
 		Reply && Reply->Capture && Reply->Capture->Count == MaxWorkerSurvivors && Reply->Capture->StagedInputs == u16(-1) &&
 		Reply->Capture->Stalkers().size() == 1 && !Reply->Capture->Stalkers().front().IsDead() &&
 		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
 		Reply->Capture->Stalkers().front().State.Position == Backend.Stalker.Position &&
+		Reply->Capture->Mutants().size() == 1 && Reply->Capture->Mutants().front() == Backend.Mutant &&
 		std::ranges::all_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) {
 			return Actor.State.Tick == 0 && Actor.State.LastAppliedInput == Actor.Actor.Profile - 1;
 		}));
@@ -1119,16 +1224,19 @@ bool CheckMapGameplayRouting()
 	Passed &= Expect("a mix of valid, duplicate, stale and out-of-order inputs still stages valid movement",
 		Send(Mixed->Header, Mixed->Payload()) == WorkerPoll::Waiting);
 	Backend.Stalker.Alive = false;
+	Backend.Mutant.State.Flags = Wire::SnapshotMutantDead;
 	Passed &= Expect("a death recorded while input is pending waits for the next committed tick",
 		Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting &&
-		Backend.ReadPublicStalkers(0).size() == 1 && !Backend.ReadPublicStalkers(0).front().IsDead());
+		Backend.ReadPublicStalkers(0).size() == 1 && !Backend.ReadPublicStalkers(0).front().IsDead() &&
+		Backend.ReadPublicMutants(0).size() == 1 && !Backend.ReadPublicMutants(0).front().IsDead());
 	Passed &= Expect("the mixed batch replies at the next tick",
 		Backend.Advance() && Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	Reply = DecodeMapGameplayReply(Receipt, {Key, MaxWorkerSurvivors}, Payload);
-	Passed &= Expect("the next worker reply carries the committed corpse under the original birth",
+	Passed &= Expect("the next worker reply carries both committed corpses under their original births",
 		Reply && Reply->Capture && Reply->Capture->Stalkers().size() == 1 &&
 		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
-		Reply->Capture->Stalkers().front().IsDead());
+		Reply->Capture->Stalkers().front().IsDead() && Reply->Capture->Mutants().size() == 1 &&
+		Reply->Capture->Mutants().front() == Backend.Mutant);
 	Passed &= Expect("stale entries cannot suppress valid input or make the roster omit the new body",
 		Reply && Reply->Capture && Reply->Capture->StagedInputs == u16(1u << (MaxWorkerSurvivors - 1)) &&
 		std::ranges::any_of(Reply->Capture->Actors(), [&](const MapActorSample& Sample) {
@@ -1152,7 +1260,8 @@ bool CheckMapGameplayRouting()
 		Backend.Advance() && Poll(Sample->Header, Sample->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Replied);
 	Reply = DecodeMapGameplayReply(Receipt, {Key, 0}, Payload);
 	Passed &= Expect("the next capture omits the removed corpse and fenced survivor while retaining the other 15 survivors",
-		Reply && Reply->Capture && Reply->Capture->Stalkers().empty() && Reply->Capture->Count == MaxWorkerSurvivors - 1 &&
+		Reply && Reply->Capture && Reply->Capture->Stalkers().empty() && Reply->Capture->Mutants().empty() &&
+		Reply->Capture->Count == MaxWorkerSurvivors - 1 &&
 		std::ranges::none_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) { return Actor.Actor.Profile == 1; }));
 
 	auto Invalid = *Batch;
@@ -1181,6 +1290,7 @@ bool Run()
 	Passed &= CheckPortalContacts();
 	Passed &= CheckPortalWire();
 	Passed &= CheckMapGameplayWire();
+	Passed &= CheckMixedNpcReply();
 	Passed &= CheckStalkerProfileKeys();
 	Passed &= CheckCommittedStalkerCapture();
 	Passed &= CheckInvalidStalkerCaptureIsAtomic();

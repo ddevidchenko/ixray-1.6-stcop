@@ -904,6 +904,21 @@ MapGameplayReply CaptureNpcs(u32 Tick, xr_span<const Wire::StalkerCombatantSnaps
 	return Reply;
 }
 
+Wire::MutantCombatantSnapshot MutantAt(u16 Object, f32 X, u32 Generation = 1)
+{
+	return {{.Participant = CoopNpcParticipant(Object), .Body = {Object, Generation, Generation}, .BodyProfileId = 19,
+		.Position = {X, 2.f, 3.f}}, 32};
+}
+
+MapGameplayReply CaptureMixedNpcs(u32 Tick, xr_span<const Wire::StalkerCombatantSnapshot> Stalkers,
+	xr_span<const Wire::MutantCombatantSnapshot> Mutants, f32 PositionA = 0.f)
+{
+	auto Reply = CaptureNpcs(Tick, Stalkers, PositionA);
+	Reply.Capture->MutantCount = static_cast<u8>(Mutants.size());
+	std::ranges::copy(Mutants, Reply.Capture->PublicMutants.begin());
+	return Reply;
+}
+
 bool HasBody(const CombatantBaseline& Baseline, EntityRef Body)
 {
 	return std::ranges::any_of(Baseline.GetRecords(), [&](const auto& Record) {
@@ -924,19 +939,19 @@ bool CheckNpcPeerViews()
 	Host.Pump();
 	Host.Loaded(A);
 	Host.Loaded(B);
-	xr_array<Wire::StalkerCombatantSnapshot, 17> Npcs;
+	xr_array<Wire::StalkerCombatantSnapshot, 16> Npcs;
 	for (u16 Index = 0; Index < Npcs.size(); ++Index)
 	{
 		Npcs[Index] = NpcAt(static_cast<u16>(40 + Index), static_cast<f32>(Index));
 	}
-	Npcs.back().State.Position[0] = 1000.f;
-	if (!Expect("a committed map roster can contain more stalkers than fit in one peer view",
-		Session.Publish(CaptureNpcs(10, Npcs), Host.Now)))
+	const xr_array Mutants{MutantAt(56, 1000.f)};
+	if (!Expect("the map can commit more mixed NPCs than fit in one peer view",
+		Session.Publish(CaptureMixedNpcs(10, Npcs, Mutants), Host.Now)))
 	{
 		return false;
 	}
 	const auto Near = Npcs.front().State.Body;
-	const auto Far = Npcs.back().State.Body;
+	const auto Far = Mutants.front().State.Body;
 	Host.Pump();
 	const auto FirstView = Host.Baseline(A);
 	const auto SecondView = Host.Baseline(B);
@@ -950,7 +965,7 @@ bool CheckNpcPeerViews()
 
 	Network.Frames.clear();
 	Network.Blocked = std::pair(A, MessageType::CatchUpStateEvent);
-	Passed &= Expect("moving one survivor can change only its visible roster", Session.Publish(CaptureNpcs(11, Npcs, 1000.f), Host.Now));
+	Passed &= Expect("moving one survivor can change only its visible roster", Session.Publish(CaptureMixedNpcs(11, Npcs, Mutants, 1000.f), Host.Now));
 	Host.Pump();
 	Passed &= Expect("a peer waiting for a visibility change cannot block the other peer's live poses",
 		Network.Count(A, MessageType::SnapshotBatch) == 0 && Network.Count(B, MessageType::SnapshotBatch) > 0);
@@ -966,6 +981,7 @@ bool CheckNpcPeerViews()
 	const auto LiveB = Wire::CombatantSnapshotBatch::Decode(Network.Find(B, MessageType::SnapshotBatch));
 	Passed &= Expect("peer visibility exit and entry advance only that peer's reliable frontier",
 		Hidden && Hidden->GetMessage().Body == Near && Hidden->GetMessage().VisibilityOnly && Spawned &&
+		Spawned->Snapshot == Wire::CombatantSnapshot{Mutants.front()} &&
 		Spawned->StateEventSequence == Hidden->GetMessage().StateEventSequence + 1 &&
 		LiveA && LiveA->GetHeader().RequiredEventWatermark == Spawned->StateEventSequence &&
 		LiveB && LiveB->GetHeader().RequiredEventWatermark == 0 &&
@@ -973,9 +989,11 @@ bool CheckNpcPeerViews()
 
 	Network.Frames.clear();
 	Passed &= Expect("a stalker that left view still exists in the same map lifetime",
-		Session.Publish(CaptureNpcs(12, Npcs), Host.Now));
+		Session.Publish(CaptureMixedNpcs(12, Npcs, Mutants), Host.Now));
 	Host.Pump();
-	Passed &= Expect("an old interest exit permits re-entry with the original birth",
+	const auto HiddenMutant = Wire::DecodeCatchUpRemoval(Network.Find(A, MessageType::CatchUpStateEvent));
+	Passed &= Expect("mutant interest exit preserves the lifetime and allows the stalker to re-enter with its original birth",
+		HiddenMutant && HiddenMutant->GetMessage().VisibilityOnly && HiddenMutant->GetMessage().Body == Far &&
 		std::ranges::any_of(Network.Frames, [&](const SentFrame& Frame) {
 			const auto Spawn = DecodeCatchUpSpawn(Frame.Bytes);
 			return Frame.Peer == A && Spawn && Wire::GetPublicCombatantState(Spawn->Snapshot).Body == Near;
@@ -1071,6 +1089,99 @@ bool CheckNpcCommittedLifecycle()
 	return Passed;
 }
 
+bool CheckMutantCommittedLifecycle()
+{
+	using Wire::MessageType;
+	Fixture Host;
+	auto& Session = Host.Session;
+	auto& Network = Host.Network;
+	const auto Mutant = MutantAt(40, 4.f);
+	const xr_array Stalkers{NpcAt(41, 5.f)};
+	const auto Publish = [&](u32 Tick, const Wire::MutantCombatantSnapshot& Creature)
+	{
+		const auto WorkerReply = CaptureMixedNpcs(Tick, Stalkers, xr_span(&Creature, 1));
+		const auto Packet = EncodeMapGameplayReply(WorkerReply);
+		const auto Decoded = Packet ? DecodeMapGameplayReply(Packet->Header, {WorkerReply.Key, 0}, Packet->Payload()) : std::nullopt;
+		return Decoded && Session.Publish(*Decoded, Host.Now);
+	};
+	if (!Session.Admit(A, Grant(A, 1), First, Host.Now) || !Session.Admit(B, Grant(B, 2), Second, Host.Now))
+	{
+		return false;
+	}
+	Host.Pump();
+	Host.Loaded(A);
+	if (!Publish(10, Mutant))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Initial = Host.Baseline(A);
+	bool Passed = Expect("a mixed baseline installs each native kind under its own body reference",
+		Initial && HasBody(*Initial, Mutant.State.Body) && HasBody(*Initial, Stalkers.front().State.Body) &&
+		std::ranges::find(Initial->GetRecords(), Wire::CombatantSnapshot{Mutant}) != Initial->GetRecords().end());
+	if (!Host.CompleteJoin(A))
+	{
+		return false;
+	}
+
+	Network.Frames.clear();
+	Host.Loaded(B);
+	Network.Blocked = std::pair(B, MessageType::BaselineEnd);
+	if (!Publish(11, Mutant))
+	{
+		return false;
+	}
+	Host.Pump();
+	const auto Live = Wire::CombatantSnapshotBatch::Decode(Network.Find(A, MessageType::SnapshotBatch));
+	Passed &= Expect("the active peer gets the committed mutant pose in a live batch",
+		Live && std::ranges::find(Live->GetRecords(), Wire::CombatantSnapshot{Mutant}) != Live->GetRecords().end());
+
+	auto Corpse = Mutant;
+	Corpse.State.Flags = Wire::SnapshotMutantDead;
+	Network.DropNext = std::pair(A, MessageType::SnapshotBatch);
+	Passed &= Expect("the commit accepts a mutant death alongside a living stalker", Publish(12, Corpse));
+	Network.Blocked.reset();
+	Host.Pump();
+	const auto DeathA = DecodeCatchUpCombatant(Network.Find(A, MessageType::CatchUpStateEvent));
+	const auto DeathB = DecodeCatchUpCombatant(Network.Find(B, MessageType::CatchUpStateEvent));
+	Passed &= Expect("the active peer and the peer catching up get the same reliable mutant death",
+		DeathA && DeathB && DeathA->Change == CatchUpCombatantChange::MutantDeath &&
+		DeathB->Change == DeathA->Change && DeathB->Snapshot == DeathA->Snapshot && DeathA->Snapshot == Wire::CombatantSnapshot{Corpse} &&
+		Network.Count(A, MessageType::CatchUpStateEvent) == 1 && Network.Count(B, MessageType::CatchUpStateEvent) == 1);
+
+	auto Conflict = MutantAt(41, 5.f, 2);
+	const auto SameBirthStalker = NpcAt(Mutant.State.Body.ObjectId, 5.f);
+	const auto BorrowedSurvivor = MutantAt(First.ObjectId, 1.f);
+	auto ChangedProfile = Corpse;
+	++ChangedProfile.AnimationProfileId;
+	auto Overflow = CaptureMixedNpcs(13, Stalkers, {});
+	Overflow.Capture->MutantCount = MaxWorkerNpcs;
+	Passed &= Expect("the coordinator rejects a mixed capture above the shared limit before reading its records",
+		!Session.Publish(Overflow, Host.Now));
+	Passed &= Expect("a mutant corpse cannot resurrect within its birth", !Publish(13, Mutant));
+	Passed &= Expect("a mutant's animation profile stays fixed for its birth", !Publish(13, ChangedProfile));
+	Passed &= Expect("mutant and stalker records cannot share an object slot across generations", !Publish(13, Conflict));
+	Passed &= Expect("a mutant cannot use an active survivor slot", !Publish(13, BorrowedSurvivor));
+	Passed &= Expect("a mutant cannot change kind within its birth",
+		!Session.Publish(CaptureNpcs(13, xr_span(&SameBirthStalker, 1)), Host.Now));
+	Passed &= Expect("a valid capture can still commit at the tick of the rejected attempts", Publish(13, Corpse));
+
+	Network.Frames.clear();
+	const auto NewStalker = NpcAt(Mutant.State.Body.ObjectId, 6.f, Mutant.State.Body.Generation + 1);
+	Passed &= Expect("a later birth may use the retired mutant's slot for a different type",
+		Session.Publish(CaptureNpcs(14, xr_span(&NewStalker, 1)), Host.Now));
+	Host.Pump();
+	const auto Retired = Wire::DecodeCatchUpDespawn(Network.Find(A, MessageType::CatchUpStateEvent));
+	const auto Spawned = std::ranges::find_if(Network.Frames, [&](const SentFrame& Frame) {
+		const auto Spawn = DecodeCatchUpSpawn(Frame.Bytes);
+		return Frame.Peer == A && Spawn && Spawn->Snapshot == Wire::CombatantSnapshot{NewStalker};
+	});
+	Passed &= Expect("slot reuse retires the mutant life before publishing its successor",
+		Retired && Retired->GetMessage().Body == Mutant.State.Body && Spawned != Network.Frames.end() &&
+		DecodeCatchUpSpawn(Spawned->Bytes)->StateEventSequence > Retired->GetMessage().StateEventSequence);
+	return Passed;
+}
+
 bool CheckWorkerPeerIsolation()
 {
 	constexpr MapWorker AnotherWorker{1, 3};
@@ -1105,6 +1216,8 @@ bool Run()
 	const bool Mixed = CheckMixedPublicRoster();
 	const bool Views = CheckNpcPeerViews();
 	const bool Lifetimes = CheckNpcCommittedLifecycle();
-	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory && Mixed && Views && Lifetimes;
+	const bool Mutants = CheckMutantCommittedLifecycle();
+	return CheckWorkerPeerIsolation() && Replicated && Relayed && Felt && Health && Equipment && Inventory && Mixed && Views &&
+		Lifetimes && Mutants;
 }
 }

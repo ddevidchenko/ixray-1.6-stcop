@@ -198,6 +198,8 @@ static bool CheckMutantFields()
 		{48, 1, 1, "a mutant cannot carry human crouch state"},
 		{49, 1, 2, "a mutant cannot carry human sprint state"},
 		{49, 1, 4, "a mutant cannot carry human spawn protection"},
+		{49, 1, 0x30, "a mutant cannot be both concealed and hidden"},
+		{49, 1, 0x28, "a mutant corpse cannot carry living concealment"},
 		{49, 1, 0x80, "reserved mutant flag bits are rejected"},
 		{50, 4, 1, "a mutant cannot carry a human weapon profile"},
 		{54, 1, 1, "a mutant cannot carry a human weapon action"},
@@ -234,6 +236,14 @@ static bool CheckMutantFields()
 	const auto Decoded = Encoded ? DecodeCombatantSnapshot(*Encoded) : std::unexpected(CombatantRecordError::InvalidFields);
 	Passed &= Expect("a corpse can use a profile fallback pose and full-range roll",
 		Decoded && *Decoded == CombatantSnapshot{DefaultPose} && std::get<MutantCombatantSnapshot>(*Decoded).IsDead());
+	for (const u8 Flags : {0x10, 0x20})
+	{
+		auto Concealed = Mutant;
+		Concealed.State.Flags = Flags;
+		auto Independent = std::to_array(GoldenMutant);
+		Independent[49] = Flags;
+		Passed &= CheckGolden(Concealed, MutantKind, xr_span(std::as_const(Independent)));
+	}
 	return Passed;
 }
 

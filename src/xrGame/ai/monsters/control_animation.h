@@ -1,6 +1,7 @@
 #pragma once
 
 #include "control_combase.h"
+#include "../../Multiplayer/WorkerAnimationPlayback.h"
 //#include "../../../Include/xrRender/KinematicsAnimated.h"
 #include "../../../Include/xrRender/RenderVisual.h"
 #include "../../../Include/xrRender/KinematicsAnimated.h"
@@ -9,9 +10,11 @@ struct SAnimationPart {
 	CBlend			*blend;
 	bool			actual;
 	u32				time_started;
+	Multiplayer::WorkerAnimationPlayback WorkerPlayback;
 	
 	void	init	() {
 		motion.invalidate	();
+		WorkerPlayback = {};
 		blend				= 0;
 		actual				= true;
 		time_started		= 0;
@@ -81,6 +84,7 @@ public:
 	// Signals the events the playing parts crossed, such as melee hits. A map worker runs it once every pose of the
 	// tick is solved.
 	void CheckEvents();
+	[[nodiscard]] const SControlAnimationData& WorkerAnimationParts() const noexcept { return m_data; }
 	virtual	void	reset_data				();
 				
 			void	add_anim_event			(MotionID, float, u32);

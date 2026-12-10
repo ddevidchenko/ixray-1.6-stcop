@@ -22,13 +22,13 @@ inline constexpr u32 CoopNpcParticipantBase = 0x80000000u;
 {
 	return {CoopNpcParticipantBase | ObjectId};
 }
-inline constexpr Wire::CompatibilityId LanAdmissionRules{'C', 'O', 'O', 'P', 1};
+inline constexpr Wire::CompatibilityId LanAdmissionRules{'C', 'O', 'O', 'P', 3};
 using LanJoinKey = xr_array<u8, 16>;
 
 // A pinned guest must use a rules tag older coordinators will reject.
 [[nodiscard]] inline constexpr Wire::CompatibilityId LanAdmissionRulesFor(const Wire::CompatibilityId& Content) noexcept
 {
-	return Content == Wire::CompatibilityId{} ? LanAdmissionRules : Wire::CompatibilityId{'C', 'O', 'O', 'P', 2};
+	return Content == Wire::CompatibilityId{} ? LanAdmissionRules : Wire::CompatibilityId{'C', 'O', 'O', 'P', 4};
 }
 
 struct LanGrant

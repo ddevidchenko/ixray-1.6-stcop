@@ -430,7 +430,7 @@ A monster view effect that the local player sees at once, a camera shake and scr
 
 #### Worker NPC capture IPC
 
-Map gameplay IPC version 9 uses header bytes 46 and 47 for stalker and mutant counts. These fields are zero in requests and rejected replies. In a capture, the fixed-width stalker bodies follow the last view cue, followed by the fixed-width mutant bodies. The total NPC count is capped at 128. The worker and coordinator must run matching builds.
+Map gameplay IPC version 10 uses header bytes 46 and 47 for stalker and mutant counts. These fields are zero in requests and rejected replies. In a capture, the fixed-width stalker bodies follow the last view cue, followed by the fixed-width mutant bodies. The total NPC count is capped at 128. The worker and coordinator must run matching builds.
 
 The endpoint reads both NPC views for the same completed worker tick as the survivor samples. The coordinator validates the entire roster before replacing the previous one. An NPC keeps its type, body profile, and animation profile for its birth. Death remains final for that birth. A newer birth can reuse a retired slot. Interest is evaluated across both NPC types, with the nearest 16 selected for each peer. A reliable death precedes that peer's later poses or visibility exit. A late peer receives the corpse in its baseline or catches up the death from a retained event. [Worker reply](../../src/xrNetServer/Multiplayer/CoopWorkerMapGameplay.cpp) [Map registry](../../src/xrCoopCoordinator/CoopNpcRegistry.cpp)
 
@@ -476,7 +476,7 @@ The `0x01` human record has exactly 63 body bytes. The `0x02` stalker and `0x03`
 | Body yaw and aim yaw | Two `u16` values, 65,536 units per turn |
 | Aim pitch | `s16` in −16,384 through 16,384 inclusive, where the endpoints represent −90° and 90° |
 | Stance | `u8` with 0 for standing and 1 for crouched |
-| Public flags | `u8` with bits 0 for airborne, 1 for sprinting, and 2 for spawn protection. Stalker and mutant records use bit 3 for death. Mutant records support bits 0 and 3. Other bits are reserved. |
+| Public flags | `u8` with bits 0 for airborne, 1 for sprinting, and 2 for spawn protection. Stalker and mutant records use bit 3 for death. Mutant records support bits 0 and 3 and use bit 4 for cloaked and bit 5 for hidden. Both visibility bits clear means visible. The visibility bits are mutually exclusive and only apply to living bodies. Other bits are reserved. |
 | Equipped weapon profile | `u32` content profile ID, with 0 for unarmed |
 | Public weapon action | `u8` with 0 for idle, 1 for firing, 2 for reloading, 3 for equipping and 4 for holstering. Unarmed bodies use idle. |
 | Weapon action start tick | `u32` |
@@ -496,7 +496,7 @@ The `0x01` human record has exactly 63 body bytes. The `0x02` stalker and `0x03`
 | Body pitch | `s16` in −16,384 through 16,384 inclusive, where the endpoints represent −90° and 90° |
 | Body roll | `s16` with 65,536 units per turn and −32,768 representing −180° |
 
-Mutants encode standing, idle, and zero weapon profile, action start tick, and protection end tick in the shared fields. They use the typed combatant stream for baseline and barrier rosters and live snapshots. Reliable catch-up uses tag `6` for spawn and `7` for death. A death event requires the death flag and updates the existing body. A spawn or capture can introduce an existing corpse to a peer.
+Mutants encode standing, idle, and zero weapon profile, action start tick, and protection end tick in the shared fields. They use the typed combatant stream for baseline and barrier rosters and live snapshots. Reliable catch-up uses tag `6` for spawn and `7` for death. A death event requires the death flag and updates the existing body. A spawn or capture can introduce an existing corpse to a peer. Concealment and reveal use the same body identity in baseline, barrier and live records. This flag change uses co-op admission rules 3 for unpinned content and 4 for pinned content. Map gameplay IPC version 10 requires matching worker and coordinator builds.
 
 These encodings are portable protocol values. The game maps native engine states to them and resolves body, weapon, animation, and traversal IDs against the loaded content and current world before applying state. The wire codec validates field widths, finite transforms, reserved values, and legal field combinations. The typed batch decoder owns its result and rejects a repeated participant or object slot anywhere in the same datagram. [Typed codec](../../src/xrNetServer/Multiplayer/CombatantSnapshot.h), [golden and batch tests](../../src/test/multiplayer/portable/CombatantSnapshotTests.cpp).
 

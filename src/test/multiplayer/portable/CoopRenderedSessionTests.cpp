@@ -362,6 +362,18 @@ bool CheckMutantCatchUpAndLive()
 		Late.SendBarrier(Connection, LateCorpse) && Late.Session.PumpOutput(Late.Packets, ++Late.Now) &&
 		Late.Confirm() && Late.Presentation.Bound && Late.Presentation.Mutant == LateCorpse && !Late.Presentation.Npc);
 
+	auto Hidden = BaselineBody;
+	Hidden.State.Flags = static_cast<u8>(Wire::SnapshotMutantVisibility::Hidden);
+	auto Cloaked = BaselineBody;
+	Cloaked.State.Flags = static_cast<u8>(Wire::SnapshotMutantVisibility::Cloaked);
+	Fixture Concealed;
+	Passed &= Expect("a late join and ready barrier retain the hidden mutant's body and visibility",
+		Concealed.Load() && Concealed.Ready(Connection, Hidden) && Concealed.Presentation.Mutant == Hidden);
+	Passed &= Expect("a reveal keeps the same body and a delayed concealed pose cannot reapply",
+		Concealed.PoseRecord(Cloaked, 13, 8) && Concealed.Presentation.Mutant == Cloaked &&
+		Concealed.PoseRecord(BaselineBody, 14, 8) && Concealed.Presentation.Mutant == BaselineBody &&
+		Concealed.PoseRecord(Cloaked, 13, 8) && Concealed.Presentation.Mutant == BaselineBody);
+
 	Fixture Client;
 	if (!Expect("the active receiver accepts a typed mutant spawn into an empty slot",
 		Client.Load() && Client.Ready() &&
@@ -1166,7 +1178,7 @@ bool CheckContentAdmission()
 {
 	Fixture Client;
 	constexpr Wire::CompatibilityId Content{0x09};
-	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 4};
 	constexpr auto Mismatch = Wire::AdmissionRejectReason::IncompatibleContent;
 	bool Passed = Expect("the guest advertises exactly its selected content and requires a host with content checks",
 		Client.Session.Start(Key, ++Client.Now, Content) && Client.Session.PumpOutput(Client.Packets, ++Client.Now));

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../Creature.h"
+#include "../../../Multiplayer/WorkerNativeMutantPose.h"
 
 #include "../monster_enemy_memory.h"
 #include "../monster_corpse_memory.h"
@@ -145,11 +146,16 @@ public:
 	virtual void			shedule_Update					(u32 dt);
 	// Advances the animation by the tick and publishes the pose the worker solved before stalkers sense it.
 	void PublishWorkerPose(u64 Tick);
+	[[nodiscard]] Multiplayer::WorkerNativeMutantPose ReadWorkerMutantPose() noexcept;
+	[[nodiscard]] virtual Multiplayer::WorkerMutantVisibility WorkerVisibility() const noexcept;
+	void ForceTransform(const Fmatrix& Transform) override;
 	// Signals attack and other animation events, plays footsteps and runs ability attacks, once every pose of the tick
 	// is solved.
 	void FireWorkerAnimationEvents();
 
 protected:
+	u32 WorkerTransformRevision = 0;
+	bool WorkerScriptAnimation = false;
 	// Path, speed, turning and animation selection. Frames drive it on ordinary levels and fixed ticks on map workers.
 	virtual void UpdateControl();
 	void RunWorkerControl() override;

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "script_entity_space.h"
+#include "Multiplayer/WorkerAnimationPlayback.h"
 //#include "../Include/xrRender/Kinematics.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 
@@ -52,6 +53,7 @@ private:
 	bool						m_initialized;
 	
 	bool						m_can_capture;
+	Multiplayer::WorkerAnimationPlayback WorkerScriptPlayback;
 
 protected:
 	ACTIONS						m_tpActionQueue;
@@ -108,6 +110,10 @@ public:
 
 	virtual const char*				GetPatrolPathName		();
 			bool				bfScriptAnimation		();
+	[[nodiscard]] Multiplayer::WorkerAnimationPlayback WorkerScriptAnimationPlayback() const noexcept
+	{
+		return m_tpScriptAnimation.valid() ? WorkerScriptPlayback : Multiplayer::WorkerAnimationPlayback{};
+	}
 			u32					GetActionCount			() const;
 	const CScriptEntityAction	*GetActionByIndex		(u32 action_index) const;
 

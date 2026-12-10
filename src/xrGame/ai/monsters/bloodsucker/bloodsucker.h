@@ -264,6 +264,7 @@ public:
 
 	virtual bool	can_be_seen				() const { return Cloak.SeenByAI(); }
 	visibility_t	get_visibility_state	() const;
+	[[nodiscard]] Multiplayer::WorkerMutantVisibility WorkerVisibility() const noexcept override;
 	void			set_visibility_state	(visibility_t new_state);
 	void			force_visibility_state	(int state);
 	void			update_invisibility		();

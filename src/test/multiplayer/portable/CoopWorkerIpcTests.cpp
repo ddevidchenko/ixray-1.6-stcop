@@ -1,7 +1,7 @@
 #include "CoopWorkerIpc.h"
 #include "CoopWorkerEndpoint.h"
 #include "CoopWorkerInputState.h"
-#include "../../../xrGame/Multiplayer/WorkerStalkerCapture.h"
+#include "../../../xrGame/Multiplayer/WorkerNpcCapture.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -781,15 +781,15 @@ WorkerStalkerObservation ObserveStalker(Multiplayer::WorkerObjectLifetime Life =
 		.Stance = Multiplayer::Wire::SnapshotStance::Crouched, .Alive = true, .AnimationDriven = true};
 }
 
-bool CheckStalkerProfileKeys()
+bool CheckNpcProfileKeys()
 {
 	bool Passed = Expect("native profile IDs match the client's canonical nonzero decimal keys",
-		ParseCoopStalkerProfileId("7") == 7 && ParseCoopStalkerProfileId("4294967295") == u32(-1) &&
-		!ParseCoopStalkerProfileId("07") && !ParseCoopStalkerProfileId("0") && !ParseCoopStalkerProfileId("4294967296") &&
-		!ParseCoopStalkerProfileId("7x") && !ParseCoopStalkerProfileId(""));
+		ParseCoopNpcProfileId("7") == 7 && ParseCoopNpcProfileId("4294967295") == u32(-1) &&
+		!ParseCoopNpcProfileId("07") && !ParseCoopNpcProfileId("0") && !ParseCoopNpcProfileId("4294967296") &&
+		!ParseCoopNpcProfileId("7x") && !ParseCoopNpcProfileId(""));
 	Passed &= Expect("a mesh can match by case, path separator and optional OGF extension only",
-		CoopStalkerModelMatches("Actors/Example/Skin", "actors\\example\\skin.OGF") &&
-		!CoopStalkerModelMatches("actors/anotherskin", "actors/skin") && !CoopStalkerModelMatches("", ".ogf"));
+		CoopNpcModelMatches("Actors/Example/Skin", "actors\\example\\skin.OGF") &&
+		!CoopNpcModelMatches("actors/anotherskin", "actors/skin") && !CoopNpcModelMatches("", ".ogf"));
 	return Passed;
 }
 
@@ -854,6 +854,146 @@ bool CheckCommittedStalkerCapture()
 	return Expect("replacement is independent of the retired corpse and prior skin",
 		NewBody.size() == 1 && !NewBody.front().IsDead() && NewBody.front().State.Body == EntityRef{40, 5, 5} &&
 		NewBody.front().State.BodyProfileId == 8 && NewBody.front().Locomotion.StartTick == 4) && Passed;
+}
+
+bool CheckCommittedMutantCapture()
+{
+	using namespace Multiplayer;
+	WorkerNpcCapture Capture;
+	const auto Stalker = ObserveStalker();
+	WorkerMutantObservation Mutant{.Life = {61, 8}, .Profile = {12, 14}, .Position = {3.f, 4.f, 7.f},
+		.BodyYaw = -std::numbers::pi_v<f32> / 2.f, .BodyPitch = std::numbers::pi_v<f32> / 4.f,
+		.BodyRoll = -std::numbers::pi_v<f32>, .AimYaw = std::numbers::pi_v<f32>,
+		.AimPitch = -std::numbers::pi_v<f32> / 4.f};
+	int Walk = 0;
+	int Script = 0;
+	Mutant.Locomotion = {3, .5f, &Walk, 1};
+	const auto Commit = [&](u64 Tick) { return Capture.Commit(Tick, xr_span(&Stalker, 1), xr_span(&Mutant, 1)); };
+	constexpr u64 BeforeWrap = std::numeric_limits<u32>::max();
+	if (!Expect("one committed tick exposes both native NPC kinds", Commit(BeforeWrap) &&
+		Capture.ReadStalkers(u32(-1)).size() == 1 && Capture.ReadMutants(u32(-1)).size() == 1 &&
+		Capture.ReadMutants(0).empty()))
+	{
+		return false;
+	}
+
+	const auto First = Capture.ReadMutants(u32(-1)).front();
+	bool Passed = Expect("a new mutant has its exact birth, body and aim orientation, and authored motion",
+		First.State.Participant == CoopNpcParticipant(61) && First.State.Body == EntityRef{61, 8, 8} &&
+		First.State.BodyProfileId == 12 && First.AnimationProfileId == 14 && First.State.Position == Mutant.Position &&
+		First.State.Velocity == xr_array<f32, 3>{} && First.State.BodyYaw == 49152 && First.BodyPitch == 8192 &&
+		First.BodyRoll == -32768 && First.State.AimYaw == 32768 && First.State.AimPitch == -8192 &&
+		First.Locomotion == Wire::SnapshotAnimationChannel{3, 32768, u32(-1)});
+
+	Mutant.Position[1] += 1.f;
+	Mutant.Airborne = true;
+	Mutant.Visibility = WorkerMutantVisibility::Hidden;
+	Passed &= Expect("a concealed flying mutant remains in the same committed roster", Commit(BeforeWrap + 1));
+	const auto Flight = Capture.ReadMutants(0);
+	if (!Expect("solved flight displacement supplies velocity and continuing playback survives tick wrap",
+		Flight.size() == 1 && Flight.front().State.Body == First.State.Body &&
+		Flight.front().State.Velocity == xr_array<f32, 3>{0.f, 50.f, 0.f} &&
+		Flight.front().State.Flags == (Wire::SnapshotAirborne | 0x20) && Flight.front().Locomotion == First.Locomotion))
+	{
+		return false;
+	}
+
+	Mutant.Position[0] += 2.f;
+	Mutant.Airborne = false;
+	Mutant.Visibility = WorkerMutantVisibility::Cloaked;
+	Mutant.AnimationDriven = true;
+	Mutant.Locomotion = {};
+	Mutant.Action = {4, .25f, &Script, 1};
+	Passed &= Expect("scripted playback drives the next committed mutant observation", Commit(BeforeWrap + 2));
+	const auto Action = Capture.ReadMutants(1);
+	if (!Expect("root motion supplies solved velocity and its own playback, without inheriting the locomotion track",
+		Action.size() == 1 && Action.front().State.Velocity == xr_array<f32, 3>{100.f, 0.f, 0.f} &&
+		Action.front().State.Flags == 0x10 && Action.front().State.Body == First.State.Body &&
+		Action.front().RootMotion == Wire::SnapshotRootMotion::AnimationDriven &&
+		Action.front().Locomotion.SemanticId == 0 && Action.front().Action == Wire::SnapshotAnimationChannel{4, 16384, 1}))
+	{
+		return false;
+	}
+
+	Mutant.Position[0] += 100.f;
+	++Mutant.TransformRevision;
+	Mutant.Visibility = WorkerMutantVisibility::Visible;
+	++Mutant.Action.PlaybackGeneration;
+	Passed &= Expect("a reveal and reused playback slot retain the life but restart the motion",
+		Commit(BeforeWrap + 3) && Capture.ReadMutants(2).size() == 1 &&
+		Capture.ReadMutants(2).front().State.Flags == 0 && Capture.ReadMutants(2).front().State.Body == First.State.Body &&
+		Capture.ReadMutants(2).front().State.Velocity == xr_array<f32, 3>{} &&
+		Capture.ReadMutants(2).front().Action.StartTick == 2);
+
+	Mutant.Position[0] += 1.f;
+	Passed &= Expect("the first regular step after a forced transform resumes velocity",
+		Commit(BeforeWrap + 4) && Capture.ReadMutants(3).size() == 1 &&
+		Capture.ReadMutants(3).front().State.Velocity == xr_array<f32, 3>{50.f, 0.f, 0.f});
+	Mutant.Alive = false;
+	Mutant.Visibility = WorkerMutantVisibility::Hidden;
+	Passed &= Expect("a committed death retains the corpse and clears living presentation hints",
+		Commit(BeforeWrap + 5) && Capture.ReadMutants(4).size() == 1 &&
+		Capture.ReadMutants(4).front().State.Flags == Wire::SnapshotMutantDead &&
+		Capture.ReadMutants(4).front().State.Body == First.State.Body &&
+		Capture.ReadMutants(4).front().Action.SemanticId == 0);
+	Mutant.Alive = true;
+	Passed &= Expect("the old birth stays dead until removed", Commit(BeforeWrap + 6) &&
+		Capture.ReadMutants(5).size() == 1 && Capture.ReadMutants(5).front().IsDead() &&
+		Capture.Commit(BeforeWrap + 7, {}, {}) && Capture.ReadMutants(6).empty());
+
+	++Mutant.Life.Birth;
+	Mutant.Profile = {13, 15};
+	return Expect("slot reuse starts an independent life and playback",
+		Commit(BeforeWrap + 8) && Capture.ReadMutants(7).size() == 1 && !Capture.ReadMutants(7).front().IsDead() &&
+		Capture.ReadMutants(7).front().State.Body == EntityRef{61, 9, 9} &&
+		Capture.ReadMutants(7).front().State.BodyProfileId == 13 && Capture.ReadMutants(7).front().Action.StartTick == 7) && Passed;
+}
+
+bool CheckMixedNativeNpcCommitIsAtomic()
+{
+	WorkerNpcCapture Capture;
+	auto Stalker = ObserveStalker();
+	WorkerMutantObservation Mutant{.Life = {61, 8}, .Profile = {12, 14}};
+	const auto Commit = [&](u64 Tick) { return Capture.Commit(Tick, xr_span(&Stalker, 1), xr_span(&Mutant, 1)); };
+	if (!Expect("a valid mixed capture can be committed", Commit(10) &&
+		Capture.ReadStalkers(10).size() == 1 && Capture.ReadMutants(10).size() == 1))
+	{
+		return false;
+	}
+	const auto OriginalStalker = Capture.ReadStalkers(10).front();
+	const auto OriginalMutant = Capture.ReadMutants(10).front();
+	Stalker.Position[0] += 1.f;
+	Mutant.Life.Id = Stalker.Life.Id;
+	bool Passed = Expect("duplicate slots across NPC types leave the preceding image available", !Commit(11) &&
+		Capture.ReadStalkers(10).size() == 1 && Capture.ReadStalkers(10).front() == OriginalStalker &&
+		Capture.ReadMutants(10).size() == 1 && Capture.ReadMutants(10).front() == OriginalMutant &&
+		Capture.ReadStalkers(11).empty() && Capture.ReadMutants(11).empty());
+	Mutant.Life.Id = 61;
+	Mutant.BodyRoll = std::numeric_limits<f32>::infinity();
+	Passed &= Expect("invalid native angles leave the preceding image available", !Commit(11) &&
+		Capture.ReadStalkers(10).size() == 1 && Capture.ReadMutants(10).size() == 1);
+	Mutant.BodyRoll = 0.f;
+	Mutant.Position[0] = 4.f;
+	Stalker.Velocity[2] = std::numeric_limits<f32>::infinity();
+	Passed &= Expect("a rejected stalker also leaves a valid staged mutant and the completed tick untouched",
+		!Commit(11) && Capture.ReadStalkers(10).size() == 1 && Capture.ReadStalkers(10).front() == OriginalStalker &&
+		Capture.ReadMutants(10).size() == 1 && Capture.ReadMutants(10).front() == OriginalMutant &&
+		Capture.ReadMutants(11).empty());
+	xr_array<WorkerStalkerObservation, MaxWorkerNpcs> Stalkers{};
+	for (u16 Index = 0; Index < Stalkers.size(); ++Index)
+	{
+		Stalkers[Index] = ObserveStalker({static_cast<u16>(100 + Index), Index + u64{1}});
+	}
+	Passed &= Expect("the roster limit applies across both types", !Capture.Commit(11, Stalkers, xr_span(&Mutant, 1)));
+	Passed &= Expect("the rejected tick can be retried at the shared limit",
+		Capture.Commit(11, xr_span(Stalkers).first(MaxWorkerNpcs - 1), xr_span(&Mutant, 1)) &&
+		Capture.ReadStalkers(11).size() == MaxWorkerNpcs - 1 && Capture.ReadMutants(11).size() == 1 &&
+		!Capture.Commit(11, {}, {}) && !Capture.Commit(10, {}, {}));
+
+	Mutant.Position[0] += 10.f;
+	return Expect("a missing tick leaves the first new solved velocity unknown",
+		Capture.Commit(13, {}, xr_span(&Mutant, 1)) && Capture.ReadMutants(13).size() == 1 &&
+		Capture.ReadMutants(13).front().State.Velocity == xr_array<f32, 3>{}) && Passed;
 }
 
 bool CheckInvalidStalkerCaptureIsAtomic()
@@ -987,7 +1127,7 @@ bool CheckMixedNpcReply()
 	auto Mutant = SampleMutant(0);
 	Mutant.State.Flags = Wire::SnapshotMutantDead;
 	auto Frame = *WithoutMutant;
-	Frame.Header[3] = 9;
+	Frame.Header[3] = 10;
 	Frame.Header[47] = 1;
 	const auto MutantOffset = Frame.Size;
 	const auto Body = Wire::EncodeCombatantSnapshot(Mutant, xr_span(Frame.Bytes).subspan(MutantOffset));
@@ -1000,7 +1140,7 @@ bool CheckMixedNpcReply()
 	Capture.PublicMutants[0] = Mutant;
 	const auto Decoded = DecodeMapGameplayReply(Frame.Header, Request, Frame.Payload());
 	const auto Encoded = EncodeMapGameplayReply({Key, Capture});
-	bool Passed = Expect("v9 reads the exact byte count of a stalker followed by a mutant corpse",
+	bool Passed = Expect("v10 reads the exact byte count of a stalker followed by a mutant corpse",
 		MapGameplayReplySize(Frame.Header, Request) == Frame.Size && Decoded && Decoded->Capture &&
 		Decoded->Capture->Tick == 7 && std::ranges::equal(Decoded->Capture->Stalkers(), Capture.Stalkers()) &&
 		std::ranges::equal(Decoded->Capture->Mutants(), Capture.Mutants()));
@@ -1008,15 +1148,15 @@ bool CheckMixedNpcReply()
 		Encoded && Encoded->Header == Frame.Header && std::ranges::equal(Encoded->Payload(), Frame.Payload()));
 
 	auto Header = EmptyRequest->Header;
-	Passed &= Expect("a current request uses v9 and cannot carry a mutant count",
-		Header[3] == 9 && DecodeMapGameplayRequest(Header).has_value());
+	Passed &= Expect("a current request uses v10 and cannot carry a mutant count",
+		Header[3] == 10 && DecodeMapGameplayRequest(Header).has_value());
 	Header[47] = 1;
 	Passed &= Expect("a request with a mutant count is rejected", !DecodeMapGameplayRequest(Header));
 	Header[47] = 0;
-	Header[3] = 8;
+	Header[3] = 9;
 	auto OldReply = Frame.Header;
-	OldReply[3] = 8;
-	Passed &= Expect("v8 requests and replies cannot enter the v9 IPC path",
+	OldReply[3] = 9;
+	Passed &= Expect("v9 requests and replies cannot enter the v10 IPC path",
 		!DecodeMapGameplayRequest(Header) && !MapGameplayReplySize(OldReply, Request));
 
 	auto Invalid = Frame.Header;
@@ -1059,11 +1199,11 @@ public:
 	std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 	xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override
 	{
-		return Stalkers.Read(Completed);
+		return Npcs.ReadStalkers(Completed);
 	}
 	xr_span<const Multiplayer::Wire::MutantCombatantSnapshot> ReadPublicMutants(u32 Completed) const noexcept override
 	{
-		return Completed == Tick && PublishedMutant ? xr_span(&*PublishedMutant, 1) : xr_span<const Multiplayer::Wire::MutantCombatantSnapshot>{};
+		return Npcs.ReadMutants(Completed);
 	}
 	bool Restore(const WorkerCommand& Command, xr_span<const u8>) noexcept override
 	{
@@ -1099,19 +1239,14 @@ public:
 		{
 			(void)Lane.Consume(Tick);
 		}
-		if (!Stalkers.Commit(++FullTick, Present ? xr_span<const WorkerStalkerObservation>(&Stalker, 1) :
-			xr_span<const WorkerStalkerObservation>{}))
-		{
-			return false;
-		}
-		PublishedMutant = Present ? std::optional(Mutant) : std::nullopt;
-		return true;
+		return Present ? Npcs.Commit(++FullTick, xr_span(&Stalker, 1), xr_span(&Mutant, 1)) :
+			Npcs.Commit(++FullTick, {}, {});
 	}
 	xr_array<WorkerInputState, MaxWorkerSurvivors> Inputs;
-	WorkerStalkerCapture Stalkers;
+	WorkerNpcCapture Npcs;
 	WorkerStalkerObservation Stalker = ObserveStalker();
-	Multiplayer::Wire::MutantCombatantSnapshot Mutant = SampleMutant(0);
-	std::optional<Multiplayer::Wire::MutantCombatantSnapshot> PublishedMutant;
+	WorkerMutantObservation Mutant{.Life = {900, 4}, .Profile = {19, 32}, .Position = {0.f, 3.f, -5.f},
+		.Visibility = WorkerMutantVisibility::Hidden};
 	u64 FullTick = u32(-1);
 	u32 Tick = u32(-1);
 	bool Present = true;
@@ -1199,7 +1334,9 @@ bool CheckMapGameplayRouting()
 		Reply->Capture->Stalkers().size() == 1 && !Reply->Capture->Stalkers().front().IsDead() &&
 		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
 		Reply->Capture->Stalkers().front().State.Position == Backend.Stalker.Position &&
-		Reply->Capture->Mutants().size() == 1 && Reply->Capture->Mutants().front() == Backend.Mutant &&
+		Reply->Capture->Mutants().size() == 1 && Reply->Capture->Mutants().front().State.Body == EntityRef{900, 4, 4} &&
+		Reply->Capture->Mutants().front().State.Position == Backend.Mutant.Position &&
+		Reply->Capture->Mutants().front().Visibility() == Wire::SnapshotMutantVisibility::Hidden &&
 		std::ranges::all_of(Reply->Capture->Actors(), [](const MapActorSample& Actor) {
 			return Actor.State.Tick == 0 && Actor.State.LastAppliedInput == Actor.Actor.Profile - 1;
 		}));
@@ -1224,7 +1361,7 @@ bool CheckMapGameplayRouting()
 	Passed &= Expect("a mix of valid, duplicate, stale and out-of-order inputs still stages valid movement",
 		Send(Mixed->Header, Mixed->Payload()) == WorkerPoll::Waiting);
 	Backend.Stalker.Alive = false;
-	Backend.Mutant.State.Flags = Wire::SnapshotMutantDead;
+	Backend.Mutant.Alive = false;
 	Passed &= Expect("a death recorded while input is pending waits for the next committed tick",
 		Poll(Mixed->Header, Mixed->Payload(), MaxMapGameplayInputBytes) == WorkerPoll::Waiting &&
 		Backend.ReadPublicStalkers(0).size() == 1 && !Backend.ReadPublicStalkers(0).front().IsDead() &&
@@ -1236,7 +1373,9 @@ bool CheckMapGameplayRouting()
 		Reply && Reply->Capture && Reply->Capture->Stalkers().size() == 1 &&
 		Reply->Capture->Stalkers().front().State.Body == EntityRef{40, 4, 4} &&
 		Reply->Capture->Stalkers().front().IsDead() && Reply->Capture->Mutants().size() == 1 &&
-		Reply->Capture->Mutants().front() == Backend.Mutant);
+		Reply->Capture->Mutants().front().State.Body == EntityRef{900, 4, 4} &&
+		Reply->Capture->Mutants().front().IsDead() &&
+		Reply->Capture->Mutants().front().Visibility() == Wire::SnapshotMutantVisibility::Visible);
 	Passed &= Expect("stale entries cannot suppress valid input or make the roster omit the new body",
 		Reply && Reply->Capture && Reply->Capture->StagedInputs == u16(1u << (MaxWorkerSurvivors - 1)) &&
 		std::ranges::any_of(Reply->Capture->Actors(), [&](const MapActorSample& Sample) {
@@ -1291,9 +1430,11 @@ bool Run()
 	Passed &= CheckPortalWire();
 	Passed &= CheckMapGameplayWire();
 	Passed &= CheckMixedNpcReply();
-	Passed &= CheckStalkerProfileKeys();
+	Passed &= CheckNpcProfileKeys();
 	Passed &= CheckCommittedStalkerCapture();
 	Passed &= CheckInvalidStalkerCaptureIsAtomic();
+	Passed &= CheckCommittedMutantCapture();
+	Passed &= CheckMixedNativeNpcCommitIsAtomic();
 	Passed &= CheckMapGameplayRouting();
 	Passed &= CoopActionIpcTests::Run();
 	if (Passed)

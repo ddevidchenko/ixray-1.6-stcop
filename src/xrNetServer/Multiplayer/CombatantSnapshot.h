@@ -20,6 +20,16 @@ inline constexpr u8 SnapshotSpawnProtected = 0x04;
 inline constexpr u8 SnapshotStalkerDead = 0x08;
 inline constexpr u8 SnapshotMutantDead = 0x08;
 
+enum class SnapshotMutantVisibility : u8
+{
+	Visible = 0,
+	Cloaked = 0x10,
+	Hidden = 0x20,
+};
+
+inline constexpr u8 SnapshotMutantVisibilityMask =
+	static_cast<u8>(SnapshotMutantVisibility::Cloaked) | static_cast<u8>(SnapshotMutantVisibility::Hidden);
+
 enum class SnapshotWeaponAction : u8
 {
 	Idle = 0,
@@ -103,6 +113,10 @@ struct MutantCombatantSnapshot
 	s16 BodyRoll;
 
 	[[nodiscard]] bool IsDead() const noexcept { return (State.Flags & SnapshotMutantDead) != 0; }
+	[[nodiscard]] SnapshotMutantVisibility Visibility() const noexcept
+	{
+		return static_cast<SnapshotMutantVisibility>(State.Flags & SnapshotMutantVisibilityMask);
+	}
 	bool operator==(const MutantCombatantSnapshot&) const = default;
 };
 

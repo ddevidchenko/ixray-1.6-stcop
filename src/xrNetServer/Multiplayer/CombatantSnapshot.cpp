@@ -7,7 +7,7 @@ namespace Multiplayer::Wire
 constexpr s16 MaxPitch = 16384;
 constexpr u8 HumanFlags = SnapshotAirborne | SnapshotSprinting | SnapshotSpawnProtected;
 constexpr u8 StalkerFlags = HumanFlags | SnapshotStalkerDead;
-constexpr u8 MutantFlags = SnapshotAirborne | SnapshotMutantDead;
+constexpr u8 MutantFlags = SnapshotAirborne | SnapshotMutantDead | SnapshotMutantVisibilityMask;
 
 static bool IsValidPitch(s16 Pitch) noexcept
 {
@@ -44,7 +44,10 @@ static bool IsValidStalkerExtension(const StalkerCombatantSnapshot& Snapshot) no
 static bool IsValidMutantExtension(const MutantCombatantSnapshot& Snapshot) noexcept
 {
 	const auto& State = Snapshot.State;
-	return IsValidNpcAnimation(Snapshot) && IsValidPitch(Snapshot.BodyPitch) && State.Stance == SnapshotStance::Standing &&
+	const auto Visibility = Snapshot.Visibility();
+	return IsValidNpcAnimation(Snapshot) && Visibility <= SnapshotMutantVisibility::Hidden &&
+		(!Snapshot.IsDead() || Visibility == SnapshotMutantVisibility::Visible) &&
+		IsValidPitch(Snapshot.BodyPitch) && State.Stance == SnapshotStance::Standing &&
 		State.WeaponProfileId == 0 && State.WeaponAction == SnapshotWeaponAction::Idle &&
 		State.WeaponActionStartTick == 0 && State.SpawnProtectionEndTick == 0;
 }

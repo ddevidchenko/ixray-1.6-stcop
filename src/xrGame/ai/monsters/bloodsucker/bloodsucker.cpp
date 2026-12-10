@@ -474,6 +474,17 @@ void   CAI_Bloodsucker::update_invisibility ()
 	ApplyCloak(Cloak.Update(g_Alive(), EnemyDistance, time(), Rules));
 }
 
+Multiplayer::WorkerMutantVisibility CAI_Bloodsucker::WorkerVisibility() const noexcept
+{
+	using enum Multiplayer::WorkerMutantVisibility;
+	switch (Cloak.CurrentLevel())
+	{
+	case Multiplayer::BloodsuckerVisibility::None: return Hidden;
+	case Multiplayer::BloodsuckerVisibility::Partial: return Cloaked;
+	default: return Visible;
+	}
+}
+
 void CAI_Bloodsucker::ApplyCloak(const Multiplayer::BloodsuckerCloakCues& Cues)
 {
 	// Creatures hear the change on every level; map workers leave the model to their clients.

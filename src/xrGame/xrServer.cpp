@@ -281,7 +281,7 @@ bool xrServer::PublishWorkerTick(u64 Completed) noexcept
 {
 	if (!PublishWorkerStalkerProbe(Completed) || !PublishWorkerMutantMeleeProbe(Completed) ||
 		!PublishWorkerGrenadeProbe(Completed) || !PublishWorkerAnomalyDamageProbe(Completed) || !FinishWorkerEncounterTick(Completed) ||
-		!PublishWorkerStalkers(Completed))
+		!PublishWorkerNpcs(Completed))
 	{
 		return false;
 	}

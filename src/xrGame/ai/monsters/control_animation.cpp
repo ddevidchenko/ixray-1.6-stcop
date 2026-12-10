@@ -129,7 +129,7 @@ void CControlAnimation::play_part(SAnimationPart &part, PlayCallback callback)
 	
 	part.blend			= m_skeleton_animated->LL_PlayCycle(bone_or_part,part.get_motion(), true, callback, this);
 	
-	
+	part.WorkerPlayback = Multiplayer::WorkerAnimationPlayback(*m_skeleton_animated, part.blend);
 ///////////////////////////////////////////////////////////////////////////////
 //#ifdef _DEBUG	
 //	Msg("Monster[%s] Time[%u] Anim[%s]",*(m_object->cName()), Device.dwTimeGlobal,*(m_object->anim().GetAnimTranslation(part.motion)));
@@ -238,6 +238,7 @@ void CControlAnimation::restart(SAnimationPart &part, PlayCallback callback)
 	
 	// start
 	part.blend				= m_skeleton_animated->LL_PlayCycle(bone_or_part,part.get_motion(), true, callback, this);
+	part.WorkerPlayback = Multiplayer::WorkerAnimationPlayback(*m_skeleton_animated, part.blend);
 
 	// restore
 	part.blend->timeCurrent = time_saved;

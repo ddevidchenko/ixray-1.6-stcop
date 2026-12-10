@@ -81,6 +81,7 @@ void CScriptEntity::ClearActionQueue()
 	}
 
 	m_tpScriptAnimation.invalidate		();
+	WorkerScriptPlayback = {};
 	m_tpCurrentEntityAction				= 0;
 	m_tpNextAnimation.invalidate		();
 	m_use_animation_movement_controller	= false;
@@ -607,6 +608,7 @@ bool CScriptEntity::bfScriptAnimation()
 				return			(true);
 
 			m_tpScriptAnimation = m_tpNextAnimation;
+			WorkerScriptPlayback = {};
 			IKinematicsAnimated	*skeleton_animated = smart_cast<IKinematicsAnimated*>(object().Visual());
 			const char*				animation_id = *GetCurrentAction()->m_tAnimationAction.m_caAnimationToPlay;
 			MotionID			animation = skeleton_animated->ID_Cycle(animation_id);
@@ -622,6 +624,7 @@ bool CScriptEntity::bfScriptAnimation()
 				if (!blend)
 					continue;
 				result			= blend;
+				WorkerScriptPlayback = Multiplayer::WorkerAnimationPlayback(*skeleton_animated, blend);
 				CMotionDef	*MD = skeleton_animated->LL_GetMotionDef( animation );
 				VERIFY( MD );
 				if ( m_use_animation_movement_controller )
@@ -632,6 +635,7 @@ bool CScriptEntity::bfScriptAnimation()
 		}
 	else {
 		m_tpScriptAnimation.invalidate();
+		WorkerScriptPlayback = {};
 		return		(false);
 	}
 }

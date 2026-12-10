@@ -276,6 +276,12 @@ CBaseMonster* CPoltergeist::get_self()
 	return this;
 }
 
+Multiplayer::WorkerMutantVisibility CPoltergeist::WorkerVisibility() const noexcept
+{
+	using enum Multiplayer::WorkerMutantVisibility;
+	return state_invisible ? Hidden : Visible;
+}
+
 void CPoltergeist::Hide()
 {
 	if (state_invisible)

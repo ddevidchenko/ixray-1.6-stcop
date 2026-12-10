@@ -409,9 +409,13 @@ void CBaseMonster::PublishWorkerPose(u64 Tick)
 	(void)AdvanceWorkerAnimationTracks(Tick, Multiplayer::WorkerFixedTickDriver::TickSeconds);
 	// As on frames, the parts the control pass selected start after the tracks advance, so their events count
 	// playback from this tick.
-	if (Current() && !bfScriptAnimation())
+	if (Current())
 	{
-		control().animation().PlaySelection();
+		WorkerScriptAnimation = bfScriptAnimation();
+		if (!WorkerScriptAnimation)
+		{
+			control().animation().PlaySelection();
+		}
 	}
 	if (!Current())
 	{
@@ -431,6 +435,54 @@ void CBaseMonster::PublishWorkerPose(u64 Tick)
 	Bones->CalculateBones_Invalidate();
 	Bones->CalculateBones(true);
 	eye_pp_s0();
+}
+
+Multiplayer::WorkerNativeMutantPose CBaseMonster::ReadWorkerMutantPose() noexcept
+{
+	Multiplayer::WorkerNativeMutantPose Pose;
+	const auto& Feet = Position();
+	Pose.Position = {Feet.x, Feet.y, Feet.z};
+	XFORM().getHPB(Pose.BodyYaw, Pose.BodyPitch, Pose.BodyRoll);
+	// The engine's HPB heading and pitch signs oppose the movement angles used on the wire.
+	Pose.BodyYaw = -Pose.BodyYaw;
+	Pose.BodyPitch = -Pose.BodyPitch;
+	const auto& Head = head_orientation().current;
+	Pose.AimYaw = Head.yaw;
+	Pose.AimPitch = std::isfinite(Head.pitch) ? angle_normalize_signed(Head.pitch) : Head.pitch;
+	Pose.Alive = g_Alive();
+	Pose.TransformRevision = WorkerTransformRevision;
+	if (Pose.Alive)
+	{
+		auto& Physics = *character_physics_support()->movement();
+		Pose.Visibility = WorkerVisibility();
+		Pose.Airborne = movement().FliesWithoutBody() ||
+			(Physics.CharacterExist() && !Physics.PHCharacter()->HasGroundSupport());
+		Pose.AnimationDriven = animation_movement_controlled();
+		Pose.Scripted = WorkerScriptAnimation;
+		if (Pose.Scripted)
+		{
+			Pose.Script = WorkerScriptAnimationPlayback();
+		}
+		else
+		{
+			const auto& Parts = control().animation().WorkerAnimationParts();
+			Pose.Global = Parts.global.actual ? Parts.global.WorkerPlayback : Multiplayer::WorkerAnimationPlayback{};
+			Pose.Legs = Parts.legs.actual ? Parts.legs.WorkerPlayback : Multiplayer::WorkerAnimationPlayback{};
+			Pose.Torso = Parts.torso.actual ? Parts.torso.WorkerPlayback : Multiplayer::WorkerAnimationPlayback{};
+		}
+	}
+	return Pose;
+}
+
+Multiplayer::WorkerMutantVisibility CBaseMonster::WorkerVisibility() const noexcept
+{
+	return Multiplayer::WorkerMutantVisibility::Visible;
+}
+
+void CBaseMonster::ForceTransform(const Fmatrix& Transform)
+{
+	inherited::ForceTransform(Transform);
+	++WorkerTransformRevision;
 }
 
 void CBaseMonster::FireWorkerAnimationEvents()

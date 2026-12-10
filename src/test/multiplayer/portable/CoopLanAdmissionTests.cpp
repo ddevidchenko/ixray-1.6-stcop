@@ -118,14 +118,15 @@ bool CheckBinding()
 bool CheckPinnedContent()
 {
 	constexpr Wire::CompatibilityId Content{0x42}, OtherContent{0x43};
-	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 4};
+	constexpr Wire::CompatibilityId PreviousContentRules{'C', 'O', 'O', 'P', 2};
 	LanAdmissions Admissions(World, Source, Snapshot, {}, Content);
 	bool Ok = Expect("missing and different content are rejected before reserving a survivor or sending a worker command",
 		Rejected(Join(Admissions, A, {1}), A, 1, AdmissionRejectReason::IncompatibleContent) &&
 		Rejected(Join(Admissions, A, {1}, 2, OtherContent, ContentRules), A, 2, AdmissionRejectReason::IncompatibleContent) &&
 		!Admissions.WorkerFor(A) && !BeginInitial(Admissions));
 	Ok &= Expect("a hello using the old rules cannot claim to have passed the content check",
-		Rejected(Join(Admissions, A, {1}, 3, Content), A, 3, AdmissionRejectReason::IncompatibleRules) &&
+		Rejected(Join(Admissions, A, {1}, 3, Content, PreviousContentRules), A, 3, AdmissionRejectReason::IncompatibleRules) &&
 		!BeginInitial(Admissions));
 	Ok &= Expect("matching content allows the next hello on the same connection to proceed",
 		!Join(Admissions, A, {1}, 4, Content, ContentRules));

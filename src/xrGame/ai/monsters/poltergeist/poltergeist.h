@@ -93,6 +93,7 @@ public:
 
 	ICF IPolter* ability() { return m_poltergeist; }
 	ICF bool is_hidden() { return state_invisible; }
+	[[nodiscard]] Multiplayer::WorkerMutantVisibility WorkerVisibility() const noexcept override;
 
 	// Poltergeist ability
 	void PhysicalImpulse(const Fvector& position);

@@ -11,7 +11,7 @@
 #include "Multiplayer/WorkerCombatScores.h"
 #include "Multiplayer/WorkerProjectileLifecycle.h"
 #include "Multiplayer/WorkerStalkerSight.h"
-#include "Multiplayer/WorkerStalkerCapture.h"
+#include "Multiplayer/WorkerNpcCapture.h"
 #include "Multiplayer/WorkerStalkerCombatProbe.h"
 #include "Multiplayer/WorkerMutantMeleeProbe.h"
 #include "Multiplayer/WorkerGrenadeProbe.h"
@@ -209,8 +209,8 @@ private:
 	[[nodiscard]] std::optional<WorkerStalkerEquipment> FindWorkerStalkerEquipment(Multiplayer::WorkerCombatant Life) noexcept;
 	void PrepareWorkerStalkerMovement() noexcept;
 	void CaptureWorkerStalkerPoses(u64 Tick) noexcept;
-	Multiplayer::Coop::WorkerStalkerCapture WorkerPublicStalkers;
-	[[nodiscard]] bool PublishWorkerStalkers(u64 Completed) noexcept;
+	Multiplayer::Coop::WorkerNpcCapture WorkerPublicNpcs;
+	[[nodiscard]] bool PublishWorkerNpcs(u64 Completed) noexcept;
 	xr_vector<Multiplayer::WorkerCombatant> WorkerMonsters;
 	Multiplayer::WorkerMonsterTicks WorkerMonsterTicks;
 	[[nodiscard]] CBaseMonster* FindWorkerMonster(Multiplayer::WorkerCombatant Life) noexcept;
@@ -246,6 +246,7 @@ private:
 			Multiplayer::Coop::Ipc::GameplayReply& Reply) noexcept override;
 		std::optional<u32> CompletedGameplayTick() const noexcept override { return Tick; }
 		xr_span<const Multiplayer::Wire::StalkerCombatantSnapshot> ReadPublicStalkers(u32 Completed) const noexcept override;
+		xr_span<const Multiplayer::Wire::MutantCombatantSnapshot> ReadPublicMutants(u32 Completed) const noexcept override;
 		std::optional<Multiplayer::Coop::PortalName> TakePortalEntry(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
 		Multiplayer::Coop::ViewCues TakeViewCues(const Multiplayer::Coop::Ipc::GameplayAddress&) noexcept override;
 		void StageAction(const Multiplayer::Coop::Ipc::MapActionInput&) noexcept override;

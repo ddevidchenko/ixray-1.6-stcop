@@ -701,7 +701,7 @@ Wire::StalkerCombatantSnapshot FixtureStalker(u32 Tick)
 
 bool CheckRenderedSessions(Client& A, Client& B, xr_string_view Map)
 {
-	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 2};
+	constexpr Wire::CompatibilityId ContentRules{'C', 'O', 'O', 'P', 4};
 	if (!SendHello(A, {1}, 9, {0x12}, ContentRules))
 	{
 		return false;

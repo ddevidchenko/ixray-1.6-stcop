@@ -11,7 +11,7 @@ namespace
 using Wire::Detail::ReadLittleEndian;
 using Wire::Detail::WriteLittleEndian;
 
-constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 9};
+constexpr xr_array<u8, 4> MapSignature{'C', 'M', 'B', 10};
 constexpr u8 MapRequestKind = 1;
 constexpr u8 MapReplyKind = 2;
 constexpr std::size_t MapActorSize = 26;

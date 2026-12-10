@@ -1,7 +1,7 @@
 function Get-CoopStalkerDraws {
-    param([string] $Log, $Scope)
+    param([string] $Log, $Scope, [ValidateSet('stalker', 'mutant')][string] $Kind = 'stalker')
 
-    $Prefix = [regex]::Escape("COOP-005a stalker draw owner=$($Scope.profile) epoch=$($Scope.epoch)")
+    $Prefix = [regex]::Escape("COOP-005a $Kind draw owner=$($Scope.profile) epoch=$($Scope.epoch)")
     $Fields = ' body=(\d+) generation=([1-9]\d*) life=([1-9]\d*) tick=(\d+) dead=([01]) pose=([0-9a-f]{8})'
     foreach ($Match in [regex]::Matches($Log, "(?m)^$Prefix$Fields\r?$")) {
         $Values = $Match.Groups
@@ -20,11 +20,11 @@ function Get-CoopStalkerDraws {
 }
 
 function Get-CoopStalkerDeath {
-    param([string] $Log, $Scope)
+    param([string] $Log, $Scope, [ValidateSet('stalker', 'mutant')][string] $Kind = 'stalker')
 
     if (!$Scope) { return }
     $Living = @{}
-    foreach ($Draw in Get-CoopStalkerDraws $Log $Scope) {
+    foreach ($Draw in Get-CoopStalkerDraws $Log $Scope $Kind) {
         $Life = "$($Draw.body):$($Draw.generation):$($Draw.life)"
         if (!$Draw.dead) {
             if (!$Living.ContainsKey($Life) -or $Draw.tick -gt $Living[$Life]) { $Living[$Life] = $Draw.tick }
@@ -39,14 +39,14 @@ function Get-CoopStalkerDeath {
 }
 
 function Get-CoopStalkerEvidence {
-    param([string] $FirstLog, [string] $SecondLog, $First, $Second, $Death)
+    param([string] $FirstLog, [string] $SecondLog, $First, $Second, $Death, [ValidateSet('stalker', 'mutant')][string] $Kind = 'stalker')
 
     if (!$First -or !$Second -or !$Death -or $First.profile -eq $Second.profile -or $First.epoch -eq $Second.epoch -or
         $First.baseline -eq $Second.baseline -or $First.map -cne $Second.map -or $Second.tick -le $Death.tick -or
         $First.world -ne $Second.world -or $First.worldEpoch -ne $Second.worldEpoch -or
         $First.worker -ne $Second.worker -or $First.incarnation -ne $Second.incarnation) { return }
 
-    $Baseline = [regex]::Escape("COOP-005a stalker baseline owner=$($Second.profile) epoch=$($Second.epoch) body=$($Death.body) generation=$($Death.generation) life=$($Death.life) dead=1")
+    $Baseline = [regex]::Escape("COOP-005a $Kind baseline owner=$($Second.profile) epoch=$($Second.epoch) body=$($Death.body) generation=$($Death.generation) life=$($Death.life) dead=1")
     if ($SecondLog -cnotmatch "(?m)^$Baseline\r?$") { return }
 
     $IsCorpse = {
@@ -54,10 +54,10 @@ function Get-CoopStalkerEvidence {
             $_.life -eq $Death.life -and $_.tick -gt $Second.tick
     }
     $FirstPoses = @{}
-    foreach ($Draw in Get-CoopStalkerDraws $FirstLog $First | Where-Object $IsCorpse) {
+    foreach ($Draw in Get-CoopStalkerDraws $FirstLog $First $Kind | Where-Object $IsCorpse) {
         $FirstPoses[$Draw.tick] = $Draw.pose
     }
-    foreach ($Draw in Get-CoopStalkerDraws $SecondLog $Second | Where-Object $IsCorpse) {
+    foreach ($Draw in Get-CoopStalkerDraws $SecondLog $Second $Kind | Where-Object $IsCorpse) {
         if ($FirstPoses[$Draw.tick] -ceq $Draw.pose) {
             return [ordered] @{
                 first = $First; second = $Second; corpse = $Death

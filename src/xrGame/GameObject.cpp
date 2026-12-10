@@ -271,8 +271,10 @@ bool CGameObject::net_Spawn		(CSE_Abstract*	DC)
 	// Naming
 	cName_set						(E->s_name);
 	cNameSect_set					(E->s_name);
-	if (E->name_replace()[0])
-		cName_set					(E->name_replace());
+	if (const char* ReplacementName = E->name_replace(); ReplacementName && *ReplacementName)
+	{
+		cName_set(ReplacementName);
+	}
 	bool demo_spectator = false;
 	
 	if (Level().IsDemoPlayStarted() && E->ID == u16(-1))

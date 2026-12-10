@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -874,13 +875,36 @@ bool CheckRenderedReplacementGns()
 		Listener.Peers().size() == 1 && Listener.Peers().front() == OriginalPeer && Guest.Baselines == 3 && Guest.Binds == 3);
 }
 
+struct RenderedMutantFixture
+{
+	xr_array<f32, 3> Survivor;
+	xr_array<f32, 3> Mutant;
+	f32 Yaw = 0.f;
+};
+
+std::optional<RenderedMutantFixture> ReadRenderedMutantFixture()
+{
+	std::ifstream Input("coop-mutant-checkpoint.txt");
+	RenderedMutantFixture Fixture{};
+	if (!(Input >> Fixture.Survivor[0] >> Fixture.Survivor[1] >> Fixture.Survivor[2] >>
+		Fixture.Mutant[0] >> Fixture.Mutant[1] >> Fixture.Mutant[2] >> Fixture.Yaw))
+	{
+		return {};
+	}
+	const auto Finite = [](f32 Value) { return std::isfinite(Value); };
+	return Finite(Fixture.Yaw) && std::ranges::all_of(Fixture.Survivor, Finite) && std::ranges::all_of(Fixture.Mutant, Finite)
+		? std::optional(Fixture) : std::nullopt;
+}
+
 class FixtureActors final : public IWorkerSurvivors
 {
 public:
-	FixtureActors(bool Playable, bool WithStalker) noexcept : Playable(Playable), WithStalker(WithStalker)
+	FixtureActors(bool Playable, bool WithStalker, std::optional<RenderedMutantFixture> MutantFixture) noexcept
+		: Playable(Playable), WithStalker(WithStalker), MutantFixture(MutantFixture)
 	{
 		(void)Map.Initialize([] { return true; });
 		PublishStalker(Map.CompletedFixedTick());
+		PublishMutant(Map.CompletedFixedTick());
 	}
 
 	bool Restore(const WorkerCommand& Command, xr_span<const u8> Payload) noexcept override
@@ -913,6 +937,11 @@ public:
 		return Stalkers.Read(Completed);
 	}
 
+	xr_span<const Wire::MutantCombatantSnapshot> ReadPublicMutants(u32 Completed) const noexcept override
+	{
+		return MutantFixture && Completed == Tick() ? xr_span(&Mutant, 1) : xr_span<const Wire::MutantCombatantSnapshot>{};
+	}
+
 	bool ApplyGameplay(const GameplayRequest& Request, GameplayReply& Reply) noexcept override
 	{
 		const auto Index = Request.Address.Subject.Profile - 1;
@@ -936,6 +965,10 @@ public:
 				Actions[Index].emplace(Map, Actor, Address.ConnectionEpoch, 8);
 				ActionEpochs[Index] = Address.ConnectionEpoch;
 			}
+			if (MutantFixture && Index == 0 && !MutantStarted)
+			{
+				MutantStarted = std::chrono::steady_clock::now();
+			}
 			return true;
 		}
 		case GameplayOperation::SubmitInput: return Lane.Stage(Request.Address.ConnectionEpoch, Request.Input, Tick());
@@ -943,6 +976,12 @@ public:
 			Reply.Inventory = FixtureInventory(Index);
 			return true;
 		case GameplayOperation::ReadActor:
+			if (MutantFixture)
+			{
+				Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = MutantFixture->Survivor, .Yaw = MutantFixture->Yaw,
+					.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = 1.f};
+				return true;
+			}
 			Reply.Snapshot = ActorSnapshot{.Tick = Tick(), .Position = {0, 0, Positions[Index]}, .Pitch = Pitches[Index],
 				.LastAppliedInput = Lane.LastApplied(), .Alive = true, .Health = Index == 0 ? .75f : .5f,
 				.Conditions = Index == 0 ? FirstConditions : SecondConditions, .Equipment = Equipment[Index],
@@ -999,7 +1038,10 @@ public:
 				}
 			}
 			return true;
-		}, [this](u64 Completed) { PublishStalker(Completed); });
+		}, [this](u64 Completed) {
+			PublishStalker(Completed);
+			PublishMutant(Completed);
+		});
 	}
 
 	std::size_t RestoreCount = 0;
@@ -1023,8 +1065,35 @@ private:
 		}
 	}
 
+	void PublishMutant(u64 Completed) noexcept
+	{
+		if (!MutantFixture)
+		{
+			return;
+		}
+		constexpr EntityRef Body{40, 4, 4};
+		const auto Elapsed = std::chrono::steady_clock::now() - MutantStarted.value_or(std::chrono::steady_clock::now());
+		using namespace std::chrono_literals;
+		u8 Flags = 0;
+		if (Elapsed >= 30s)
+		{
+			Flags = Wire::SnapshotMutantDead;
+		}
+		else if (Elapsed >= 18s && Elapsed < 24s)
+		{
+			Flags = static_cast<u8>(Wire::SnapshotMutantVisibility::Hidden);
+		}
+		Mutant = {.State = {.Participant = CoopNpcParticipant(Body.ObjectId), .Body = Body, .BodyProfileId = 19,
+			.Position = MutantFixture->Mutant, .Flags = Flags}, .AnimationProfileId = 32,
+			.Locomotion = Flags == Wire::SnapshotMutantDead ? Wire::SnapshotAnimationChannel{} :
+				Wire::SnapshotAnimationChannel{3, static_cast<u16>(Completed * 427), 1}};
+	}
+
 	bool Playable;
 	bool WithStalker;
+	std::optional<RenderedMutantFixture> MutantFixture;
+	std::optional<std::chrono::steady_clock::time_point> MutantStarted;
+	Wire::MutantCombatantSnapshot Mutant{};
 	WorkerStalkerCapture Stalkers;
 	xr_array<TransferSubject, 2> Survivors{};
 	xr_array<WorkerInputState, 2> Inputs;
@@ -1036,13 +1105,14 @@ private:
 	xr_array<SurvivorEquipment, 2> Equipment;
 };
 
-int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2, bool WithStalker = false)
+int CheckFixtureWorker(MapWorker Worker, bool Playable = false, std::size_t ExpectedRestores = 2, bool WithStalker = false,
+	std::optional<RenderedMutantFixture> MutantFixture = {})
 {
 	if (!CoopWorkerStdio::UseBinaryStreams())
 	{
 		return 1;
 	}
-	FixtureActors Actors(Playable, WithStalker);
+	FixtureActors Actors(Playable, WithStalker, MutantFixture);
 	WorkerEndpoint Endpoint(Worker);
 	for (;;)
 	{
@@ -1555,6 +1625,11 @@ int main(int Count, char** Args)
 		if (Index == "1" && Map == "server(isolation_failure/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
 		{
 			return 7;
+		}
+		if (Index == "0" && Map == "server(mp_atp/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
+		{
+			const auto Fixture = ReadRenderedMutantFixture();
+			return Fixture ? CheckFixtureWorker({0, 1}, true, 2, false, Fixture) : 1;
 		}
 		if (Index == "0" && Map == "server(stalker_source/deathmatch/maxplayers=32/public=0/bots=1/coop_map_worker=1)")
 		{

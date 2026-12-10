@@ -544,7 +544,8 @@ void CROS_impl::prepare_lights(Fvector& _p, IRenderable* O)
 	vis_data &vis = O->renderable.visual->getVisData();
 	float radius; radius = vis.sphere.R;
 
-	Fvector position; _object->Center(position);
+	Fvector position;
+	O->renderable.xform.transform_tiny(position, vis.sphere.P);
 
 	// light-tracing
 	BOOL bTraceLights = MODE & IRender_ObjectSpecific::TRACE_LIGHTS;
@@ -625,14 +626,7 @@ void CROS_impl::prepare_lights(Fvector& _p, IRenderable* O)
 			
 			P.mad(position, R, traceR);		// Random point inside range
 #else
-			//D.x = Random.randF(0.25f, 0.75f);
-			//D.y = Random.randF(0.25f, 0.75f);
-			//D.z = Random.randF(0.25f, 0.75f);
-			//
-			//P.mad(vis.box.min, vis.box.max - vis.box.min, D);
-			// 
-			//P = position;
-			_object->Center(P);
+			P = position;
 #endif
 
 			// point/spot

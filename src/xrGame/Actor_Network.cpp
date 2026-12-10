@@ -579,7 +579,14 @@ bool CActor::net_Spawn(CSE_Abstract* DC)
 	game_news_registry->registry().init(ID());
 
 
-	if (!CInventoryOwner::net_Spawn(DC)) return false;
+	if (IsCoopReplica())
+	{
+		InitCoopReplicaAppearance();
+	}
+	else if (!CInventoryOwner::net_Spawn(DC))
+	{
+		return false;
+	}
 	if (!inherited::net_Spawn(DC))	return false;
 
 	CSE_ALifeTraderAbstract	 *pTA	= smart_cast<CSE_ALifeTraderAbstract*>(e);

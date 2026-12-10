@@ -2,7 +2,7 @@
 
 #include "Multiplayer/CoopRenderedSession.h"
 #include "Multiplayer/CoopPresentationRoster.h"
-#include "Multiplayer/CoopStalkerPresentation.h"
+#include "Multiplayer/CoopNpcPresentation.h"
 #include "../xrNetServer/CoopClientTransport.h"
 
 class CLevel;
@@ -48,7 +48,7 @@ private:
 	Multiplayer::Coop::CoopClientTransport Transport;
 	Multiplayer::Coop::RenderedCoopSession Session;
 	Multiplayer::Coop::CoopPresentationRoster Presentation;
-	Multiplayer::Coop::CoopStalkerPresentation Stalkers;
+	Multiplayer::Coop::CoopNpcPresentation Npcs;
 	Multiplayer::EntityRef OwnBody;
 	Multiplayer::JoinIdentity Identity;
 	u64 Profile = 0;
@@ -59,4 +59,5 @@ private:
 	bool Rendered = false;
 	bool Probe = false;
 	bool StalkerProbe = false;
+	bool MutantProbe = false;
 };

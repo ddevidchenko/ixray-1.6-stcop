@@ -215,6 +215,7 @@ public:
 	float							Sympathy	() const {return CharacterInfo().Sympathy(); }
 
 protected:
+	void InitCoopReplicaAppearance();
 	CCharacterInfo* m_pCharacterInfo = nullptr;
 	xr_string m_game_name;
 	xr_string m_game_name_str;

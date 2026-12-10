@@ -309,8 +309,12 @@ THudVertexAssignedPatricles* CActor::GetHudVertexAssignedPatriclesComponent()
 
 void CActor::reinit	()
 {
-	character_physics_support()->movement()->CreateCharacter		();
-	character_physics_support()->movement()->SetPhysicsRefObject	(this);
+	if (!IsCoopReplica())
+	{
+		auto* Movement = character_physics_support()->movement();
+		Movement->CreateCharacter();
+		Movement->SetPhysicsRefObject(this);
+	}
 	CEntityAlive::reinit						();
 	CInventoryOwner::reinit						();
 
@@ -3676,6 +3680,10 @@ void	CActor::SetShotRndSeed		(s32 Seed)
 
 void CActor::spawn_supplies			()
 {
+	if (IsCoopReplica())
+	{
+		return;
+	}
 	inherited::spawn_supplies		();
 	CInventoryOwner::spawn_supplies	();
 }

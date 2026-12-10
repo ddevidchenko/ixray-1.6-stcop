@@ -1,6 +1,6 @@
 #include "../../../xrGame/Multiplayer/CoopRenderedSession.h"
 #include "../../../xrGame/Multiplayer/CoopPresentationRoster.h"
-#include "../../../xrGame/Multiplayer/CoopStalkerMotion.h"
+#include "../../../xrGame/Multiplayer/CoopMutantVisualPlan.h"
 #include "../../../xrNetServer/Multiplayer/CatchUpDespawn.h"
 #include "../../../xrNetServer/Multiplayer/CoopHealthMessage.h"
 #include "../../../xrNetServer/Multiplayer/CoopConditionMessage.h"
@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <numbers>
 #include <vector>
 
 namespace CoopRenderedSessionTests
@@ -639,6 +640,14 @@ bool CheckMutantPresentationKind()
 		Roster.ApplyPose(Creature) && Backend.Applied == 1 && Backend.Bodies[0] == Wire::CombatantSnapshot{Creature});
 	Passed &= Expect("a retire request reaches the backend as a mutant",
 		Roster.Retire(Body) && Backend.Retired == CoopReplicaKind::Mutant && Backend.Bodies.empty());
+
+	const xr_array<Wire::CombatantSnapshot, 2> Mixed{Creature, Survivor({1}, First, 2)};
+	Backend.Refused = First;
+	Passed &= Expect("an unsuccessful survivor initialization retires the earlier mutant from the mixed baseline",
+		!Roster.ApplyRoster(Mixed, true) && Backend.Retired == CoopReplicaKind::Mutant && Backend.Bodies.empty());
+	Backend.Refused = {};
+	Passed &= Expect("retrying the mixed initial baseline installs one survivor and one mutant",
+		Roster.ApplyRoster(Mixed, true) && std::ranges::equal(Backend.Bodies, Mixed));
 	return Passed;
 }
 
@@ -685,6 +694,62 @@ bool CheckStalkerMotionSelection()
 	});
 	Passed &= Expect("a model without an authored death pose never presents a living action after death", !DeadMissing.Motion);
 	return Passed;
+}
+
+bool CheckMutantVisualPlan()
+{
+	auto Npc = Mutant({40, 4, 1});
+	Npc.State.BodyYaw = 49152;
+	Npc.BodyPitch = 8192;
+	Npc.BodyRoll = -16384;
+	Npc.State.AimYaw = 32768;
+	Npc.State.AimPitch = -8192;
+	const auto Visible = PlanCoopMutantVisual(Npc);
+	constexpr f32 DegreesToRadians = std::numbers::pi_v<f32> / 180.f;
+	bool Passed = Expect("a visible mutant uses its body mesh and all three committed body angles",
+		Visible.Mesh == CoopMutantMesh::Body && std::abs(Visible.Orientation[0] - 90.f * DegreesToRadians) < .00001f &&
+		std::abs(Visible.Orientation[1] + 45.f * DegreesToRadians) < .00001f &&
+		std::abs(Visible.Orientation[2] + 90.f * DegreesToRadians) < .00001f);
+
+	Npc.State.Flags = static_cast<u8>(Wire::SnapshotMutantVisibility::Cloaked) | Wire::SnapshotAirborne;
+	const auto Cloaked = PlanCoopMutantVisual(Npc);
+	Passed &= Expect("a cloaked mutant selects only its authored cloak mesh", Cloaked.Mesh == CoopMutantMesh::Cloaked &&
+		Cloaked.Orientation == Visible.Orientation);
+	Npc.State.Flags = static_cast<u8>(Wire::SnapshotMutantVisibility::Hidden);
+	Passed &= Expect("a hidden mutant has no submitted mesh", PlanCoopMutantVisual(Npc).Mesh == CoopMutantMesh::None);
+	Npc.State.Flags = Wire::SnapshotMutantDead;
+	Passed &= Expect("a corpse uses its ordinary body profile", PlanCoopMutantVisual(Npc).Mesh == CoopMutantMesh::Body);
+
+	const auto Lookup = [](StalkerMotionChannel Channel, u16 Semantic) -> std::optional<int> {
+		switch (Channel)
+		{
+		case StalkerMotionChannel::Action: return Semantic == 3 ? std::optional(1) : std::nullopt;
+		case StalkerMotionChannel::Locomotion: return Semantic == 2 ? std::optional(2) : std::nullopt;
+		case StalkerMotionChannel::Idle: return 3;
+		case StalkerMotionChannel::Death: return 4;
+		case StalkerMotionChannel::CrouchIdle: return {};
+		}
+		return {};
+	};
+	Npc.State.Flags = 0;
+	Npc.Locomotion = {2, 400, 10};
+	Npc.Action = {3, 500, 11};
+	const auto Action = SelectCoopMutantMotion(Npc, Lookup);
+	Passed &= Expect("the authored mutant action plays at the reported phase", Action.Motion == 1 && Action.Phase == 500);
+	Npc.Action.SemanticId = 5;
+	const auto Movement = SelectCoopMutantMotion(Npc, Lookup);
+	Passed &= Expect("a missing mutant action falls back to the locomotion phase", Movement.Motion == 2 && Movement.Phase == 400);
+	Npc.Locomotion = {};
+	const auto Idle = SelectCoopMutantMotion(Npc, Lookup);
+	Passed &= Expect("an unmapped live mutant uses its authored idle", Idle.Motion == 3 && Idle.Phase == 0);
+	Npc.State.Flags = Wire::SnapshotMutantDead;
+	Npc.Action.SemanticId = 3;
+	const auto Death = SelectCoopMutantMotion(Npc, Lookup);
+	Passed &= Expect("a late or newly dead mutant uses the end of its death pose", Death.Motion == 4 && Death.Phase == 65535);
+	const auto Missing = SelectCoopMutantMotion(Npc, [&](StalkerMotionChannel Channel, u16 Semantic) -> std::optional<int> {
+		return Channel == StalkerMotionChannel::Death ? std::nullopt : Lookup(Channel, Semantic);
+	});
+	return Expect("a missing death cycle cannot fall back to a live pose", !Missing.Motion) && Passed;
 }
 
 bool CheckStalkerCannotOwnControls()
@@ -1282,6 +1347,7 @@ bool Run()
 	Passed &= CheckMixedPresentationRoster();
 	Passed &= CheckMutantPresentationKind();
 	Passed &= CheckStalkerMotionSelection();
+	Passed &= CheckMutantVisualPlan();
 	Passed &= CheckStalkerCannotOwnControls();
 	return Passed;
 }

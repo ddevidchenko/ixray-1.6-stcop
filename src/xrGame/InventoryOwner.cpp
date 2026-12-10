@@ -94,6 +94,14 @@ void CInventoryOwner::reinit()
 	m_ammo_in_box_to_spawn = 0;
 }
 
+void CInventoryOwner::InitCoopReplicaAppearance()
+{
+	constexpr const char* Profile = "mp_actor";
+	CharacterInfo().InitSpecificCharacter(Profile);
+	const char* DisplayName = SpecificCharacter().Name();
+	ChangeName(DisplayName && *DisplayName ? DisplayName : Profile);
+}
+
 //call this after CGameObject::net_Spawn
 bool CInventoryOwner::net_Spawn(CSE_Abstract* DC)
 {
@@ -152,7 +160,8 @@ bool CInventoryOwner::net_Spawn(CSE_Abstract* DC)
 	{
 		CharacterInfo().m_SpecificCharacter.Load("mp_actor");
 		CharacterInfo().InitSpecificCharacter("mp_actor");
-		const char* Name = E->name_replace()[0] ? E->name_replace() : *pThis->cName();
+		const char* ReplacementName = E->name_replace();
+		const char* Name = ReplacementName && *ReplacementName ? ReplacementName : *pThis->cName();
 		const auto* Actor = pThis->cast_actor();
 		if (!Actor || (!Actor->IsWorkerOwned() && !Actor->IsCoopReplica()))
 		{

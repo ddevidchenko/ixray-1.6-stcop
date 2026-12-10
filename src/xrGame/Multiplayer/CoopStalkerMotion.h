@@ -20,33 +20,33 @@ enum class StalkerMotionChannel
 
 // Look up authored motion names on the local model. The lookup is called only
 // with semantic keys. Animation table indexes never cross the network.
-template <class Lookup>
-[[nodiscard]] auto SelectCoopStalkerMotion(const Wire::StalkerCombatantSnapshot& Snapshot, Lookup Find) noexcept
+template <class Snapshot, class Lookup>
+[[nodiscard]] auto SelectCoopNpcMotion(const Snapshot& Pose, Lookup Find) noexcept
 {
 	struct Sample
 	{
 		decltype(Find(StalkerMotionChannel::Idle, u16{})) Motion;
 		u16 Phase;
 	};
-	if (Snapshot.IsDead())
+	if (Pose.IsDead())
 	{
 		return Sample{Find(StalkerMotionChannel::Death, 0), u16(-1)};
 	}
-	if (Snapshot.Action.SemanticId)
+	if (Pose.Action.SemanticId)
 	{
-		if (const auto Action = Find(StalkerMotionChannel::Action, Snapshot.Action.SemanticId))
+		if (const auto Action = Find(StalkerMotionChannel::Action, Pose.Action.SemanticId))
 		{
-			return Sample{Action, Snapshot.Action.Phase};
+			return Sample{Action, Pose.Action.Phase};
 		}
 	}
-	if (Snapshot.Locomotion.SemanticId)
+	if (Pose.Locomotion.SemanticId)
 	{
-		if (const auto Locomotion = Find(StalkerMotionChannel::Locomotion, Snapshot.Locomotion.SemanticId))
+		if (const auto Locomotion = Find(StalkerMotionChannel::Locomotion, Pose.Locomotion.SemanticId))
 		{
-			return Sample{Locomotion, Snapshot.Locomotion.Phase};
+			return Sample{Locomotion, Pose.Locomotion.Phase};
 		}
 	}
-	if (Snapshot.State.Stance == Wire::SnapshotStance::Crouched)
+	if (Pose.State.Stance == Wire::SnapshotStance::Crouched)
 	{
 		if (const auto Crouch = Find(StalkerMotionChannel::CrouchIdle, 0))
 		{
@@ -54,5 +54,11 @@ template <class Lookup>
 		}
 	}
 	return Sample{Find(StalkerMotionChannel::Idle, 0), 0};
+}
+
+template <class Lookup>
+[[nodiscard]] auto SelectCoopStalkerMotion(const Wire::StalkerCombatantSnapshot& Snapshot, Lookup Find) noexcept
+{
+	return SelectCoopNpcMotion(Snapshot, Find);
 }
 }

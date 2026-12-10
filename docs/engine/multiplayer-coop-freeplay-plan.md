@@ -401,7 +401,7 @@ The native worker reads the registered stalker roster after combat commits, incl
 
 #### Rendered stalker presentation
 
-The client routes stalkers in mixed baselines, catch-up events, readiness barriers, and live poses to map-owned renderables. Each one uses the host's position and body yaw. Visuals are released at interest exit or map teardown. The renderables have no gameplay object, AI, physics, or animation notifies. [Roster](../../src/xrGame/Multiplayer/CoopPresentationRoster.h) [Renderable](../../src/xrGame/Multiplayer/CoopStalkerPresentation.cpp)
+The client routes stalkers in mixed baselines, catch-up events, readiness barriers, and live poses to map-owned renderables. Each one uses the host's position and body yaw. Visuals are released at interest exit or map teardown. The renderables have no gameplay object, AI, physics, or animation notifies. [Roster](../../src/xrGame/Multiplayer/CoopPresentationRoster.h) [Renderable](../../src/xrGame/Multiplayer/CoopNpcPresentation.cpp)
 
 Add the profile mappings to the content pack's loaded settings. The body profile maps an ID to a mesh, and the native profile pairs an enabled body profile with an animation profile. The worker matches the configured mesh against the stalker's live mesh when first publishing that birth. The selected profiles remain fixed for that birth. If the native mesh changes, the worker continues publishing the body's pose and suppresses its animation channels until the mesh matches again. The animation profile maps semantic IDs to full-body cycles. The worker matches these names against the selected local blends. `idle`, `idle_crouch`, and `death` provide optional client poses.
 
@@ -428,7 +428,11 @@ After combat commits, the native worker samples the registered mutants, includin
 
 Author a mutant profile in the loaded settings using the same rules as stalker profiles. Match the native mesh with a body ID in `coop_mutant_bodies`, map that body ID to an animation profile in `coop_mutant_native_profiles`, and map cycles in `coop_mutant_animation_<id>` using `locomotion_<semantic>` and `action_<semantic>`. The selected profiles stay fixed for a birth. Scripted cycles use the action channel. A visual change leaves the body in the image and suppresses animation while the mesh differs from the profile.
 
-Portable checks cover solved displacement, playback restarts, concealment through late join and reveal, and atomic capture across both NPC types. Native client presentation and an authored multiplayer mutant run remain open.
+The client routes mutants through the map-owned NPC renderer and uses the committed position, yaw, pitch, and roll. The renderer samples authored action, locomotion, and idle cycles. A corpse samples the end of its death cycle if the profile supplies one. Hidden mutants leave the render and shadow lists while keeping their replica identity. Cloaked mutants use the alternate mesh in `coop_mutant_cloaked_bodies` under the same body ID. An absent alternate mesh leaves the body concealed. Visible and dead bodies use the ordinary mesh. Retiring a life or closing its map releases its model.
+
+Survivor replicas initialize their display name and character data from the authored `mp_actor` profile. The client can build a mixed baseline without a legacy replacement name on the survivor spawn record. Survivor replicas skip local character physics and supply spawning. The renderer lights the NPC models using their transformed model bounds. [Native renderer](../../src/xrGame/Multiplayer/CoopNpcPresentation.cpp) [Authored-map checkpoint](multiplayer-checkpoints/w0.md#coop-005a-native-mutant-rendering-on-mp_atp)
+
+Portable checks cover solved displacement, playback restarts, concealment through late join and reveal, and atomic capture across both NPC types. The authored-map rendering checkpoint drives native clients with deterministic worker snapshots. A live encounter with native mutant AI is a separate gameplay check.
 
 ### ALife synchronization
 

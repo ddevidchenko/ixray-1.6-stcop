@@ -5,6 +5,8 @@
 #include "GamePersistent.h"
 #include "ui/UILoadingScreen.h"
 #include "Actor.h"
+#include "CharacterPhysicsSupport.h"
+#include "PHMovementControl.h"
 #include "ai_space.h"
 #include "ai/monsters/MonsterViewEffect.h"
 #include "xrServer_Objects_ALife_Monsters.h"
@@ -45,7 +47,8 @@ CoopLanClient::~CoopLanClient()
 bool CoopLanClient::Start(const Coop::RenderedCoopJoin& Join) noexcept
 {
 	StalkerProbe = std::strstr(Core.Params, "-coop_rendered_stalker_probe") != nullptr;
-	Probe = StalkerProbe || std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
+	MutantProbe = std::strstr(Core.Params, "-coop_rendered_mutant_probe") != nullptr;
+	Probe = StalkerProbe || MutantProbe || std::strstr(Core.Params, "-coop_rendered_lan_probe") != nullptr;
 	if (!Transport.Open(Join.IPv4, Join.Port) || !Session.Start(Join.Key, SDL_GetTicks(), Join.Content))
 	{
 		return false;
@@ -153,7 +156,7 @@ bool CoopLanClient::OpenMap(const Coop::LanMapAssignment& Assignment) noexcept
 
 void CoopLanClient::CloseMap() noexcept
 {
-	Stalkers.Reset();
+	Npcs.Reset();
 	Presentation.Clear();
 	if (Level && Level->CloseClientMap())
 	{
@@ -170,25 +173,20 @@ bool CoopLanClient::CanPresent(const Wire::CombatantSnapshot& Snapshot, bool Exi
 	{
 		return false;
 	}
-	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
+	if (!std::holds_alternative<Wire::HumanCombatantSnapshot>(Snapshot))
 	{
-		return State.Participant == Coop::CoopNpcParticipant(State.Body.ObjectId) && Stalker->AnimationProfileId != 0;
+		return Npcs.CanPresent(Snapshot);
 	}
-	return std::holds_alternative<Wire::HumanCombatantSnapshot>(Snapshot) &&
-		State.BodyProfileId == Coop::CoopSurvivorBodyProfile && Coop::IsCoopSurvivorProfile(State.Participant.Value) &&
+	return State.BodyProfileId == Coop::CoopSurvivorBodyProfile && Coop::IsCoopSurvivorProfile(State.Participant.Value) &&
 		(!Existing || Level->FindCoopReplica(State.Body));
 }
 
 bool CoopLanClient::SpawnPresentation(const Wire::CombatantSnapshot& Snapshot) noexcept
 {
-	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
-	{
-		return Stalkers.Spawn(*Stalker);
-	}
 	const auto* Human = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
 	if (!Human)
 	{
-		return false;
+		return Npcs.Spawn(Snapshot);
 	}
 	const auto& State = Human->State;
 	auto* Record = F_entity_Create("mp_actor");
@@ -219,28 +217,36 @@ bool CoopLanClient::SpawnPresentation(const Wire::CombatantSnapshot& Snapshot) n
 		Level->Objects.FlushDestroyedObjects();
 		return false;
 	}
+	if (MutantProbe)
+	{
+		const auto* Replica = Level->FindCoopReplica(State.Body);
+		if (Replica && Replica->Name()[0])
+		{
+			const auto SpecificCharacter = Replica->CharacterInfo().GetSpecificCharacterId();
+			const auto* ReplacementName = Record->name_replace();
+			const bool HasCharacter = Replica->character_physics_support()->movement()->CharacterExist();
+			Msg("COOP-005a survivor replica owner=%llu body=%u generation=%u profile=%s legacy_name=%u physics=%u",
+				static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId), State.Body.Generation,
+				SpecificCharacter.c_str(), static_cast<unsigned>(ReplacementName != nullptr), static_cast<unsigned>(HasCharacter));
+		}
+	}
 	return true;
 }
 
 bool CoopLanClient::ApplyPresentation(const Wire::CombatantSnapshot& Snapshot) noexcept
 {
-	if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
-	{
-		Stalkers.Apply(*Stalker);
-		return true;
-	}
 	const auto* Human = std::get_if<Wire::HumanCombatantSnapshot>(&Snapshot);
-	return Human && Level->ApplyCoopActorPose(Human->State);
+	return Human ? Level->ApplyCoopActorPose(Human->State) : Npcs.Apply(Snapshot);
 }
 
 bool CoopLanClient::RetirePresentation(EntityRef Body, Coop::CoopReplicaKind Kind) noexcept
 {
-	if (Kind == Coop::CoopReplicaKind::Stalker)
+	if (Kind != Coop::CoopReplicaKind::Survivor)
 	{
-		Stalkers.Retire(Body);
+		Npcs.Retire(Body);
 		return true;
 	}
-	if (Kind != Coop::CoopReplicaKind::Survivor || !Level->RemoveCoopActorReplica(Body))
+	if (!Level->RemoveCoopActorReplica(Body))
 	{
 		return false;
 	}
@@ -294,14 +300,14 @@ bool CoopLanClient::ApplyRoster(xr_span<const Wire::CombatantSnapshot> Records, 
 			Msg("COOP-003 rendered LAN phase=baseline-body owner=%llu body=%u generation=%u x=%.3f z=%.3f",
 				static_cast<unsigned long long>(Profile), static_cast<unsigned>(State.Body.ObjectId),
 				State.Body.Generation, State.Position[0], State.Position[2]);
-			if (StalkerProbe)
+			const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Record);
+			const auto* Mutant = std::get_if<Wire::MutantCombatantSnapshot>(&Record);
+			if ((StalkerProbe && Stalker) || (MutantProbe && Mutant))
 			{
-				if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Record))
-				{
-					Msg("COOP-005a stalker baseline owner=%llu epoch=%u body=%u generation=%u life=%u dead=%u",
-						static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(State.Body.ObjectId),
-						State.Body.Generation, State.Body.LifeId, static_cast<unsigned>(Stalker->IsDead()));
-				}
+				const bool Dead = Stalker ? Stalker->IsDead() : Mutant->IsDead();
+				Msg("COOP-005a %s baseline owner=%llu epoch=%u body=%u generation=%u life=%u dead=%u", Stalker ? "stalker" : "mutant",
+					static_cast<unsigned long long>(Profile), Identity.ConnectionEpoch, static_cast<unsigned>(State.Body.ObjectId),
+					State.Body.Generation, State.Body.LifeId, static_cast<unsigned>(Dead));
 			}
 		}
 	}
@@ -315,12 +321,10 @@ bool CoopLanClient::ApplyPose(const Wire::SnapshotBatchHeader& Header, const Wir
 		return false;
 	}
 	const auto& State = Wire::GetPublicCombatantState(Snapshot);
-	if (StalkerProbe)
+	if ((StalkerProbe && std::holds_alternative<Wire::StalkerCombatantSnapshot>(Snapshot)) ||
+		(MutantProbe && std::holds_alternative<Wire::MutantCombatantSnapshot>(Snapshot)))
 	{
-		if (const auto* Stalker = std::get_if<Wire::StalkerCombatantSnapshot>(&Snapshot))
-		{
-			Stalkers.ProbeDraw(*Stalker, Profile, Identity.ConnectionEpoch, Header.ServerTick);
-		}
+		Npcs.ProbeDraw(Snapshot, Profile, Identity.ConnectionEpoch, Header.ServerTick);
 	}
 	if (Probe && Presentation.NoteMovement(State.Body, State.Position))
 	{
